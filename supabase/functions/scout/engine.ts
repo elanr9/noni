@@ -5,7 +5,9 @@
 //              first, so people it already knows land on the board in
 //              seconds and cost nothing to read.
 //   searching  Apify searches TikTok (keywords, hashtags) and Instagram
-//              (hashtags), a few terms per Apify run so each finishes fast.
+//              (hashtags) for what people post, and both for accounts by
+//              who they are (name and bio: a sorority's letters, a team, a
+//              job), a few terms per Apify run so each finishes fast.
 //              Accounts already in the pool are taken from it; the rest are
 //              shortlisted for a profile read.
 //   enriching  Apify reads each shortlisted profile and its latest videos.
@@ -42,6 +44,8 @@ export type ScoutPlan = {
   tiktok_queries: string[];
   tiktok_hashtags: string[];
   instagram_hashtags: string[];
+  /** Account searches: words people in the niche carry in their name or bio. */
+  account_queries?: string[];
   min_followers: number;
   max_followers: number;
   platforms: Platform[];
@@ -65,12 +69,14 @@ type ApifyJob = {
   dataset_id: string;
   status: string;
   started_at: string;
+  /** accounts: an account search, whose items are profiles, not posts. */
+  mode?: 'accounts';
   /** What Apify charged for the run, once it has finished. */
   usd?: number;
 };
 
 /** An Apify run waiting for room on the account. */
-type Queued = { kind: 'search' | 'enrich'; platform: Platform; actor: string; input: Record<string, unknown>; max_items: number };
+type Queued = { kind: 'search' | 'enrich'; platform: Platform; actor: string; input: Record<string, unknown>; max_items: number; mode?: 'accounts' };
 
 type Jobs = { search?: ApifyJob[]; enrich?: ApifyJob[]; queue?: Queued[]; shortlist?: Shortlisted[] };
 
@@ -115,12 +121,16 @@ type Shortlisted = {
 const MAX_TIKTOK_QUERIES = 12;
 const MAX_TIKTOK_HASHTAGS = 10;
 const MAX_INSTAGRAM_HASHTAGS = 15;
+const MAX_ACCOUNT_QUERIES = 10;
+// Of the profiles a search may read, the share kept for people found by who
+// they are (account search) rather than by a post.
+const ACCOUNT_SHARE = 0.35;
 // What a search reads. full: one a company starts. small: the automatic
 // daily one. "fresh" is how many profiles may be read from the platforms;
 // people already in the pool do not count against it.
 const SIZES = {
-  full: { ttQueries: 10, ttTags: 8, igTags: 12, perTikTok: 80, perInstagram: 120, freshTikTok: 250, freshInstagram: 500, pool: 400 },
-  small: { ttQueries: 3, ttTags: 2, igTags: 5, perTikTok: 50, perInstagram: 60, freshTikTok: 50, freshInstagram: 100, pool: 100 },
+  full: { ttQueries: 10, ttTags: 8, igTags: 12, accounts: 8, perAccount: 30, perTikTok: 80, perInstagram: 120, freshTikTok: 250, freshInstagram: 500, pool: 400 },
+  small: { ttQueries: 3, ttTags: 2, igTags: 5, accounts: 2, perAccount: 20, perTikTok: 50, perInstagram: 60, freshTikTok: 50, freshInstagram: 100, pool: 100 },
 } as const;
 const sizeOf = (plan: ScoutPlan) => SIZES[plan.size === 'small' ? 'small' : 'full'];
 // A pool read older than this is not trusted; the profile is read again.
@@ -173,7 +183,7 @@ async function apifyStatus(runId: string): Promise<{ status: string; usd: number
 
 async function apifyItems(datasetId: string, fields: string): Promise<Record<string, unknown>[]> {
   const res = await fetch(
-    `https://api.apify.com/v2/datasets/${datasetId}/items?token=${apifyToken()}&clean=true&format=json&limit=${MAX_DATASET_ITEMS}&fields=${fields}`,
+    `https://api.apify.com/v2/datasets/${datasetId}/items?token=${apifyToken()}&clean=true&format=json&limit=${MAX_DATASET_ITEMS}${fields ? `&fields=${fields}` : ''}`,
     { signal: AbortSignal.timeout(60_000) },
   );
   if (!res.ok) throw new Error(`Apify dataset ${datasetId} ${res.status}`);
@@ -208,7 +218,7 @@ async function launch(queue: Queued[], running: ApifyJob[]): Promise<{ started: 
     const q = left[0];
     try {
       const r = await apifyStart(q.actor, q.input, q.max_items);
-      started.push({ kind: q.kind, platform: q.platform, ...r, started_at: new Date().toISOString() });
+      started.push({ kind: q.kind, platform: q.platform, ...r, started_at: new Date().toISOString(), ...(q.mode ? { mode: q.mode } : {}) });
       left.shift();
     } catch (e) {
       // Out of room while other runs are going: try again when one finishes.
@@ -243,10 +253,10 @@ const INSTAGRAM_PROFILE_FIELDS =
   'username,fullName,followersCount,private,profilePicUrlHD,profilePicUrl,biography,businessEmail,publicEmail,latestPosts';
 
 /** Items of every job that produced any (a timed out run keeps what it got). */
-async function itemsOf(jobs: ApifyJob[], platform: Platform, fields: string): Promise<Record<string, unknown>[]> {
+async function itemsOf(jobs: ApifyJob[], platform: Platform, fields: string, mode?: 'accounts'): Promise<Record<string, unknown>[]> {
   const lists = await Promise.all(
     jobs
-      .filter((j) => j.platform === platform)
+      .filter((j) => j.platform === platform && j.mode === mode)
       .map((j) => apifyItems(j.dataset_id, fields).catch((e) => {
         console.error('scout apify items', e instanceof Error ? e.message : e);
         return [];
@@ -286,7 +296,7 @@ function median(xs: number[]): number | null {
   return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2);
 }
 
-type Found = Shortlisted & { views: number[]; newest: number };
+type Found = Shortlisted & { views: number[]; newest: number; account?: boolean };
 
 const DAY = 86_400_000;
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -395,6 +405,53 @@ function add(map: Map<string, Found>, platform: Platform, handle: string, patch:
   }
 }
 
+/** Someone an account search returned: known by who they are, no post yet. */
+function addAccount(map: Map<string, Found>, platform: Platform, handle: string, patch: Partial<Shortlisted>) {
+  const key = `${platform}:${handle}`;
+  let f = map.get(key);
+  if (!f) {
+    f = { platform, handle, name: null, followers: null, posts_found: 0, avatar: null, bio: null, videos: [], views: [], newest: 0 };
+    map.set(key, f);
+  }
+  f.account = true;
+  f.name ??= patch.name ?? null;
+  f.followers ??= patch.followers ?? null;
+  f.avatar ??= patch.avatar ?? null;
+  f.bio ??= patch.bio ?? null;
+}
+
+/** A profile from TikTok's account search. The fields sit on the item or under authorMeta. */
+function tiktokAccount(item: Record<string, unknown>): { handle: string; patch: Partial<Shortlisted> } | null {
+  const meta = obj(item.authorMeta);
+  const a = Object.keys(meta).length ? meta : item;
+  const handle = str(a.name) ?? str(a.uniqueId) ?? str(a.username);
+  if (!handle || a.privateAccount === true) return null;
+  return {
+    handle: cleanHandle(handle),
+    patch: {
+      name: str(a.nickName) ?? str(a.nickname),
+      followers: num(a.fans) ?? num(a.followerCount) ?? num(a.followers),
+      avatar: str(a.avatar) ?? str(a.avatarLarger),
+      bio: str(a.signature) ?? str(a.bio),
+    },
+  };
+}
+
+/** A profile from Instagram's account search. */
+function instagramAccount(item: Record<string, unknown>): { handle: string; patch: Partial<Shortlisted> } | null {
+  const handle = str(item.username);
+  if (!handle || item.private === true) return null;
+  return {
+    handle: cleanHandle(handle),
+    patch: {
+      name: str(item.fullName),
+      followers: num(item.followersCount),
+      avatar: str(item.profilePicUrlHD) ?? str(item.profilePicUrl),
+      bio: str(item.biography),
+    },
+  };
+}
+
 // ---------------------------------------------------------------- company context
 
 async function companyContext(admin: SupabaseClient, companyId: string): Promise<{ name: string; text: string }> {
@@ -430,6 +487,7 @@ From the company and the brief, write searches that together surface all three k
 - tiktok_queries: 10 to 12 search phrases a real poster in this niche would have in their captions or that TikTok search would match to their videos. Phrases people actually type, not marketing words. Example for a study app: "study with me", "finals week routine", "ugc creator student".
 - tiktok_hashtags: 8 to 10 hashtags without the #, specific to the niche, not giant generic tags like fyp or viral.
 - instagram_hashtags: 12 to 15 hashtags without the #, niche specific, used on Reels by ordinary people in the niche.
+- account_queries: 8 to 10 short searches, one to three words each, for the account search on both platforms. It matches a person's name, handle and bio, so these find people by who they are, even if they never post about it: the words, letters, abbreviations and titles people in the niche put in their bio. For a sorority product: "kappa kappa gamma", "tri delt", "zta", "alpha phi", "sorority". For a gym app: "gym girl", "powerlifter", "nasm cpt", "hyrox". For UGC: "ugc creator" with the niche. Spread across the niche's own groups rather than repeating the general word.
 - topics: 6 to 10 plain phrases, one to three words each, for what these people post about and who they are ("college soccer", "soccer recruiting", "student athlete", "dorm life"). These are matched against bios and captions, so use the words the people themselves write.
 - min_followers and max_followers: the follower range worth contacting. Default 300 to 100000 unless the brief says otherwise.
 
@@ -440,12 +498,13 @@ When a "Must be" line is given, every term has to reach those people and nobody 
 const PLAN_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['ideal', 'tiktok_queries', 'tiktok_hashtags', 'instagram_hashtags', 'topics', 'min_followers', 'max_followers'],
+  required: ['ideal', 'tiktok_queries', 'tiktok_hashtags', 'instagram_hashtags', 'account_queries', 'topics', 'min_followers', 'max_followers'],
   properties: {
     ideal: { type: 'string' },
     tiktok_queries: { type: 'array', items: { type: 'string' } },
     tiktok_hashtags: { type: 'array', items: { type: 'string' } },
     instagram_hashtags: { type: 'array', items: { type: 'string' } },
+    account_queries: { type: 'array', items: { type: 'string' } },
     topics: { type: 'array', items: { type: 'string' } },
     min_followers: { type: 'integer' },
     max_followers: { type: 'integer' },
@@ -496,6 +555,7 @@ export async function makePlan(
     tiktok_queries: opts.platforms.includes('tiktok') ? uniq(data.tiktok_queries.map((q) => q.toLowerCase().slice(0, 60)), Math.min(MAX_TIKTOK_QUERIES, size.ttQueries)) : [],
     tiktok_hashtags: opts.platforms.includes('tiktok') ? uniq(data.tiktok_hashtags.map(tag), Math.min(MAX_TIKTOK_HASHTAGS, size.ttTags)) : [],
     instagram_hashtags: opts.platforms.includes('instagram') ? uniq(data.instagram_hashtags.map(tag), Math.min(MAX_INSTAGRAM_HASHTAGS, size.igTags)) : [],
+    account_queries: uniq((data.account_queries ?? []).map((q) => q.toLowerCase().replace(/[#@,]+/g, ' ').replace(/\s+/g, ' ').slice(0, 40)), Math.min(MAX_ACCOUNT_QUERIES, size.accounts)),
     topics: uniq((data.topics ?? []).map((t) => t.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').slice(0, 40)), 10),
     min_followers: opts.min_followers ?? Math.max(0, data.min_followers),
     max_followers: opts.max_followers ?? Math.max(data.min_followers + 1, data.max_followers),
@@ -545,6 +605,26 @@ function searchQueue(plan: ScoutPlan): Queued[] {
       input: { hashtags, resultsLimit: size.perInstagram },
       max_items: hashtags.length * size.perInstagram,
     });
+  }
+  // By who they are: each platform's account search on the same words.
+  const accounts = plan.account_queries ?? [];
+  if (plan.platforms.includes('tiktok')) {
+    for (const searchQueries of parts(accounts)) {
+      queue.push({
+        kind: 'search', platform: 'tiktok', actor: 'clockworks~tiktok-scraper', mode: 'accounts',
+        input: { searchQueries, searchSection: '/user', maxProfilesPerQuery: size.perAccount, resultsPerPage: 1, ...TIKTOK_QUIET },
+        max_items: searchQueries.length * size.perAccount,
+      });
+    }
+  }
+  if (plan.platforms.includes('instagram')) {
+    for (const terms of parts(accounts)) {
+      queue.push({
+        kind: 'search', platform: 'instagram', actor: 'apify~instagram-search-scraper', mode: 'accounts',
+        input: { search: terms.join(', '), searchType: 'user', searchLimit: size.perAccount },
+        max_items: terms.length * size.perAccount,
+      });
+    }
   }
   if (!queue.length) throw new Error('No searches to run');
   return queue;
@@ -693,11 +773,21 @@ async function poolLookup(admin: SupabaseClient, found: { platform: Platform; ha
 async function collect(admin: SupabaseClient, run: ScoutRun): Promise<{ shortlist: Shortlisted[]; hits: PoolRow[]; posts: number; accounts: number }> {
   const plan = run.plan as ScoutPlan;
   const jobs = run.jobs.search ?? [];
-  const [tt, ig] = await Promise.all([
+  const [tt, ig, ttAccounts, igAccounts] = await Promise.all([
     itemsOf(jobs, 'tiktok', TIKTOK_FIELDS),
     itemsOf(jobs, 'instagram', INSTAGRAM_POST_FIELDS),
+    itemsOf(jobs, 'tiktok', '', 'accounts'),
+    itemsOf(jobs, 'instagram', INSTAGRAM_PROFILE_FIELDS, 'accounts'),
   ]);
   const map = new Map<string, Found>();
+  for (const item of ttAccounts) {
+    const a = tiktokAccount(item);
+    if (a) addAccount(map, 'tiktok', a.handle, a.patch);
+  }
+  for (const item of igAccounts) {
+    const a = instagramAccount(item);
+    if (a) addAccount(map, 'instagram', a.handle, a.patch);
+  }
   for (const item of tt) {
     const p = tiktokPost(item);
     if (!p) continue;
@@ -744,7 +834,15 @@ async function collect(admin: SupabaseClient, run: ScoutRun): Promise<{ shortlis
     hits.push(p);
   }
   const size = sizeOf(plan);
-  const pick = (platform: Platform, n: number) => unread.filter((f) => f.platform === platform).slice(0, n);
+  // Part of the room is kept for people found by who they are, who would
+  // otherwise rank last for having no searched post. What they leave goes
+  // to everyone else, best first.
+  const pick = (platform: Platform, n: number) => {
+    const all = unread.filter((f) => f.platform === platform);
+    const byAccount = all.filter((f) => f.account && !f.posts_found).slice(0, Math.round(n * ACCOUNT_SHARE));
+    const kept = new Set(byAccount);
+    return [...byAccount, ...all.filter((f) => !kept.has(f)).slice(0, n - byAccount.length)];
+  };
   let tiktok = pick('tiktok', size.freshTikTok);
   let instagram = pick('instagram', size.freshInstagram);
   // One platform came back thin: give the other its room.
@@ -752,11 +850,11 @@ async function collect(admin: SupabaseClient, run: ScoutRun): Promise<{ shortlis
   else if (instagram.length < size.freshInstagram) tiktok = pick('tiktok', size.freshTikTok + size.freshInstagram - instagram.length);
 
   // The profile read replaces these videos; three are kept in case it fails.
-  const shortlist = [...tiktok, ...instagram].map(({ views: _v, newest: _n, ...s }) => ({
+  const shortlist = [...tiktok, ...instagram].map(({ views: _v, newest: _n, account: _a, ...s }) => ({
     ...s,
     videos: s.videos.slice(0, 3),
   }));
-  return { shortlist, hits, posts: tt.length + ig.length, accounts: map.size };
+  return { shortlist, hits, posts: tt.length + ig.length + ttAccounts.length + igAccounts.length, accounts: map.size };
 }
 
 // ---------------------------------------------------------------- enrich
@@ -861,6 +959,8 @@ async function mergeEnrich(run: ScoutRun): Promise<Enriched[]> {
     // Measured on every post read, before the list is cut for display.
     const sig = signals(s.platform, followers, videos);
     if (sig.last_post_at && Date.parse(sig.last_post_at) < stale) continue;
+    // Found by account search and nothing public to show: not worth a message.
+    if (!videos.length) continue;
     videos = videos.slice(0, VIDEOS_PER_PROFILE);
     const views = videos.map((v) => v.views).filter((v): v is number => v !== null);
     out.push({ ...s, name, followers, avatar, bio, videos, email, median_views: median(views), ...sig });
@@ -951,7 +1051,7 @@ async function keepImages(admin: SupabaseClient, run: ScoutRun, rows: Unkept[]):
 const VET_SYSTEM = `You vet people for a brand on a UGC marketplace. The brand pays everyday people to post short videos about its product. It is not looking for big influencers. It wants people who are right for its niche, comfortable on camera, and cheap and easy to work with: people already making UGC, small creators, and ordinary people who simply are the niche. You see each account's numbers, bio and recent captions, and one video cover for people not seen before.
 
 For every person decide:
-- score 0 to 100: how well this person fits who the brand is looking for. Judge the content and the person, not the size of the account; the brand sees followers, posting and engagement itself and small accounts are welcome. 85 and up: exactly the niche and films themselves, talks to camera or already makes brand style videos. 70 to 84: in the niche and on camera often. 55 to 69: clearly the person the brief describes and posts themselves, even if casual, unpolished or not thinking of themselves as a creator. Under 55: wrong niche, not on camera at all, or not a real individual.
+- score 0 to 100: how well this person fits who the brand is looking for. Judge the content and the person, not the size of the account; the brand sees followers, posting and engagement itself and small accounts are welcome. 85 and up: exactly the niche and films themselves, talks to camera or already makes brand style videos. 70 to 84: in the niche and on camera often. 55 to 69: clearly the person the brief describes and posts themselves, even if casual, unpolished or not thinking of themselves as a creator. Under 55: wrong niche, not on camera at all, or not a real individual. Who someone is counts as much as what they post: when the bio or name plainly puts them in the niche (a sorority's letters, a team, a school, a job title) and they post themselves, they are at least 55 even if no caption mentions it.
 - is_person: false for brands, businesses, teams, clubs, schools, coaches selling a service, meme or repost pages, fan pages, news pages, and faceless compilation accounts.
 - likely_minor: true if they look or say they are under 18 (high school freshman to junior, "15", "16 yo", "class of" a year that makes them under 18). When unsure and they look young, true.
 - kind: "ugc" if they already make UGC or brand videos (says UGC or creator for brands in the bio, posts sponsored or product videos). "creator" if they post made for an audience content regularly (series, tips, vlogs, talking to camera). "niche" if they are simply a person in the niche posting their own life.
@@ -1265,7 +1365,7 @@ async function usedTerms(admin: SupabaseClient, companyId: string): Promise<stri
   const out = new Set<string>();
   for (const r of data ?? []) {
     const p = r.plan as Partial<ScoutPlan> | null;
-    for (const t of [...(p?.tiktok_queries ?? []), ...(p?.tiktok_hashtags ?? []), ...(p?.instagram_hashtags ?? [])]) out.add(t);
+    for (const t of [...(p?.tiktok_queries ?? []), ...(p?.tiktok_hashtags ?? []), ...(p?.instagram_hashtags ?? []), ...(p?.account_queries ?? [])]) out.add(t);
   }
   return [...out];
 }
