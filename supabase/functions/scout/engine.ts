@@ -221,6 +221,21 @@ async function launch(queue: Queued[], running: ApifyJob[]): Promise<{ started: 
   return { started, left };
 }
 
+/**
+ * launch, for a search: when the platforms cannot be read at all (Apify out
+ * of credit, down), the search goes on with the people Scout already knows
+ * instead of failing. `blocked` is the reason, kept on the run.
+ */
+async function launchOrSkip(queue: Queued[], running: ApifyJob[]): Promise<{ started: ApifyJob[]; left: Queued[]; blocked: string | null }> {
+  try {
+    return { ...(await launch(queue, running)), blocked: null };
+  } catch (e) {
+    const blocked = (e instanceof Error ? e.message : String(e)).slice(0, 500);
+    console.error('scout apify blocked', blocked);
+    return { started: [], left: [], blocked };
+  }
+}
+
 // Only what the engine reads; whole items are several kB each.
 const TIKTOK_FIELDS = 'authorMeta,webVideoUrl,videoMeta,playCount,diggCount,commentCount,text,createTimeISO';
 const INSTAGRAM_POST_FIELDS = 'ownerUsername,ownerFullName,url,displayUrl,videoPlayCount,videoViewCount,likesCount,commentsCount,caption,timestamp';
@@ -1304,10 +1319,11 @@ export async function tick(admin: SupabaseClient, runId: string): Promise<void> 
         run.plan = plan;
       }
       const fromPool = await poolFirst(admin, run);
-      const { started, left } = await launch(searchQueue(run.plan as ScoutPlan), []);
+      const { started, left, blocked } = await launchOrSkip(searchQueue(run.plan as ScoutPlan), []);
       await save(admin, run, {
         plan: run.plan, status: 'searching', jobs: { search: started, queue: left },
         counts: { pool: fromPool, shortlisted: fromPool }, lease_until: null,
+        ...(blocked ? { error: blocked } : {}),
       });
       return;
     }
@@ -1315,7 +1331,8 @@ export async function tick(admin: SupabaseClient, runId: string): Promise<void> 
     if (run.status === 'searching') {
       const search = run.jobs.search ?? [];
       await settle(search);
-      const { started, left } = await launch(run.jobs.queue ?? [], search);
+      const { started, left, blocked } = await launchOrSkip(run.jobs.queue ?? [], search);
+      if (blocked) await save(admin, run, { error: blocked });
       search.push(...started);
       if (left.length || !search.every((j) => FINISHED.has(j.status))) {
         await save(admin, run, { jobs: { ...run.jobs, search, queue: left } });
@@ -1326,15 +1343,16 @@ export async function tick(admin: SupabaseClient, runId: string): Promise<void> 
       const { shortlist, hits, posts, accounts } = await collect(admin, { ...run, jobs: { ...run.jobs, search } });
       const pool = (run.counts.pool ?? 0) + await saveFromPool(admin, run, hits);
       const apify_usd = usdOf(search);
-      if (!shortlist.length) {
-        // Nobody new to read: whoever the pool gave is scored and the search ends.
+      const first = shortlist.length ? await launchOrSkip(enrichQueue(shortlist), []) : { started: [], left: [], blocked: null };
+      if (!first.started.length) {
+        // Nobody new to read, or no way to read them: whoever the pool gave is scored and the search ends.
         await save(admin, run, {
           status: 'vetting', jobs: { search }, counts: { ...run.counts, posts, accounts, pool, shortlisted: pool, apify_usd },
           lease_until: null,
+          ...(first.blocked ? { error: first.blocked } : {}),
         });
         return;
       }
-      const first = await launch(enrichQueue(shortlist), []);
       await save(admin, run, {
         status: 'enriching', jobs: { search, enrich: first.started, queue: first.left, shortlist },
         counts: { ...run.counts, posts, accounts, pool, shortlisted: pool + shortlist.length, apify_usd }, lease_until: null,
@@ -1345,7 +1363,8 @@ export async function tick(admin: SupabaseClient, runId: string): Promise<void> 
     if (run.status === 'enriching') {
       const enrich = run.jobs.enrich ?? [];
       await settle(enrich);
-      const { started, left } = await launch(run.jobs.queue ?? [], enrich);
+      const { started, left, blocked } = await launchOrSkip(run.jobs.queue ?? [], enrich);
+      if (blocked) await save(admin, run, { error: blocked });
       enrich.push(...started);
       if (left.length || !enrich.every((j) => FINISHED.has(j.status))) {
         await save(admin, run, { jobs: { ...run.jobs, enrich, queue: left } });
