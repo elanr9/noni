@@ -491,6 +491,12 @@ From the company and the brief, write searches that together surface all three k
 - topics: 6 to 10 plain phrases, one to three words each, for what these people post about and who they are ("college soccer", "soccer recruiting", "student athlete", "dorm life"). These are matched against bios and captions, so use the words the people themselves write.
 - min_followers and max_followers: the follower range worth contacting. Default 300 to 100000 unless the brief says otherwise.
 
+Every term has to stand on its own. Profiles are read and paid for from what each term returns, so a loose term wastes the search:
+- A term must mean this niche and nothing else. No tag shared with other sports, hobbies, countries or meanings ("committed" is every sport and mostly high schoolers; "soccergirl" is the whole world). Put the niche in the term itself: "collegesoccer", "d1soccer", "ncaasoccer", "collegesoccerplayer".
+- A term must reach adults who are in the niche now, not people hoping to be. Nothing about high school, recruits, commits, signing day, class years or youth clubs unless the brief asks for them.
+- No bare abbreviations or initials that are also a station, a company or a word in another language ("wsoc" is a TV station).
+- account_queries return official pages first when given an organisation's name, so write what one person puts in their own bio: the role with the niche ("college soccer player", "d1 soccer", "ugc creator fitness", "kappa delta 27"), not the name of the team, school, brand or sport alone.
+
 If the brief names the kind of person (for example college soccer players), follow the brief over the company context. Never target anyone under 18.
 
 When a "Must be" line is given, every term has to reach those people and nobody else. Only women: the women's side of the niche (women's teams, leagues, clubs and the tags women in it use), never the general tag alone. An age band: the life stage that age is in. Small accounts: tags and phrases ordinary people use, not the ones big pages own. Already making UGC: terms UGC creators in the niche tag themselves with.`;
@@ -540,7 +546,7 @@ export async function makePlan(
     input: [
       `Brief: ${brief.trim() || 'Find the best creators for this company.'}`,
       opts.want ? `Must be: ${opts.want}` : null,
-      opts.avoid?.length ? `Earlier searches already used these terms. Write different ones that reach other people in the same niche: ${opts.avoid.slice(0, 80).join(', ')}` : null,
+      opts.avoid?.length ? `Earlier searches already used these terms. Prefer different ones that reach other people in the same niche, but only ones just as exact; when no exact new term is left, use the best of these again, since new posts appear every day: ${opts.avoid.slice(0, 80).join(', ')}` : null,
       opts.seeds.length ? `Accounts the company likes, find people like them: ${opts.seeds.map((s) => '@' + s).join(', ')}` : null,
       `Platforms: ${opts.platforms.join(', ')}`,
     ].filter(Boolean).join('\n'),
@@ -770,6 +776,83 @@ async function poolLookup(admin: SupabaseClient, found: { platform: Platform; ha
   return out;
 }
 
+// ---------------------------------------------------------------- screening
+
+const SCREEN_SYSTEM = `A brand is looking for everyday people in its niche to pay for short videos. You are shown accounts a search turned up, each with whatever is known so far: handle, name, followers, bio, and the caption of a post that matched. Reading a full profile costs money, so say which are worth reading.
+
+For every account give fit:
+- 0: clearly not worth reading. A brand, shop, team, club, school, league, news or media page, a meme, fan, repost or compilation page, another niche or sport entirely, clearly a child or high schooler, or not in a language or country the brand could use.
+- 1: probably not, but cannot be ruled out.
+- 2: could well be the person described. Use this when little is known and nothing speaks against them.
+- 3: plainly the person described: an individual, an adult, in the niche.
+
+Judge only on what is shown. Return every account exactly once, by number.`;
+
+const SCREEN_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['accounts'],
+  properties: {
+    accounts: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['n', 'fit'],
+        properties: { n: { type: 'integer' }, fit: { type: 'integer' } },
+      },
+    },
+  },
+};
+
+const SCREEN_BATCH = 50;
+const SCREEN_PARALLEL = 10;
+const SCREEN_BUDGET_MS = 60_000;
+
+/**
+ * A cheap look at everyone a search turned up, before any profile is paid
+ * for: text only, a few cents a search. Returns fit 0 to 3 by
+ * "platform:handle"; anyone it did not get to (out of time, a failed
+ * batch) is left out and treated as 2.
+ */
+async function screen(run: ScoutRun, found: Found[]): Promise<Map<string, number>> {
+  const plan = run.plan as ScoutPlan;
+  const out = new Map<string, number>();
+  const until = Date.now() + SCREEN_BUDGET_MS;
+  const line = (f: Found, n: number) => {
+    const caps = f.videos.slice(0, 2).map((v) => `"${v.caption.replace(/\s+/g, ' ').slice(0, 160)}"`).join(' ');
+    return wellFormed([
+      `${n}. ${f.platform} @${f.handle}${f.name ? ` (${f.name.slice(0, 60)})` : ''}`,
+      f.followers !== null ? `followers ${f.followers}` : null,
+      f.bio ? `bio: ${f.bio.replace(/\s+/g, ' ').slice(0, 180)}` : null,
+      caps ? `post: ${caps}` : 'found by account search, no post seen',
+    ].filter(Boolean).join(' | '));
+  };
+  await pool(chunks(found, SCREEN_BATCH), SCREEN_PARALLEL, async (part) => {
+    if (Date.now() > until) return;
+    try {
+      const { data } = await generate<{ accounts: { n: number; fit: number }[] }>({
+        task: 'scout.screen',
+        tier: 'fast',
+        system: SCREEN_SYSTEM,
+        context: [`Who the brand wants: ${plan.ideal}\nBrief: ${run.brief || 'none'}${plan.want ? `\nMust be: ${plan.want}` : ''}`],
+        input: `Accounts\n\n${part.map((f, i) => line(f, i + 1)).join('\n')}`,
+        schema: SCREEN_SCHEMA,
+        maxTokens: 1500,
+        companyId: run.company_id,
+        timeoutMs: 45_000,
+      });
+      for (const a of data.accounts) {
+        const f = part[a.n - 1];
+        if (f) out.set(`${f.platform}:${f.handle}`, Math.max(0, Math.min(3, Math.round(a.fit))));
+      }
+    } catch (e) {
+      console.error('scout screen', e instanceof Error ? e.message : e);
+    }
+  });
+  return out;
+}
+
 async function collect(admin: SupabaseClient, run: ScoutRun): Promise<{ shortlist: Shortlisted[]; hits: PoolRow[]; posts: number; accounts: number }> {
   const plan = run.plan as ScoutPlan;
   const jobs = run.jobs.search ?? [];
@@ -834,6 +917,18 @@ async function collect(admin: SupabaseClient, run: ScoutRun): Promise<{ shortlis
     hits.push(p);
   }
   const size = sizeOf(plan);
+  // Everyone not yet read gets a cheap look first: the plainly wrong are
+  // dropped and the likeliest are read first, so the profile reads go to
+  // people worth reading.
+  const fits = await screen(run, unread.slice(0, 3 * (size.freshTikTok + size.freshInstagram)));
+  const fitOf = (f: Found) => fits.get(`${f.platform}:${f.handle}`) ?? 2;
+  // Account search matches names loosely, so someone it alone found is read
+  // only when what is known already makes them plainly the person.
+  const worth = unread
+    .filter((f) => (f.account && !f.posts_found ? fitOf(f) === 3 : fitOf(f) > 0))
+    .sort((a, b) => fitOf(b) - fitOf(a));
+  unread.length = 0;
+  unread.push(...worth);
   // Part of the room is kept for people found by who they are, who would
   // otherwise rank last for having no searched post. What they leave goes
   // to everyone else, best first.
