@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
-import Animated, { FadeIn, FadeInDown, LinearTransition, ZoomIn } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeInDown, LinearTransition } from 'react-native-reanimated';
 
 import { Notice, SentBackNote, UploadSlot } from '../../../components/creator/v2/setup/SetupParts';
 import { Button, Icon, Screen, Skeleton, type IconName } from '../../../components/v2';
@@ -195,16 +195,13 @@ export default function WarmupScreen() {
       <Screen white>
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.screen, gap: space[3] }}>
           <Animated.View
-            entering={ZoomIn.duration(motion.sheet).easing(motion.spring)}
+            entering={FadeIn.duration(180)}
             style={{ width: 72, height: 72, borderRadius: radius.pill, backgroundColor: color.green, alignItems: 'center', justifyContent: 'center', marginBottom: space[2] }}
           >
             <Icon name="check" size={38} weight={700} color={color.white} />
           </Animated.View>
           <Animated.Text entering={FadeInDown.duration(motion.tabIn).delay(120)} style={[text.title, { fontSize: 26, lineHeight: 32, textAlign: 'center' }]}>
-            Application submitted
-          </Animated.Text>
-          <Animated.Text entering={FadeInDown.duration(motion.tabIn).delay(180)} style={[text.body, { color: color.grey4, textAlign: 'center' }]}>
-            We will let you know once your accounts are approved.
+            Sent for review
           </Animated.Text>
         </View>
         <View style={{ flexDirection: 'row', paddingHorizontal: space.screen, paddingBottom: space[8] }}>
@@ -221,7 +218,7 @@ export default function WarmupScreen() {
     ) : proofOpen ? (
       <Button label="Submit for review" disabled={!recordingsReady} onPress={submitProof} />
     ) : (
-      <Button variant="quiet" label="Back to setup" onPress={() => router.back()} />
+      <Button variant="quiet" label="Done" onPress={() => router.back()} />
     );
 
   return (
@@ -267,13 +264,13 @@ export default function WarmupScreen() {
             <Notice
               tone="amber"
               icon="info"
-              title="Create your accounts first"
+              title="Add your accounts first"
               right={<Button pill variant="secondary" label="Go" onPress={() => router.push('/(creator)/account-setup' as Href)} />}
             />
           ) : status === 'pending' ? (
-            <Notice tone="amber" icon="schedule" title="Submitted. In review." />
+            <Notice tone="amber" icon="schedule" title="In review" />
           ) : status === 'approved' ? (
-            <Notice tone="green" icon="check_circle" title="Approved." />
+            <Notice tone="green" icon="check_circle" title="Approved" />
           ) : (
             <Animated.View entering={FadeIn.duration(200)}>
               {account.reason != null ? <SentBackNote reason={account.reason} /> : null}

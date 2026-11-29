@@ -24,35 +24,36 @@ const PAD = 4;
 
 /** Pill group with a sliding blue indicator on the push timing. Counts sit in tinted badges. */
 export function Seg<K extends string>({ options, value, onChange, style }: SegProps<K>) {
-  const [width, setWidth] = useState(0);
+  // Where each item landed: the indicator takes the selected one's place and size.
+  const [spots, setSpots] = useState<Record<string, { x: number; w: number }>>({});
   const n = options.length;
-  // Four across: tighter type so a label and its count still fit a phone.
+  // Four across: tighter type, and each item is as wide as its words need, so a long label and its count still fit a phone.
   const tight = n > 3;
-  const index = Math.max(0, options.findIndex((o) => o.key === value));
-  const itemW = width > 0 ? (width - PAD * 2) / n : 0;
+  const spot = spots[value];
+  const itemX = spot?.x ?? 0;
+  const itemW = spot?.w ?? 0;
   const x = useSharedValue(0);
+  const w = useSharedValue(0);
   const placed = useSharedValue(false);
 
   useEffect(() => {
     if (!itemW) return;
-    const target = index * itemW;
     // First layout jumps into place; later changes slide.
-    x.set(placed.get() ? withTiming(target, { duration: motion.push, easing: motion.ease }) : target);
+    const move = (to: number) => (placed.get() ? withTiming(to, { duration: motion.push, easing: motion.ease }) : to);
+    x.set(move(itemX));
+    w.set(move(itemW));
     placed.set(true);
-  }, [index, itemW, x, placed]);
+  }, [itemX, itemW, x, w, placed]);
 
-  const indicator = useAnimatedStyle(() => ({ transform: [{ translateX: x.get() }] }));
+  const indicator = useAnimatedStyle(() => ({ width: w.get(), transform: [{ translateX: x.get() }] }));
 
   return (
-    <View
-      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-      style={[{ flexDirection: 'row', backgroundColor: color.segTrack, borderRadius: radius.pill, padding: PAD }, style]}
-    >
+    <View style={[{ flexDirection: 'row', backgroundColor: color.segTrack, borderRadius: radius.pill, padding: PAD }, style]}>
       {itemW ? (
         <Animated.View
           pointerEvents="none"
           style={[
-            { position: 'absolute', top: PAD, bottom: PAD, left: PAD, width: itemW, borderRadius: radius.pill, backgroundColor: color.blue, ...shadow.glow },
+            { position: 'absolute', top: PAD, bottom: PAD, left: 0, borderRadius: radius.pill, backgroundColor: color.blue, ...shadow.glow },
             indicator,
           ]}
         />
@@ -66,7 +67,11 @@ export function Seg<K extends string>({ options, value, onChange, style }: SegPr
             onPress={() => onChange(o.key)}
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
-            style={{ flex: 1, height: control.seg, borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: tight ? 4 : 6 }}
+            onLayout={(e) => {
+              const { x: at, width: wide } = e.nativeEvent.layout;
+              setSpots((prev) => (prev[o.key]?.x === at && prev[o.key]?.w === wide ? prev : { ...prev, [o.key]: { x: at, w: wide } }));
+            }}
+            style={{ ...(tight ? { flexGrow: 1, flexShrink: 1, paddingHorizontal: 5 } : { flex: 1 }), height: control.seg, borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: tight ? 4 : 6 }}
           >
             <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: tight ? 13 : 15, fontWeight: on ? '700' : '600', color: on ? color.white : color.ink }}>
               {o.label}

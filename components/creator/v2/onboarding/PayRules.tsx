@@ -3,7 +3,7 @@
 // Pure view; the onboarding screen and its dev preview own the data.
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
-import Animated, { FadeIn, FadeInDown, ZoomIn } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 
 import {
@@ -219,7 +219,7 @@ export function PayoutSetupNote({ state, email }: { state: PayoutSetupState; ema
       }}
     >
       <Animated.View
-        entering={ready || sent ? ZoomIn.duration(motion.sheet).easing(motion.spring) : undefined}
+        entering={ready || sent ? FadeIn.duration(180) : undefined}
         style={{ width: 40, height: 40, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: ready ? color.greenTint : color.blueTint }}
       >
         <Icon name={ready ? 'check_circle' : sent ? 'mail' : 'paid'} size={22} color={ready ? color.green : color.blueDeep} />

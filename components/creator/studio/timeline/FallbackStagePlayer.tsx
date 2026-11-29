@@ -2,9 +2,13 @@
 // of the block under the playhead at its speed; splits show one cell and
 // image blocks run on the JS clock. A clip whose local file is gone plays
 // from its upload. Preview only; the server render is exact.
-import { useVideoPlayer, VideoView } from 'expo-video';
-import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
-import { StyleSheet } from 'react-native';
+//
+// The file is loaded only when it changes. A trim, a split or the next block
+// of the same take only moves the player, and only when it is not already on
+// the right frame, so a cut inside one take plays straight through.
+import { useVideoPlayer, VideoView, type VideoPlayer } from 'expo-video';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react';
+import { StyleSheet, View } from 'react-native';
 
 import {
   assetById,
@@ -17,6 +21,9 @@ import { useStudioStore } from '../../../../lib/studio-store';
 import { resolveLocalUri } from '../../../../lib/studio-uploads';
 import { supabase } from '../../../../lib/supabase';
 import { useJsClock } from './useJsClock';
+
+/** A player this close to the wanted frame is left alone. */
+const SEEK_SLACK_S = 0.12;
 
 const signedVideos = new Map<string, Promise<string>>();
 
@@ -56,6 +63,24 @@ function usePlayableUri(localUri: string | null, storagePath: string | null): st
   return local ?? (remotePath && signed?.path === remotePath ? signed.url : null);
 }
 
+type Segment = { startMs: number; endMs: number; inMs: number; speed: number; muted: boolean; totalMs: number };
+
+/** Source time, in seconds, for an output time inside a segment. */
+export function sourceSeconds(seg: Pick<Segment, 'startMs' | 'endMs' | 'inMs' | 'speed'>, playheadMs: number): number {
+  const offset = Math.max(0, Math.min(seg.endMs - seg.startMs, playheadMs - seg.startMs));
+  return (seg.inMs + offset * seg.speed) / 1000;
+}
+
+function tune(player: VideoPlayer, muted: boolean, rate: number): void {
+  player.muted = muted;
+  player.playbackRate = rate;
+}
+
+/** Move the player unless it already sits on that frame. */
+function seek(player: VideoPlayer, seconds: number, slack = 0): void {
+  if (Math.abs(player.currentTime - seconds) > slack) player.currentTime = seconds;
+}
+
 export function FallbackStagePlayer(props: { doc: VideoDocument }): JSX.Element | null {
   const { doc } = props;
   const totalMs = documentDurationMs(doc);
@@ -66,7 +91,10 @@ export function FallbackStagePlayer(props: { doc: VideoDocument }): JSX.Element 
   const range = ranges.find((r) => r.block.id === blockId) ?? null;
   const cell = range?.block.cells[0] ?? null;
   const asset = cell ? assetById(doc, cell.assetId) : null;
-  const uri = usePlayableUri(asset?.kind === 'video' ? asset.localUri : null, asset?.kind === 'video' ? asset.storagePath : null);
+  const source = usePlayableUri(asset?.kind === 'video' ? asset.localUri : null, asset?.kind === 'video' ? asset.storagePath : null);
+  /** A file the player could not open. Its clip runs on the clock like a picture, so playback never hangs on it. */
+  const [broken, setBroken] = useState<string | null>(null);
+  const uri = source !== null && source !== broken ? source : null;
   const startMs = range?.startMs ?? 0;
   const endMs = range?.endMs ?? 0;
   const inMs = cell?.inMs ?? 0;
@@ -80,25 +108,53 @@ export function FallbackStagePlayer(props: { doc: VideoDocument }): JSX.Element 
   useJsClock(uri === null, totalMs);
 
   const lastEmitted = useRef(-1);
+  /** The file the player holds once it is ready; null while one loads. */
+  const loaded = useRef<string | null>(null);
+  const seg = useRef<Segment>({ startMs, endMs, inMs, speed, muted, totalMs });
+  useLayoutEffect(() => {
+    seg.current = { startMs, endMs, inMs, speed, muted, totalMs };
+  });
 
   useEffect(() => {
-    if (!uri) return;
+    loaded.current = null;
+    if (!uri) {
+      player.pause();
+      return;
+    }
     let alive = true;
     void player
       .replaceAsync({ uri })
       .then(() => {
         if (!alive) return;
-        player.muted = muted;
-        player.playbackRate = speed;
-        const offset = useStudioStore.getState().playheadMs - startMs;
-        player.currentTime = (inMs + Math.max(0, offset) * speed) / 1000;
-        if (useStudioStore.getState().playing) player.play();
+        loaded.current = uri;
+        const s = seg.current;
+        const store = useStudioStore.getState();
+        tune(player, s.muted, s.speed);
+        seek(player, sourceSeconds(s, store.playheadMs));
+        if (store.playing) player.play();
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (alive) setBroken(uri);
+      });
+    const status = player.addListener('statusChange', (e) => {
+      if (alive && e.status === 'error') setBroken(uri);
+    });
     return () => {
       alive = false;
+      status.remove();
     };
-  }, [player, uri, startMs, inMs, speed, muted]);
+  }, [player, uri]);
+
+  useEffect(() => {
+    if (!uri || loaded.current !== uri) return;
+    tune(player, muted, speed);
+  }, [player, uri, muted, speed]);
+
+  // Another block of the same file came under the playhead, or this one was trimmed.
+  useEffect(() => {
+    if (!uri || loaded.current !== uri) return;
+    seek(player, sourceSeconds({ startMs, endMs, inMs, speed }, useStudioStore.getState().playheadMs), SEEK_SLACK_S);
+  }, [player, uri, blockId, startMs, endMs, inMs, speed]);
 
   useEffect(() => {
     if (!uri) return;
@@ -110,9 +166,10 @@ export function FallbackStagePlayer(props: { doc: VideoDocument }): JSX.Element 
     if (!uri) return;
     const advance = (ms: number) => {
       const { setPlayhead, setPlaying } = useStudioStore.getState();
-      if (ms >= totalMs) {
-        lastEmitted.current = totalMs;
-        setPlayhead(totalMs);
+      const s = seg.current;
+      if (ms >= s.totalMs) {
+        lastEmitted.current = s.totalMs;
+        setPlayhead(s.totalMs);
         setPlaying(false);
         return;
       }
@@ -120,27 +177,42 @@ export function FallbackStagePlayer(props: { doc: VideoDocument }): JSX.Element 
       setPlayhead(ms);
     };
     const time = player.addListener('timeUpdate', (e) => {
-      const ms = startMs + (e.currentTime * 1000 - inMs) / speed;
-      advance(ms >= endMs ? endMs : ms);
+      // Ticks from a paused player are the echo of a seek, not playback.
+      if (loaded.current !== uri || !useStudioStore.getState().playing) return;
+      const s = seg.current;
+      const ms = s.startMs + (e.currentTime * 1000 - s.inMs) / s.speed;
+      advance(ms >= s.endMs ? s.endMs : Math.max(s.startMs, ms));
     });
-    const end = player.addListener('playToEnd', () => advance(endMs));
+    const end = player.addListener('playToEnd', () => {
+      if (loaded.current === uri && useStudioStore.getState().playing) advance(seg.current.endMs);
+    });
     return () => {
       time.remove();
       end.remove();
     };
-  }, [player, uri, startMs, endMs, inMs, speed, totalMs]);
+  }, [player, uri]);
 
+  // A playhead change that did not come from the player is a seek.
   useEffect(() => {
     if (!uri) return;
     return useStudioStore.subscribe((state, prev) => {
       const ms = state.playheadMs;
-      if (ms === prev.playheadMs || ms === lastEmitted.current) return;
-      if (ms < startMs || ms >= endMs) return;
-      player.currentTime = (inMs + (ms - startMs) * speed) / 1000;
+      if (ms === prev.playheadMs || ms === lastEmitted.current || loaded.current !== uri) return;
+      const s = seg.current;
+      if (ms < s.startMs || ms > s.endMs) return;
+      seek(player, sourceSeconds(s, ms));
     });
-  }, [player, uri, startMs, endMs, inMs, speed]);
+  }, [player, uri]);
 
   if (!uri) return null;
 
-  return <VideoView player={player} nativeControls={false} contentFit="cover" style={StyleSheet.absoluteFill} />;
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      <VideoView player={player} nativeControls={false} contentFit="cover" style={styles.fill} />
+    </View>
+  );
 }
+
+const styles = StyleSheet.create({
+  fill: { width: '100%', height: '100%' },
+});

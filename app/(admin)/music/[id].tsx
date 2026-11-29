@@ -113,7 +113,7 @@ export default function MusicApprovalScreen() {
             void load();
           }} />
         ) : state === 'missing' || !item ? (
-          <StateCard icon="music_note" tone="purple" title="Nothing waiting here" body="This song is not in the queue anymore. It was approved or sent back already.">
+          <StateCard icon="music_note" title="Nothing waiting here">
             <View style={{ flexDirection: 'row' }}>
               <Button label="Back to review" variant="secondary" onPress={() => router.back()} />
             </View>

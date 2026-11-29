@@ -30,7 +30,6 @@ export default function Preview() {
   return (
     <InboxScreen
       data={data}
-      filters={['All', 'Unread', 'Creators', 'Team', 'Channels']}
       onOpenReview={() => router.navigate('/dev-preview/review')}
       onOpenDm={() => router.push('/dev-preview/chat')}
       onOpenChannel={() => router.push('/dev-preview/chat')}

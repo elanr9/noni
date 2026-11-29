@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
 
 import { AdminMarketScreen, type MarketScope } from '../../../components/marketplace/AdminMarketScreen';
@@ -7,6 +7,7 @@ import { ThreadSheet } from '../../../components/marketplace/MessageThread';
 import { toast } from '../../../components/v2/Toast';
 import { useAuth } from '../../../lib/auth';
 import { NO_FILTERS, type CreatorFilters, type CreatorSort, type Listing, type MarketCreator } from '../../../lib/marketplace';
+import { useBlocks } from '../../../lib/moderation';
 import { decideApplication, inviteCreator, loadCreators, loadOrMakeListing, loadThreadUnread, rankWithAi, signAvatars } from '../../../lib/marketplace-api';
 
 /** Market tab (company): browse and rank creators, review applicants, reach out. */
@@ -129,6 +130,8 @@ export default function AdminMarket() {
     setTimeout(() => setThread(c), openCreator ? 340 : 0);
   };
   const threadId = thread?.application_id ?? null;
+  const blockedUsers = useBlocks((b) => b.users);
+  const shownCreators = useMemo(() => (creators && blockedUsers.size > 0 ? creators.filter((c) => !blockedUsers.has(c.creator_id)) : creators), [creators, blockedUsers]);
 
   return (
     <>
@@ -140,7 +143,7 @@ export default function AdminMarket() {
           setCreators(null);
           setScope(s);
         }}
-        creators={creators}
+        creators={shownCreators}
         total={total}
         applicantCount={applicantCount}
         photos={photos}

@@ -6,10 +6,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 
 import { AccountCard, ApplicantCard, CreatorQueueCard, MusicCard } from '../../../components/admin/v2/review/ReviewCards';
+import { ManagerSetup } from '../../../components/admin/v2/setup/ManagerSetup';
 import { LaneEmpty } from '../../../components/admin/v2/review/ReviewStates';
 import { CreatorSheet } from '../../../components/marketplace/AdminSheets';
 import { ThreadSheet } from '../../../components/marketplace/MessageThread';
-import { ContextRow, ElsewhereStrip } from '../../../components/shared';
+import { ElsewhereStrip } from '../../../components/shared';
 import { Icon as LineIcon } from '../../../components/ui/Icon';
 import { Chip, Press, Seg, Skeleton, TabPane, useTabBarInset } from '../../../components/v2';
 import { toast } from '../../../components/v2/Toast';
@@ -18,7 +19,7 @@ import { firstName, groupByCreator, pendingAccounts, reviewTotal, useReviewQueue
 import { useCompany } from '../../../lib/company-context';
 import { type MarketCreator } from '../../../lib/marketplace';
 import { decideApplication } from '../../../lib/marketplace-api';
-import { isManagerSetupCompleteFlag } from '../../../lib/profile';
+import { useShowManagerSetup } from '../../../lib/setup';
 import { color, radius, shadow, text } from '../../../theme/v2';
 
 type Lane = 'posts' | 'music' | 'accounts' | 'creators';
@@ -53,7 +54,20 @@ function Item({ children, index }: { children: React.ReactNode; index: number })
   );
 }
 
-export default function ReviewScreen() {
+/** The first tab: the setup list until setup is done, then Review. */
+export default function FirstTab() {
+  const insets = useSafeAreaInsets();
+  const { profile } = useAuth();
+  const setup = useShowManagerSetup(profile);
+  if (!setup) return <ReviewScreen />;
+  return (
+    <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
+      <ManagerSetup />
+    </View>
+  );
+}
+
+function ReviewScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const bottom = useTabBarInset();
@@ -112,7 +126,6 @@ export default function ReviewScreen() {
   const openPost = (id: string, creatorId?: string) =>
     router.push({ pathname: '/(admin)/review/[id]', params: creatorId ? { id, creator: creatorId } : { id } });
   const openCreator = (creatorId: string) => router.push({ pathname: '/(admin)/review/creator/[creatorId]', params: { creatorId } });
-  const setupIncomplete = profile?.role === 'campaign_manager' && !isManagerSetupCompleteFlag(profile.onboarding_answers, profile.active_company_id);
 
   /** Leaves the lane at once; comes back and says so if the server refuses. */
   const decideApplicant = (c: MarketCreator, accept: boolean) => {
@@ -144,15 +157,11 @@ export default function ReviewScreen() {
       return [0, 1, 2, 3].map((i) => <Skeleton key={i} h={76} />);
     }
     if (failed && total === 0) {
-      return <LaneEmpty icon="cloud_off" tone="pink" title="Could not load" action="Retry" actionIcon="refresh" onAction={() => companyId && void load(companyId)} />;
+      return <LaneEmpty icon="cloud_off" title="Could not load" action="Retry" actionIcon="refresh" onAction={() => companyId && void load(companyId)} />;
     }
     if (lane === 'posts') {
       if (groups.length === 0) {
-        return setupIncomplete ? (
-          <LaneEmpty icon="inbox" title="No posts yet" action="Finish setup" onAction={() => router.push('/(admin)/(tabs)/setup')} />
-        ) : (
-          <LaneEmpty icon="check_circle" tone="green" title="Nothing to review" action="Open Briefs" onAction={() => router.push('/(admin)/(tabs)/briefs')} />
-        );
+        return <LaneEmpty icon="check_circle" title="Nothing to review" action="Open Briefs" onAction={() => router.push('/(admin)/(tabs)/briefs')} />;
       }
       return groups.map((g, i) => (
         <Item key={g.creatorId} index={i}>
@@ -162,7 +171,7 @@ export default function ReviewScreen() {
     }
     if (lane === 'music') {
       if (music.length === 0) {
-        return <LaneEmpty icon="music_note" tone="purple" title="No songs waiting" action="Open Briefs" onAction={() => router.push('/(admin)/(tabs)/briefs')} />;
+        return <LaneEmpty icon="music_note" title="No songs waiting" action="Open Briefs" onAction={() => router.push('/(admin)/(tabs)/briefs')} />;
       }
       return music.map((m, i) => (
         <Item key={m.assignment.id} index={i}>
@@ -172,7 +181,7 @@ export default function ReviewScreen() {
     }
     if (lane === 'creators') {
       if (applicants.length === 0) {
-        return <LaneEmpty icon="group" tone="green" title="No creators waiting" action="Open Market" onAction={() => router.push('/(admin)/(tabs)/market')} />;
+        return <LaneEmpty icon="group" title="No applications waiting" />;
       }
       return applicants.map((c, i) => (
         <Item key={c.application_id ?? c.creator_id} index={i}>
@@ -181,7 +190,7 @@ export default function ReviewScreen() {
       ));
     }
     if (accounts.length === 0) {
-      return <LaneEmpty icon="person" tone="amber" title="No accounts waiting" action="Open Creators" onAction={() => router.push('/(admin)/creators')} />;
+      return <LaneEmpty icon="person" title="No accounts waiting" action="Open Creators" onAction={() => router.push('/(admin)/creators')} />;
     }
     return accounts.map((a, i) => (
       <Item key={a.id} index={i}>
@@ -198,10 +207,12 @@ export default function ReviewScreen() {
         contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 20, paddingBottom: bottom }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={color.grey3} />}
       >
-        <ContextRow right={<BellButton count={unreadNotifications} onPress={openNotifications} />} />
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 8, paddingBottom: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingTop: 14, paddingBottom: 8 }}>
           <Text style={text.title}>Review</Text>
-          {loading ? null : total > 0 ? <Chip icon="schedule" label={`${total} waiting`} /> : <Chip icon="check" tone="green" label="All clear" />}
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            {loading ? null : total > 0 ? <Chip icon="schedule" label={`${total} waiting`} /> : <Chip icon="check" tone="green" label="All clear" />}
+            <BellButton count={unreadNotifications} onPress={openNotifications} />
+          </View>
         </View>
         <ElsewhereStrip style={{ marginTop: 4, marginBottom: 4 }} />
         <Seg<Lane>
@@ -213,7 +224,7 @@ export default function ReviewScreen() {
             { key: 'posts', label: 'Posts', count: loading ? undefined : posts.length || undefined, tone: 'blue' },
             { key: 'music', label: 'Music', count: loading ? undefined : music.length || undefined, tone: 'purple' },
             { key: 'accounts', label: 'Accounts', count: loading ? undefined : pending.length || undefined, tone: 'amber' },
-            { key: 'creators', label: 'Creators', count: loading ? undefined : applicants.length || undefined, tone: 'green' },
+            { key: 'creators', label: 'Applications', count: loading ? undefined : applicants.length || undefined, tone: 'green' },
           ]}
         />
         {failed && total > 0 ? (

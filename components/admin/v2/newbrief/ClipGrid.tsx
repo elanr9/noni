@@ -33,16 +33,32 @@ export interface ClipGridProps {
   onPickBackground?: (id: string) => void;
   /** The list should stop scrolling while a tile is lifted. */
   onDragging?: (on: boolean) => void;
+  /** Height the grid must fit in: it takes more columns rather than run past it. */
+  fitHeight?: number;
+}
+
+/** Tile label strip under the frame. */
+const STRIP = 36;
+
+/** Fewest columns, 3 to 5, whose rows fit `h`. */
+function fitCols(W: number, h: number, tiles: number): number {
+  for (let c = 3; c <= 5; c++) {
+    const tw = (W - GAP * (c - 1)) / c;
+    const rows = Math.ceil(tiles / c);
+    if (rows * ((tw * 12) / 9 + STRIP) + (rows - 1) * GAP <= h) return c;
+  }
+  return 5;
 }
 
 type DragSV = { dragIdx: SharedValue<number>; from: SharedValue<number>; over: SharedValue<number>; dx: SharedValue<number>; dy: SharedValue<number>; snap: SharedValue<number> };
 
 /** 3 columns (2 for Long Text), gap 10. Long-press 260ms lifts a tile; others slide out of the way; drop snaps. */
-export function ClipGrid({ clips, type, readOnly, isGreen, fullGreen, gsAll, pending, justFilled, onOpen, onAdd, onReorder, onToggleGreen, onPickBackground, onDragging }: ClipGridProps) {
+export function ClipGrid({ clips, type, readOnly, isGreen, fullGreen, gsAll, pending, justFilled, onOpen, onAdd, onReorder, onToggleGreen, onPickBackground, onDragging, fitHeight }: ClipGridProps) {
   const long = type === 'Long Text';
   const slides = type === 'Slideshow';
-  const cols = long ? 2 : 3;
   const [W, setW] = useState(0);
+  const tiles = clips.length + (!long && !readOnly && onAdd ? 1 : 0);
+  const cols = long ? 2 : fitHeight && W ? fitCols(W, fitHeight, tiles) : 3;
   const [tileH, setTileH] = useState(0);
   const [dragging, setDragging] = useState<number | null>(null);
   const tileW = W ? (W - GAP * (cols - 1)) / cols : 0;
@@ -82,7 +98,7 @@ export function ClipGrid({ clips, type, readOnly, isGreen, fullGreen, gsAll, pen
               n={n}
               cols={cols}
               tileW={tileW}
-              tileH={tileH || frameH + 36}
+              tileH={tileH || frameH + STRIP}
               frameH={frameH}
               sv={sv}
               label={clipLabel(i, type)}
@@ -105,7 +121,7 @@ export function ClipGrid({ clips, type, readOnly, isGreen, fullGreen, gsAll, pen
             />
           ))
         : null}
-      {tileW && !long && !readOnly && onAdd ? <AddTile i={n} cols={cols} tileW={tileW} tileH={tileH || frameH + 36} sv={sv} label={slides ? 'Add slide' : 'Add clip'} onPress={onAdd} /> : null}
+      {tileW && !long && !readOnly && onAdd ? <AddTile i={n} cols={cols} tileW={tileW} tileH={tileH || frameH + STRIP} sv={sv} label={slides ? 'Add slide' : 'Add clip'} small={cols > 3} onPress={onAdd} /> : null}
     </View>
   );
 }
@@ -251,12 +267,12 @@ function Tile({ c, i, n, cols, tileW, tileH, frameH, sv, label, sub, subEmpty, g
   );
 }
 
-function AddTile({ i, cols, tileW, tileH, sv, label, onPress }: { i: number; cols: number; tileW: number; tileH: number; sv: DragSV; label: string; onPress: () => void }) {
+function AddTile({ i, cols, tileW, tileH, sv, label, small, onPress }: { i: number; cols: number; tileW: number; tileH: number; sv: DragSV; label: string; small?: boolean; onPress: () => void }) {
   const slot = useSlotStyle(i, cols, tileW, tileH, sv);
   return (
     <Animated.View style={[{ width: tileW, height: tileH }, slot]}>
       <Press onPress={onPress} accessibilityRole="button" accessibilityLabel={label} style={{ flex: 1, borderRadius: radius.card, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-        <View style={{ width: 44, height: 44, borderRadius: radius.pill, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center', boxShadow: briefs.addGlow }}>
+        <View style={{ width: small ? 36 : 44, height: small ? 36 : 44, borderRadius: radius.pill, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center', boxShadow: briefs.addGlow }}>
           <Icon name="add" size={24} weight={700} color={color.white} />
         </View>
         <Text style={{ fontSize: 13, lineHeight: 16, fontWeight: '700', color: color.blueDeep }}>{label}</Text>

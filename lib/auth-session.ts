@@ -7,6 +7,7 @@ import { router } from 'expo-router';
 import { Platform } from 'react-native';
 
 import { resolveMode } from './active-mode';
+import { getStartedName, guestId } from './apply-chat';
 import { destinationForProfile } from './profile';
 import { supabase } from './supabase';
 import type { Profile } from './profile';
@@ -137,8 +138,26 @@ export async function routeAfterSignIn(): Promise<void> {
     profile = await loadProfile(userId);
   }
 
+  // Signed in from the Get Started chat with no account yet: back to the chat.
+  if (!profile && (getStartedName() || guestId())) {
+    router.replace('/(auth)/get-started');
+    return;
+  }
+
   const mode = profile ? await resolveMode(profile) : null;
   router.replace(destinationForProfile(profile, true, mode));
+}
+
+/** True when this signed-in user already has a Noni account (an invite waiting for them is claimed first). */
+export async function hasNoniAccount(): Promise<boolean> {
+  const { data } = await supabase.auth.getUser();
+  const userId = data.user?.id;
+  if (!userId) return false;
+  await supabase.rpc('claim_pending_invite').then(
+    () => undefined,
+    () => undefined,
+  );
+  return (await loadProfile(userId)) !== null;
 }
 
 export async function signInWithGoogle(): Promise<boolean> {
@@ -191,7 +210,7 @@ export async function appleSignInAvailable(): Promise<boolean> {
  * nonce into the identity token; Supabase checks it against the raw nonce.
  * Returns false when the user cancels the sheet. Invites match on the
  * email Apple shares: a "Hide My Email" relay address will not match an
- * invite, so that user lands on the invite-required screen.
+ * invite, so that user is treated as someone new and gets the Get Started chat.
  */
 export async function signInWithApple(): Promise<boolean> {
   const rawNonce = Crypto.randomUUID() + Crypto.randomUUID();

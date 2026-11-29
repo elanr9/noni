@@ -7,9 +7,9 @@
 // redo and the record to edit hop (two hook instances) never upload twice.
 import { File, Paths } from 'expo-file-system';
 import * as ImageManipulator from 'expo-image-manipulator';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { updateAsset, type EditDocument, type MediaAsset } from './edit-document';
+import { referencedAssetIds, updateAsset, type EditDocument, type MediaAsset } from './edit-document';
 import { uploadFileToStorage, waitForStableFile } from './storage-upload';
 import { useStudioStore } from './studio-store';
 
@@ -28,9 +28,58 @@ async function prepareUpload(asset: MediaAsset, localUri: string): Promise<{ uri
 }
 
 function withPath(doc: EditDocument, assetId: string, storagePath: string): EditDocument {
+  if (!doc.assets.some((a) => a.id === assetId && a.storagePath !== storagePath)) return doc;
   return doc.format === 'video'
     ? updateAsset(doc, assetId, { storagePath })
     : updateAsset(doc, assetId, { storagePath });
+}
+
+/**
+ * Write a landed upload's path into the assignment's document: the live one,
+ * the one a drag started from and every undo step, so neither undo nor a
+ * cancelled gesture brings back a copy that looks not uploaded. A document
+ * another assignment loaded meanwhile is left alone.
+ */
+function writePath(assignmentId: string, assetId: string, storagePath: string): void {
+  useStudioStore.setState((s) => {
+    if (!s.document || (s.ownerId !== null && s.ownerId !== assignmentId)) return s;
+    const patch = (d: EditDocument) => withPath(d, assetId, storagePath);
+    const patchAll = (list: EditDocument[]) => {
+      const next = list.map(patch);
+      return next.some((d, i) => d !== list[i]) ? next : list;
+    };
+    const document = patch(s.document);
+    const gestureBase = s.gestureBase ? patch(s.gestureBase) : null;
+    const past = patchAll(s.past);
+    const future = patchAll(s.future);
+    if (document === s.document && gestureBase === s.gestureBase && past === s.past && future === s.future) return s;
+    return { document, gestureBase, past, future, dirty: s.dirty || document !== s.document };
+  });
+}
+
+/** Storage answers a second upload to a taken path this way: the first one landed and only its reply was lost. */
+function alreadyStored(e: unknown): boolean {
+  const message = e instanceof Error ? e.message : typeof e === 'string' ? e : '';
+  return /already exists|duplicate|409/i.test(message);
+}
+
+/** An upload that has not answered in this long is given up on so it can be tried again. */
+const UPLOAD_STALL_MS = 10 * 60_000;
+
+function withStallGuard<T>(work: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('The upload stalled')), UPLOAD_STALL_MS);
+    work.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e: unknown) => {
+        clearTimeout(timer);
+        reject(e instanceof Error ? e : new Error('The upload failed'));
+      },
+    );
+  });
 }
 
 export type StudioUploadState = {
@@ -84,19 +133,39 @@ export function missingAssetIds(
   assets: readonly MediaAsset[],
   assignmentId: string,
   exists: (uri: string) => boolean = localFileExists,
+  /** Only these assets count; one nothing on the timeline uses cannot hold a post back. */
+  referenced: ReadonlySet<string> | null = null,
 ): string[] {
   return assets
     .filter((a) => {
+      if (referenced && !referenced.has(a.id)) return false;
       const key = keyOf(assignmentId, a.id);
       return !a.storagePath && !landed.has(key) && !inFlight.has(key) && (!a.localUri || !exists(a.localUri));
     })
     .map((a) => a.id);
 }
 
+/** How many assets still have to upload, and how many of those gave up. Assets nothing uses are not counted. */
+export function uploadCounts(
+  assets: readonly MediaAsset[],
+  referenced: ReadonlySet<string>,
+  missing: readonly string[],
+  failed: ReadonlySet<string>,
+): { pending: number; failed: number } {
+  let pending = 0;
+  let stopped = 0;
+  for (const a of assets) {
+    if (a.storagePath || !a.localUri || !referenced.has(a.id) || missing.includes(a.id)) continue;
+    if (failed.has(a.id)) stopped += 1;
+    else pending += 1;
+  }
+  return { pending, failed: stopped };
+}
+
 export function useStudioUploads(params: { companyId: string; assignmentId: string } | null): StudioUploadState {
   const document = useStudioStore((s) => s.document);
-  const failed = useRef(new Set<string>());
-  const [failedCount, setFailedCount] = useState(0);
+  /** Uploads that gave up. A new set each change, so the counts and the upload pass run again. */
+  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => {
     if (!params || !document) return;
@@ -109,13 +178,10 @@ export function useStudioUploads(params: { companyId: string; assignmentId: stri
       const key = keyOf(assignmentId, asset.id);
       const known = landed.get(key);
       if (known) {
-        useStudioStore.setState((s) => ({
-          document: s.document ? withPath(s.document, asset.id, known) : s.document,
-          dirty: true,
-        }));
+        writePath(assignmentId, asset.id, known);
         continue;
       }
-      if (!asset.localUri || inFlight.has(key) || failed.current.has(asset.id)) continue;
+      if (!asset.localUri || inFlight.has(key) || failed.has(asset.id)) continue;
       const localUri = resolveLocalUri(asset.localUri);
       if (!localUri) continue;
 
@@ -123,42 +189,50 @@ export function useStudioUploads(params: { companyId: string; assignmentId: stri
       const path = studioAssetPath(companyId, assignmentId, asset);
       void (async () => {
         try {
-          await waitForStableFile(localUri);
-          const prepared = await prepareUpload(asset, localUri);
-          await uploadFileToStorage({ bucket: 'videos', path, localUri: prepared.uri, contentType: prepared.contentType });
+          await withStallGuard(
+            (async () => {
+              await waitForStableFile(localUri);
+              const prepared = await prepareUpload(asset, localUri);
+              await uploadFileToStorage({ bucket: 'videos', path, localUri: prepared.uri, contentType: prepared.contentType });
+            })(),
+          );
           landed.set(key, path);
-          useStudioStore.setState((s) => ({
-            document: s.document ? withPath(s.document, asset.id, path) : s.document,
-            dirty: true,
-          }));
+          writePath(assignmentId, asset.id, path);
         } catch (e) {
-          console.warn('studio asset upload failed', asset.id, e);
-          failed.current.add(asset.id);
-          setFailedCount(failed.current.size);
+          if (alreadyStored(e)) {
+            landed.set(key, path);
+            writePath(assignmentId, asset.id, path);
+          } else {
+            console.warn('studio asset upload failed', asset.id, e);
+            setFailed((prev) => new Set(prev).add(asset.id));
+          }
         } finally {
           inFlight.delete(key);
         }
       })();
     }
-  }, [params, document, failedCount]);
+  }, [params, document, failed]);
 
   // File checks are synchronous; run them only when the asset list changes,
   // not on every document edit or gesture frame.
   const assets = document?.assets;
   const assetKey = assets ? assets.map((a) => `${a.id}|${a.localUri ?? ''}|${a.storagePath ?? ''}`).join('\n') : '';
   const assignmentKey = params?.assignmentId ?? '';
+  const referencedKey = document ? [...referencedAssetIds(document)].sort().join('|') : '';
+  const referenced = useMemo(
+    () => new Set(referencedKey ? referencedKey.split('|') : []),
+    [referencedKey],
+  );
   const missing = useMemo(
-    () => (assets && assignmentKey ? missingAssetIds(assets, assignmentKey) : []),
+    () => (assets && assignmentKey ? missingAssetIds(assets, assignmentKey, undefined, referenced) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [assetKey, assignmentKey],
+    [assetKey, assignmentKey, referenced],
   );
-  const pending = Math.max(
-    0,
-    (document ? document.assets.filter((a) => !a.storagePath && a.localUri && !missing.includes(a.id)).length : 0) - failedCount,
+  const counts = useMemo(
+    () => uploadCounts(assets ?? [], referenced, missing, failed),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [assetKey, referenced, missing, failed],
   );
-  const retry = useCallback(() => {
-    failed.current.clear();
-    setFailedCount(0);
-  }, []);
-  return { pending, failed: failedCount, missing, retry };
+  const retry = useCallback(() => setFailed(new Set()), []);
+  return { pending: counts.pending, failed: counts.failed, missing, retry };
 }

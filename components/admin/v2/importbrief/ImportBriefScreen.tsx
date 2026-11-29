@@ -159,12 +159,17 @@ export function ImportBriefScreen({ companyId, userId, briefsHref, api = REAL_AP
     const to = importId.current;
     if (run.current !== id || !to) return;
     patch(post.index, { status: 'writing' });
-    try {
-      const written = await api.write(to, post);
-      if (run.current === id) patch(post.index, { status: 'done', written, g: guidedOf(written), picked: true });
-    } catch {
-      if (run.current === id) patch(post.index, { status: 'failed', picked: false });
+    // A write that drops is tried once more before the manager is asked to.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const written = await api.write(to, post);
+        if (run.current === id) patch(post.index, { status: 'done', written, g: guidedOf(written), picked: true });
+        return;
+      } catch {
+        if (run.current !== id) return;
+      }
     }
+    patch(post.index, { status: 'failed', picked: false });
   };
 
   /** Starts as many queued posts as there is room for. The first goes alone for a moment so the rest read what it cached. */
@@ -643,6 +648,13 @@ function Review({ posts: list, rows, at, onClose, onPick, onOpenClip, onLongText
   const cur = list[Math.min(page, list.length - 1)];
   const row = rows[cur.index];
   const last = page >= list.length - 1;
+
+  // The web ignores a starting offset, so the pager is put on the opened post once it is laid out.
+  useEffect(() => {
+    if (Platform.OS === 'web') pager.current?.scrollTo({ x: page * width, animated: false });
+    // Only when it opens: after that the pager follows the finger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const go = (to: number) => {
     const next = Math.max(0, Math.min(list.length - 1, to));

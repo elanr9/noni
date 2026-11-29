@@ -144,6 +144,12 @@ const CODEPOINTS = {
   radio_button_unchecked: 0xe836,
   check_circle: 0xe86c,
   more_horiz: 0xe5d3,
+  lock: 0xe897,
+  public: 0xe80b,
+  calendar_today: 0xe935,
+  badge: 0xea67,
+  flag: 0xe153,
+  block: 0xe14b,
 } as const;
 
 export type IconName = keyof typeof CODEPOINTS;

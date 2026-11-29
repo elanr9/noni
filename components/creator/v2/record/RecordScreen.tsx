@@ -4,7 +4,8 @@
 // the script in a sheet. Retake drops the current clip; guided clips auto
 // advance. Clips persist locally and to recording_drafts between launches.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Modal, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, BackHandler, Image, Modal, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { useNavigation } from 'expo-router';
 import { CameraView, type CameraType } from 'expo-camera';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
@@ -14,6 +15,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { wordsSpokenBy } from '../../../Teleprompter';
 import type { Brief, GsMedia } from '../../../../lib/brief-library';
 import type { MediaAsset } from '../../../../lib/edit-document';
+import { LONG_TEXT_SECONDS } from '../../../../lib/long-text';
 import { color, editor, motion } from '../../../../theme/v2';
 import { MediaFill } from '../../../admin/v2/newbrief/ClipFrame';
 import { MediaPickerSheet } from '../../../admin/v2/newbrief/MediaPickerSheet';
@@ -35,7 +37,7 @@ const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 export interface RecordScreenProps {
   mode: RecordMode;
   brief: Brief | null;
-  /** The creator's copy of a Long Text post. */
+  /** The creator's copy of a Long Text post; it can arrive after the camera opens. */
   initialText?: string;
   /** Local draft key: the brief id, or a free key. */
   draftKey: string;
@@ -48,8 +50,8 @@ export interface RecordScreenProps {
   onSubmit: (clips: RecordClip[], text: string) => Promise<void>;
   /** After the Sent moment. */
   onSent: () => void;
-  /** Each kept clip, for the server side draft. */
-  onClip?: (clip: RecordClip, assignmentId: string | null) => Promise<string | null>;
+  /** Each kept clip, for the server side draft: the post it went to and where the upload landed. */
+  onClip?: (clip: RecordClip, assignmentId: string | null) => Promise<{ assignmentId: string | null; storagePath: string | null }>;
   /** Label on the Next button (the editor's Add clip says "Add to edit"). */
   nextLabel?: string;
 }
@@ -82,49 +84,69 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
     void loadRecordDraft(draftKey).then((d) => {
       if (!live) return;
       const base: RecordDraft = d ?? { clips: [], gsMap: {}, myText: '', ci: 0, assignmentId: null };
-      if (!base.myText && initialText) base.myText = initialText;
       if (initialClip && !base.clips.some((c) => c?.asset.localUri === initialClip.localUri)) base.clips = [...base.clips, { slot: base.clips.length, asset: initialClip, gs: null }];
+      draftRef.current = base;
+      saveRecordDraft(draftKey, base);
       setDraft(base);
     });
     return () => {
       live = false;
     };
-  }, [draftKey, initialText, initialClip]);
+  }, [draftKey, initialClip]);
 
-  useEffect(() => {
-    draftRef.current = draft;
-    if (draft) saveRecordDraft(draftKey, draft);
-  }, [draft, draftKey]);
-
-  const update = useCallback((fn: (d: RecordDraft) => RecordDraft) => setDraft((d) => (d ? fn(d) : d)), []);
+  /**
+   * Every change to the draft: the ref is the truth, so a take that lands
+   * between two renders (or after the screen is gone) is built on the latest
+   * draft and written to the phone straight away, never on a stale copy.
+   */
+  const update = useCallback(
+    (fn: (d: RecordDraft) => RecordDraft) => {
+      const d = draftRef.current;
+      if (!d) return;
+      const next = fn(d);
+      if (next === d) return;
+      draftRef.current = next;
+      saveRecordDraft(draftKey, next);
+      setDraft(next);
+    },
+    [draftKey],
+  );
 
   const ci = draft?.ci ?? 0;
   const done = useMemo(() => draft?.clips ?? [], [draft]);
   const gsMap = useMemo(() => draft?.gsMap ?? {}, [draft]);
-  const myText = draft?.myText ?? initialText;
+  // The creator's own edit wins; until they make one it is their copy of the master.
+  const myText = draft?.myText || initialText;
   const gIdx = guided ? ci : done.length;
   const curLine = guided ? (lines[ci] ?? null) : null;
   const ownGs = !guided || (brief?.type === 'Greenscreen' && !curLine?.green);
   const gsCur: GsMedia | null = curLine?.green ? (curLine.gs ?? null) : (gsMap[gIdx] ?? null);
   const greenOn = !!curLine?.green || !!gsMap[gIdx];
   const timed = seven || gsCur?.kind === 'video';
-  const limitS = seven ? 7 : gsCur?.kind === 'video' ? gsCur.dur : 0;
+  const limitS = seven ? LONG_TEXT_SECONDS : gsCur?.kind === 'video' ? gsCur.dur : 0;
 
   const handleAsset = (asset: MediaAsset) => {
-      const d = draftRef.current;
-      if (!d) return;
-      const slot = guided ? d.ci : d.clips.length;
-      const clip: RecordClip = { slot, asset, gs: guided && lines[slot]?.green ? (lines[slot].gs ?? null) : (d.gsMap[slot] ?? null) };
-      const clips = d.clips.slice();
+    const d = draftRef.current;
+    if (!d) return;
+    const slot = guided ? d.ci : d.clips.length;
+    const clip: RecordClip = { slot, asset, gs: guided && lines[slot]?.green ? (lines[slot].gs ?? null) : (d.gsMap[slot] ?? null) };
+    update((x) => {
+      const clips = x.clips.slice();
       clips[slot] = clip;
-      const next = { ...d, clips };
-      setDraft(next);
-      if (onClip) {
-        void onClip(clip, d.assignmentId).then((assignmentId) => {
-          if (assignmentId && assignmentId !== draftRef.current?.assignmentId) update((x) => ({ ...x, assignmentId }));
+      return { ...x, clips };
+    });
+    if (onClip) {
+      void onClip(clip, d.assignmentId).then(({ assignmentId, storagePath }) => {
+        update((x) => {
+          // Only the take that was uploaded gets the path: a retake since then is a different file.
+          const at = x.clips.findIndex((c) => c?.asset.id === asset.id);
+          const clips = storagePath && at >= 0 ? x.clips.map((c, i) => (i === at && c ? { ...c, asset: { ...c.asset, storagePath } } : c)) : x.clips;
+          const post = assignmentId && assignmentId !== x.assignmentId ? assignmentId : x.assignmentId;
+          return clips === x.clips && post === x.assignmentId ? x : { ...x, clips, assignmentId: post };
         });
-      }
-      if (guided && slot < n - 1) setTimeout(() => update((x) => ({ ...x, ci: slot + 1 })), 350);
+      });
+    }
+    if (guided && slot < n - 1) setTimeout(() => update((x) => (x.ci === slot ? { ...x, ci: slot + 1 } : x)), 350);
   };
 
   const recorder = useRecorder({ cameraRef, cameraReadyAt, frontFlash: false, onAsset: handleAsset });
@@ -149,21 +171,36 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
     return () => clearTimeout(t);
   }, [recorder.startedAt, timed, limitS, stop]);
 
-  // First frames for the strip.
+  // First frames for the strip, each asked for once.
+  const thumbAsked = useRef(new Set<string>());
+  const mounted = useRef(true);
   useEffect(() => {
-    let live = true;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
     for (const c of done) {
       const uri = c?.asset.localUri;
-      if (!c || !uri || thumbs[c.asset.id]) continue;
+      if (!c || !uri || thumbAsked.current.has(c.asset.id)) continue;
+      thumbAsked.current.add(c.asset.id);
       VideoThumbnails.getThumbnailAsync(uri, { time: 0, quality: 0.4 }).then(
-        (t) => live && setThumbs((m) => ({ ...m, [c.asset.id]: t.uri })),
+        (t) => mounted.current && setThumbs((m) => ({ ...m, [c.asset.id]: t.uri })),
         () => undefined,
       );
     }
-    return () => {
-      live = false;
-    };
-  }, [done, thumbs]);
+  }, [done]);
+
+  // A take in flight is never thrown away by leaving: back waits for it.
+  const navigation = useNavigation();
+  const locked = rec || saving;
+  useEffect(() => {
+    navigation.setOptions({ gestureEnabled: !locked });
+    if (!locked) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => true);
+    return () => sub.remove();
+  }, [navigation, locked]);
 
   const t = liveMs / 1000;
   const total = done.reduce((a, c) => a + (c?.asset.durationMs ?? 0), 0) / 1000;
@@ -179,12 +216,34 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
     recorder.start();
   };
   const retake = () => {
+    const d = draftRef.current;
+    if (!d) return;
     tap();
-    update((d) => {
-      const clips = d.clips.slice();
-      if (guided) clips[d.ci] = null;
-      else clips.pop();
-      return { ...d, clips };
+    const at = guided ? d.ci : d.clips.length - 1;
+    const dropped = d.clips[at] ?? null;
+    if (!dropped) return;
+    update((x) => {
+      const clips = x.clips.slice();
+      if (guided) clips[at] = null;
+      else clips.splice(at, 1);
+      return { ...x, clips };
+    });
+    // The file is still on the phone: one tap brings the take back.
+    toast.show('Clip removed', {
+      action: {
+        label: 'Undo',
+        onPress: () =>
+          update((x) => {
+            const clips = x.clips.slice();
+            if (guided) {
+              if (clips[at]) return x;
+              clips[at] = dropped;
+            } else {
+              clips.splice(Math.min(at, clips.length), 0, dropped);
+            }
+            return { ...x, clips: clips.map((c, i) => (c && !guided ? { ...c, slot: i } : c)) };
+          }),
+      },
     });
   };
   const finish = async () => {
@@ -192,6 +251,11 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
     setBusy(true);
     try {
       if (seven) {
+        // The text is the post: one with none yet asks for it first.
+        if (!/\S/.test(myText)) {
+          setEditText(true);
+          return;
+        }
         await onSubmit(kept, myText);
         setSent(true);
         setTimeout(onSent, 1500);
@@ -199,7 +263,7 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
         await onNext(kept, draft);
       }
     } catch (e) {
-      toast.error(e instanceof Error ? `Could not continue. ${e.message}` : 'Could not continue. Try again.', { label: 'Retry', onPress: () => void finishRef.current() });
+      toast.error(e instanceof Error ? `Could not continue. ${e.message}` : 'Could not continue', { label: 'Retry', onPress: () => void finishRef.current() });
     } finally {
       setBusy(false);
     }
@@ -209,7 +273,8 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
     finishRef.current = finish;
   });
   const flip = () => {
-    if (rec) return;
+    // Flipping stops a recording, and a take being saved still needs the camera it came from.
+    if (rec || saving) return;
     tap();
     setFacing((f) => (f === 'front' ? 'back' : 'front'));
     setCameraReadyAt(null);
@@ -238,16 +303,12 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
 
   const title = guided
     ? seven
-      ? '7 second clip'
+      ? `${LONG_TEXT_SECONDS} second clip`
       : `Clip ${ci + 1} of ${n}${greenOn ? (gsCur?.kind === 'video' ? ` · ${gsCur.dur}s green screen` : ' · green screen') : ''}`
     : (brief?.title ?? 'New post');
   const H = W * (16 / 9);
 
-  const sideBtn = (name: 'replay', onPress: () => void, hidden: boolean) => (
-    <Press disabled={hidden} onPress={onPress} accessibilityLabel="Retake" style={{ width: 52, height: 52, borderRadius: 999, backgroundColor: editor.w18, alignItems: 'center', justifyContent: 'center', opacity: hidden ? 0 : 1 }}>
-      <Icon name={name} size={26} color={editor.white} />
-    </Press>
-  );
+  const canRetake = !rec && (guided ? !!done[ci] : kept.length > 0);
 
   return (
     <View style={{ flex: 1, backgroundColor: editor.black }}>
@@ -285,11 +346,19 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
 
       {/* Header */}
       <View style={{ position: 'absolute', left: 8, right: 8, top: insets.top + 6, height: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <Press accessibilityLabel="Close" onPress={onClose} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+        <Press
+          accessibilityLabel="Close"
+          disabled={locked}
+          onPress={() => {
+            // The takes stay in the draft on this phone; say so on the way out.
+            if (kept.length > 0) toast.show(kept.length === 1 ? 'Clip kept' : 'Clips kept');
+            onClose();
+          }}
+          style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: locked ? 0 : 1 }}>
           <Icon name="close" size={26} color={editor.white} />
         </Press>
         <Text numberOfLines={1} style={{ flex: 1, textAlign: 'center', fontSize: 15, lineHeight: 20, fontWeight: '700', color: editor.white, textShadowColor: editor.k50, textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3 }}>{title}</Text>
-        <Press accessibilityLabel="Flip camera" onPress={flip} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+        <Press accessibilityLabel="Flip camera" disabled={locked} onPress={flip} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: locked ? 0 : 1 }}>
           <Icon name="cameraswitch" size={26} color={editor.white} />
         </Press>
       </View>
@@ -329,16 +398,16 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
           </Text>
         </View>
       ) : null}
-      {seven && brief ? (
+      {seven && brief && !allDone ? (
         <View pointerEvents={rec ? 'none' : 'auto'} style={{ position: 'absolute', left: 16, right: 16, top: insets.top + 60, paddingVertical: 12, paddingHorizontal: 16, borderRadius: 18, backgroundColor: editor.k55, opacity: rec ? 0 : 1 }}>
           <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: editor.white }}>{brief.title}</Text>
           {brief.notes ? <Text style={{ fontSize: 13, lineHeight: 18, color: editor.w75, marginTop: 4 }}>{brief.notes}</Text> : null}
         </View>
       ) : null}
       {seven && allDone && !rec ? (
-        <Press onPress={() => setEditText(true)} style={{ position: 'absolute', alignSelf: 'center', top: H * 0.42 + 90, height: 32, paddingHorizontal: 14, borderRadius: 999, backgroundColor: editor.w92, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <Press onPress={() => setEditText(true)} style={{ position: 'absolute', alignSelf: 'center', top: insets.top + 60, height: 32, paddingHorizontal: 14, borderRadius: 999, backgroundColor: editor.w92, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Icon name="edit" size={16} color={color.ink} />
-          <Text style={{ fontSize: 13, fontWeight: '700', color: color.ink }}>Edit text</Text>
+          <Text style={{ fontSize: 13, fontWeight: '700', color: color.ink }}>{/\S/.test(myText) ? 'Edit text' : 'Add text'}</Text>
         </Press>
       ) : null}
       {!guided && brief ? (
@@ -371,8 +440,12 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
           {!guided && kept.length ? <Text style={{ fontSize: 13, lineHeight: 16, fontWeight: '600', color: editor.w75, paddingLeft: 6 }}>{`${kept.length} ${kept.length === 1 ? 'clip' : 'clips'} · ${clock(total)}`}</Text> : null}
         </ScrollView>
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          <View style={{ flex: 1, alignItems: 'center' }}>{sideBtn('replay', retake, rec || !(guided ? !!done[ci] : kept.length > 0))}</View>
-          <Press accessibilityLabel={rec ? 'Stop' : 'Record'} disabled={saving || permissions.state !== 'granted'} onPress={rec ? recorder.stop : start} haptic={false} scaleTo={0.94} style={{ width: 84, height: 84, borderRadius: 999, borderWidth: 5, borderColor: editor.white, alignItems: 'center', justifyContent: 'center' }}>
+          <View style={{ flex: 1, alignItems: 'center' }}>
+            <Press disabled={!canRetake} onPress={retake} accessibilityLabel="Retake" style={{ width: 52, height: 52, borderRadius: 999, backgroundColor: editor.w18, alignItems: 'center', justifyContent: 'center', opacity: canRetake ? 1 : 0 }}>
+              <Icon name="replay" size={26} color={editor.white} />
+            </Press>
+          </View>
+          <Press accessibilityLabel={rec ? 'Stop' : 'Record'} disabled={saving || permissions.state !== 'granted'} onPress={rec ? (seven ? undefined : recorder.stop) : start} haptic={false} scaleTo={0.94} style={{ width: 84, height: 84, borderRadius: 999, borderWidth: 5, borderColor: editor.white, alignItems: 'center', justifyContent: 'center' }}>
             {timed && rec ? (
               <Svg width={84} height={84} viewBox="0 0 84 84" style={{ position: 'absolute', left: -5, top: -5 }}>
                 <AnimatedCircle cx={42} cy={42} r={39.5} stroke={RED} strokeWidth={5} fill="none" strokeDasharray={ringLen} strokeDashoffset={ringLen * (1 - progress)} strokeLinecap="round" rotation={-90} origin="42, 42" />

@@ -4,6 +4,7 @@
 // the first time a post is used from the picker, purely to carry
 // used_count / last_used_at. Using an item marks it used, never removes it.
 
+import { activeCompanyId } from './active-company';
 import { supabase } from './supabase';
 import type { Database } from './types';
 
@@ -113,9 +114,12 @@ export async function listLibraryItems(params: {
   limit?: number;
   offset?: number;
 }): Promise<LibraryItemWithBriefs[]> {
+  const companyId = await activeCompanyId();
+  if (!companyId) return [];
   let query = supabase
     .from('library_items')
     .select(ITEM_WITH_BRIEFS_SELECT)
+    .eq('company_id', companyId)
     .eq('source', params.source)
     .order('created_at', { ascending: false })
     .range(

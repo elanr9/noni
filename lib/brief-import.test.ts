@@ -65,6 +65,11 @@ describe('importSaveInput', () => {
     expect(input.g?.clips.length).toBe(2);
   });
 
+  it('keeps the example video the brief pointed to', () => {
+    const post = { index: 0, type: 'Talking Head' as const, plan: guidedPlanOf(answer('Talking Head'), emptyGuided(), 'Talking Head'), link: 'https://www.tiktok.com/@a/video/765' };
+    expect(importSaveInput(post, 'b7')).toMatchObject({ link: 'https://www.tiktok.com/@a/video/765', g: { link: 'https://www.tiktok.com/@a/video/765' } });
+  });
+
   it('saves a long text post the way Create does, with no twin', () => {
     const plan = guidedPlanOf(answer('Long Text'), emptyGuided(), 'Long Text');
     const input = importSaveInput({ index: 0, type: 'Long Text', plan }, 'b2');

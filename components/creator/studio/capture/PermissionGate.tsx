@@ -10,11 +10,6 @@ export function PermissionGate({ permissions }: { permissions: CapturePermission
   return (
     <View style={styles.root}>
       <Text style={styles.title}>Camera and mic needed</Text>
-      <Text style={styles.body}>
-        {blocked
-          ? 'Noni needs the camera and microphone to record. Turn both on in Settings and come back.'
-          : 'Allow both so you can record clips for this post.'}
-      </Text>
       <Press
         accessibilityRole="button"
         style={styles.button}
@@ -23,7 +18,7 @@ export function PermissionGate({ permissions }: { permissions: CapturePermission
           else void permissions.request();
         }}
       >
-        <Text style={styles.buttonText}>{blocked ? 'Open Settings' : 'Allow access'}</Text>
+        <Text style={styles.buttonText}>{blocked ? 'Open Settings' : 'Allow'}</Text>
       </Press>
     </View>
   );
@@ -42,12 +37,6 @@ const styles = StyleSheet.create({
     color: color.white,
     fontSize: editorType.size.card,
     fontWeight: editorType.weight.bold,
-    textAlign: 'center',
-  },
-  body: {
-    color: editor.w75,
-    fontSize: editorType.size.bodySm,
-    lineHeight: editorType.size.bodySm * editorType.leading.body,
     textAlign: 'center',
   },
   button: {

@@ -98,23 +98,23 @@ export default function ReviewPreview() {
 
   const body = () => {
     if (lane === 'creators') {
-      if (applicants.length === 0) return <LaneEmpty icon="group" tone="green" title="No creators waiting" action="Open Market" onAction={() => router.push({ pathname: '/dev-preview/market', params: { view: 'admin' } })} />;
+      if (applicants.length === 0) return <LaneEmpty icon="group" title="No applications waiting" />;
       return applicants.map((c) => (
         <ApplicantCard key={c.creator_id} creator={c} photo={null} unread={hasUnread(c)} onPress={() => setOpen(c)} onDecide={(accept) => decide(c, accept)} />
       ));
     }
-    if (lane === 'music' && empty) return <LaneEmpty icon="music_note" tone="purple" title="No songs waiting" action="Open Briefs" onAction={briefs} />;
-    if (lane === 'accounts' && empty) return <LaneEmpty icon="person" tone="amber" title="No accounts waiting" action="Open Creators" onAction={() => undefined} />;
-    if (groups.length === 0) return <LaneEmpty icon="check_circle" tone="green" title="Nothing to review" action="Open Briefs" onAction={briefs} />;
+    if (lane === 'music' && empty) return <LaneEmpty icon="music_note" title="No songs waiting" action="Open Briefs" onAction={briefs} />;
+    if (lane === 'accounts' && empty) return <LaneEmpty icon="person" title="No accounts waiting" action="Open Creators" onAction={() => undefined} />;
+    if (groups.length === 0) return <LaneEmpty icon="check_circle" title="Nothing to review" action="Open Briefs" onAction={briefs} />;
     return groups.map((g) => <CreatorQueueCard key={g.creatorId} group={g} onPress={() => undefined} onPost={() => undefined} />);
   };
 
   return (
     <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top + 12 }}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 20, paddingBottom: bottom }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 8, paddingBottom: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingTop: 8, paddingBottom: 8 }}>
           <Text style={text.title}>Review</Text>
-          {waiting > 0 ? <Chip icon="schedule" label={`${waiting} waiting`} /> : <Chip icon="check" tone="green" label="All clear" />}
+          <View style={{ marginTop: 4 }}>{waiting > 0 ? <Chip icon="schedule" label={`${waiting} waiting`} /> : <Chip icon="check" tone="green" label="All clear" />}</View>
         </View>
         <Seg<Lane>
           style={{ marginTop: 8, marginBottom: 16 }}
@@ -124,7 +124,7 @@ export default function ReviewPreview() {
             { key: 'posts', label: 'Posts', count: total || undefined, tone: 'blue' },
             { key: 'music', label: 'Music', count: empty ? undefined : 1, tone: 'purple' },
             { key: 'accounts', label: 'Accounts', count: empty ? undefined : 1, tone: 'amber' },
-            { key: 'creators', label: 'Creators', count: applicants.length || undefined, tone: 'green' },
+            { key: 'creators', label: 'Applications', count: applicants.length || undefined, tone: 'green' },
           ]}
         />
         <TabPane k={lane}>{body()}</TabPane>

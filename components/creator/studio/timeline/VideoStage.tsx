@@ -1,19 +1,22 @@
 // The 9:16 preview frame: player underneath (native composition on iOS,
-// expo-video on Android), image cells over it, then the caller's overlay
-// layer. Tap toggles playback. Drives playheadMs and playing in the store.
-import { forwardRef, useImperativeHandle, useState, type JSX, type ReactNode } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+// expo-video elsewhere), image cells over it, then the caller's overlay
+// layer. A tap on the frame lets go of a selected overlay, else toggles
+// playback. Drives playheadMs and playing in the store.
+import { forwardRef, useImperativeHandle, useMemo, useState, type JSX, type ReactNode } from 'react';
+import { Platform, StyleSheet, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { runOnJS } from 'react-native-reanimated';
 
 import { documentDurationMs, type VideoDocument } from '../../../../lib/edit-document';
 import { useStudioStore } from '../../../../lib/studio-store';
 import { isVideoEditorAvailable } from '../../../../modules/video-editor';
 import { FrameFit } from '../../slides/FrameFit';
+import { useEvent } from '../../editor/useEvent';
 import { FallbackStagePlayer } from './FallbackStagePlayer';
 import { ImageCells } from './ImageCells';
 import { NativeStagePlayer } from './NativeStagePlayer';
 import { clamp } from './geometry';
-import { color, editor } from '../../../../theme/v2';
-import { Icon } from '../../../v2';
+import { editor } from '../../../../theme/v2';
 
 export type VideoStageHandle = { seekTo(ms: number): void };
 
@@ -21,13 +24,28 @@ export type VideoStageProps = { doc: VideoDocument; children?: ReactNode };
 
 const useNative = Platform.OS === 'ios' && isVideoEditorAvailable();
 
+/** This close to the end counts as the end: Play starts over instead of playing nothing. */
+export const END_SLACK_MS = 60;
+
+/** Play from where the playhead is, or from the start when it sits at the end; pause when playing. */
+export function togglePlayback(): void {
+  const store = useStudioStore.getState();
+  const total = store.document?.format === 'video' ? documentDurationMs(store.document) : 0;
+  if (total === 0) return;
+  if (store.playing) {
+    store.setPlaying(false);
+    return;
+  }
+  if (store.playheadMs >= total - END_SLACK_MS) store.setPlayhead(0);
+  store.setPlaying(true);
+}
+
 export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function VideoStage(
   props,
   ref,
 ): JSX.Element {
   const { doc, children } = props;
   const playing = useStudioStore((s) => s.playing);
-  const setPlaying = useStudioStore((s) => s.setPlaying);
   const setPlayhead = useStudioStore((s) => s.setPlayhead);
   const totalMs = documentDurationMs(doc);
   const [card, setCard] = useState<{ w: number; h: number } | null>(null);
@@ -42,59 +60,43 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
     [setPlayhead, totalMs],
   );
 
-  const togglePlay = () => {
-    if (totalMs === 0) return;
-    if (!playing && useStudioStore.getState().playheadMs >= totalMs) setPlayhead(0);
-    setPlaying(!playing);
-  };
+  const onTap = useEvent(() => {
+    const store = useStudioStore.getState();
+    if (store.selection?.kind === 'overlay') store.select(null);
+    else togglePlayback();
+  });
+  const tap = useMemo(
+    () =>
+      Gesture.Tap()
+        .maxDuration(300)
+        .onEnd((_e, success) => {
+          if (success) runOnJS(onTap)();
+        }),
+    [onTap],
+  );
 
   return (
     <FrameFit style={styles.area} frameStyle={styles.card}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={playing ? 'Pause preview' : 'Play preview'}
-        onPress={togglePlay}
-        onLayout={(e) => setCard({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
-        style={StyleSheet.absoluteFill}
-      >
-        {useNative ? <NativeStagePlayer doc={doc} /> : <FallbackStagePlayer doc={doc} />}
-        {card ? <ImageCells doc={doc} stageWidth={card.w} stageHeight={card.h} /> : null}
-        {children ? (
-          <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-            {children}
-          </View>
-        ) : null}
-        {!playing && totalMs > 0 ? (
-          <View style={styles.playWrap} pointerEvents="none">
-            <View style={styles.play}>
-              <Icon name="play_arrow" size={26} color={color.white} />
+      <GestureDetector gesture={tap}>
+        <View
+          accessibilityLabel={playing ? 'Pause preview' : 'Play preview'}
+          onLayout={(e) => setCard({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
+          style={StyleSheet.absoluteFill}
+        >
+          {useNative ? <NativeStagePlayer doc={doc} /> : <FallbackStagePlayer doc={doc} />}
+          {card ? <ImageCells doc={doc} stageWidth={card.w} stageHeight={card.h} /> : null}
+          {children ? (
+            <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+              {children}
             </View>
-          </View>
-        ) : null}
-      </Pressable>
+          ) : null}
+        </View>
+      </GestureDetector>
     </FrameFit>
   );
 });
 
 const styles = StyleSheet.create({
-  area: { flex: 1, marginHorizontal: 16, marginBottom: 4 },
-  card: { borderRadius: 12, overflow: 'hidden', backgroundColor: editor.stage },
-  playWrap: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  play: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: editor.k45,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingLeft: 4,
-  },
+  area: { flex: 1, minHeight: 0, marginHorizontal: 24, marginTop: 4, marginBottom: 2 },
+  card: { borderRadius: 14, overflow: 'hidden', backgroundColor: editor.stage },
 });

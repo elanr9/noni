@@ -6,8 +6,8 @@
  */
 import { create } from 'zustand';
 
-import { fetchAllRows, fetchCompanyAnalytics, type AnalyticsDay, type AnalyticsPost, type PlatformStats } from './analytics-api';
-import type { Brief } from './brief-library';
+import { fetchAllRows, fetchCompanyAnalytics, type AnalyticsDay, type AnalyticsPost, type PlatformStats, type PostDay } from './analytics-api';
+import { BRIEF_TYPES, type Brief, type BriefType } from './brief-library';
 import { supabase } from './supabase';
 import { parseDayKey, today } from './v2-format';
 import type { Tone } from '../theme/v2';
@@ -17,6 +17,8 @@ export type PostFormat = 'Reel' | 'Slideshow';
 
 export type V2Post = {
   id: string;
+  /** Company the post belongs to. */
+  companyId?: string;
   assignmentId: string | null;
   /** Weekly brief id. */
   briefId: string | null;
@@ -29,6 +31,8 @@ export type V2Post = {
   /** Day it went live (Posted) or the scheduled day; local midnight. */
   date: Date;
   format: PostFormat;
+  /** Post type of the brief it was made from; null when no brief is known. */
+  type: BriefType | null;
   views: number;
   tiktok: PlatformStats;
   instagram: PlatformStats;
@@ -37,6 +41,8 @@ export type V2Post = {
   signups: number;
   salesCents: number;
   earnedCents: number;
+  /** Views gained and sales credited day by day, keyed YYYY-MM-DD. Absent before the post is live. */
+  daily?: Record<string, PostDay>;
   /** Media to thumbnail from: the latest submission's video or first slide. */
   mediaPath: string | null;
   mediaFormat: 'video' | 'photo_carousel';
@@ -88,8 +94,15 @@ type AssignmentRow = {
 type RosterRow = { id: string | null; full_name: string | null; avatar_path: string | null };
 type AccountRow = { creator_id: string; tiktok_handle: string | null; instagram_handle: string | null };
 
+/** A company in the creator's merged view. */
+export type ScopeCompany = { id: string; name: string; logoPath: string | null };
+
 type DataState = {
+  /** The company loaded, or `all:<ids>` while the creator side merges every company in `scope`. */
   companyId: string | null;
+  /** Creator side: every company the person creates for. Null on the manager side (one company). */
+  scope: ScopeCompany[] | null;
+  setScope(scope: ScopeCompany[] | null): void;
   posts: V2Post[];
   creators: V2Creator[];
   /** Views per local day, ascending from the first activity to today (analytics feed). */
@@ -113,10 +126,195 @@ function formatOf(format: string | null | undefined): PostFormat {
   return format === 'photo_carousel' ? 'Slideshow' : 'Reel';
 }
 
+type BriefTypes = { byId: Map<string, BriefType>; byTitle: Map<string, BriefType> };
+
+/** The post's type: its brief's, else a brief with the same title, else Slideshow for a carousel. */
+function typeOf(types: BriefTypes, libraryBriefId: string | null, title: string, format: string | null | undefined): BriefType | null {
+  return (libraryBriefId ? types.byId.get(libraryBriefId) : undefined) ?? types.byTitle.get(title.trim().toLowerCase()) ?? (format === 'photo_carousel' ? 'Slideshow' : null);
+}
+
 function mediaOf(sub: AssignmentRow['submissions']): string | null {
   if (!sub) return null;
   if (sub.render_status === 'ready') return sub.video_path;
   return sub.segment_paths?.[0] ?? sub.video_path;
+}
+
+type CompanyData = { posts: V2Post[]; creators: V2Creator[]; days: AnalyticsDay[]; stripeConnected: boolean; salesConnected: boolean };
+
+/** Posts, roster and daily views for one company. */
+async function fetchCompanyData(companyId: string): Promise<CompanyData> {
+  const [analytics, assignmentRows, rosterRes, accountsRes, ledgerRes, codesRes, briefsRes] = await Promise.all([
+      fetchCompanyAnalytics(companyId),
+    fetchAllRows<AssignmentRow>((from, to) =>
+      supabase
+        .from('assignments')
+        .select('id, brief_id, library_brief_id, creator_id, scheduled_date, status, submission_id, post_url, briefs:brief_id ( title, format ), profiles:creator_id ( full_name ), submissions:submission_id ( render_status, video_path, segment_paths )')
+        .eq('company_id', companyId)
+        .order('scheduled_date', { ascending: false })
+        .order('id')
+        .range(from, to),
+    ),
+    supabase.from('company_roster').select('id, full_name, avatar_path').eq('company_id', companyId).or('member_role.eq.creator,can_create.eq.true').order('full_name'),
+    supabase.from('creator_accounts').select('creator_id, tiktok_handle, instagram_handle').eq('company_id', companyId),
+    supabase.from('wallet_ledger').select('creator_id, amount_cents').eq('company_id', companyId).gt('amount_cents', 0),
+    supabase.from('attribution_links').select('creator_id, code').eq('company_id', companyId).not('creator_id', 'is', null).is('task_id', null).is('assignment_id', null),
+    supabase.from('library_briefs').select('id, type, title').eq('company_id', companyId),
+  ]);
+  if (rosterRes.error) throw rosterRes.error;
+
+  const types: BriefTypes = { byId: new Map(), byTitle: new Map() };
+  for (const b of briefsRes.data ?? []) {
+    if (!(BRIEF_TYPES as readonly string[]).includes(b.type)) continue;
+    types.byId.set(b.id, b.type as BriefType);
+    types.byTitle.set(b.title.trim().toLowerCase(), b.type as BriefType);
+  }
+
+  const liveByAssignment = new Map<string, AnalyticsPost>();
+  for (const p of analytics.posts) if (p.assignmentId) liveByAssignment.set(p.assignmentId, p);
+
+  const posts: V2Post[] = [];
+  const seen = new Set<string>();
+  const limit = today();
+  for (const a of assignmentRows) {
+    const live = liveByAssignment.get(a.id);
+    const state = live ? 'Posted' : (STATE_BY_STATUS[a.status] ?? 'Recording');
+    const date = live ? parseDayKey(live.day) : parseDayKey(a.scheduled_date);
+    // Never show posts after today.
+    if (state === 'Posted' && date > limit) continue;
+    seen.add(a.id);
+    posts.push({
+      id: a.id,
+      assignmentId: a.id,
+      briefId: a.brief_id,
+      libraryBriefId: a.library_brief_id ?? live?.libraryBriefId ?? null,
+      title: a.briefs?.title ?? live?.title ?? 'Post',
+      creatorId: a.creator_id,
+      creatorName: a.profiles?.full_name?.trim() || live?.creatorName || 'Creator',
+      state,
+      date,
+      format: formatOf(a.briefs?.format),
+      type: typeOf(types, a.library_brief_id ?? live?.libraryBriefId ?? null, a.briefs?.title ?? live?.title ?? '', a.briefs?.format),
+      views: live?.views ?? 0,
+      tiktok: live?.tiktok ?? EMPTY_STATS(),
+      instagram: live?.instagram ?? EMPTY_STATS(),
+      postUrl: live?.postUrl ?? a.post_url,
+      signups: live?.signups ?? 0,
+      salesCents: live?.salesCents ?? 0,
+      earnedCents: live?.earnedCents ?? 0,
+      daily: live?.daily,
+      mediaPath: mediaOf(a.submissions),
+      mediaFormat: a.briefs?.format === 'photo_carousel' ? 'photo_carousel' : 'video',
+    });
+  }
+  // Live posts from legacy tasks (no assignment).
+  for (const p of analytics.posts) {
+    if (p.assignmentId && seen.has(p.assignmentId)) continue;
+    const date = parseDayKey(p.day);
+    if (date > limit) continue;
+    posts.push({
+      id: p.id,
+      assignmentId: p.assignmentId,
+      briefId: p.briefId,
+      libraryBriefId: p.libraryBriefId,
+      title: p.title,
+      creatorId: p.creatorId,
+      creatorName: p.creatorName,
+      state: 'Posted',
+      date,
+      format: p.format === 'photo_carousel' ? 'Slideshow' : 'Reel',
+      type: typeOf(types, p.libraryBriefId, p.title, p.format),
+      views: p.views,
+      tiktok: p.tiktok,
+      instagram: p.instagram,
+      postUrl: p.postUrl,
+      signups: p.signups,
+      salesCents: p.salesCents,
+      earnedCents: p.earnedCents,
+      daily: p.daily,
+      mediaPath: null,
+      mediaFormat: p.format === 'photo_carousel' ? 'photo_carousel' : 'video',
+    });
+  }
+
+  const roster = (rosterRes.data ?? []) as RosterRow[];
+  const paths = roster.map((r) => r.avatar_path).filter((p): p is string => !!p);
+  const signed = new Map<string, string>();
+  if (paths.length) {
+    const { data } = await supabase.storage.from('avatars').createSignedUrls(paths, 3600);
+    for (const e of data ?? []) if (e.path && e.signedUrl) signed.set(e.path, e.signedUrl);
+  }
+  const handles = new Map<string, string>();
+  for (const acc of (accountsRes.data ?? []) as AccountRow[]) {
+    const h = acc.tiktok_handle ?? acc.instagram_handle;
+    if (h) handles.set(acc.creator_id, h.startsWith('@') ? h : `@${h}`);
+  }
+  const earned = new Map<string, number>();
+  for (const e of ledgerRes.data ?? []) earned.set(e.creator_id, (earned.get(e.creator_id) ?? 0) + e.amount_cents);
+
+  const codes = new Map<string, string>();
+  for (const row of codesRes.data ?? []) if (row.creator_id) codes.set(row.creator_id, row.code);
+
+  const creators: V2Creator[] = roster
+    .filter((r): r is RosterRow & { id: string } => !!r.id)
+    .map((r, i) => {
+      const mine = posts.filter((p) => p.creatorId === r.id && p.state === 'Posted');
+      return {
+        id: r.id,
+        name: r.full_name?.trim() || 'Creator',
+        handle: handles.get(r.id) ?? null,
+        photo: r.avatar_path ? (signed.get(r.avatar_path) ?? null) : null,
+        tone: TONES[i % TONES.length],
+        posts: mine.length,
+        views: mine.reduce((n, p) => n + p.views, 0),
+        earnedCents: earned.get(r.id) ?? 0,
+        code: codes.get(r.id) ?? null,
+        signups: analytics.creatorSales.get(r.id)?.signups ?? 0,
+        salesCents: analytics.creatorSales.get(r.id)?.salesCents ?? 0,
+      };
+    });
+
+  for (const p of posts) p.companyId = companyId;
+  return { posts, creators, days: analytics.days, stripeConnected: analytics.stripeConnected, salesConnected: analytics.salesConnected };
+}
+
+function mergeDay(a: AnalyticsDay, b: AnalyticsDay): AnalyticsDay {
+  return {
+    day: a.day,
+    views: a.views + b.views,
+    signups: a.signups + b.signups,
+    salesCents: a.salesCents + b.salesCents,
+    instagramViews: a.instagramViews === undefined && b.instagramViews === undefined ? undefined : (a.instagramViews ?? 0) + (b.instagramViews ?? 0),
+    codedSignups: a.codedSignups + b.codedSignups,
+    codedSalesCents: a.codedSalesCents + b.codedSalesCents,
+    postIds: [...a.postIds, ...b.postIds],
+  };
+}
+
+/** One view over several companies: posts side by side, a person's figures summed, views per day added up. */
+function mergeCompanyData(parts: CompanyData[]): CompanyData {
+  const posts = parts.flatMap((p) => p.posts);
+  const byId = new Map<string, V2Creator>();
+  for (const c of parts.flatMap((p) => p.creators)) {
+    const had = byId.get(c.id);
+    byId.set(
+      c.id,
+      had
+        ? { ...had, photo: had.photo ?? c.photo, handle: had.handle ?? c.handle, posts: had.posts + c.posts, views: had.views + c.views, earnedCents: had.earnedCents + c.earnedCents, signups: had.signups + c.signups, salesCents: had.salesCents + c.salesCents }
+        : c,
+    );
+  }
+  const dayViews = new Map<string, AnalyticsDay>();
+  for (const d of parts.flatMap((p) => p.days)) {
+    const had = dayViews.get(d.day);
+    dayViews.set(d.day, had ? mergeDay(had, d) : { ...d });
+  }
+  return {
+    posts,
+    creators: [...byId.values()],
+    days: [...dayViews.values()].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0)),
+    stripeConnected: parts.some((p) => p.stripeConnected),
+    salesConnected: parts.some((p) => p.salesConnected),
+  };
 }
 
 /** A forced refresh requested while a load was in flight. */
@@ -124,6 +322,7 @@ let queuedRefresh: string | null = null;
 
 export const useV2Data = create<DataState>((set, get) => ({
   companyId: null,
+  scope: null,
   posts: [],
   creators: [],
   days: [],
@@ -134,141 +333,54 @@ export const useV2Data = create<DataState>((set, get) => ({
   loading: false,
   error: null,
 
+  setScope(scope) {
+    const key = (x: ScopeCompany[] | null) => (x ? x.map((c) => c.id).sort().join(',') : '');
+    if (key(scope) === key(get().scope)) {
+      set({ scope });
+      return;
+    }
+    set({ scope, companyId: null, posts: [], creators: [], days: [], loaded: false, error: null });
+  },
+
   async load(companyId, force = false) {
+    const scope = get().scope;
+    // The creator side always loads every company it creates for, whichever one a screen asks for.
+    const key = scope ? `all:${scope.map((c) => c.id).sort().join(',')}` : companyId;
     if (get().loading) {
       // A forced refresh asked for mid-flight runs once the current load lands.
       if (force) queuedRefresh = companyId;
       return;
     }
-    if (get().companyId === companyId && get().loaded && !force) return;
-    set({ loading: true, error: null, companyId });
+    if (get().companyId === key && get().loaded && !force) return;
+    set({ loading: true, error: null, companyId: key });
     try {
-      const [analytics, assignmentRows, rosterRes, accountsRes, ledgerRes, codesRes] = await Promise.all([
-                fetchCompanyAnalytics(companyId),
-        fetchAllRows<AssignmentRow>((from, to) =>
-          supabase
-            .from('assignments')
-            .select('id, brief_id, library_brief_id, creator_id, scheduled_date, status, submission_id, post_url, briefs:brief_id ( title, format ), profiles:creator_id ( full_name ), submissions:submission_id ( render_status, video_path, segment_paths )')
-            .eq('company_id', companyId)
-            .order('scheduled_date', { ascending: false })
-            .order('id')
-            .range(from, to),
-        ),
-        supabase.from('company_roster').select('id, full_name, avatar_path').eq('company_id', companyId).or('member_role.eq.creator,can_create.eq.true').order('full_name'),
-        supabase.from('creator_accounts').select('creator_id, tiktok_handle, instagram_handle').eq('company_id', companyId),
-        supabase.from('wallet_ledger').select('creator_id, amount_cents').eq('company_id', companyId).gt('amount_cents', 0),
-        supabase.from('attribution_links').select('creator_id, code').eq('company_id', companyId).not('creator_id', 'is', null).is('task_id', null).is('assignment_id', null),
-      ]);
-      if (rosterRes.error) throw rosterRes.error;
-      if (get().companyId !== companyId) return;
-
-      const liveByAssignment = new Map<string, AnalyticsPost>();
-      for (const p of analytics.posts) if (p.assignmentId) liveByAssignment.set(p.assignmentId, p);
-
-      const posts: V2Post[] = [];
-      const seen = new Set<string>();
-      const limit = today();
-      for (const a of assignmentRows) {
-        const live = liveByAssignment.get(a.id);
-        const state = live ? 'Posted' : (STATE_BY_STATUS[a.status] ?? 'Recording');
-        const date = live ? parseDayKey(live.day) : parseDayKey(a.scheduled_date);
-        // Never show posts after today.
-        if (state === 'Posted' && date > limit) continue;
-        seen.add(a.id);
-        posts.push({
-          id: a.id,
-          assignmentId: a.id,
-          briefId: a.brief_id,
-          libraryBriefId: a.library_brief_id ?? live?.libraryBriefId ?? null,
-          title: a.briefs?.title ?? live?.title ?? 'Post',
-          creatorId: a.creator_id,
-          creatorName: a.profiles?.full_name?.trim() || live?.creatorName || 'Creator',
-          state,
-          date,
-          format: formatOf(a.briefs?.format),
-          views: live?.views ?? 0,
-          tiktok: live?.tiktok ?? EMPTY_STATS(),
-          instagram: live?.instagram ?? EMPTY_STATS(),
-          postUrl: live?.postUrl ?? a.post_url,
-          signups: live?.signups ?? 0,
-          salesCents: live?.salesCents ?? 0,
-          earnedCents: live?.earnedCents ?? 0,
-          mediaPath: mediaOf(a.submissions),
-          mediaFormat: a.briefs?.format === 'photo_carousel' ? 'photo_carousel' : 'video',
-        });
+      let data: CompanyData;
+      if (scope) {
+        const parts = await Promise.all(scope.map((c) => fetchCompanyData(c.id)));
+        data = mergeCompanyData(parts);
+      } else {
+        data = await fetchCompanyData(companyId);
       }
-      // Live posts from legacy tasks (no assignment).
-      for (const p of analytics.posts) {
-        if (p.assignmentId && seen.has(p.assignmentId)) continue;
-        const date = parseDayKey(p.day);
-        if (date > limit) continue;
-        posts.push({
-          id: p.id,
-          assignmentId: p.assignmentId,
-          briefId: p.briefId,
-          libraryBriefId: p.libraryBriefId,
-          title: p.title,
-          creatorId: p.creatorId,
-          creatorName: p.creatorName,
-          state: 'Posted',
-          date,
-          format: p.format === 'photo_carousel' ? 'Slideshow' : 'Reel',
-          views: p.views,
-          tiktok: p.tiktok,
-          instagram: p.instagram,
-          postUrl: p.postUrl,
-          signups: p.signups,
-          salesCents: p.salesCents,
-          earnedCents: p.earnedCents,
-          mediaPath: null,
-          mediaFormat: p.format === 'photo_carousel' ? 'photo_carousel' : 'video',
-        });
+      if (get().companyId !== key) return;
+      if (__DEV__ && data.posts.length === 0 && !scope) {
+        // Dev builds only: a company with nothing posted yet shows sample posts, so the analytics screens have something to build against.
+        const { sampleAnalytics } = await import('./v2-preview-data');
+        const sample = sampleAnalytics();
+        // The sample posts hang off the company's own briefs, unevenly, so the Briefs tab has use counts and views to show.
+        const { data: lib } = await supabase.from('library_briefs').select('id').eq('company_id', companyId).order('id');
+        const ids = (lib ?? []).map((r) => r.id);
+        if (get().companyId !== key) return;
+        if (ids.length) sample.posts.forEach((p, i) => (p.libraryBriefId = ids[Math.floor(Math.pow(((i * 7919) % 97) / 97, 2) * ids.length)]));
+        set({ ...sample, stripeConnected: true, salesConnected: true, loaded: true, loading: false });
+      } else {
+        set({ ...data, loaded: true, loading: false });
       }
-
-      const roster = (rosterRes.data ?? []) as RosterRow[];
-      const paths = roster.map((r) => r.avatar_path).filter((p): p is string => !!p);
-      const signed = new Map<string, string>();
-      if (paths.length) {
-        const { data } = await supabase.storage.from('avatars').createSignedUrls(paths, 3600);
-        for (const e of data ?? []) if (e.path && e.signedUrl) signed.set(e.path, e.signedUrl);
-      }
-      const handles = new Map<string, string>();
-      for (const acc of (accountsRes.data ?? []) as AccountRow[]) {
-        const h = acc.tiktok_handle ?? acc.instagram_handle;
-        if (h) handles.set(acc.creator_id, h.startsWith('@') ? h : `@${h}`);
-      }
-      const earned = new Map<string, number>();
-      for (const e of ledgerRes.data ?? []) earned.set(e.creator_id, (earned.get(e.creator_id) ?? 0) + e.amount_cents);
-
-      const codes = new Map<string, string>();
-      for (const row of codesRes.data ?? []) if (row.creator_id) codes.set(row.creator_id, row.code);
-
-      const creators: V2Creator[] = roster
-        .filter((r): r is RosterRow & { id: string } => !!r.id)
-        .map((r, i) => {
-          const mine = posts.filter((p) => p.creatorId === r.id && p.state === 'Posted');
-          return {
-            id: r.id,
-            name: r.full_name?.trim() || 'Creator',
-            handle: handles.get(r.id) ?? null,
-            photo: r.avatar_path ? (signed.get(r.avatar_path) ?? null) : null,
-            tone: TONES[i % TONES.length],
-            posts: mine.length,
-            views: mine.reduce((n, p) => n + p.views, 0),
-            earnedCents: earned.get(r.id) ?? 0,
-            code: codes.get(r.id) ?? null,
-            signups: analytics.creatorSales.get(r.id)?.signups ?? 0,
-            salesCents: analytics.creatorSales.get(r.id)?.salesCents ?? 0,
-          };
-        });
-
-      set({ posts, creators, days: analytics.days, stripeConnected: analytics.stripeConnected, salesConnected: analytics.salesConnected, loaded: true, loading: false });
     } catch (e) {
       set({ loading: false, loaded: true, error: e instanceof Error ? e.message : 'Could not load' });
     }
     const next = queuedRefresh;
     queuedRefresh = null;
-    if (next !== null && next === get().companyId) await get().load(next, true);
+    if (next !== null) await get().load(next, true);
   },
 
   seed(data) {

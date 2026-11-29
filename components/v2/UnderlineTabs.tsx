@@ -19,6 +19,8 @@ export interface UnderlineTabsProps<K extends string> {
   size?: number;
   /** Hide the grey-2 hairline along the bottom. */
   hairline?: boolean;
+  /** Spread the items across the full width, each centered over its share, with ink labels. */
+  fill?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -28,7 +30,7 @@ type Box = { x: number; w: number };
  * Text tabs with one sliding indicator. Row, gap 22, hairline under; items 40 high, 600 grey-4,
  * 700 blue-deep when selected; the 3px blue bar measures the selected item and slides 280ms.
  */
-export function UnderlineTabs<K extends string>({ items, value, onChange, size = 16, hairline = true, style }: UnderlineTabsProps<K>) {
+export function UnderlineTabs<K extends string>({ items, value, onChange, size = 16, hairline = true, fill = false, style }: UnderlineTabsProps<K>) {
   const [boxes, setBoxes] = useState<Partial<Record<K, Box>>>({});
   const left = useSharedValue(0);
   const width = useSharedValue(0);
@@ -50,7 +52,7 @@ export function UnderlineTabs<K extends string>({ items, value, onChange, size =
   const indicator = useAnimatedStyle(() => ({ left: left.get(), width: width.get(), opacity: placed.get() ? 1 : 0 }));
 
   return (
-    <View style={[{ flexDirection: 'row', gap: 22, borderBottomWidth: hairline ? 1 : 0, borderBottomColor: color.grey2 }, style]}>
+    <View style={[{ flexDirection: 'row', gap: fill ? 0 : 22, borderBottomWidth: hairline ? 1 : 0, borderBottomColor: color.grey2 }, style]}>
       {items.map((o) => {
         const on = o.key === value;
         return (
@@ -66,9 +68,9 @@ export function UnderlineTabs<K extends string>({ items, value, onChange, size =
               const { x, width: w } = e.nativeEvent.layout;
               setBoxes((prev) => (prev[o.key]?.x === x && prev[o.key]?.w === w ? prev : { ...prev, [o.key]: { x, w } }));
             }}
-            style={{ height: 40, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+            style={[{ height: fill ? 44 : 40, flexDirection: 'row', alignItems: 'center', gap: 6 }, fill ? { flex: 1, justifyContent: 'center' } : null]}
           >
-            <Text numberOfLines={1} style={{ fontSize: size, lineHeight: Math.round(size * 1.25), fontWeight: on ? '700' : '600', color: on ? color.blueDeep : color.grey4 }}>
+            <Text numberOfLines={1} style={{ fontSize: size, lineHeight: Math.round(size * 1.25), fontWeight: on ? '700' : '600', color: on ? color.blueDeep : fill ? color.ink : color.grey4 }}>
               {o.label}
             </Text>
             {o.count !== undefined ? (

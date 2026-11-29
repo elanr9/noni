@@ -110,7 +110,6 @@ export function NotificationsSheet() {
         <View style={styles.header}>
           <View style={styles.headerText}>
             <Text style={styles.title}>Notifications</Text>
-            <Text style={styles.subtitle}>All campaigns</Text>
           </View>
           {anyUnread && (
             <Pressable

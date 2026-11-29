@@ -99,23 +99,23 @@ export async function sendReply(params: { companyId: string; chatId: string; meI
   await sendManagerMessage({ companyId: params.companyId, chatId: params.chatId, authorId: params.meId, body: params.text, replyToId });
 }
 
-export type PostState = { label: string; tone: Tone; hint: string };
+export type PostState = { label: string; tone: Tone };
 
-/** The state pill and hint a post card shows, from the assignment's real status. */
+/** The state pill a post card shows, from the assignment's real status. */
 export function chatPostState(post: ChatPost): PostState {
   switch (post.status) {
     case 'submitted':
-      return { label: post.attempt > 1 ? `Take ${post.attempt} waiting` : 'Waiting on you', tone: 'blue', hint: 'Tap to review' };
+      return { label: post.attempt > 1 ? `Take ${post.attempt} waiting` : 'Waiting on you', tone: 'blue' };
     case 'changes_requested':
-      return { label: 'Changes requested', tone: 'amber', hint: 'Tap for history' };
+      return { label: 'Changes requested', tone: 'amber' };
     case 'approved':
-      return { label: 'Approved', tone: 'green', hint: 'Tap to view' };
+      return { label: 'Approved', tone: 'green' };
     case 'posted':
-      return { label: 'Live', tone: 'green', hint: 'Tap to view' };
+      return { label: 'Live', tone: 'green' };
     case 'recorded':
-      return { label: 'Recording', tone: 'blue', hint: 'Tap for history' };
+      return { label: 'Recording', tone: 'blue' };
     default:
-      return { label: 'Assigned', tone: 'grey', hint: 'Tap for history' };
+      return { label: 'Assigned', tone: 'grey' };
   }
 }
 
@@ -126,20 +126,29 @@ export function chatPostRoute(post: ChatPost): Href {
   return { pathname: '/(admin)/post-thread/[assignmentId]', params: { assignmentId: post.assignmentId } };
 }
 
-/** A creator's most recent posts for the "A post" attach picker, newest first. */
-export async function listAttachablePosts(companyId: string, creatorId: string): Promise<PostSummary[]> {
-  const { data, error } = await supabase
-    .from('assignments')
-    .select('id')
-    .eq('company_id', companyId)
-    .eq('creator_id', creatorId)
-    .order('created_at', { ascending: false })
-    .limit(30);
-  if (error) throw error;
-  const ids = (data ?? []).map((r) => r.id);
-  const summaries = await listPostSummaries(companyId, ids);
-  return ids.flatMap((id) => {
+export type AttachablePosts = { theirs: PostSummary[]; others: PostSummary[] };
+
+/** Statuses with something to watch: a take was sent at least once. */
+const SENT_STATUSES = ['submitted', 'changes_requested', 'approved', 'posted'];
+
+/**
+ * Posts a manager can share into a creator's thread, newest first: every post
+ * of that creator (waiting, sent back, approved, live, not started), and other
+ * creators' posts that have a take to watch.
+ */
+export async function listAttachablePosts(companyId: string, creatorId: string): Promise<AttachablePosts> {
+  const [theirs, others] = await Promise.all([
+    supabase.from('assignments').select('id').eq('company_id', companyId).eq('creator_id', creatorId).order('created_at', { ascending: false }).limit(40),
+    supabase.from('assignments').select('id').eq('company_id', companyId).neq('creator_id', creatorId).in('status', SENT_STATUSES).order('created_at', { ascending: false }).limit(40),
+  ]);
+  if (theirs.error) throw theirs.error;
+  if (others.error) throw others.error;
+  const theirIds = (theirs.data ?? []).map((r) => r.id);
+  const otherIds = (others.data ?? []).map((r) => r.id);
+  const summaries = await listPostSummaries(companyId, [...theirIds, ...otherIds]);
+  const pick = (ids: string[]) => ids.flatMap((id) => {
     const s = summaries.get(id);
     return s ? [s] : [];
   });
+  return { theirs: pick(theirIds), others: pick(otherIds) };
 }

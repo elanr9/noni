@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, TextInput, View } from 'react-native';
 
-import { LONG_TEXT_NOTES, longTextPlan, type Declined, type LongTextPlan } from '../../../../lib/brief-ai';
+import { longTextPlan, type Declined, type LongTextPlan } from '../../../../lib/brief-ai';
+import { LONG_TEXT_NOTES, LONG_TEXT_SECONDS, longTextPreview } from '../../../../lib/long-text';
 import { toast } from '../../../v2/Toast';
-import { stText, type LongTextState, type StText } from '../../../../lib/brief-library';
+import type { LongTextState, StText } from '../../../../lib/brief-library';
 import { color, radius, shadow } from '../../../../theme/v2';
 import { Icon, Label, Press } from '../../../v2';
 import { AiFillButton, LONG_TEXT_STEPS } from './AiFillButton';
@@ -21,13 +22,7 @@ export interface LongTextFormProps {
   editingExisting?: boolean;
 }
 
-/** The on-screen text style: TikTok classic, centred at 44% (paragraphs) or 40% (one line), 63% wide. */
-export function longTextStyle(onScreen: string): Pick<StText, 'y' | 'size' | 'w'> {
-  const multi = /\n/.test(onScreen);
-  return { y: multi ? 44 : 40, size: multi ? 15 : 24, w: 63 };
-}
-
-/** Long Text compose: title, the text on screen, notes. One 7 second clip. */
+/** Long Text compose: title, the text on screen, notes. One 6 second clip. The text is always placed by longTextLayout. */
 export function LongTextForm({ lt, set, ai, setAi, editingExisting }: LongTextFormProps) {
   const [edit, setEdit] = useState(false);
   const [declined, setDeclined] = useState<Declined | null>(null);
@@ -71,8 +66,9 @@ export function LongTextForm({ lt, set, ai, setAi, editingExisting }: LongTextFo
   };
   // The text lands first, then the notes; notes the manager typed stay readable.
   const pend = (k: string) => !!ai && (ai.stage === k || (k === 'notes' && !/\S/.test(lt.notes)));
-  const style = longTextStyle(lt.onScreen);
-  const text: StText = lt.doc?.texts[0] ?? stText(lt.onScreen, { id: 'lt', ...style, style: 'outline' });
+  const shown: StText = longTextPreview(lt.onScreen);
+  // The editor wraps the manager's own words at the render's width.
+  const text: StText = { ...shown, w: 84, text: lt.onScreen };
   const W = 96;
   return (
     <>
@@ -84,16 +80,16 @@ export function LongTextForm({ lt, set, ai, setAi, editingExisting }: LongTextFo
           </View>
         )}
         {declined ? <AiNote body={declined.reason} lines={declined.questions} /> : null}
-        <TitleInput value={lt.title} onChange={(t) => set({ title: t })} placeholder="Title" noIdeas={!!editingExisting} type="Long Text" />
+        <TitleInput value={lt.title} onChange={(t) => set({ title: t })} placeholder="Title" />
         <Press onPress={() => setEdit(true)} accessibilityRole="button" style={{ backgroundColor: color.card, borderRadius: radius.card, padding: 12, flexDirection: 'row', gap: 14, alignItems: 'center', ...shadow.card }}>
-          <ClipFrame width={W} height={(W * 16) / 9} radius={12} texts={lt.onScreen ? [{ ...text, text: lt.onScreen }] : []} />
+          <ClipFrame width={W} height={(W * 16) / 9} radius={12} texts={lt.onScreen ? [shown] : []} />
           <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
             <Label>Text on screen</Label>
             {pend('onScreen') ? (
               <ShimmerLine />
             ) : (
               <Text numberOfLines={5} style={{ fontSize: 14, lineHeight: 21, fontWeight: lt.onScreen ? '500' : '400', color: lt.onScreen ? color.ink : color.grey3 }}>
-                {lt.onScreen || 'Stays up for all 7 seconds'}
+                {lt.onScreen || `${LONG_TEXT_SECONDS} seconds, one clip`}
               </Text>
             )}
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
@@ -118,7 +114,7 @@ export function LongTextForm({ lt, set, ai, setAi, editingExisting }: LongTextFo
           />
         )}
       </ScrollView>
-      <TextOnScreenEditor open={edit} title="7 seconds" text={text} onChange={(t) => set({ doc: { texts: t.text.trim() ? [t] : [], overlays: [] }, onScreen: t.text })} onDone={() => setEdit(false)} />
+      <TextOnScreenEditor open={edit} title={`${LONG_TEXT_SECONDS} seconds`} text={text} onChange={(t) => set({ doc: null, onScreen: t.text })} onDone={() => setEdit(false)} />
     </>
   );
 }

@@ -47,7 +47,7 @@ export async function listReviewSiblings(params: {
   creatorId?: string;
   briefId?: string;
 }): Promise<AssignmentQueueItem[]> {
-  const all = await listAssignmentQueue();
+  const all = await listAssignmentQueue(params.companyId);
   return all.filter(
     (a) =>
       a.company_id === params.companyId &&

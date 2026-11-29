@@ -1,6 +1,12 @@
 // Dev only: the marketplace screens with sample data. ?view= picks one:
 // creator (default), listing, offered, sign, invite, applied, profile, admin, applicants, editor.
 // ?sheet=creator|filters|invite|thread opens a sheet on the admin and applied views.
+//
+// Creator list states: creator, incomplete, loading, failed, none (no campaigns),
+// mine (&seg=active|applied|past), mine-loading, mine-none.
+// Campaign page states: listing (&id=l1..l12 picks the campaign, &profile=missing,
+// &posts=0 hides top posts, &legal=missing asks for legal details before Apply, &accept=1 accepts on Apply), member, declined, closed, full, legal (legal details
+// missing at signing), plus offered, sign, invite, applied from above.
 import { useState } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
@@ -12,11 +18,11 @@ import { ListingScreen } from '../../components/marketplace/ListingScreen';
 import { ThreadSheet } from '../../components/marketplace/MessageThread';
 import { ResumeEditor, type Tab } from '../../components/marketplace/ResumeEditor';
 import { NO_FILTERS, matchesFilters, sortCreators, type CreatorFilters, type CreatorSort, type MarketCreator } from '../../lib/marketplace';
-import { PREVIEW_CAMPAIGNS, PREVIEW_CREATORS, PREVIEW_FEED, PREVIEW_LISTING, PREVIEW_OFFER_CONTRACT, PREVIEW_RESUME, previewThread } from '../../lib/marketplace-preview';
+import { PREVIEW_CAMPAIGNS, PREVIEW_CREATORS, PREVIEW_FEED, PREVIEW_LISTING, PREVIEW_MEMBER, PREVIEW_OFFER_CONTRACT, PREVIEW_RESUME, PREVIEW_TOP_POSTS, previewThread, previewTopPostThumb } from '../../lib/marketplace-preview';
 
 export default function Preview() {
   const router = useRouter();
-  const { view = 'creator', sheet, tab } = useLocalSearchParams<{ view?: string; sheet?: string; tab?: string }>();
+  const { view = 'creator', sheet, tab, id, profile, posts, seg, legal, accept } = useLocalSearchParams<{ view?: string; sheet?: string; tab?: string; id?: string; profile?: string; posts?: string; seg?: string; legal?: string; accept?: string }>();
   const [scope, setScope] = useState<MarketScope>(view === 'applicants' ? 'applicants' : 'all');
   const [sort, setSort] = useState<CreatorSort>('match');
   const [filters, setFilters] = useState<CreatorFilters>(NO_FILTERS);
@@ -28,18 +34,39 @@ export default function Preview() {
   const [unread, setUnread] = useState<Record<string, number>>({ a1: 1 });
   const [companySide] = useState(() => previewThread('company'));
   const [creatorSide] = useState(() => previewThread('creator'));
-  const go = (v: string) => router.push({ pathname: '/dev-preview/market', params: { view: v } });
 
-  if (view === 'listing' || view === 'sign' || view === 'offered' || view === 'invite' || view === 'applied') {
-    // sign and offered: the company accepted, the creator's own agreement is waiting.
+  const go = (v: string, params: Record<string, string> = {}) => router.push({ pathname: '/dev-preview/market', params: { view: v, ...params } });
+  const goListing = (listingId: string) => go('listing', { id: listingId });
+
+  if (['listing', 'sign', 'offered', 'invite', 'applied', 'member', 'declined', 'closed', 'full', 'legal'].includes(view)) {
+    const picked = PREVIEW_FEED.find((l) => l.id === id) ?? PREVIEW_FEED[0];
+    // sign, offered and legal: the company accepted, the creator's own agreement is waiting.
     const offer = { ...PREVIEW_FEED[0], application_id: 'a-offer', application_status: 'offered' as const, contract_body: PREVIEW_OFFER_CONTRACT };
-    const listing = view === 'invite' ? PREVIEW_FEED[1] : view === 'applied' ? PREVIEW_FEED[2] : view === 'sign' || view === 'offered' ? offer : PREVIEW_FEED[0];
+    const listing =
+      view === 'invite'
+        ? PREVIEW_FEED[1]
+        : view === 'applied'
+          ? PREVIEW_FEED[2]
+          : view === 'sign' || view === 'offered' || view === 'legal'
+            ? offer
+            : view === 'member'
+              ? { ...picked, ...PREVIEW_MEMBER }
+              : view === 'declined'
+                ? { ...picked, application_id: 'a-no', application_status: 'declined' as const }
+                : view === 'closed'
+                  ? { ...picked, status: 'closed' as const }
+                  : view === 'full'
+                    ? { ...picked, spots: 25, spots_left: 0 }
+                    : picked;
     return (
       <ListingScreen
+        key={`${view}-${listing.id}`}
         listing={listing}
-        resume={PREVIEW_RESUME}
+        resume={profile === 'missing' ? { ...PREVIEW_RESUME, birth_year: null } : PREVIEW_RESUME}
         defaultName="Maya Torres"
-        initialStep={view === 'sign' ? 'sign' : 'view'}
+        initialStep={view === 'sign' || view === 'legal' ? 'sign' : 'view'}
+        legalReady={view !== 'legal' && legal !== 'missing'}
+        onLegal={() => undefined}
         onBack={() => router.back()}
         onEditProfile={() => go('profile')}
         onEnterCompany={() => router.back()}
@@ -47,7 +74,9 @@ export default function Preview() {
         unread={listing.application_id ? 1 : 0}
         messages={creatorSide}
         initialThread={sheet === 'thread'}
-        onApply={async () => ({ status: 'applied', start_date: null })}
+        topPosts={posts === '0' ? [] : PREVIEW_TOP_POSTS}
+        topPostThumb={previewTopPostThumb}
+        onApply={async () => ({ status: accept ? 'offered' : 'applied', start_date: null })}
         onSign={async () => ({ status: 'accepted', start_date: new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10) })}
       />
     );
@@ -114,14 +143,21 @@ export default function Preview() {
     );
   }
 
+  const mineView = view === 'mine' || view === 'mine-loading' || view === 'mine-none';
   return (
     <CreatorMarketScreen
-      listings={PREVIEW_FEED}
+      key={view}
+      listings={view === 'loading' || view === 'failed' ? null : view === 'none' ? [] : PREVIEW_FEED}
+      failed={view === 'failed'}
       resume={view === 'incomplete' ? { ...PREVIEW_RESUME, birth_year: null } : PREVIEW_RESUME}
-      onOpen={(l) => go(l.application_status === 'invited' ? 'invite' : l.application_status === 'applied' ? 'applied' : 'listing')}
-      campaigns={PREVIEW_CAMPAIGNS}
+      legalReady={legal !== 'missing'}
+      onLegal={() => undefined}
+      onRefresh={() => undefined}
+      onOpen={(l) => goListing(l.id)}
+      campaigns={view === 'mine-loading' || view === 'loading' || view === 'failed' ? null : view === 'mine-none' || view === 'none' ? [] : PREVIEW_CAMPAIGNS}
       messageUnread={{ 'a-glow': 1 }}
-      initialTab={view === 'mine' ? 'mine' : undefined}
+      initialTab={mineView ? 'mine' : undefined}
+      initialMine={seg === 'applied' || seg === 'past' ? seg : undefined}
       onOpenCampaign={(c) => (c.kind === 'active' ? undefined : go('applied'))}
       onLeave={async () => undefined}
       onEditProfile={() => go('profile')}

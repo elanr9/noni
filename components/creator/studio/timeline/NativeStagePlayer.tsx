@@ -7,6 +7,7 @@ import { StyleSheet } from 'react-native';
 
 import { documentDurationMs, type VideoDocument } from '../../../../lib/edit-document';
 import { useStudioStore } from '../../../../lib/studio-store';
+import { resolveLocalUri } from '../../../../lib/studio-uploads';
 import {
   VideoEditorPreview,
   hasNativeVideo,
@@ -29,10 +30,14 @@ export function NativeStagePlayer(props: { doc: VideoDocument }): JSX.Element | 
   const setPlayhead = useStudioStore((s) => s.setPlayhead);
   const setPlaying = useStudioStore((s) => s.setPlaying);
 
-  const timeline = useMemo(() => toNativeBlockTimeline(doc), [doc]);
+  // Each take as it is on this phone now: iOS moves the app's folder on an update, and a stored path goes stale.
+  const assets = doc.assets;
+  const here = useMemo(() => assets.map((a) => (a.kind === 'video' && a.localUri ? { ...a, localUri: resolveLocalUri(a.localUri) } : a)), [assets]);
+  const timeline = useMemo(() => toNativeBlockTimeline({ ...doc, assets: here }), [doc, here]);
   const shown = useThrottledValue(timeline, REBUILD_THROTTLE_MS);
   const hasVideo = hasNativeVideo(shown);
-  useJsClock(!hasVideo, documentDurationMs(doc));
+  const totalMs = documentDurationMs(doc);
+  useJsClock(!hasVideo, totalMs);
 
   const lastEmitted = useRef(-1);
   const warned = useRef(false);
@@ -67,7 +72,7 @@ export function NativeStagePlayer(props: { doc: VideoDocument }): JSX.Element | 
     // One notice per editor visit; the timeline keeps working without the preview.
     if (warned.current) return;
     warned.current = true;
-    toast.error('The preview could not play this clip. Your edit is still saved.');
+    toast.error('Preview could not play this clip');
   };
 
   return (
@@ -76,7 +81,12 @@ export function NativeStagePlayer(props: { doc: VideoDocument }): JSX.Element | 
       timeline={shown}
       playing={playing}
       onTime={onTime}
-      onEnd={() => setPlaying(false)}
+      onEnd={() => {
+        // Park on the last frame's time so the clock reads the full length and Play starts over.
+        lastEmitted.current = totalMs;
+        setPlayhead(totalMs);
+        setPlaying(false);
+      }}
       onError={onError}
       style={StyleSheet.absoluteFill}
     />

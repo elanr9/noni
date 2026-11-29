@@ -10,7 +10,7 @@ import Animated, { cancelAnimation, runOnJS, useAnimatedStyle, useSharedValue, w
 
 import { addDays, DAY_LETTERS, sameDay, sunday, today } from '../../../../lib/v2-format';
 import { color, motion, radius, shadow } from '../../../../theme/v2';
-import { Icon, Press, TabPane, tap } from '../../../v2';
+import { Icon, Press, TabPane, tap, useSwipeBlock } from '../../../v2';
 
 /** Drag past the first or last page moves at a quarter speed. */
 const RESIST = 0.25;
@@ -139,6 +139,7 @@ function Pager({ index, onIndex, min, max, render, heightOf, ref }: PagerProps) 
     },
   }));
 
+  const block = useSwipeBlock();
   const pan = Gesture.Pan()
     .activeOffsetX([-8, 8])
     .failOffsetY([-12, 12])
@@ -175,7 +176,7 @@ function Pager({ index, onIndex, min, max, render, heightOf, ref }: PagerProps) 
 
   return (
     <GestureDetector gesture={pan}>
-      <Animated.View style={[{ overflow: 'hidden' }, frame]} onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)}>
+      <Animated.View {...block} style={[{ overflow: 'hidden' }, frame]} onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)}>
         {w > 0 ? (
           // The margin moves with the index in the same commit that swaps the pages, so a page never shifts.
           <Animated.View style={[{ flexDirection: 'row', alignItems: 'flex-start', width: w * 3, marginLeft: (index - 1) * w }, track]}>

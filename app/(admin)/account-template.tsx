@@ -1,67 +1,25 @@
-import { useCallback, useEffect, useState } from 'react';
-import {
-  Alert,
-  Image,
-  Linking,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+// Account template: what every creator account copies. Three things on one
+// screen that never scrolls: the bio, the link in bio, and a screenshot of a
+// profile that gets it right, shown full width from its top.
+import { useEffect, useState } from 'react';
+import { Image, Keyboard, Pressable, Text, View } from 'react-native';
 import { router, Stack } from 'expo-router';
+import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 
-import { CopyChip } from '../../components/admin/approval/CopyChip';
-import {
-  AdminScreen,
-  PushHeader,
-  SectionLabel,
-  SkeletonCard,
-  SkeletonLine,
-} from '../../components/admin/shared';
-import { Button } from '../../components/ui/Button';
-import { Icon } from '../../components/ui/Icon';
-import { PressableScale } from '../../components/ui/PressableScale';
+import { Button, Field, Icon, Label, Press, Screen, Skeleton } from '../../components/v2';
+import { toast } from '../../components/v2/Toast';
+import { getAccountTemplate, saveAccountTemplate, uploadTemplateAsset, type AccountTemplate } from '../../lib/account-template';
 import { useAuth } from '../../lib/auth';
-import {
-  getAccountTemplate,
-  saveAccountTemplate,
-  uploadTemplateAsset,
-  type AccountTemplate,
-} from '../../lib/account-template';
-import { useCompanyNiche } from '../../lib/company-copy-api';
-import { resolveCompanyNiche, suggestAccountNames } from '../../lib/company-copy';
 import { signedVerificationUrl } from '../../lib/creator-accounts-api';
-import { borderWidth, color, radiusAdmin, type } from '../../theme/tokens';
+import { color, radius, shadow } from '../../theme/v2';
 
-const EMPTY: AccountTemplate = {
-  instagramBio: '',
-  tiktokBio: '',
-  instagramLink: '',
-  profilePicturePath: null,
-  exampleScreenshotPath: null,
-  niche: '',
-  searchPhrases: [],
-};
+const EMPTY: AccountTemplate = { instagramBio: '', tiktokBio: '', instagramLink: '', profilePicturePath: null, exampleScreenshotPath: null, niche: '', searchPhrases: [] };
 
-/** One search phrase per line in the editor. */
-function splitPhrases(text: string): string[] {
-  return text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
-}
-
-/** Wide profile-header crop (avatar + bio), not a full phone frame. */
-const EXAMPLE_ASPECT = 2.6;
-
-async function pickImage(): Promise<string | null> {
-  const result = await ImagePicker.launchImageLibraryAsync({
-    mediaTypes: ['images'],
-    quality: 0.85,
-  });
-  return result.canceled ? null : result.assets[0]?.uri ?? null;
-}
+/** The example's box, width over height: the top of a profile, never a whole phone screen. */
+const BOX = 3 / 2;
+/** A picture wider than the box gets a shorter box, down to this. */
+const BOX_WIDEST = 3;
 
 function goBack() {
   if (router.canGoBack()) router.back();
@@ -71,396 +29,146 @@ function goBack() {
 export default function AccountTemplateScreen() {
   const { profile, permissions } = useAuth();
   const canEdit = permissions.edit_account_template;
+  const companyId = profile?.active_company_id ?? null;
   const [template, setTemplate] = useState<AccountTemplate>(EMPTY);
-  const [searchText, setSearchText] = useState('');
-  const company = useCompanyNiche();
-  const [screenshotUrl, setScreenshotUrl] = useState<string | null>(null);
-  const [pictureUrl, setPictureUrl] = useState<string | null>(null);
+  const [bio, setBio] = useState('');
+  const [link, setLink] = useState('');
+  /** A picture picked on this visit, shown at once and uploaded on Save. */
+  const [picked, setPicked] = useState<{ uri: string; mimeType: string | null } | null>(null);
+  const [shot, setShot] = useState<string | null>(null);
+  /** The picture's width over height, once known. */
+  const [aspect, setAspect] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async () => {
-    if (!profile) return;
-    try {
-      const saved = await getAccountTemplate(profile.active_company_id);
-      if (saved !== null) {
-        setTemplate(saved);
-        setSearchText(saved.searchPhrases.join('\n'));
-        if (saved.exampleScreenshotPath !== null) {
-          setScreenshotUrl(
-            await signedVerificationUrl(saved.exampleScreenshotPath).catch(() => null),
-          );
-        }
-        if (saved.profilePicturePath !== null) {
-          setPictureUrl(
-            await signedVerificationUrl(saved.profilePicturePath).catch(() => null),
-          );
-        }
-      }
-    } catch (e) {
-      Alert.alert('Could not load', e instanceof Error ? e.message : 'Try again');
-    } finally {
-      setLoading(false);
-    }
-  }, [profile]);
-
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!companyId) return;
+    let live = true;
+    void (async () => {
+      try {
+        const saved = await getAccountTemplate(companyId);
+        const url = saved?.exampleScreenshotPath ? await signedVerificationUrl(saved.exampleScreenshotPath).catch(() => null) : null;
+        if (!live) return;
+        if (saved) {
+          setTemplate(saved);
+          setBio(saved.instagramBio || saved.tiktokBio);
+          setLink(saved.instagramLink);
+          setShot(url);
+        }
+      } catch {
+        if (live) toast.error("Couldn't load the template");
+      } finally {
+        if (live) setLoading(false);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [companyId]);
 
-  const persist = async (next: AccountTemplate) => {
-    if (!profile) return;
-    await saveAccountTemplate(profile.active_company_id, next);
+  const image = picked?.uri ?? shot;
+  useEffect(() => {
+    if (!image) return;
+    let live = true;
+    Image.getSize(
+      image,
+      (w, h) => {
+        if (live && w > 0 && h > 0) setAspect(w / h);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [image]);
+
+  const pick = async () => {
+    // A focused field takes the keyboard back when the picker closes.
+    Keyboard.dismiss();
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.85 });
+    const asset = result.canceled ? null : result.assets[0];
+    if (asset) setPicked({ uri: asset.uri, mimeType: asset.mimeType ?? null });
   };
 
-  const replaceScreenshot = async () => {
-    if (!profile) return;
-    const uri = await pickImage();
-    if (uri === null) return;
+  const paste = async () => {
+    const got = (await Clipboard.getStringAsync().catch(() => '')).trim();
+    if (got) setLink(got);
+  };
+
+  const save = async () => {
+    if (!companyId) return;
+    Keyboard.dismiss();
     setBusy(true);
     try {
-      const path = await uploadTemplateAsset(
-        profile.active_company_id,
-        'example-screenshot',
-        uri,
-      );
-      const next = {
-        ...template,
-        searchPhrases: splitPhrases(searchText),
-        exampleScreenshotPath: path,
-      };
-      await persist(next);
-      setTemplate(next);
-      setScreenshotUrl(await signedVerificationUrl(path).catch(() => null));
+      const path = picked ? await uploadTemplateAsset(companyId, 'example-screenshot', picked.uri, picked.mimeType) : template.exampleScreenshotPath;
+      // One bio for both apps.
+      await saveAccountTemplate(companyId, { ...template, instagramBio: bio.trim(), tiktokBio: bio.trim(), instagramLink: link.trim(), exampleScreenshotPath: path });
+      toast.success('Saved');
+      goBack();
     } catch (e) {
-      Alert.alert('Could not upload', e instanceof Error ? e.message : 'Try again');
-    } finally {
+      console.warn('account template save failed', e);
+      toast.error("Couldn't save. Try again.");
       setBusy(false);
     }
   };
 
-  const saveCopy = async () => {
-    if (!profile) return;
-    setBusy(true);
-    try {
-      const next = { ...template, searchPhrases: splitPhrases(searchText) };
-      await persist(next);
-      setTemplate(next);
-      Alert.alert('Saved', 'Creators see the updated template on their setup screen.');
-    } catch (e) {
-      Alert.alert('Could not save', e instanceof Error ? e.message : 'Try again');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  // Live preview: what setup will suggest with the niche as typed.
-  const nameIdeas = suggestAccountNames(
-    'Sam Lee',
-    resolveCompanyNiche({
-      companyName: company.companyName,
-      slug: company.slug,
-      templateNiche: template.niche || company.niche,
-      hashtags: company.keywords,
-    }),
-  );
+  const changed = picked !== null || bio.trim() !== (template.instagramBio || template.tiktokBio) || link.trim() !== template.instagramLink;
+  const box = image && aspect ? Math.min(BOX_WIDEST, Math.max(BOX, aspect)) : BOX;
 
   return (
-    <AdminScreen
-      actionBar={
-        loading || !canEdit ? undefined : (
-          <Button size="md" variant="primary" block disabled={busy} onPress={() => void saveCopy()}>
-            Save
-          </Button>
-        )
-      }
-    >
+    <Screen back={goBack} title="Account template" footer={canEdit && !loading ? <Button label={busy ? 'Saving' : 'Save'} disabled={busy || !changed} onPress={() => void save()} /> : undefined}>
       <Stack.Screen options={{ headerShown: false }} />
-      <PushHeader
-        title="Account template"
-        subtitle="Creators see the same values during setup"
-        onBack={goBack}
-      />
-
       {loading ? (
-        <View style={styles.skeletons}>
-          <SkeletonLine width="88%" height={14} radius={6} />
-          <SkeletonLine width="64%" height={14} radius={6} />
-          <SkeletonCard height={140} />
-          <SkeletonCard height={140} />
+        <View style={{ paddingHorizontal: 20, paddingTop: 8 }}>
+          <Skeleton h={96} />
+          <Skeleton h={52} />
+          <Skeleton h={220} />
         </View>
       ) : (
-        <>
-          <Text style={styles.body}>
-            {canEdit
-              ? `The standard for a creator account. Creators copy the bios and Instagram link, then match the example look. Setup suggests display names like ${nameIdeas.displayNames[0]} and usernames like ${nameIdeas.usernames[0] ?? 'sam.creates'}, built from your niche.`
-              : 'The standard for a creator account. Your Noni admin manages this template; you can view it but not change it.'}
-          </Text>
-
-          <SectionLabel style={styles.sectionLabel}>Niche</SectionLabel>
-          <View style={styles.fieldCard}>
-            <TextInput
-              style={styles.linkInput}
-              value={template.niche}
-              onChangeText={(niche) => setTemplate((t) => ({ ...t, niche }))}
-              placeholder={company.niche ?? 'What the feed should be about, e.g. home workouts'}
-              placeholderTextColor={color.slate400}
-              autoCorrect={false}
-              editable={canEdit}
-            />
-          </View>
-          <Text style={styles.fieldHint}>
-            Used for suggested handles, the warm-up steps and the feed check.
-          </Text>
-
-          <SectionLabel style={styles.sectionLabel}>Warm-up searches</SectionLabel>
-          <View style={styles.fieldCard}>
-            <TextInput
-              style={styles.bioInput}
-              value={searchText}
-              onChangeText={setSearchText}
-              placeholder={
-                company.searchPhrases.length > 0
-                  ? company.searchPhrases.join('\n')
-                  : 'One search per line, the way your audience would type it'
-              }
-              placeholderTextColor={color.slate400}
-              autoCapitalize="none"
-              multiline
-              editable={canEdit}
-            />
-          </View>
-          <Text style={styles.fieldHint}>
-            Creators search these while warming up a fresh account.
-          </Text>
-
-          <SectionLabel style={styles.sectionLabel}>Instagram bio</SectionLabel>
-          <View style={styles.fieldCard}>
-            <TextInput
-              style={styles.bioInput}
-              value={template.instagramBio}
-              onChangeText={(instagramBio) =>
-                setTemplate((t) => ({ ...t, instagramBio }))
-              }
-              placeholder="Exact Instagram bio creators should use"
-              placeholderTextColor={color.slate400}
-              multiline
-              editable={canEdit}
-            />
-            <View style={styles.fieldFooter}>
-              <CopyChip value={template.instagramBio} label="Instagram bio" />
-            </View>
-          </View>
-
-          <SectionLabel style={styles.sectionLabel}>Link in bio</SectionLabel>
-          <View style={styles.fieldCard}>
-            <View style={styles.linkRow}>
-              <TextInput
-                style={styles.linkInput}
-                value={template.instagramLink}
-                onChangeText={(instagramLink) =>
-                  setTemplate((t) => ({ ...t, instagramLink }))
-                }
-                placeholder={company.slug ? `${company.slug}.com` : 'yourbrand.com'}
-                placeholderTextColor={color.slate400}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="url"
-                editable={canEdit}
-              />
-              <CopyChip value={template.instagramLink} label="link in bio" />
-            </View>
-          </View>
-
-          <SectionLabel style={styles.sectionLabel}>TikTok bio</SectionLabel>
-          <View style={styles.fieldCard}>
-            <TextInput
-              style={styles.bioInput}
-              value={template.tiktokBio}
-              onChangeText={(tiktokBio) => setTemplate((t) => ({ ...t, tiktokBio }))}
-              placeholder="Exact TikTok bio creators should use"
-              placeholderTextColor={color.slate400}
-              multiline
-              editable={canEdit}
-            />
-            <View style={styles.fieldFooter}>
-              <CopyChip value={template.tiktokBio} label="TikTok bio" />
-            </View>
-          </View>
-
-          <SectionLabel style={styles.sectionLabel}>Profile picture</SectionLabel>
-          <View style={styles.pictureCard}>
-            <View style={styles.pictureThumb}>
-              {pictureUrl !== null ? (
-                <Image
-                  source={{ uri: pictureUrl }}
-                  resizeMode="cover"
-                  style={StyleSheet.absoluteFill}
-                />
-              ) : (
-                <Icon name="circle-user-round" size={26} color={color.slate300} />
-              )}
-            </View>
-            <View style={styles.pictureText}>
-              <Text style={styles.pictureTitle}>1080 × 1080</Text>
-              <Text style={styles.pictureMeta}>
-                {pictureUrl !== null
-                  ? 'Every creator account uses this picture.'
-                  : 'No profile picture yet.'}
-              </Text>
-            </View>
-            {pictureUrl !== null && (
-              <Button
-                size="sm"
-                variant="tint"
-                onPress={() => void Linking.openURL(pictureUrl)}
-              >
-                Download
-              </Button>
-            )}
-          </View>
-
-          <SectionLabel style={styles.sectionLabel}>Example account</SectionLabel>
-          <PressableScale
+        // A tap off the fields puts the keyboard away: the bio has no Done key.
+        <Pressable accessible={false} onPress={Keyboard.dismiss} style={{ flex: 1, paddingHorizontal: 20, paddingTop: 8 }}>
+          <Label style={{ marginBottom: 8 }}>Bio</Label>
+          <Field value={bio} onChange={setBio} multiline editable={canEdit} maxLength={150} style={{ marginBottom: 18 }} />
+          <Label style={{ marginBottom: 8 }}>Link in bio</Label>
+          <Field
+            value={link}
+            onChange={setLink}
+            editable={canEdit}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            right={
+              canEdit ? (
+                <Press accessibilityRole="button" onPress={() => void paste()} hitSlop={10}>
+                  <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.blueDeep }}>Paste</Text>
+                </Press>
+              ) : undefined
+            }
+            style={{ marginBottom: 18 }}
+          />
+          <Label style={{ marginBottom: 8 }}>Example account</Label>
+          <Press
             accessibilityRole="button"
-            accessibilityLabel="Replace example account screenshot"
-            disabled={busy || !canEdit}
-            onPress={() => void replaceScreenshot()}
-            style={styles.screenshotSlot}
+            accessibilityLabel={image ? 'Change screenshot' : 'Add screenshot'}
+            disabled={!canEdit || busy}
+            onPress={() => void pick()}
+            scaleTo={0.985}
+            style={{ width: '100%', aspectRatio: box, borderRadius: radius.card, backgroundColor: color.card, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', ...shadow.card }}
           >
-            {screenshotUrl !== null ? (
-              <Image
-                source={{ uri: screenshotUrl }}
-                style={styles.screenshot}
-                resizeMode="cover"
-              />
+            {image ? (
+              // Pinned to the top: a profile's name, bio and link sit at the top of its screenshot.
+              <Image source={{ uri: image }} style={{ position: 'absolute', top: 0, left: 0, width: '100%', aspectRatio: aspect ?? BOX }} />
             ) : (
-              <Text style={styles.slotText}>
-                Tap to add a profile header screenshot of an example account
-              </Text>
+              <View style={{ alignItems: 'center', gap: 10 }}>
+                <View style={{ width: 52, height: 52, borderRadius: radius.pill, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name="add_photo_alternate" size={26} color={color.blue} />
+                </View>
+                {canEdit ? <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.blueDeep }}>Add screenshot</Text> : null}
+              </View>
             )}
-          </PressableScale>
-          <Text style={styles.barLine}>
-            This is the bar. Same bio shape, same grid, nothing off topic.
-          </Text>
-        </>
+          </Press>
+        </Pressable>
       )}
-    </AdminScreen>
+    </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  skeletons: {
-    gap: 12,
-  },
-  body: {
-    fontSize: type.size.chip,
-    lineHeight: type.size.chip * 1.5,
-    fontWeight: type.weight.regular,
-    color: color.slate500,
-  },
-  sectionLabel: {
-    marginTop: 18,
-    marginBottom: 8,
-  },
-  fieldCard: {
-    gap: 8,
-    padding: 12,
-    borderRadius: radiusAdmin.lg,
-    backgroundColor: color.white,
-    borderWidth: borderWidth.hair,
-    borderColor: color.line,
-  },
-  bioInput: {
-    minHeight: 84,
-    textAlignVertical: 'top',
-    fontSize: type.size.bodySm,
-    lineHeight: type.size.bodySm * 1.45,
-    color: color.ink,
-    padding: 0,
-  },
-  fieldHint: {
-    marginTop: 6,
-    fontSize: type.size.chip,
-    lineHeight: type.size.chip * 1.4,
-    color: color.slate500,
-  },
-  fieldFooter: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-  },
-  linkRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  linkInput: {
-    flex: 1,
-    fontSize: type.size.bodySm,
-    color: color.ink,
-    padding: 0,
-  },
-  pictureCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    padding: 12,
-    borderRadius: radiusAdmin.lg,
-    backgroundColor: color.white,
-    borderWidth: borderWidth.hair,
-    borderColor: color.line,
-  },
-  pictureThumb: {
-    width: 56,
-    height: 56,
-    borderRadius: radiusAdmin.pill,
-    backgroundColor: color.fillQuiet,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  pictureText: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  pictureTitle: {
-    fontSize: type.size.meta,
-    fontWeight: type.weight.bold,
-    color: color.ink,
-  },
-  pictureMeta: {
-    fontSize: type.size.label,
-    fontWeight: type.weight.semibold,
-    color: color.slate500,
-  },
-  screenshotSlot: {
-    width: '100%',
-    aspectRatio: EXAMPLE_ASPECT,
-    borderRadius: radiusAdmin.lg,
-    backgroundColor: color.white,
-    borderWidth: borderWidth.hair,
-    borderColor: color.line,
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  screenshot: {
-    width: '100%',
-    height: '100%',
-  },
-  slotText: {
-    fontSize: type.size.chip,
-    fontWeight: type.weight.semibold,
-    color: color.slate500,
-    textAlign: 'center',
-    paddingHorizontal: 14,
-  },
-  barLine: {
-    marginTop: 8,
-    fontSize: type.size.chip,
-    lineHeight: type.size.chip * 1.45,
-    fontWeight: type.weight.semibold,
-    color: color.slate500,
-  },
-});

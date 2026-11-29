@@ -44,6 +44,13 @@ Deno.serve(async (req) => {
       return jsonResponse({ success: true, already_set_up: true });
     }
 
+    // Legal details come first (migration 181): given once, for every company.
+    const { data: legalReady, error: legalError } = await admin.rpc('creator_legal_ready', { p_user: caller.userId });
+    if (legalError) throw legalError;
+    if (legalReady !== true) {
+      return jsonResponse({ error: 'Add your legal details first.', code: 'legal_required' }, 400);
+    }
+
     // Test company (migration 146): no bank exists yet, so the creator is
     // marked ready with a placeholder recipient. The payout run pays test
     // companies on paper only, so this id is never sent to Mercury.

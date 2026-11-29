@@ -70,7 +70,9 @@ export default function PostThreadScreen() {
 
   const rows = useMemo<ChatRow[] | null>(() => {
     if (!data) return null;
-    const out: ChatRow[] = data.messages.map((m) => {
+    // A post shared into another creator's thread carries this post's id too; that message is not part of this post's history.
+    const owner = data.summary?.creatorId;
+    const out: ChatRow[] = data.messages.filter((m) => !owner || m.creatorId === owner).map((m) => {
       const { media, text: body } = parseMessageMedia(m.body);
       return {
         id: `m:${m.id}`,
@@ -167,7 +169,7 @@ export default function PostThreadScreen() {
 
   const waiting = data?.events.some((e) => e.waiting) ?? false;
   const formatLabel = summary?.format === 'photo_carousel' ? 'Slideshow' : 'Reel';
-  const post = summary ? toChatPost(summary) : null;
+  const post = summary ? toChatPost(summary, summary.creatorId) : null;
 
   return (
     <>

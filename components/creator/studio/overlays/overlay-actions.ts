@@ -33,9 +33,10 @@ export function applyGesture(update: VideoUpdate): void {
 }
 
 export function selectOverlay(overlayId: string | null): void {
-  useStudioStore
-    .getState()
-    .select(overlayId === null ? null : { kind: 'overlay', overlayId });
+  const store = useStudioStore.getState();
+  // A selected overlay must stay on screen: playback would run it off its window.
+  if (overlayId !== null) store.setPlaying(false);
+  store.select(overlayId === null ? null : { kind: 'overlay', overlayId });
 }
 
 export function deleteOverlay(overlayId: string): void {

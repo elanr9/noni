@@ -4,27 +4,27 @@ import { useFocusEffect, useRouter } from 'expo-router';
 
 import { useAuth } from '../../../lib/auth';
 import { space } from '../../../theme/v2';
+import { companyLogoUrl } from '../../../lib/companies-api';
 import { useCompany } from '../../../lib/company-context';
 import { loadCreatorInbox, type CreatorInbox as CreatorInboxData } from '../../../lib/creator-inbox-api';
-import { ContextRow } from '../../shared';
+import { CompanyChips, inCreatorFilter } from '../../shared';
 import { InboxScreen, type InboxData, type InboxDm } from '../../shared/messages';
 import { Screen } from '../../v2';
 import { toast } from '../../v2/Toast';
 import { LoadError } from './LoadError';
 
 const POLL_MS = 20_000;
-const FILTERS = ['All', 'Unread', 'Team', 'Channels'] as const;
 
 /** Creator inbox: the thread with the team, DMs with each manager, channels. */
 export function CreatorInbox() {
   const router = useRouter();
   const { profile } = useAuth();
-  const { active } = useCompany();
-  const companyId = profile?.active_company_id ?? null;
+  const { creatorCompanies, creatorFilter, enterCompany } = useCompany();
   const meId = profile?.id ?? null;
-  const companyName = active?.name ?? 'Your team';
+  const ids = creatorCompanies.map((c) => c.companyId).join(',');
+  const many = creatorCompanies.length > 1;
 
-  const [inbox, setInbox] = useState<CreatorInboxData | null>(null);
+  const [inbox, setInbox] = useState<{ companyId: string; name: string; logo: string | null; inbox: CreatorInboxData }[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [failed, setFailed] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -34,10 +34,12 @@ export function CreatorInbox() {
 
   /** manual: a pull to refresh or Retry, which says when it fails; polls stay quiet. */
   const load = useCallback(async (manual = false) => {
-    if (!companyId || !meId) return;
+    if (!ids || !meId) return;
     const mine = ++seq.current;
     try {
-      const next = await loadCreatorInbox(companyId, meId);
+      const next = await Promise.all(
+        creatorCompanies.map(async (c) => ({ companyId: c.companyId, name: c.name, logo: companyLogoUrl(c.logoPath), inbox: await loadCreatorInbox(c.companyId, meId) })),
+      );
       if (mine === seq.current) {
         setInbox(next);
         setFailed(false);
@@ -51,7 +53,8 @@ export function CreatorInbox() {
       setRefreshing(false);
       setRetrying(false);
     }
-  }, [companyId, meId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ids, meId]);
 
   useEffect(() => {
     retry.current = () => void load(true);
@@ -67,16 +70,21 @@ export function CreatorInbox() {
 
   const data = useMemo<InboxData | null>(() => {
     if (!inbox) return null;
-    const dms: InboxDm[] = [
-      { id: 'team', kind: 'team', name: `${companyName} team`, photo: null, tone: 'blue', online: false, last: inbox.team.preview, lastAt: inbox.team.lastMessageAt, unread: inbox.team.unread },
-      ...inbox.dms.map((d): InboxDm => ({ id: `dm:${d.chatId}`, kind: 'team', name: d.name, photo: null, tone: 'pink', online: false, last: d.preview, lastAt: d.lastMessageAt, unread: d.unread })),
-    ];
+    const shown = inbox.filter((x) => inCreatorFilter(creatorFilter, x.companyId));
+    // Ids carry the company so a tap can point the app at it first.
+    const dms: InboxDm[] = shown.flatMap(({ companyId, name, logo, inbox: box }) => [
+      // The team thread wears the company's logo.
+      { id: `team:${companyId}`, kind: 'team' as const, name: `${name} team`, photo: logo, tone: 'blue' as const, online: false, last: box.team.preview, lastAt: box.team.lastMessageAt, unread: box.team.unread },
+      ...box.dms.map((d): InboxDm => ({ id: `dm:${companyId}:${d.chatId}`, kind: 'team', name: many ? `${d.name}, ${name}` : d.name, photo: null, tone: 'pink', online: false, last: d.preview, lastAt: d.lastMessageAt, unread: d.unread })),
+    ]);
     return {
       review: null,
       dms: dms.sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? '')),
-      channels: inbox.channels.map((c) => ({ id: c.chatId, name: c.isGeneral ? '#general' : `#${c.name}`, last: c.preview, lastAt: c.lastMessageAt, unread: c.unread })),
+      channels: shown.flatMap(({ companyId, name, inbox: box }) =>
+        box.channels.map((c) => ({ id: `${companyId}:${c.chatId}`, name: `${c.isGeneral ? '#general' : `#${c.name}`}${many ? ` ${name}` : ''}`, last: c.preview, lastAt: c.lastMessageAt, unread: c.unread })),
+      ),
     };
-  }, [inbox, companyName]);
+  }, [inbox, creatorFilter, many]);
 
   if (failed && !inbox) {
     return (
@@ -98,18 +106,23 @@ export function CreatorInbox() {
   return (
     <InboxScreen
       data={data}
-      filters={FILTERS}
       refreshing={refreshing}
       onRefresh={() => {
         setRefreshing(true);
         void load(true);
       }}
-      onOpenDm={(d) => {
-        if (d.id === 'team') router.push('/(creator)/chat');
-        else router.push({ pathname: '/(creator)/channel/[chatId]', params: { chatId: d.id.slice(3) } });
+      onOpenDm={async (d) => {
+        const [kind, companyId, chatId] = d.id.split(':');
+        await enterCompany(companyId);
+        if (kind === 'team') router.push('/(creator)/chat');
+        else router.push({ pathname: '/(creator)/channel/[chatId]', params: { chatId } });
       }}
-      onOpenChannel={(c) => router.push({ pathname: '/(creator)/channel/[chatId]', params: { chatId: c.id } })}
-      top={<ContextRow />}
+      onOpenChannel={async (c) => {
+        const [companyId, chatId] = c.id.split(':');
+        await enterCompany(companyId);
+        router.push({ pathname: '/(creator)/channel/[chatId]', params: { chatId } });
+      }}
+      top={<CompanyChips style={{ paddingTop: 6 }} />}
     />
   );
 }

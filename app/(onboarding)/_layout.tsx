@@ -40,7 +40,6 @@ export default function OnboardingLayout() {
         animationDuration: motion.push,
       }}
     >
-      <Stack.Screen name="practice" options={{ animation: screenTransition.modal }} />
       <Stack.Screen name="done" options={{ animation: screenTransition.fade, gestureEnabled: false }} />
     </Stack>
   );

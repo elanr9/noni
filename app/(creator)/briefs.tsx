@@ -40,7 +40,7 @@ export default function CreatorBriefs() {
         emptyAction={{ label: 'Record your own', onPress: () => router.replace({ pathname: '/(creator)/capture', params: { mode: 'free' } }) }}
         onOpen={(b) => {
           if (b.kind === 'Guided' && b.type === 'Slideshow') router.push({ pathname: '/(creator)/slides/[id]', params: { id: b.id } });
-          else if (b.kind === 'Guided' && b.type !== 'Long Text') router.push({ pathname: '/(creator)/capture', params: { mode: 'guided', id: b.id } });
+          else if (b.kind === 'Guided') router.push({ pathname: '/(creator)/capture', params: { mode: 'guided', id: b.id } });
           else router.push({ pathname: '/(creator)/outline/[id]', params: { id: b.id } });
         }}
       />

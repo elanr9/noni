@@ -16,19 +16,19 @@ export type Experience = 'pro' | 'some' | 'new';
 
 /** The interest list. Keep in step with supabase/functions/apply-chat (CREATOR niches) and noni-web src/lib/creator-profile.ts. */
 export const NICHES = [
-  { key: 'social', label: 'Social and communication' },
-  { key: 'finance', label: 'Finance and commerce' },
-  { key: 'entertainment', label: 'Entertainment and media' },
+  { key: 'social', label: 'Social' },
+  { key: 'finance', label: 'Finance' },
+  { key: 'entertainment', label: 'Entertainment' },
   { key: 'music', label: 'Music' },
-  { key: 'fitness', label: 'Health and fitness' },
-  { key: 'education', label: 'Education and learning' },
-  { key: 'travel', label: 'Travel and local' },
+  { key: 'fitness', label: 'Fitness' },
+  { key: 'education', label: 'Education' },
+  { key: 'travel', label: 'Travel' },
   { key: 'lifestyle', label: 'Lifestyle' },
-  { key: 'tech', label: 'Tech and AI' },
-  { key: 'photo_video', label: 'Photo and video' },
-  { key: 'food', label: 'Food and drink' },
-  { key: 'home_family', label: 'Home and family' },
-  { key: 'fashion_beauty', label: 'Fashion and beauty' },
+  { key: 'tech', label: 'Tech' },
+  { key: 'photo_video', label: 'Photo' },
+  { key: 'food', label: 'Food' },
+  { key: 'home_family', label: 'Family' },
+  { key: 'fashion_beauty', label: 'Beauty' },
   { key: 'sports', label: 'Sports' },
   { key: 'gaming', label: 'Gaming' },
   { key: 'other', label: 'Other' },
@@ -38,11 +38,61 @@ export const MAX_NICHES = 5;
 export const MAX_LANGUAGES = 5;
 export const MAX_VIDEOS = 3;
 
+/**
+ * Every language a creator can pick, found by search: the world's written
+ * languages by their English names, plus the sign and regional ones creators
+ * in the United States name. The first ten are the ones brands ask for most,
+ * and are what the picker offers before anything is typed; the rest are in
+ * alphabetical order. A language that is not here can still be typed in and
+ * added as written. Keep in step with noni-web src/lib/creator-profile.ts.
+ */
 export const LANGUAGES = [
-  'English', 'Spanish', 'Portuguese', 'French', 'German', 'Italian', 'Dutch',
-  'Arabic', 'Hindi', 'Urdu', 'Bengali', 'Chinese', 'Japanese', 'Korean',
-  'Vietnamese', 'Thai', 'Indonesian', 'Tagalog', 'Turkish', 'Russian',
-].map((label) => ({ key: label.toLowerCase(), label }));
+  'English', 'Spanish', 'Chinese', 'French', 'Portuguese', 'Arabic', 'Hindi', 'Korean',
+  'Tagalog', 'Vietnamese', 'Abkhaz', 'Afar', 'Afrikaans', 'Akan', 'Albanian', 'American Sign Language',
+  'Amharic', 'Aragonese', 'Armenian', 'Assamese', 'Avar', 'Aymara', 'Azerbaijani', 'Bambara',
+  'Bashkir', 'Basque', 'Belarusian', 'Bengali', 'Bislama', 'Bosnian', 'Breton', 'Bulgarian',
+  'Burmese', 'Cantonese', 'Catalan', 'Cebuano', 'Chamorro', 'Chechen', 'Cherokee', 'Chichewa',
+  'Chuvash', 'Cornish', 'Corsican', 'Cree', 'Croatian', 'Czech', 'Danish', 'Dari',
+  'Dhivehi', 'Dutch', 'Dzongkha', 'Esperanto', 'Estonian', 'Ewe', 'Faroese', 'Fijian',
+  'Filipino', 'Finnish', 'Frisian', 'Fula', 'Galician', 'Georgian', 'German', 'Greek',
+  'Greenlandic', 'Guarani', 'Gujarati', 'Haitian Creole', 'Hausa', 'Hawaiian', 'Hebrew', 'Herero',
+  'Hmong', 'Hungarian', 'Icelandic', 'Igbo', 'Ilocano', 'Indonesian', 'Inuktitut', 'Irish',
+  'Italian', 'Japanese', 'Javanese', 'Kannada', 'Kanuri', 'Kashmiri', 'Kazakh', 'Khmer',
+  'Kikuyu', 'Kinyarwanda', 'Kirundi', 'Kongo', 'Kurdish', 'Kyrgyz', 'Lao', 'Latin',
+  'Latvian', 'Limburgish', 'Lingala', 'Lithuanian', 'Luganda', 'Luxembourgish', 'Macedonian', 'Malagasy',
+  'Malay', 'Malayalam', 'Maltese', 'Mandarin', 'Manx', 'Maori', 'Marathi', 'Marshallese',
+  'Mongolian', 'Montenegrin', 'Nauruan', 'Navajo', 'Ndebele', 'Nepali', 'Norwegian', 'Occitan',
+  'Odia', 'Ojibwe', 'Oromo', 'Ossetian', 'Pashto', 'Persian', 'Polish', 'Punjabi',
+  'Quechua', 'Romanian', 'Romansh', 'Russian', 'Sami', 'Samoan', 'Sango', 'Sanskrit',
+  'Sardinian', 'Scottish Gaelic', 'Serbian', 'Shona', 'Sindhi', 'Sinhala', 'Slovak', 'Slovenian',
+  'Somali', 'Sotho', 'Sundanese', 'Swahili', 'Swati', 'Swedish', 'Tahitian', 'Tajik',
+  'Tamil', 'Tatar', 'Telugu', 'Thai', 'Tibetan', 'Tigrinya', 'Tongan', 'Tsonga',
+  'Tswana', 'Turkish', 'Turkmen', 'Twi', 'Ukrainian', 'Urdu', 'Uyghur', 'Uzbek',
+  'Venda', 'Walloon', 'Welsh', 'Wolof', 'Xhosa', 'Yiddish', 'Yoruba', 'Zhuang',
+  'Zulu',
+].map((label) => ({ key: label.toLowerCase().replace(/\s+/g, '_'), label }));
+
+/** How many languages the picker offers at once. */
+const LANGUAGE_MATCHES = 8;
+
+/** Languages to offer for what has been typed, leaving out the ones already picked: names that start with it first, then names that contain it. Nothing typed gives the most asked for. */
+export function searchLanguages(query: string, picked: readonly string[]): { key: string; label: string }[] {
+  const q = query.trim().toLowerCase();
+  const open = LANGUAGES.filter((l) => !picked.includes(l.key));
+  if (!q) return open.slice(0, LANGUAGE_MATCHES);
+  const starts = open.filter((l) => l.label.toLowerCase().startsWith(q));
+  const inside = open.filter((l) => !l.label.toLowerCase().startsWith(q) && l.label.toLowerCase().includes(q));
+  return [...starts, ...inside].slice(0, LANGUAGE_MATCHES);
+}
+
+/** The key a typed language is saved under when it is not on the list: its own words, lower case. Null when it is on the list, already picked, or not a name. */
+export function customLanguageKey(query: string, picked: readonly string[]): string | null {
+  const name = query.trim().replace(/\s+/g, ' ');
+  if (name.length < 2 || name.length > 40 || !/^[\p{L}][\p{L} '().-]*$/u.test(name)) return null;
+  const key = name.toLowerCase().replace(/\s+/g, '_');
+  if (picked.includes(key) || LANGUAGES.some((l) => l.key === key || l.label.toLowerCase() === name.toLowerCase())) return null;
+  return key;
+}
 
 /** The countries offered as taps; anything else is typed. Stored as the code, or the typed name. */
 export const COUNTRIES = [
@@ -58,7 +108,7 @@ export function countryLabel(c: string | null | undefined): string | null {
 }
 
 export function languageLabel(key: string): string {
-  return LANGUAGES.find((l) => l.key === key)?.label ?? key.charAt(0).toUpperCase() + key.slice(1);
+  return LANGUAGES.find((l) => l.key === key)?.label ?? key.replace(/_/g, ' ').replace(/(^|\s)\p{L}/gu, (c) => c.toUpperCase());
 }
 
 export const GENDERS: { key: Gender; label: string }[] = [
@@ -240,7 +290,10 @@ export type Listing = {
   min_age: number;
   start_days: number;
   contract_title: string;
+  /** The standard terms plus the company's own section. Written by the server (migration 187). */
   contract_body: string;
+  /** The company's own section, under the standard terms. */
+  extra_terms?: string | null;
   contract_version: number;
   opened_at: string | null;
   brand_color: string | null;
@@ -570,4 +623,155 @@ export function unreadByApplication(rows: { application_id: string; unread: numb
 export function mergeThread(current: ThreadMessage[] | null, next: ThreadMessage[]): ThreadMessage[] {
   if (!current || current.length !== next.length) return next;
   return current.every((m, i) => m.id === next[i].id && m.read_at === next[i].read_at) ? current : next;
+}
+
+// ------------------------------------------------------- the creator's Explore
+// Everything below feeds the creator's Campaigns tab and campaign page.
+
+type PayTerms = Pick<CampaignTerms, 'video_post_cents' | 'static_post_cents' | 'cents_per_1k_views' | 'view_pay_cap_cents' | 'min_views'>;
+export type PostKind = 'video' | 'static';
+
+/** True when the campaign pays for views on top of the base pay. */
+export function hasViewPay(t: Pick<CampaignTerms, 'cents_per_1k_views' | 'view_pay_cap_cents'>): boolean {
+  return t.view_pay_cap_cents > 0 && t.cents_per_1k_views > 0;
+}
+
+/**
+ * What one post pays at a view count, in cents. The server's rule (migration
+ * 182): the base once the post has the minimum views, plus the rate for every
+ * whole 1,000 views up to the cap.
+ */
+export function payAtViews(t: PayTerms, views: number, kind: PostKind = 'video'): number {
+  const v = Math.max(0, Math.floor(views));
+  const base = v >= t.min_views ? (kind === 'static' ? t.static_post_cents : t.video_post_cents) : 0;
+  const viewPay = hasViewPay(t) ? Math.min(t.view_pay_cap_cents, Math.floor(v / 1000) * t.cents_per_1k_views) : 0;
+  return base + viewPay;
+}
+
+/** The view count where view pay reaches its cap; 0 when the campaign pays nothing for views. */
+export function viewsAtCap(t: Pick<CampaignTerms, 'cents_per_1k_views' | 'view_pay_cap_cents'>): number {
+  return hasViewPay(t) ? Math.ceil(t.view_pay_cap_cents / t.cents_per_1k_views) * 1000 : 0;
+}
+
+/** The most one post can pay: the base plus the whole view pay cap. */
+export function topPayCents(t: PayTerms, kind: PostKind = 'video'): number {
+  return (kind === 'static' ? t.static_post_cents : t.video_post_cents) + (hasViewPay(t) ? t.view_pay_cap_cents : 0);
+}
+
+/** "$10–$310 per video", or "$10 per video" with no view pay. */
+export function payRangeLabel(t: PayTerms): string {
+  const top = topPayCents(t);
+  return top > t.video_post_cents ? `${money(t.video_post_cents)}–${money(top)} per video` : `${money(t.video_post_cents)} per video`;
+}
+
+/** The smallest of 1, 2, 5 times a power of ten that is at least n. */
+function niceStep(n: number): number {
+  const pow = 10 ** Math.floor(Math.log10(Math.max(1, n)));
+  return [1, 2, 5, 10].map((m) => m * pow).find((s) => s >= n) ?? 10 * pow;
+}
+
+/** The earnings chart's x axis: how far it runs, the marker's step and where the marker starts. Null with no view pay. */
+export function earnScale(t: Pick<CampaignTerms, 'cents_per_1k_views' | 'view_pay_cap_cents'>): { maxViews: number; step: number; startViews: number; capViews: number } | null {
+  const capViews = viewsAtCap(t);
+  if (capViews <= 0) return null;
+  const step = Math.max(1000, niceStep(capViews / 30));
+  const maxViews = Math.ceil((capViews * 1.25) / step) * step;
+  const startViews = Math.max(step, Math.round(capViews / 3 / step) * step);
+  return { maxViews, step, startViews, capViews };
+}
+
+/** The pay line as [views, cents] corners: view pay alone up to the minimum, the jump to the base there, the climb, then the cap. */
+export function earnCurve(t: PayTerms, maxViews: number): [number, number][] {
+  const viewPay = (v: number) => (hasViewPay(t) ? Math.min(t.view_pay_cap_cents, (v / 1000) * t.cents_per_1k_views) : 0);
+  const capViews = viewsAtCap(t);
+  const at = Math.min(Math.max(0, t.min_views), maxViews);
+  const pts: [number, number][] = [];
+  if (at > 0) pts.push([0, 0], [at, viewPay(at)]);
+  pts.push([at, t.video_post_cents + viewPay(at)]);
+  if (capViews > at && capViews < maxViews) pts.push([capViews, t.video_post_cents + viewPay(capViews)]);
+  if (maxViews > at) pts.push([maxViews, t.video_post_cents + viewPay(maxViews)]);
+  return pts;
+}
+
+export type CampaignFact = { key: string; label: string; value: string };
+
+/** The fact pills on a campaign page, all from the campaign's own numbers. */
+export function campaignFacts(
+  l: PayTerms & Pick<FeedListing, 'posts_per_day_min' | 'posts_per_day_max' | 'platforms' | 'spots' | 'spots_left' | 'start_days' | 'min_age'>,
+): CampaignFact[] {
+  const out: CampaignFact[] = [
+    { key: 'video', label: 'Video', value: money(l.video_post_cents) },
+    { key: 'static', label: 'Slideshow', value: money(l.static_post_cents) },
+  ];
+  if (hasViewPay(l)) {
+    out.push({ key: 'cpm', label: 'Per 1k views', value: money(l.cents_per_1k_views) }, { key: 'cap', label: 'View pay cap', value: money(l.view_pay_cap_cents) });
+  }
+  if (l.min_views > 0) out.push({ key: 'min', label: 'Paid at', value: `${fmt(l.min_views)} views` });
+  const min = Math.max(1, l.posts_per_day_min);
+  out.push({ key: 'posts', label: 'Posts a day', value: l.posts_per_day_max > min ? `${min} to ${l.posts_per_day_max}` : String(min) });
+  const platforms = l.platforms.map((p) => PLATFORMS.find((x) => x.key === p)?.label ?? p);
+  if (platforms.length > 0) out.push({ key: 'platforms', label: platforms.length === 1 ? 'Platform' : 'Platforms', value: platforms.join(', ') });
+  if (l.spots !== null && l.spots_left !== null) out.push({ key: 'spots', label: 'Spots left', value: l.spots_left === 0 ? 'Full' : String(l.spots_left) });
+  out.push({ key: 'start', label: 'First post', value: l.start_days === 0 ? 'Same day' : `In ${l.start_days} ${l.start_days === 1 ? 'day' : 'days'}` });
+  if (l.min_age > 18) out.push({ key: 'age', label: 'Age', value: `${l.min_age}+` });
+  return out;
+}
+
+/** 'all', 'for_you', or one niche key. */
+export type ExploreFilter = string;
+
+/** Open campaigns the creator is not in yet. */
+function browsable(l: FeedListing): boolean {
+  return l.status === 'open' && !l.is_member && l.application_status !== 'accepted';
+}
+
+/** The niches that have an open campaign right now, the busiest first. */
+export function feedNiches(rows: FeedListing[]): string[] {
+  const count = new Map<string, number>();
+  for (const l of rows) if (browsable(l)) for (const n of l.niches) count.set(n, (count.get(n) ?? 0) + 1);
+  const order = (k: string) => {
+    const i = NICHES.findIndex((n) => n.key === k);
+    return i < 0 ? NICHES.length : i;
+  };
+  return [...count.keys()].sort((a, b) => (count.get(b) ?? 0) - (count.get(a) ?? 0) || order(a) - order(b));
+}
+
+/**
+ * Explore, split in two: what waits on the creator (an agreement to sign, an
+ * invite) stays pinned whatever the filter; the rest is the filtered list.
+ */
+export function exploreFeed(rows: FeedListing[], filter: ExploreFilter = 'all'): { pinned: FeedListing[]; list: FeedListing[] } {
+  const ordered = orderFeed(rows);
+  const waits = (l: FeedListing) => l.application_status === 'offered' || l.application_status === 'invited';
+  return {
+    pinned: ordered.filter(waits),
+    list: ordered.filter((l) => {
+      if (waits(l) || !browsable(l)) return false;
+      if (filter === 'for_you') return l.niche_overlap > 0;
+      return filter === 'all' || l.niches.includes(filter);
+    }),
+  };
+}
+
+export const FRESH_DAYS = 7;
+
+/** Opened in the last week, no standing on it, and the creator has not looked yet. */
+export function isFreshListing(l: Pick<FeedListing, 'id' | 'opened_at' | 'application_status' | 'is_member'>, seen: ReadonlySet<string>, now = Date.now()): boolean {
+  if (l.is_member || l.application_status !== null || seen.has(l.id)) return false;
+  const at = Date.parse(l.opened_at ?? '');
+  return Number.isFinite(at) && now - at < FRESH_DAYS * 864e5 && at <= now;
+}
+
+/** One of a company's most viewed live posts (rpc listing_top_posts, migration 185). */
+export type TopPost = {
+  views: number;
+  tiktok_url: string | null;
+  instagram_url: string | null;
+  posted_at: string | null;
+};
+
+/** Podium order for the strip: second, first, third, each with its rank. */
+export function podium(posts: TopPost[]): (TopPost & { rank: number })[] {
+  const ranked = [...posts].sort((a, b) => b.views - a.views).slice(0, 3).map((p, i) => ({ ...p, rank: i + 1 }));
+  return ranked.length < 2 ? ranked : [ranked[1], ranked[0], ...ranked.slice(2)];
 }

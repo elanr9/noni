@@ -9,12 +9,12 @@ import type { AnalyticsDay } from '../../../lib/analytics-api';
 import { paidBetween, payoutSetupLabel, type PayoutSummary } from '../../../lib/payouts-api';
 import { dayKey, fmt, money, shortDate } from '../../../lib/v2-format';
 import type { V2Post } from '../../../lib/v2-posts';
-import { color, editor, radius, shadow, text } from '../../../theme/v2';
+import { color, editor, radius, text } from '../../../theme/v2';
 import { byViews, chartPoints, firstDate, periodFor, postsBetween, RANGES, scopedPosts, viewsBetween, viewsByDay, type Range } from '../../admin/v2/analytics/periods';
 import { TrendChart } from '../../admin/v2/analytics/TrendChart';
 import { LoadError } from './LoadError';
 import { PostFrame } from '../../admin/v2/posts/PostFrame';
-import { ContextRow } from '../../shared';
+import { CompanyChips } from '../../shared';
 import { Card, Chip, Icon, PillTabs, Press, RootTitle, Row, Screen, Skeleton, TabPane, tap } from '../../v2';
 
 export interface EarningsScreenProps {
@@ -89,8 +89,8 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
         showsVerticalScrollIndicator={false}
         refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.grey4} /> : undefined}
       >
-        <ContextRow />
         <RootTitle title="Earnings" />
+        <CompanyChips style={{ marginBottom: 12 }} />
         {!loaded ? (
           <>
             <Skeleton h={44} />
@@ -184,7 +184,7 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
 }
 
 const styles = StyleSheet.create({
-  hero: { borderRadius: radius.card, backgroundColor: color.blue, backgroundImage: `linear-gradient(140deg, ${color.blue} 0%, ${color.blueDeep} 100%)`, paddingTop: 14, paddingHorizontal: 16, paddingBottom: 16, marginBottom: 12, ...shadow.blueHero },
+  hero: { borderRadius: radius.card, backgroundColor: color.blue, paddingTop: 14, paddingHorizontal: 16, paddingBottom: 16, marginBottom: 12 },
   heroTop: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -6, marginHorizontal: -8 },
   arrow: { width: 32, height: 32, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: editor.w16 },
   heroLabel: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 8, minHeight: 0 },

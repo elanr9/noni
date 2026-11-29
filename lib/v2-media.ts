@@ -9,6 +9,23 @@ import { supabase } from './supabase';
 import type { V2Post } from './v2-posts';
 
 const frames = new Map<string, Promise<string | null>>();
+/** Frames already resolved, so a tile that comes back paints at once. */
+const ready = new Map<string, string | null>();
+
+/** Pulling a frame out of a video is heavy: two at a time, the rest wait their turn. */
+const MAX_POSTERS = 2;
+let running = 0;
+const waiting: (() => void)[] = [];
+async function poster(url: string): Promise<string | null> {
+  if (running >= MAX_POSTERS) await new Promise<void>((go) => waiting.push(go));
+  running += 1;
+  try {
+    return await posterForVideo(url);
+  } finally {
+    running -= 1;
+    waiting.shift()?.();
+  }
+}
 
 function isVideo(path: string, format: V2Post['mediaFormat']): boolean {
   return format === 'video' || /\.(mp4|mov|m4v|webm)$/i.test(path);
@@ -20,24 +37,32 @@ export function postFrame(p: Pick<V2Post, 'mediaPath' | 'mediaFormat'>): Promise
   const hit = frames.get(path);
   if (hit) return hit;
   const job = (async () => {
-    if (/^https?:/.test(path)) return isVideo(path, p.mediaFormat) ? posterForVideo(path) : path;
+    if (/^https?:/.test(path)) return isVideo(path, p.mediaFormat) ? poster(path) : path;
     const { data, error } = await supabase.storage.from('videos').createSignedUrl(path, 3600);
     if (error || !data) return null;
-    return isVideo(path, p.mediaFormat) ? posterForVideo(data.signedUrl) : data.signedUrl;
-  })().catch(() => null);
+    return isVideo(path, p.mediaFormat) ? poster(data.signedUrl) : data.signedUrl;
+  })()
+    .catch(() => null)
+    .then((u) => {
+      ready.set(path, u);
+      return u;
+    });
   frames.set(path, job);
   return job;
 }
 
 /** The post's frame once it resolves; null while loading or when there is no media. */
 export function usePostFrame(p: Pick<V2Post, 'mediaPath' | 'mediaFormat'>): string | null {
-  const [uri, setUri] = useState<string | null>(null);
   const path = p.mediaPath;
   const format = p.mediaFormat;
+  const [got, setGot] = useState<{ path: string | null; uri: string | null }>({ path: null, uri: null });
+  const known = path ? ready.get(path) : null;
+  const uri = known ?? (got.path === path ? got.uri : null);
   useEffect(() => {
+    if (!path || ready.has(path)) return;
     let live = true;
     void postFrame({ mediaPath: path, mediaFormat: format }).then((u) => {
-      if (live) setUri(u);
+      if (live) setGot({ path, uri: u });
     });
     return () => {
       live = false;

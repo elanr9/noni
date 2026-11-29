@@ -45,7 +45,15 @@ export async function createInviteForCreator(
   const email = await getCreatorEmail(admin, creatorId);
   // Mercury requires a name when no recipientId is supplied. Fall back to the
   // email local part so a creator who never set a display name is not blocked.
-  const name = profile?.full_name?.trim() || email.split('@')[0];
+  // The legal name from the creator's one-time legal setup (migration 181)
+  // is the one the bank and the tax form should carry.
+  const { data: legal } = await admin
+    .from('creator_legal')
+    .select('legal_first_name, legal_last_name')
+    .eq('user_id', creatorId)
+    .maybeSingle();
+  const legalName = legal ? `${legal.legal_first_name} ${legal.legal_last_name}`.trim() : '';
+  const name = legalName || profile?.full_name?.trim() || email.split('@')[0];
 
   const invite = await callProxy<MercuryInvite>('/invite', 'POST', {
     contactEmail: email,

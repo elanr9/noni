@@ -1,11 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Keyboard, Modal, View } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { MembersSheet } from '../../../components/admin/v2/messages/ChannelSheets';
+import { Celebration } from '../../../components/admin/v2/newbrief/Celebration';
 import { ChatThread, type ChatHeader } from '../../../components/shared/messages';
 import { toast } from '../../../components/v2/Toast';
 import { chatPostRoute, chatPostState } from '../../../lib/admin-messages-extras';
 import { useAuth } from '../../../lib/auth';
+import { useShowManagerSetup } from '../../../lib/setup';
+import { supabase } from '../../../lib/supabase';
 import { listTeam, type TeamMember } from '../../../lib/inbox-api';
 import {
   addChannelMembers,
@@ -43,6 +48,41 @@ export default function AdminManagerChat() {
   const [members, setMembers] = useState<ChannelMember[] | null>(null);
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [busy, setBusy] = useState(false);
+  // Onboarding: the first message this manager ever sends gets its own screen, then back to the list.
+  const onboarding = useShowManagerSetup(profile);
+  const firstMessage = useRef(false);
+  const [party, setParty] = useState(false);
+  useEffect(() => {
+    if (!onboarding || !companyId || !meId) return;
+    let live = true;
+    void supabase
+      .from('manager_messages')
+      .select('id', { count: 'exact', head: true })
+      .eq('company_id', companyId)
+      .eq('author_id', meId)
+      .then(({ count, error }) => {
+        if (live && !error) firstMessage.current = (count ?? 0) === 0;
+      });
+    return () => {
+      live = false;
+    };
+  }, [onboarding, companyId, meId]);
+  const onSent = () => {
+    if (!firstMessage.current) return;
+    firstMessage.current = false;
+    Keyboard.dismiss();
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    setParty(true);
+  };
+  const goHome = () => {
+    setParty(false);
+    try {
+      router.dismissAll();
+    } catch {
+      // already at the root
+    }
+    router.navigate('/(admin)/(tabs)');
+  };
 
   const loadChat = useCallback(async () => {
     if (!companyId || !meId || !chatId) return;
@@ -114,7 +154,11 @@ export default function AdminManagerChat() {
         allowReactions
         placeholder={isChannel ? `Message ${header.name}` : `Message ${(chat?.otherName ?? '').split(' ')[0] || 'them'}`}
         emptyText={isChannel ? `This is the start of ${header.name}.` : 'No messages yet. Say hi.'}
+        onSent={onSent}
       />
+      <Modal visible={party} animationType="fade" statusBarTranslucent onRequestClose={goHome}>
+        <View style={{ flex: 1 }}>{party ? <Celebration title="First message sent!" sub="" action={{ label: 'Go to home', onPress: goHome }} /> : null}</View>
+      </Modal>
       {chat && isChannel ? (
         <MembersSheet
           open={membersOpen}

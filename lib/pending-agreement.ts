@@ -8,6 +8,11 @@ import { loadPendingAgreement } from './marketplace-api';
 // and it is still the first thing seen the next time the app opens.
 const shown = new Set<string>();
 
+/** The app opened this agreement itself (from the setup list), so it does not open again on its own. */
+export function markAgreementShown(applicationId: string): void {
+  shown.add(applicationId);
+}
+
 /**
  * When a company accepted this creator and the agreement is not signed yet,
  * opening the app (or coming back to it) goes straight to that agreement.

@@ -4,6 +4,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { OutlineScreen } from '../../../components/creator/v2/OutlineScreen';
 import { useAuth } from '../../../lib/auth';
 import { useLibStore } from '../../../lib/brief-library-api';
+import { useCreatorBrief } from '../../../lib/post-variant-api';
 
 export default function CreatorOutline() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -11,7 +12,8 @@ export default function CreatorOutline() {
   const { profile } = useAuth();
   const companyId = profile?.active_company_id;
   const load = useLibStore((s) => s.load);
-  const brief = useLibStore((s) => s.briefs.find((b) => b.id === id));
+  // A Long Text shows the copy this creator will film under.
+  const { brief, ready } = useCreatorBrief(id);
   const loaded = useLibStore((s) => s.loaded && s.companyId === companyId);
 
   useEffect(() => {
@@ -20,8 +22,8 @@ export default function CreatorOutline() {
 
   return (
     <OutlineScreen
-      brief={brief}
-      loaded={loaded}
+      brief={ready ? brief : undefined}
+      loaded={loaded && ready}
       onBack={() => router.back()}
       onRecord={(mode, myText) => router.push({ pathname: '/(creator)/capture', params: { mode, id: id ?? '', text: myText } })}
     />

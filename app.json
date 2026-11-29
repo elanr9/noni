@@ -8,7 +8,7 @@
     "scheme": "noni",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true,
+      "supportsTablet": false,
       "bundleIdentifier": "com.fieldvision.noni",
       "usesAppleSignIn": true,
       "buildNumber": "1",
@@ -18,6 +18,18 @@
         "ITSAppUsesNonExemptEncryption": false,
         "LSApplicationQueriesSchemes": [
           "instagram"
+        ],
+        "NSPhotoLibraryUsageDescription": "Noni opens your photos and videos so you can add them to a post, a message or your profile."
+      },
+      "privacyManifests": {
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "CA92.1",
+              "1C8F.1"
+            ]
+          }
         ]
       }
     },
@@ -54,12 +66,19 @@
       [
         "expo-media-library",
         {
-          "savePhotosPermission": "Noni saves the account template profile picture to your photos so you can set it on TikTok and Instagram."
+          "photosPermission": "Noni opens your photos and videos so you can add them to a post, a message or your profile.",
+          "savePhotosPermission": "Noni saves finished posts and profile pictures to your photos so you can post them on TikTok and Instagram."
         }
       ],
       "expo-font",
       "expo-status-bar",
-      "expo-audio",
+      [
+        "expo-audio",
+        {
+          "enableBackgroundPlayback": false,
+          "microphonePermission": "Noni uses the mic so your recorded takes include audio."
+        }
+      ],
       "expo-asset",
       [
         "expo-share-intent",

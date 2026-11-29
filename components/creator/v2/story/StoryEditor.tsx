@@ -2,19 +2,24 @@
 // Story editor (V2Story.jsx): a 9:16 canvas you type on. Tap to add text,
 // tap text to select (outline, pencil, close), tap it again to edit, drag to
 // move with centre snapping, drop on the bin to delete, pinch to resize.
+// Dragging runs on the UI thread and commits once on release; gestures are
+// built once per item and read the latest props through a ref, so a re-render
+// never swaps a handler out mid-gesture. The canvas never resizes for the
+// keyboard: the text being edited lifts above it instead.
 // Highlight words while editing to colour just those words. The Script pill
 // opens the teleprompter text when the caller passes one.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
-import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut, LinearTransition, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
 
 import { stText, uid, type ClipDoc, type GsMedia, type StOverlay, type StText, type StTextStyle } from '../../../../lib/brief-library';
 import { useKeyboardHeight } from '../../../../lib/keyboard';
 import { ST_FONT_FACES, ST_FONTS, stRender } from '../../../../lib/st-text';
 import { color, editor, motion } from '../../../../theme/v2';
-import { GradientFill, MediaFill } from '../../../admin/v2/newbrief/ClipFrame';
+import { GradientFill, MediaFill, PlayBadge, overlayAspect, overlaySrc } from '../../../admin/v2/newbrief/ClipFrame';
 import { MediaPickerSheet } from '../../../admin/v2/newbrief/MediaPickerSheet';
 import { Icon, Press, tap, type IconName } from '../../../v2';
 import { StTextView } from '../../../v2/StTextView';
@@ -24,7 +29,16 @@ const ST_SWATCH: readonly string[] = editor.swatch;
 const ST_STYLES: StTextStyle[] = ['none', 'inv-bg', 'bg', 'outline'];
 const STYLE_ICON: Record<string, IconName> = { none: 'title', 'inv-bg': 'format_color_fill', bg: 'invert_colors', outline: 'border_color', 'inv-outline': 'border_color' };
 /** Where text may sit, percent of the frame: clear of the side rail and the caption. */
-const SAFE = { l: 15, r: 78, t: 4, b: 92 };
+const SAFE_FEED = { l: 15, r: 78, t: 4, b: 92 };
+/** A template frame has no feed buttons on the right: the safe area is centred, so centred text sits at 50. */
+const SAFE_PLAIN = { l: 10, r: 90, t: 4, b: 92 };
+type Safe = typeof SAFE_FEED;
+/** Header row above the canvas (44 + 6). */
+const HEADER = 50;
+const PANEL = 104;
+const EDIT_PANEL = 136;
+/** An item whose centre is dragged below this percent drops in the bin. */
+const BIN_Y = 91;
 const ST_BG: [string, string] = [editor.panelTop, editor.panel];
 
 type Tab = 'font' | 'color' | 'style' | 'align';
@@ -48,6 +62,8 @@ export interface StoryEditorProps {
   onPrev?: (() => void) | null;
   onNext?: (() => void) | null;
   handle?: string;
+  /** Template editing: no TikTok mock over the frame, text at full strength, Media for the picture rail. */
+  plain?: boolean;
 }
 
 function addSpan(x: StText, r: Range, patch: { color?: string; style?: StTextStyle }): StText {
@@ -61,14 +77,18 @@ function addSpan(x: StText, r: Range, patch: { color?: string; style?: StTextSty
   return { ...x, spans: keep.concat([{ start: r.start, end: r.end, color: patch.color ?? x.color, style: patch.style ?? 'none' }]) };
 }
 
-export function StoryEditor({ doc, onChange, photo, green, title, script, onScript, chips, footer, onDone, onBack, onPrev, onNext, handle }: StoryEditorProps) {
+export function StoryEditor({ doc, onChange, photo, green, title, script, onScript, chips, footer, onDone, onBack, onPrev, onNext, handle, plain }: StoryEditorProps) {
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardHeight();
+  const SAFE = plain ? SAFE_PLAIN : SAFE_FEED;
   const [size, setSize] = useState({ w: 300, h: 533 });
   const [sel, setSel] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [tab, setTab] = useState<Tab>('color');
+  const win = useWindowDimensions();
   const [drag, setDrag] = useState(false);
+  const [overBin, setOverBin] = useState(false);
+  const [editH, setEditH] = useState(0);
   const [guides, setGuides] = useState({ v: false, h: false });
   const [range, setRange] = useState<Range | null>(null);
   const [pick, setPick] = useState(false);
@@ -83,7 +103,12 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
 
   const selT = doc.texts.find((x) => x.id === sel);
   const selO = doc.overlays.find((o) => o.id === sel);
-  const set = (patch: Partial<ClipDoc>) => onChange({ ...docRef.current, ...patch });
+  const set = (patch: Partial<ClipDoc>) => {
+    // Kept current here too, so two changes in one frame build on each other.
+    const next = { ...docRef.current, ...patch };
+    docRef.current = next;
+    onChange(next);
+  };
   const upd = (id: string, patch: Partial<StText> & Partial<StOverlay>) =>
     set({ texts: docRef.current.texts.map((x) => (x.id === id ? { ...x, ...patch } : x)), overlays: docRef.current.overlays.map((o) => (o.id === id ? { ...o, ...patch } : o)) });
   const hasRange = !!(range && range.end > range.start);
@@ -107,15 +132,50 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
     setRange(null);
   };
   const remove = (id: string) => {
-    onChange({ ...docRef.current, texts: docRef.current.texts.filter((x) => x.id !== id), overlays: docRef.current.overlays.filter((o) => o.id !== id) });
+    set({ texts: docRef.current.texts.filter((x) => x.id !== id), overlays: docRef.current.overlays.filter((o) => o.id !== id) });
     setSel(null);
     setEditing(false);
+    setOverBin(false);
     tap();
+  };
+  const startEdit = () => {
+    setEditH(0);
+    setEditing(true);
+    setTab('color');
   };
   const tapCanvas = () => {
     if (editing) return finishEdit();
     if (sel) return setSel(null);
     addText();
+  };
+  // Pinch on the item or anywhere on the canvas resizes the selected item from its size when the pinch began.
+  const pinch = useRef({ id: '', base: 0 });
+  const pinchStart = (id: string) => {
+    const d = docRef.current;
+    const t = d.texts.find((x) => x.id === id);
+    const o = d.overlays.find((x) => x.id === id);
+    pinch.current = { id, base: t ? t.size || 24 : o ? o.w : 0 };
+    setSel(id);
+  };
+  const pinchMove = (k: number) => {
+    const { id, base } = pinch.current;
+    if (!id || !base) return;
+    const d = docRef.current;
+    const t = d.texts.find((x) => x.id === id);
+    if (t) return setTextSize(t, base * k);
+    const o = d.overlays.find((x) => x.id === id);
+    if (o) {
+      const w = Math.round(Math.max(20, Math.min(100, base * k)));
+      if (w !== o.w) upd(o.id, { w });
+    }
+  };
+  const onGuides = (g: { v: boolean; h: boolean }) => {
+    if ((g.v && !guides.v) || (g.h && !guides.h)) tap();
+    setGuides(g);
+  };
+  const onOver = (on: boolean) => {
+    if (on) tap();
+    setOverBin(on);
   };
   const fitsAt = (it: StText, px: number) => {
     const h = heights.current.get(it.id);
@@ -129,7 +189,7 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
     if (r !== it.size) upd(it.id, { size: r });
   };
   const addOverlay = (m: GsMedia) => {
-    const o: StOverlay = { id: uid(), src: m.src, label: m.label ?? '', x: 46, y: 50, w: 40 };
+    const o: StOverlay = { id: uid(), src: m.src, label: m.label ?? '', x: plain ? 50 : 46, y: 50, w: 40, ...(m.kind === 'video' ? { kind: 'video' as const, poster: m.poster ?? null, dur: m.dur } : {}) };
     set({ overlays: docRef.current.overlays.concat([o]) });
     setPick(false);
     setSel(o.id);
@@ -139,23 +199,46 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
   const editT = editing && selT ? selT : null;
   const sliderVal = selO ? (selO.w - 20) / 80 : selT ? (Math.min(selT.w || 60, SAFE.r - SAFE.l) - 24) / (SAFE.r - SAFE.l - 24) : 0;
 
-  const sliderAt = (y: number) => {
-    const p = 1 - Math.max(0, Math.min(1, y / 232));
+  /** True while the width slider is held: the editing box follows the finger with no layout animation. */
+  const [sliding, setSliding] = useState(false);
+  /** Slider position 0 to 1 becomes a width in half percent steps, fine enough that the box glides. */
+  const sliderTo = (p: number) => {
     const lo = selO ? 20 : 24;
     const hi = selO ? 100 : SAFE.r - SAFE.l;
-    const w = Math.round(lo + p * (hi - lo));
-    if (selO) upd(selO.id, { w });
-    else if (selT) {
+    const w = Math.round((lo + p * (hi - lo)) * 2) / 2;
+    if (selO) {
+      if (w !== selO.w) upd(selO.id, { w });
+    } else if (selT) {
+      if (w === selT.w) return;
       const half = w / 2;
       upd(selT.id, { w, x: Math.max(SAFE.l + half, Math.min(SAFE.r - half, selT.x)) });
     }
   };
-  const slider = Gesture.Pan()
-    .runOnJS(true)
-    .onBegin((e) => sliderAt(e.y))
-    .onUpdate((e) => sliderAt(e.y));
-
-  const panelH = editing ? 136 : 104;
+  // Gestures are built once and call the latest handlers through this ref.
+  const api = useRef({ tapCanvas, pinchStart, pinchMove, sel, editing });
+  useLayoutEffect(() => {
+    api.current = { tapCanvas, pinchStart, pinchMove, sel, editing };
+  });
+  const canvasGesture = useMemo(
+    () =>
+      Gesture.Race(
+        Gesture.Pinch()
+          .runOnJS(true)
+          .onStart(() => {
+            const a = api.current;
+            if (a.sel && !a.editing) a.pinchStart(a.sel);
+          })
+          .onUpdate((e) => {
+            if (!api.current.editing) api.current.pinchMove(e.scale);
+          }),
+        Gesture.Tap()
+          .runOnJS(true)
+          .onEnd((_e, ok) => {
+            if (ok) api.current.tapCanvas();
+          }),
+      ),
+    [],
+  );
   const scrY = useSharedValue(1);
   useEffect(() => {
     scrY.set(withTiming(scr ? 0 : 1, { duration: motion.sheet, easing: motion.sheetEase }));
@@ -185,15 +268,27 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
   return (
     <Modal visible animationType="slide" statusBarTranslucent onRequestClose={onBack}>
       <GestureHandlerRootView style={{ flex: 1, backgroundColor: editor.black }}>
-        <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: keyboard > 0 ? keyboard : 0 }}>
+        <View style={{ flex: 1, paddingTop: insets.top }}>
           {/* Header */}
-          <View style={{ height: 44, marginTop: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, zIndex: 2 }}>
+          <View style={{ height: onScript ? 56 : 44, marginTop: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, zIndex: 2 }}>
             {editing ? <View style={{ width: 44 }} /> : (
               <Press accessibilityLabel="Back" onPress={onBack} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
                 <Icon name="chevron_left" size={30} color={editor.white} />
               </Press>
             )}
-            <Text numberOfLines={1} style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: editor.white }}>{editing ? '' : title}</Text>
+            {editing ? <View style={{ flex: 1 }} /> : onScript ? (
+              // The script lives in the header, above the canvas, so no text on the canvas can sit under it.
+              <Press accessibilityLabel="Edit script" onPress={() => { setScrDraft(script ?? ''); setScr(true); }} style={{ flex: 1, minWidth: 0, marginHorizontal: 4, borderRadius: 12, paddingVertical: 5, paddingHorizontal: 10, backgroundColor: editor.w08, borderWidth: 1, borderColor: editor.w12, alignItems: 'center' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 2 }}>
+                  <Icon name="subtitles" size={11} color={editor.w60} />
+                  <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 9, lineHeight: 12, fontWeight: '600', color: editor.w60, textTransform: 'uppercase', letterSpacing: 0.6 }}>{title}</Text>
+                  <Icon name="edit" size={10} color={editor.w60} />
+                </View>
+                <Text numberOfLines={2} style={{ textAlign: 'center', fontSize: 11, lineHeight: 14, fontWeight: script ? '500' : '400', color: script ? editor.w90 : editor.w55 }}>{script || 'Tap to write what the creator says'}</Text>
+              </Press>
+            ) : (
+              <Text numberOfLines={1} style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: editor.white }}>{title}</Text>
+            )}
             <Press onPress={editing ? finishEdit : onDone} style={{ height: 44, paddingHorizontal: 12, justifyContent: 'center' }}>
               <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: editor.white }}>Done</Text>
             </Press>
@@ -201,10 +296,14 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
 
           {/* Canvas */}
           <View style={{ flex: 1, marginBottom: 0 }} onLayout={(e) => setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
-            <Pressable onPress={tapCanvas} style={{ flex: 1, borderRadius: 24, overflow: 'hidden', backgroundColor: editor.panel }}>
+            <View style={{ flex: 1, borderRadius: 24, overflow: 'hidden', backgroundColor: editor.panel }}>
               {photo ? <Image source={{ uri: photo }} resizeMode="cover" style={StyleSheet.absoluteFill} /> : green ? <GradientFill colors={[color.blue, editor.greenScreenDeep]} deg={160} /> : <GradientFill colors={ST_BG} deg={180} />}
-              {!photo ? <View style={{ position: 'absolute', left: '50%', bottom: 0, width: 220 * scale, height: 300 * scale, marginLeft: -110 * scale, borderTopLeftRadius: 999, borderTopRightRadius: 999, backgroundColor: green ? editor.w12 : editor.w05 }} /> : null}
-              <TikTokChrome handle={handle} width={size.w} />
+              {!photo && !plain ? <View style={{ position: 'absolute', left: '50%', bottom: 0, width: 220 * scale, height: 300 * scale, marginLeft: -110 * scale, borderTopLeftRadius: 999, borderTopRightRadius: 999, backgroundColor: green ? editor.w12 : editor.w05 }} /> : null}
+              {plain ? null : <TikTokChrome handle={handle} width={size.w} />}
+              {/* Taps and pinches on empty canvas; items sit above it and take their own touches. */}
+              <GestureDetector gesture={canvasGesture}>
+                <View style={StyleSheet.absoluteFill} />
+              </GestureDetector>
               <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: editor.k45, opacity: editing ? 1 : 0 }]} />
               <View pointerEvents="none" style={{ position: 'absolute', left: '50%', top: 0, bottom: 0, width: 1, backgroundColor: editor.w70, opacity: guides.v ? 1 : 0 }} />
               <View pointerEvents="none" style={{ position: 'absolute', top: '50%', left: 0, right: 0, height: 1, backgroundColor: editor.w70, opacity: guides.h ? 1 : 0 }} />
@@ -217,6 +316,7 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
                   y={o.y}
                   size={size}
                   isText={false}
+                  safe={SAFE}
                   w={o.w}
                   selected={sel === o.id}
                   editing={editing}
@@ -224,13 +324,17 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
                   onEdit={() => undefined}
                   onMove={(p) => upd(o.id, p)}
                   onDrag={setDrag}
-                  onGuides={setGuides}
+                  onGuides={onGuides}
+                  onOver={onOver}
                   onDrop={() => remove(o.id)}
+                  onPinchStart={() => pinchStart(o.id)}
+                  onPinch={pinchMove}
+                  extras={sel === o.id && !drag ? <CornerButton side="right" icon="close" label="Delete" onPress={() => remove(o.id)} /> : null}
                 >
-                  <View style={{ width: (o.w / 100) * size.w, aspectRatio: 4 / 5, overflow: 'hidden', boxShadow: `0 6px 18px ${editor.k35}`, borderWidth: 1.5, borderColor: sel === o.id ? editor.white : 'transparent' }}>
-                    <MediaFill src={o.src} />
+                  <View style={{ width: (o.w / 100) * size.w, aspectRatio: 1 / overlayAspect(o), overflow: 'hidden', boxShadow: `0 6px 18px ${editor.k35}`, borderWidth: 1.5, borderColor: sel === o.id ? editor.white : 'transparent' }}>
+                    <MediaFill src={overlaySrc(o)} />
+                    {o.kind === 'video' ? <PlayBadge size={22} /> : null}
                   </View>
-                  {sel === o.id && !drag ? <CornerButton side="right" icon="close" label="Delete" onPress={() => remove(o.id)} /> : null}
                 </CanvasItem>
               ))}
 
@@ -245,88 +349,98 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
                     y={x.y}
                     size={size}
                     isText
+                    safe={SAFE}
                     w={Math.min(x.w || 60, SAFE.r - SAFE.l)}
                     selected={on}
                     editing={editing}
                     onSelect={() => setSel(x.id)}
-                    onEdit={() => {
-                      setEditing(true);
-                      setTab('color');
-                    }}
+                    onEdit={startEdit}
                     onMove={(p) => upd(x.id, p)}
                     onDrag={setDrag}
-                    onGuides={setGuides}
+                    onGuides={onGuides}
+                    onOver={onOver}
                     onDrop={() => remove(x.id)}
-                    onPinch={(k, base) => setTextSize(x, base * k)}
-                    pinchBase={x.size || 24}
-                    opacity={editing ? 0.35 : script !== undefined && onScript && !on && !drag ? 0.45 : 1}
-                  >
-                    <View onLayout={(e) => heights.current.set(x.id, e.nativeEvent.layout.height)} style={{ maxWidth: maxW, padding: 8, borderRadius: 6, borderWidth: 1.5, borderColor: on ? editor.w95 : 'transparent' }}>
-                      <InlineText x={x} scale={scale} maxWidth={maxW - 16} />
-                    </View>
-                    {on && !drag ? (
+                    onPinchStart={() => pinchStart(x.id)}
+                    onPinch={pinchMove}
+                    opacity={editing ? 0.35 : !plain && script !== undefined && onScript && !on && !drag ? 0.45 : 1}
+                    extras={on && !drag ? (
                       <>
-                        <CornerButton side="right" icon="edit" label="Edit text" onPress={() => { setEditing(true); setTab('color'); }} />
+                        <CornerButton side="right" icon="edit" label="Edit text" onPress={startEdit} />
                         <CornerButton side="left" icon="close" label="Delete" onPress={() => remove(x.id)} />
                       </>
                     ) : null}
+                  >
+                    <View onLayout={(e) => heights.current.set(x.id, e.nativeEvent.layout.height)} style={{ maxWidth: maxW, padding: 8, borderRadius: 6, borderWidth: 1.5, borderColor: on ? editor.w95 : 'transparent' }}>
+                      <InlineText x={x} frameWidth={size.w} maxWidth={maxW - 19} />
+                    </View>
                   </CanvasItem>
                 );
               })}
 
-              {editT ? (
-                <View pointerEvents="box-none" style={{ position: 'absolute', left: (editT.x / 100) * size.w, top: (editT.y / 100) * size.h, width: (Math.min(editT.w || 60, SAFE.r - SAFE.l) / 100) * size.w, transform: [{ translateX: -((Math.min(editT.w || 60, SAFE.r - SAFE.l) / 100) * size.w) / 2 }, { translateY: -20 }], alignItems: editT.align === 'left' ? 'flex-start' : editT.align === 'right' ? 'flex-end' : 'center' }}>
-                  <EditingInput x={editT} scale={scale} onText={(t) => upd(editT.id, { text: t })} onRange={setRange} />
-                </View>
-              ) : null}
+              {editT ? (() => {
+                // Same box as the item on the canvas, so the text does not move when editing starts;
+                // lifted only as far as needed to clear the keyboard and the style bar.
+                const mw = (Math.min(editT.w || 60, SAFE.r - SAFE.l) / 100) * size.w;
+                const h = editH || heights.current.get(editT.id) || 60;
+                const bottom = keyboard > 0 ? Math.min(size.h, win.height - keyboard - EDIT_PANEL - insets.top - HEADER) : size.h;
+                const cy = Math.max(h / 2 + 12, Math.min((editT.y / 100) * size.h, bottom - h / 2 - 12));
+                return (
+                  <Animated.View layout={sliding ? undefined : LinearTransition.duration(motion.sheet)} pointerEvents="box-none" style={{ position: 'absolute', left: (editT.x / 100) * size.w - mw / 2, top: cy, transform: [{ translateY: '-50%' }], width: mw, alignItems: editT.align === 'left' ? 'flex-start' : editT.align === 'right' ? 'flex-end' : 'center' }}>
+                    <View onLayout={(e) => setEditH(e.nativeEvent.layout.height)} style={{ maxWidth: mw, padding: 8, borderWidth: 1.5, borderColor: 'transparent' }}>
+                      <EditingInput x={editT} scale={scale} maxWidth={mw - 19} onText={(t) => upd(editT.id, { text: t })} onRange={setRange} />
+                    </View>
+                  </Animated.View>
+                );
+              })() : null}
 
               {!doc.texts.length && !doc.overlays.length && !editing ? (
                 <Text pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: '44%', textAlign: 'center', fontSize: 16, lineHeight: 22, fontWeight: '600', color: editor.w60 }}>Tap to add text</Text>
               ) : null}
 
-              <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 130, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 18, gap: 8, opacity: drag ? 1 : 0 }}>
-                <GradientFill colors={[editor.clear, editor.k75]} deg={180} />
-                <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '600', color: editor.white }}>Drag here to delete</Text>
-                <View style={{ width: 52, height: 52, borderRadius: 999, borderWidth: 2, borderColor: editor.white, alignItems: 'center', justifyContent: 'center' }}>
-                  <Icon name="delete" size={24} color={editor.white} />
-                </View>
-              </View>
-
-              {(selT || selO) && !drag ? (
-                <View style={{ position: 'absolute', left: 10, top: '50%', marginTop: -116, width: 40, height: 232, alignItems: 'center' }}>
-                  <Icon name={selO ? 'photo_size_select_large' : 'format_line_spacing'} size={18} color={editor.white} style={{ marginBottom: 8, transform: selO ? undefined : [{ rotate: '90deg' }] }} />
-                  <GestureDetector gesture={slider}>
-                    <View style={{ flex: 1, width: 40, alignItems: 'center' }}>
-                      <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, width: 6, borderRadius: 3, backgroundColor: editor.w28 }} />
-                      <View pointerEvents="none" style={{ position: 'absolute', bottom: 0, width: 6, borderRadius: 3, backgroundColor: editor.white, height: `${sliderVal * 100}%` }} />
-                      <View pointerEvents="none" style={{ position: 'absolute', width: 26, height: 26, borderRadius: 999, backgroundColor: editor.white, boxShadow: `0 2px 8px ${editor.k45}`, top: `${(1 - sliderVal) * 100}%`, marginTop: -13 }} />
-                    </View>
-                  </GestureDetector>
-                </View>
+              {drag ? (
+                <Animated.View entering={FadeIn.duration(140)} exiting={FadeOut.duration(140)} pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 130, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 18, gap: 8 }}>
+                  <GradientFill colors={[editor.clear, editor.k75]} deg={180} />
+                  <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '600', color: editor.white }}>Drag here to delete</Text>
+                  <View style={{ width: 52, height: 52, borderRadius: 999, borderWidth: 2, borderColor: editor.white, backgroundColor: overBin ? editor.white : 'transparent', alignItems: 'center', justifyContent: 'center', transform: [{ scale: overBin ? 1.18 : 1 }] }}>
+                    <Icon name="delete" size={24} color={overBin ? editor.black : editor.white} />
+                  </View>
+                </Animated.View>
               ) : null}
-            </Pressable>
+
+              {(selT || selO) && !drag ? (() => {
+                // With the keyboard up the slider lives in what is left above the style bar, so its whole range stays reachable.
+                const room = editing && keyboard > 0 ? Math.min(size.h, win.height - keyboard - EDIT_PANEL - insets.top - HEADER) : size.h;
+                const sh = Math.max(120, Math.min(232, room - 24));
+                return (
+                <View style={{ position: 'absolute', left: 10, top: Math.max(8, (room - sh) / 2), width: 40, height: sh, alignItems: 'center' }}>
+                  <Icon name={selO ? 'photo_size_select_large' : 'format_line_spacing'} size={18} color={editor.white} style={{ marginBottom: 8, transform: [{ rotate: selO ? '0deg' : '90deg' }] }} />
+                  <WidthSlider value={sliderVal} onChange={sliderTo} onHeld={setSliding} />
+                </View>
+                );
+              })() : null}
+            </View>
 
             {!editing ? (
               <View style={{ position: 'absolute', right: 10, top: 100, gap: 12, zIndex: 2 }}>
                 {rail('text_fields', addText, 'Text')}
-                {rail('add_photo_alternate', () => setPick(true), 'Overlay')}
+                {rail('add_photo_alternate', () => setPick(true), plain ? 'Media' : 'Overlay')}
               </View>
-            ) : null}
-            {onScript && !editing ? (
-              <Press onPress={() => { setScrDraft(script ?? ''); setScr(true); }} style={{ position: 'absolute', left: '50%', top: 52, width: Math.min(280, size.w * 0.78), marginLeft: -Math.min(280, size.w * 0.78) / 2, borderRadius: 12, paddingVertical: 6, paddingHorizontal: 10, backgroundColor: editor.glass, borderWidth: 1, borderColor: editor.w12, zIndex: 3, alignItems: 'center' }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 2 }}>
-                  <Icon name="subtitles" size={11} color={editor.w60} />
-                  <Text style={{ fontSize: 9, lineHeight: 12, fontWeight: '600', color: editor.w60, textTransform: 'uppercase', letterSpacing: 0.6 }}>Script</Text>
-                  <Icon name="edit" size={10} color={editor.w60} />
-                </View>
-                <Text numberOfLines={2} style={{ textAlign: 'center', fontSize: 11, lineHeight: 14, fontWeight: script ? '500' : '400', color: script ? editor.w90 : editor.w55 }}>{script || 'Tap to write what the creator says'}</Text>
-              </Press>
             ) : null}
           </View>
 
-          {/* Bottom panel */}
-          <View style={{ height: panelH, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 16, paddingBottom: keyboard > 0 ? 8 : Math.max(insets.bottom, 24) }}>
-            {editT ? (
+          {/* Bottom panel: a fixed height, so the canvas never resizes. */}
+          <View style={{ height: PANEL, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 24), opacity: editing ? 0 : 1 }} pointerEvents={editing ? 'none' : 'auto'}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, width: '100%', justifyContent: 'center' }}>
+              {onPrev !== undefined ? <Arrow dir="left" on={!!onPrev} onPress={onPrev ?? undefined} style={{ marginRight: 'auto' }} /> : null}
+              {chips}
+              {footer}
+              {onNext !== undefined ? <Arrow dir="right" on={!!onNext} onPress={onNext ?? undefined} style={{ marginLeft: 'auto' }} /> : null}
+            </View>
+          </View>
+
+          {/* Style bar while editing, riding on the keyboard. */}
+          {editT ? (
+            <View style={{ position: 'absolute', left: 0, right: 0, bottom: keyboard, height: EDIT_PANEL, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingBottom: keyboard > 0 ? 8 : Math.max(insets.bottom, 24) }}>
               <Animated.View key={tab} entering={FadeIn.duration(160)} style={{ alignItems: 'center', gap: 12, width: '100%' }}>
                 {hasRange ? <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: '600', color: editor.w70, marginBottom: -6 }}>Styling selected words</Text> : null}
                 {tab === 'font' ? (
@@ -367,15 +481,8 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
                   {tabBtn(editT.align === 'left' ? 'format_align_left' : editT.align === 'right' ? 'format_align_right' : 'format_align_center', 'align')}
                 </View>
               </Animated.View>
-            ) : (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, width: '100%', justifyContent: 'center' }}>
-                {onPrev !== undefined ? <Arrow dir="left" on={!!onPrev} onPress={onPrev ?? undefined} style={{ marginRight: 'auto' }} /> : null}
-                {chips}
-                {footer}
-                {onNext !== undefined ? <Arrow dir="right" on={!!onNext} onPress={onNext ?? undefined} style={{ marginLeft: 'auto' }} /> : null}
-              </View>
-            )}
-          </View>
+            </View>
+          ) : null}
 
           {onScript ? (
             <>
@@ -421,20 +528,87 @@ function CornerButton({ side, icon, label, onPress }: { side: 'left' | 'right'; 
   );
 }
 
-/** Text drawn in place at its own size; width follows the content up to maxWidth. */
-function InlineText({ x, scale, maxWidth }: { x: StText; scale: number; maxWidth: number }) {
-  const r = stRender(x, scale);
+/**
+ * Text drawn in place at the size the post shows it: scaled by the frame width like every
+ * other StTextView, so it matches the editing input and the finished frame.
+ */
+function InlineText({ x, frameWidth, maxWidth }: { x: StText; frameWidth: number; maxWidth: number }) {
+  const r = stRender(x, frameWidth / 300);
   return (
-    <View style={{ maxWidth }}>
-      <StTextView x={{ ...x, x: 50, y: 50, w: 100 }} width={maxWidth} height={(r.text.lineHeight ?? 24) * Math.max(1, x.text.split('\n').length)} style={{ position: 'relative', left: 0, top: 0, transform: [] }} />
+    <View style={{ width: maxWidth }}>
+      <StTextView x={{ ...x, x: 50, y: 50, w: (maxWidth / frameWidth) * 100 }} width={frameWidth} height={(r.text.lineHeight ?? 24) * Math.max(1, x.text.split('\n').length)} style={{ position: 'relative', left: 0, top: 0, transform: [] }} />
     </View>
   );
 }
 
-function EditingInput({ x, scale, onText, onRange }: { x: StText; scale: number; onText: (t: string) => void; onRange: (r: Range) => void }) {
+/**
+ * The vertical slider on the left. The thumb and fill move on the UI thread, so they stay
+ * under the finger however long the text takes to reflow; a touch on the thumb drags it from
+ * where it is, a touch elsewhere on the track brings it there. The thumb swells while held.
+ */
+function WidthSlider({ value, onChange, onHeld }: { value: number; onChange: (p: number) => void; onHeld: (held: boolean) => void }) {
+  const pos = useSharedValue(value);
+  const h = useSharedValue(1);
+  const held = useSharedValue(false);
+  const from = useSharedValue(0);
+  const grow = useSharedValue(1);
+  const cb = useRef({ onChange, onHeld });
+  useLayoutEffect(() => {
+    cb.current = { onChange, onHeld };
+  });
+  // Follows the item when it changes some other way (another item picked, an undo); never fights a drag.
+  useEffect(() => {
+    if (!held.get()) pos.set(withTiming(value, { duration: 160 }));
+  }, [value, held, pos]);
+  const gesture = useMemo(() => {
+    const change = (p: number) => cb.current.onChange(p);
+    const hold = (on: boolean) => cb.current.onHeld(on);
+    return Gesture.Pan()
+      .minDistance(0)
+      .onBegin((e) => {
+        'worklet';
+        held.set(true);
+        grow.set(withSpring(1.3, { damping: 16, stiffness: 320 }));
+        const touched = 1 - Math.max(0, Math.min(1, e.y / h.get()));
+        // Within the thumb: keep its place and drag from there. Elsewhere: go to the touch.
+        if (Math.abs(touched - pos.get()) * h.get() > 22) {
+          pos.set(withTiming(touched, { duration: 90 }));
+          from.set(touched);
+          scheduleOnRN(change, touched);
+        } else from.set(pos.get());
+        scheduleOnRN(hold, true);
+      })
+      .onUpdate((e) => {
+        'worklet';
+        const p = Math.max(0, Math.min(1, from.get() - e.translationY / h.get()));
+        if (p === pos.get()) return;
+        pos.set(p);
+        scheduleOnRN(change, p);
+      })
+      .onFinalize(() => {
+        'worklet';
+        held.set(false);
+        grow.set(withSpring(1, { damping: 16, stiffness: 320 }));
+        scheduleOnRN(hold, false);
+      });
+  }, [pos, h, held, from, grow]);
+  const fill = useAnimatedStyle(() => ({ height: pos.get() * h.get() }));
+  const thumb = useAnimatedStyle(() => ({ transform: [{ translateY: (1 - pos.get()) * h.get() - 13 }, { scale: grow.get() }] }));
+  return (
+    <GestureDetector gesture={gesture}>
+      <View onLayout={(e) => h.set(Math.max(1, e.nativeEvent.layout.height))} hitSlop={{ left: 10, right: 16 }} style={{ flex: 1, width: 40, alignItems: 'center' }}>
+        <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, width: 6, borderRadius: 3, backgroundColor: editor.w28 }} />
+        <Animated.View pointerEvents="none" style={[{ position: 'absolute', bottom: 0, width: 6, borderRadius: 3, backgroundColor: editor.white }, fill]} />
+        <Animated.View pointerEvents="none" style={[{ position: 'absolute', top: 0, width: 26, height: 26, borderRadius: 999, backgroundColor: editor.white, boxShadow: `0 2px 8px ${editor.k45}` }, thumb]} />
+      </View>
+    </GestureDetector>
+  );
+}
+
+function EditingInput({ x, scale, maxWidth, onText, onRange }: { x: StText; scale: number; maxWidth: number; onText: (t: string) => void; onRange: (r: Range) => void }) {
   const r = stRender({ ...x, style: x.style === 'bg' || x.style === 'inv-bg' ? x.style : 'none' }, scale);
   return (
-    <View style={[r.box, { minWidth: 40 }]}>
+    <View style={[r.box, { minWidth: 40, maxWidth }]}>
       <TextInput
         autoFocus
         multiline
@@ -442,6 +616,7 @@ function EditingInput({ x, scale, onText, onRange }: { x: StText; scale: number;
         onChangeText={onText}
         onSelectionChange={(e) => onRange(e.nativeEvent.selection)}
         selectionColor={editor.white}
+        scrollEnabled={false}
         style={[r.text, { padding: 0, margin: 0, textShadowColor: 'transparent', minWidth: 40 }]}
       />
     </View>
@@ -450,6 +625,7 @@ function EditingInput({ x, scale, onText, onRange }: { x: StText; scale: number;
 
 type CanvasItemProps = {
   id: string;
+  safe: Safe;
   x: number;
   y: number;
   size: { w: number; h: number };
@@ -459,88 +635,142 @@ type CanvasItemProps = {
   selected: boolean;
   editing: boolean;
   opacity?: number;
-  pinchBase?: number;
   onSelect: () => void;
   onEdit: () => void;
   onMove: (p: { x: number; y: number }) => void;
   onDrag: (on: boolean) => void;
   onGuides: (g: { v: boolean; h: boolean }) => void;
+  onOver: (on: boolean) => void;
   onDrop: () => void;
-  onPinch?: (k: number, base: number) => void;
+  onPinchStart: () => void;
+  onPinch: (k: number) => void;
   children: ReactNode;
+  /** Corner buttons: outside the gesture area, so pressing one never also selects or edits. */
+  extras?: ReactNode;
 };
 
-/** A draggable, pinchable, tappable item on the canvas. Positions are percent of the frame. */
-function CanvasItem({ x, y, size, isText, w, selected, editing, opacity = 1, pinchBase = 24, onSelect, onEdit, onMove, onDrag, onGuides, onDrop, onPinch, children }: CanvasItemProps) {
-  const g = useRef({ origin: { x, y }, cur: { x, y }, base: pinchBase }).current;
+/**
+ * A draggable, pinchable, tappable item on the canvas. Positions are percent of the frame.
+ * The drag moves shared values on the UI thread and commits the position once on release.
+ */
+function CanvasItem(props: CanvasItemProps) {
+  const { safe, x, y, size, isText, w, editing, opacity = 1, children, extras } = props;
+  const cb = useRef(props);
+  useLayoutEffect(() => {
+    cb.current = props;
+  });
+  const px = useSharedValue((x / 100) * size.w);
+  const py = useSharedValue((y / 100) * size.h);
+  const origin = useSharedValue({ x: 0, y: 0 });
+  const live = useSharedValue(false);
+  const flags = useSharedValue({ guides: 0, over: false });
+  const shrink = useSharedValue(1);
+  useLayoutEffect(() => {
+    if (live.get()) return;
+    px.set((x / 100) * size.w);
+    py.set((y / 100) * size.h);
+  }, [x, y, size.w, size.h, live, px, py]);
+
+  const pan = useMemo(() => {
+    const W = size.w;
+    const H = size.h;
+    const half = w / 2;
+    const lo = isText ? safe.l + half : half;
+    const hi = isText ? safe.r - half : 84 - half;
+    const begin = () => {
+      cb.current.onDrag(true);
+      if (!cb.current.selected) cb.current.onSelect();
+    };
+    const guides = (v: boolean, h: boolean) => cb.current.onGuides({ v, h });
+    const over = (on: boolean) => cb.current.onOver(on);
+    const end = (nx: number, ny: number, drop: boolean) => {
+      if (drop) cb.current.onDrop();
+      else cb.current.onMove({ x: nx, y: ny });
+    };
+    const finish = () => {
+      cb.current.onDrag(false);
+      cb.current.onGuides({ v: false, h: false });
+      cb.current.onOver(false);
+    };
+    return Gesture.Pan()
+      .minDistance(4)
+      .averageTouches(true)
+      .onStart(() => {
+        'worklet';
+        live.set(true);
+        origin.set({ x: px.get(), y: py.get() });
+        flags.set({ guides: 0, over: false });
+        scheduleOnRN(begin);
+      })
+      .onUpdate((e) => {
+        'worklet';
+        let nx = ((origin.get().x + e.translationX) / W) * 100;
+        let ny = ((origin.get().y + e.translationY) / H) * 100;
+        const gv = Math.abs(nx - 50) < 2.5;
+        const gh = Math.abs(ny - 50) < 2.5;
+        if (gv) nx = 50;
+        if (gh) ny = 50;
+        nx = Math.max(lo, Math.min(hi, nx));
+        ny = Math.max(safe.t, Math.min(99, ny));
+        px.set((nx / 100) * W);
+        py.set((ny / 100) * H);
+        const g = (gv ? 1 : 0) | (gh ? 2 : 0);
+        const ov = ny > BIN_Y;
+        const f = flags.get();
+        if (g !== f.guides || ov !== f.over) {
+          flags.set({ guides: g, over: ov });
+          if (g !== f.guides) scheduleOnRN(guides, gv, gh);
+          if (ov !== f.over) {
+            shrink.set(withSpring(ov ? 0.55 : 1, { damping: 18, stiffness: 260 }));
+            scheduleOnRN(over, ov);
+          }
+        }
+      })
+      .onEnd(() => {
+        'worklet';
+        scheduleOnRN(end, (px.get() / W) * 100, (py.get() / H) * 100, flags.get().over);
+      })
+      .onFinalize(() => {
+        'worklet';
+        if (!live.get()) return;
+        live.set(false);
+        // A drop removes the item; leave it shrunk so it does not flash back first.
+        if (!flags.get().over) shrink.set(1);
+        scheduleOnRN(finish);
+      });
+  }, [size.w, size.h, w, isText, safe, px, py, origin, live, flags, shrink]);
   const tapped = useMemo(
     () =>
       Gesture.Tap()
         .runOnJS(true)
-        .onEnd(() => {
-          if (editing) return;
-          if (selected && isText) onEdit();
-          else onSelect();
+        .onEnd((_e, ok) => {
+          const c = cb.current;
+          if (!ok || c.editing) return;
+          if (c.selected && c.isText) c.onEdit();
+          else c.onSelect();
         }),
-    [editing, selected, isText, onEdit, onSelect],
-  );
-  const pan = useMemo(
-    () =>
-      Gesture.Pan()
-        .runOnJS(true)
-        .minDistance(5)
-        .onStart(() => {
-          if (editing) return;
-          g.origin = { x, y };
-          g.cur = { x, y };
-          onDrag(true);
-          onSelect();
-        })
-        .onUpdate((e) => {
-          if (editing) return;
-          let nx = g.origin.x + (e.translationX / size.w) * 100;
-          let ny = g.origin.y + (e.translationY / size.h) * 100;
-          const gv = Math.abs(nx - 50) < 2.5;
-          const gh = Math.abs(ny - 50) < 2.5;
-          if (gv) nx = 50;
-          if (gh) ny = 50;
-          onGuides({ v: gv, h: gh });
-          const half = w / 2;
-          const lo = isText ? SAFE.l + half : half;
-          const hi = isText ? SAFE.r - half : 84 - half;
-          g.cur = { x: Math.max(lo, Math.min(hi, nx)), y: Math.max(SAFE.t, Math.min(99, ny)) };
-          onMove(g.cur);
-        })
-        .onEnd(() => {
-          onDrag(false);
-          onGuides({ v: false, h: false });
-          if (g.cur.y > 91) onDrop();
-        })
-        .onFinalize(() => {
-          onDrag(false);
-          onGuides({ v: false, h: false });
-        }),
-    [editing, x, y, size.w, size.h, w, isText, onDrag, onSelect, onGuides, onMove, onDrop, g],
+    [],
   );
   const pinch = useMemo(
     () =>
       Gesture.Pinch()
         .runOnJS(true)
-        .enabled(!!onPinch && !editing)
-        .onStart(() => {
-          g.base = pinchBase;
-          onSelect();
-        })
-        .onUpdate((e) => onPinch?.(e.scale, g.base)),
-    [onPinch, editing, pinchBase, onSelect, g],
+        .onStart(() => cb.current.onPinchStart())
+        .onUpdate((e) => cb.current.onPinch(e.scale)),
+    [],
   );
-  const gesture = Gesture.Simultaneous(pinch, Gesture.Race(pan, tapped));
+  const gesture = useMemo(() => Gesture.Simultaneous(pinch, Gesture.Race(pan, tapped)), [pinch, pan, tapped]);
+  const pos = useAnimatedStyle(() => ({ left: px.get(), top: py.get() }));
+  const fx = useAnimatedStyle(() => ({ transform: [{ scale: shrink.get() }], opacity: Math.max(0.4, Math.min(1, 0.4 + 0.6 * ((shrink.get() - 0.55) / 0.45))) }));
   return (
-    <GestureDetector gesture={gesture}>
-      <View style={{ position: 'absolute', left: (x / 100) * size.w, top: (y / 100) * size.h, opacity, alignItems: 'center', justifyContent: 'center', transform: [{ translateX: '-50%' as never }, { translateY: '-50%' as never }] }}>
-        {children}
-      </View>
-    </GestureDetector>
+    <Animated.View pointerEvents={editing ? 'none' : 'box-none'} style={[{ position: 'absolute', opacity, transform: [{ translateX: '-50%' as never }, { translateY: '-50%' as never }] }, pos]}>
+      <Animated.View pointerEvents="box-none" style={fx}>
+        <GestureDetector gesture={gesture}>
+          <View style={{ alignItems: 'center', justifyContent: 'center' }}>{children}</View>
+        </GestureDetector>
+        {extras}
+      </Animated.View>
+    </Animated.View>
   );
 }
 

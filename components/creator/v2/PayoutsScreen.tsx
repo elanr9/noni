@@ -5,7 +5,6 @@ import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import * as WebBrowser from 'expo-web-browser';
 
-import { CENTS_PER_1K_VIEWS, MIN_VIEWS_FOR_POST_PAY, STATIC_POST_CENTS, VIDEO_POST_CENTS, VIEW_PAY_CAP_CENTS, VIEW_WINDOW_DAYS } from '../../../lib/creator-pay';
 import { checkPayoutSetup, payoutSetupLabel, payoutStatus, payoutStatusLabel, startPayoutSetup, type PayoutSummary } from '../../../lib/payouts-api';
 import { money, shortDate } from '../../../lib/v2-format';
 import { ledgerKindLabel, type WalletLedgerRow } from '../../../lib/wallet-api';
@@ -21,20 +20,24 @@ export interface PayoutsScreenProps {
   failed?: boolean;
   refreshing?: boolean;
   onRefresh?: () => void;
+  /** Legal details are on file (migration 181). Payout setup waits for them. */
+  legalReady?: boolean;
+  onLegal?: () => void;
   onBack: () => void;
 }
 
-export function PayoutsScreen({ summary, ledger, failed = false, refreshing = false, onRefresh, onBack }: PayoutsScreenProps) {
+export function PayoutsScreen({ summary, ledger, failed = false, refreshing = false, onRefresh, legalReady = true, onLegal, onBack }: PayoutsScreenProps) {
   const [busy, setBusy] = useState<'start' | 'check' | null>(null);
   const wallet = summary?.wallet;
   const linkSent = !!wallet && !wallet.payout_ready && (!!wallet.mercury_invite_sent_at || !!wallet.mercury_onboarding_url);
 
   // Mercury emails the creator a secure link; the app starts it and confirms it.
   const start = async () => {
+    if (!legalReady && onLegal) return onLegal();
     setBusy('start');
     try {
       const { alreadySetUp } = await startPayoutSetup();
-      toast.success(alreadySetUp ? 'Payouts are already set up' : 'Check your email for a link from Mercury');
+      toast.success(alreadySetUp ? 'Payouts are set up' : 'Link sent to your email');
       onRefresh?.();
     } catch (e) {
       toast.error(e instanceof Error && e.message ? e.message : 'Could not start payout setup', { label: 'Retry', onPress: () => void start() });
@@ -85,36 +88,34 @@ export function PayoutsScreen({ summary, ledger, failed = false, refreshing = fa
             <Card>
               <Text style={text.meta}>Payout allowed</Text>
               <Text style={{ fontSize: 36, lineHeight: 40, fontWeight: '800', letterSpacing: -1, color: color.ink, fontVariant: ['tabular-nums'], marginTop: 2 }}>{money(summary.wallet.available_cents)}</Text>
-              <Text style={[text.meta, { marginTop: 4 }]}>{summary.wallet.pending_cents > 0 ? `${money(summary.wallet.pending_cents)} on the way to your bank` : 'Nothing on the way right now'}</Text>
-              <Text style={[text.meta, { marginTop: 10 }]}>Payouts go out Sundays at 8 PM Eastern.</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
+                {summary.wallet.pending_cents > 0 ? <Chip small tone="blue" icon="schedule" label={`${money(summary.wallet.pending_cents)} on the way`} /> : null}
+                <Chip small tone="grey" label="Paid Sundays" />
+              </View>
             </Card>
             <Card pad={0} style={{ paddingVertical: 4, paddingHorizontal: 16 }}>
               <Row last={summary.wallet.payout_ready}>
-                <View style={{ flex: 1 }}>
-                  <Text style={text.row}>Payout account</Text>
-                  <Text style={text.meta}>{summary.wallet.payout_ready ? 'Connected' : 'Connect a bank account to get paid'}</Text>
-                </View>
+                <Text style={[text.row, { flex: 1 }]}>Bank account</Text>
                 <Chip tone={summary.wallet.payout_ready ? 'green' : 'amber'} label={payoutSetupLabel(summary.wallet)} />
               </Row>
               {!summary.wallet.payout_ready ? (
-                <View style={{ paddingTop: 4, paddingBottom: 12, gap: 8 }}>
+                <View style={{ paddingTop: 12, paddingBottom: 12, gap: 8 }}>
                   {linkSent ? (
                     <>
-                      <Text style={text.meta}>Mercury, our bank partner, emailed you a secure link. Add your bank there, then tap below.</Text>
-                      <Button label={busy === 'check' ? 'Checking' : "I've finished setup"} onPress={() => void check()} disabled={busy !== null} />
-                      <Button variant="secondary" label={summary.wallet.mercury_onboarding_url ? 'Open the setup link' : busy === 'start' ? 'Sending' : 'Send the link again'} onPress={() => void (summary.wallet.mercury_onboarding_url ? openLink() : start())} disabled={busy !== null} />
+                      <View style={{ flexDirection: 'row' }}>
+                        <Button label={summary.wallet.mercury_onboarding_url ? 'Open bank setup' : busy === 'start' ? 'Sending' : 'Send link again'} onPress={() => void (summary.wallet.mercury_onboarding_url ? openLink() : start())} disabled={busy !== null} />
+                      </View>
+                      <View style={{ flexDirection: 'row' }}>
+                        <Button variant="secondary" label={busy === 'check' ? 'Checking' : 'I finished'} onPress={() => void check()} disabled={busy !== null} />
+                      </View>
                     </>
                   ) : (
-                    <Button label={busy === 'start' ? 'Sending your link' : 'Set up payouts'} onPress={() => void start()} disabled={busy !== null} />
+                    <View style={{ flexDirection: 'row' }}>
+                      <Button label={busy === 'start' ? 'Sending link' : legalReady ? 'Set up payouts' : 'Add legal details'} onPress={() => void start()} disabled={busy !== null} />
+                    </View>
                   )}
                 </View>
               ) : null}
-            </Card>
-            <Card>
-              <Text style={text.row}>How pay works</Text>
-              <Text style={[text.meta, { marginTop: 4 }]}>
-                {`${money(VIDEO_POST_CENTS)} for every video and ${money(STATIC_POST_CENTS)} for every slideshow once it is live with ${MIN_VIEWS_FOR_POST_PAY} views, plus ${money(CENTS_PER_1K_VIEWS)} for every 1,000 views in its first ${VIEW_WINDOW_DAYS} days, up to ${money(VIEW_PAY_CAP_CENTS)} per post.`}
-              </Text>
             </Card>
             <Label style={{ marginTop: 8, marginBottom: 8, marginLeft: 4 }}>History</Label>
             {summary.payouts.length === 0 && credits.length === 0 ? (

@@ -14,11 +14,11 @@ import { Platform } from 'react-native';
 import type { MediaKind } from './media-library-api';
 import {
   parseOverlayBoxes,
-  parseOverlayThemeColor,
   serializeOverlayBoxes,
   type OverlayBox,
   type OverlayTextStyle,
 } from './overlay-boxes';
+import { activeCompanyId } from './active-company';
 import { supabase } from './supabase';
 import type { Database, Json } from './types';
 
@@ -823,38 +823,6 @@ export async function upsertAssignmentSegmentEdit(params: {
   if (error) throw error;
 }
 
-/** Company wide on-screen text color, null until a manager picks one. */
-export async function getOverlayThemeColor(): Promise<string | null> {
-  const { data, error } = await supabase
-    .from('companies')
-    .select('settings')
-    .maybeSingle();
-  if (error) throw error;
-  return parseOverlayThemeColor(data?.settings);
-}
-
-export async function saveOverlayThemeColor(
-  companyId: string,
-  hex: string | null,
-): Promise<void> {
-  const { data, error: readError } = await supabase
-    .from('companies')
-    .select('settings')
-    .eq('id', companyId)
-    .single();
-  if (readError) throw readError;
-  const current =
-    data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)
-      ? data.settings
-      : {};
-  const settings: Json = { ...current, overlay_theme: { color: hex } };
-  const { error } = await supabase
-    .from('companies')
-    .update({ settings })
-    .eq('id', companyId);
-  if (error) throw error;
-}
-
 /**
  * Overlay toggles and screenshots are direct row updates, never the RPC.
  * The RPC preserves these fields on surviving rows across re-derives.
@@ -1120,9 +1088,12 @@ export const listFeatureOptions = listNoniLibrary;
 
 /** All eight seeded types, sorted for pickers and setup screens. */
 export async function listPostTypes(): Promise<PostType[]> {
+  const companyId = await activeCompanyId();
+  if (!companyId) return [];
   const { data, error } = await supabase
     .from('post_types')
     .select('*')
+    .eq('company_id', companyId)
     .order('sort_order', { ascending: true });
   if (error) throw error;
   return data ?? [];
@@ -1461,9 +1432,12 @@ export async function getLatestCampaign(): Promise<Campaign | null> {
 }
 
 export async function listCampaigns(): Promise<Campaign[]> {
+  const companyId = await activeCompanyId();
+  if (!companyId) return [];
   const { data, error } = await supabase
     .from('campaigns')
     .select('*')
+    .eq('company_id', companyId)
     .not('drop_date', 'is', null)
     .order('drop_date', { ascending: false })
     .order('created_at', { ascending: false });

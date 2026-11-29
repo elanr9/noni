@@ -5,10 +5,15 @@ import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-nativ
 import { color } from '../../theme/v2';
 
 /** TikTok glyph. */
-export function TikTokMark({ size = 16, color: fill = color.white }: { size?: number; color?: string }) {
+const TIKTOK_NOTE = 'M16.6 5.82A4.28 4.28 0 0 1 15.54 3h-3.09v12.4a2.59 2.59 0 0 1-2.59 2.5 2.6 2.6 0 0 1-2.6-2.6 2.6 2.6 0 0 1 3.4-2.47V9.66a5.7 5.7 0 0 0-.8-.06 5.73 5.73 0 1 0 5.73 5.73V9.01a7.35 7.35 0 0 0 4.3 1.38V7.3a4.3 4.3 0 0 1-3.29-1.48z';
+
+/** `brand` draws the logo as TikTok does: the black note over its cyan and red shadows. */
+export function TikTokMark({ size = 16, color: fill = color.white, brand = false }: { size?: number; color?: string; brand?: boolean }) {
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill={fill}>
-      <Path d="M16.6 5.82A4.28 4.28 0 0 1 15.54 3h-3.09v12.4a2.59 2.59 0 0 1-2.59 2.5 2.6 2.6 0 0 1-2.6-2.6 2.6 2.6 0 0 1 3.4-2.47V9.66a5.7 5.7 0 0 0-.8-.06 5.73 5.73 0 1 0 5.73 5.73V9.01a7.35 7.35 0 0 0 4.3 1.38V7.3a4.3 4.3 0 0 1-3.29-1.48z" />
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill={brand ? '#000000' : fill}>
+      {brand ? <Path d={TIKTOK_NOTE} fill="#25F4EE" transform="translate(-1 -0.8)" /> : null}
+      {brand ? <Path d={TIKTOK_NOTE} fill="#FE2C55" transform="translate(1 0.8)" /> : null}
+      <Path d={TIKTOK_NOTE} />
     </Svg>
   );
 }

@@ -16,7 +16,7 @@
 //   200 { applications: [{ id, kind, status, decision_note }], has_profile,
 //         messages?, pending?, first_name?, progress? }   (chat fields with kind)
 // POST { action: 'start', kind }      creates the draft if there is none
-// POST { action: 'turn', kind, answer?: { slot, value, text } }
+// POST { action: 'turn', kind, answer?: { slot, value, text }, in_app?: true }   in_app: the Noni app's Get Started chat
 //   200 text/event-stream: { type: 'delta', text } | { type: 'done', pending, progress, status }
 // POST { action: 'first_scan' }       an approved company's first visit: read their site once
 // POST { action: 'list' }                                  platform admin
@@ -38,7 +38,7 @@ const WEB_URL = 'https://www.usenoni.app';
 
 type Kind = 'company' | 'creator';
 type Option = { value: string; label: string };
-type SlotKind = 'choice' | 'multi' | 'text' | 'age' | 'done';
+type SlotKind = 'choice' | 'multi' | 'text' | 'age' | 'done' | 'closed';
 
 type Slot = {
   key: string;
@@ -50,6 +50,8 @@ type Slot = {
   /** Most picks for a multi. */
   max?: number;
   when?: (a: Answers) => boolean;
+  /** Fixed words for this question, said as written instead of the model's. */
+  say?: string;
 };
 
 type Answers = Record<string, string | string[]>;
@@ -119,6 +121,13 @@ const COMPANY: Slot[] = [
   },
 ];
 
+/** What Noni says to a creator outside the United States; the chat ends on it. */
+const UNAVAILABLE = 'Sorry, Noni only works with creators in the United States right now.';
+
+/** What Noni tells someone brand new to UGC. The owner's words. */
+const UGC_BASICS =
+  'No problem! Everyone starts somewhere. UGC stands for user-generated content: any text, photo, video, or review made by everyday people or customers rather than by a brand itself. It feels like a real recommendation from a peer instead of a polished ad. Make sense?';
+
 const experienced = (a: Answers) => a.experience === 'pro' || a.experience === 'some';
 const brandNew = (a: Answers) => a.experience === 'new';
 
@@ -142,41 +151,35 @@ const CREATOR: Slot[] = [
   {
     key: 'country',
     kind: 'choice',
-    ask: 'Ask where they live.',
+    ask: 'Ask which country they live in. One short question. Do not ask for a city.',
     options: [
       { value: 'US', label: 'United States' },
-      { value: 'CA', label: 'Canada' },
-      { value: 'GB', label: 'United Kingdom' },
-      { value: 'AU', label: 'Australia' },
+      { value: 'other', label: 'Other' },
     ],
-    placeholder: 'Or type your country',
+  },
+  // Noni only pays creators in the United States. Anywhere else, the chat
+  // ends here: this slot is never answered, so nothing after it is asked.
+  {
+    key: 'unavailable',
+    kind: 'closed',
+    when: (a) => Boolean(a.country) && a.country !== 'US',
+    ask: `Say exactly: ${UNAVAILABLE}`,
   },
   {
     key: 'languages',
     kind: 'multi',
     max: 5,
     ask: 'Ask what languages they speak, up to five.',
+    // The languages brands in the United States ask for most, short enough to read at a glance.
     options: [
       { value: 'english', label: 'English' },
       { value: 'spanish', label: 'Spanish' },
-      { value: 'portuguese', label: 'Portuguese' },
+      { value: 'chinese', label: 'Chinese' },
       { value: 'french', label: 'French' },
-      { value: 'german', label: 'German' },
-      { value: 'italian', label: 'Italian' },
-      { value: 'dutch', label: 'Dutch' },
+      { value: 'portuguese', label: 'Portuguese' },
       { value: 'arabic', label: 'Arabic' },
       { value: 'hindi', label: 'Hindi' },
-      { value: 'urdu', label: 'Urdu' },
-      { value: 'bengali', label: 'Bengali' },
-      { value: 'chinese', label: 'Chinese' },
-      { value: 'japanese', label: 'Japanese' },
       { value: 'korean', label: 'Korean' },
-      { value: 'vietnamese', label: 'Vietnamese' },
-      { value: 'thai', label: 'Thai' },
-      { value: 'indonesian', label: 'Indonesian' },
-      { value: 'tagalog', label: 'Tagalog' },
-      { value: 'turkish', label: 'Turkish' },
-      { value: 'russian', label: 'Russian' },
     ],
   },
   {
@@ -193,7 +196,8 @@ const CREATOR: Slot[] = [
     key: 'ugc_basics',
     kind: 'choice',
     when: brandNew,
-    ask: 'They are brand new, so teach them in three short plain sentences: UGC is a short video that looks like a normal post, made for a brand. On Noni the brand gives you a simple brief, you film on your phone and post it. You earn $10 a video plus $1 for every 1,000 views. Then ask if that makes sense.',
+    ask: 'They are brand new. Explain what UGC is, then ask if that makes sense.',
+    say: UGC_BASICS,
     options: [{ value: 'got_it', label: "Got it, I'm in" }],
     placeholder: 'Or ask me anything about it',
   },
@@ -229,20 +233,21 @@ const CREATOR: Slot[] = [
     kind: 'multi',
     max: 5,
     ask: 'Ask what they post about, up to five. Say brands use these to find them.',
+    // One word each, so all sixteen fit on a phone without scrolling.
     options: [
-      { value: 'social', label: 'Social and communication' },
-      { value: 'finance', label: 'Finance and commerce' },
-      { value: 'entertainment', label: 'Entertainment and media' },
+      { value: 'social', label: 'Social' },
+      { value: 'finance', label: 'Finance' },
+      { value: 'entertainment', label: 'Entertainment' },
       { value: 'music', label: 'Music' },
-      { value: 'fitness', label: 'Health and fitness' },
-      { value: 'education', label: 'Education and learning' },
-      { value: 'travel', label: 'Travel and local' },
+      { value: 'fitness', label: 'Fitness' },
+      { value: 'education', label: 'Education' },
+      { value: 'travel', label: 'Travel' },
       { value: 'lifestyle', label: 'Lifestyle' },
-      { value: 'tech', label: 'Tech and AI' },
-      { value: 'photo_video', label: 'Photo and video' },
-      { value: 'food', label: 'Food and drink' },
-      { value: 'home_family', label: 'Home and family' },
-      { value: 'fashion_beauty', label: 'Fashion and beauty' },
+      { value: 'tech', label: 'Tech' },
+      { value: 'photo_video', label: 'Photo' },
+      { value: 'food', label: 'Food' },
+      { value: 'home_family', label: 'Family' },
+      { value: 'fashion_beauty', label: 'Beauty' },
       { value: 'sports', label: 'Sports' },
       { value: 'gaming', label: 'Gaming' },
       { value: 'other', label: 'Other' },
@@ -315,7 +320,7 @@ function nextSlot(s: State): Slot | null {
 
 /** Answered out of everything that applies to them so far. */
 function progressOf(s: State): { at: number; total: number } {
-  const asked = AGENDAS[s.app.kind].filter((x) => x.kind !== 'done' && (x.when ? x.when(s.app.answers) : true));
+  const asked = AGENDAS[s.app.kind].filter((x) => x.kind !== 'done' && x.kind !== 'closed' && (x.when ? x.when(s.app.answers) : true));
   return { at: asked.filter((x) => s.chat.answered.includes(x.key)).length, total: asked.length };
 }
 
@@ -376,7 +381,7 @@ function profilePatch(key: string, stored: string | string[]): Record<string, un
   switch (slot.key) {
     case 'age': {
       const age = Math.round(Number(one));
-      if (Number.isFinite(age) && age >= 13 && age <= 100) patch.birth_year = new Date().getUTCFullYear() - age;
+      if (Number.isFinite(age) && age >= 18 && age <= 100) patch.birth_year = new Date().getUTCFullYear() - age;
       break;
     }
     case 'gender':
@@ -522,8 +527,7 @@ function fallbackLine(slot: Slot, s: State): string {
     launch: 'When do you want the first videos live?',
     runs_campaigns: 'Who will run the campaigns day to day?',
     experience: `${hi} Brands on Noni pay creators to make short videos. Have you done UGC before?`,
-    ugc_basics:
-      'UGC is a short video that looks like a normal post, made for a brand. You get a simple brief, film on your phone and post it. You earn $10 a video plus $1 for every 1,000 views. Make sense?',
+    ugc_basics: UGC_BASICS,
     instagram: "What's your main Instagram?",
     tiktok: "What's your main TikTok?",
     campaigns_done: 'How many UGC campaigns have you done?',
@@ -629,8 +633,12 @@ Deno.serve(async (req) => {
   // The website relays a signed-out creator with the service key and the
   // guest id from their cookie: the chat runs before there is an account.
   const guestHeader = req.headers.get('x-noni-guest') ?? '';
-  const guestId = UUID.test(guestHeader) && (await isServiceKey(token)) ? guestHeader.toLowerCase() : null;
-  const { data: auth } = guestId ? { data: null } : await admin.auth.getUser(token);
+  const relayed = UUID.test(guestHeader) && (await isServiceKey(token));
+  const { data: auth } = relayed ? { data: null } : await admin.auth.getUser(token);
+  // The Noni app's Get Started chat also runs before there is an account:
+  // nobody is signed in on the token, and the guest id comes from the device.
+  // Signing in is the last step there, and claim moves the answers over.
+  const guestId = UUID.test(guestHeader) && (relayed || !auth?.user) ? guestHeader.toLowerCase() : null;
   const user = guestId ? GUEST : auth?.user;
   if (!user) return jsonResponse({ error: 'unauthorized' }, 401);
 
@@ -646,6 +654,8 @@ Deno.serve(async (req) => {
     intro?: unknown;
     /** claim: the guest id their answers were saved under. */
     guest?: string;
+    /** turn: the chat is running inside the Noni app, not on the website. */
+    in_app?: boolean;
   };
   const kind: Kind | null = body.kind === 'company' || body.kind === 'creator' ? body.kind : null;
 
@@ -897,6 +907,9 @@ Deno.serve(async (req) => {
   // 1. Save the answer to the open question.
   let last: { slot: Slot; text: string; mayFollowUp: boolean } | null = null;
   const open = nextSlot(s);
+  if (open?.kind === 'closed' && s.chat.messages.some((m) => m.slot === open.key)) {
+    return jsonResponse({ error: 'The conversation is finished' }, 400);
+  }
   if (body.answer && open && body.answer.slot === open.key) {
     const text = String(body.answer.text ?? '').trim();
     const value = body.answer.value ?? text;
@@ -927,6 +940,14 @@ Deno.serve(async (req) => {
       let text = '';
       let followedUp = false;
       try {
+        // Some lines are fixed words, not the model's: the ending for a country Noni
+        // cannot pay in, and a question that carries its own wording. A question they
+        // asked back is still answered by the model.
+        const fixed = slot?.kind === 'closed' ? UNAVAILABLE : slot?.say && !askedBack ? slot.say : null;
+        if (fixed) {
+          text = fixed;
+          controller.enqueue(sse({ type: 'delta', text }));
+        } else {
         const client = new Anthropic();
         const history: Anthropic.MessageParam[] = [];
         for (const m of s.chat.messages.slice(-16)) {
@@ -938,7 +959,17 @@ Deno.serve(async (req) => {
         let instruction = turnInstruction(s, slot, last);
         if (guestId && slot?.kind === 'done') {
           instruction +=
-            '\n\nThey have no account yet. Instead of saying they are in, say their profile is done and the last step is saving it with Google. Two short sentences. Do not mention the app.';
+            body.in_app === true
+              ? '\n\nThey have no account yet. Do not say they are in. One short line reacting to their last answer, then end with exactly this sentence: Now sign in with Google to save your progress.'
+              : '\n\nThey have no account yet. Instead of saying they are in, say their profile is done and the last step is saving it with Google. Two short sentences. Do not mention the app.';
+        }
+        if (!guestId && body.in_app === true && slot?.kind === 'done') {
+          instruction +=
+            '\n\nThey are already in the Noni app. Instead of telling them to get the app, say their profile is done and they can browse campaigns now. Two short sentences.';
+        }
+        if (body.in_app === true && slot?.key === 'age' && !last) {
+          instruction +=
+            '\n\nThe app already said hi, that you are Noni and that a few questions are coming. Do not say any of that again and do not explain what Noni is. Say their first name once, then ask how old they are and say some campaigns are 18+. Under 20 words.';
         }
         if (askedBack) instruction += '\n\nThey asked a question about UGC. Answer it plainly in one or two sentences, then ask if they are in.';
         if (history.length && history[history.length - 1].role === 'user') {
@@ -981,10 +1012,11 @@ Deno.serve(async (req) => {
           text += add;
           controller.enqueue(sse({ type: 'delta', text: add }));
         }
+        }
       } catch (e) {
         console.error('apply-chat model', e instanceof Error ? e.message : e);
         if (!text.trim()) {
-          text = slot ? fallbackLine(slot, s) : 'You are all set.';
+          text = !slot ? 'You are all set.' : guestId && slot.kind === 'done' ? 'Now sign in with Google to save your progress.' : fallbackLine(slot, s);
           controller.enqueue(sse({ type: 'delta', text }));
         }
       }

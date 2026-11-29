@@ -174,7 +174,7 @@ export type ReferenceBeat = {
 };
 
 export type ReferenceAnalysis = {
-  version: 2;
+  version: 3;
   url: string;
   platform: ReferencePlatform;
   media: 'video' | 'slideshow';
@@ -193,6 +193,12 @@ export type ReferenceAnalysis = {
   // frames); `frame_count` is how many sampled frames the analysis looked at.
   observed: { transcript: boolean; word_timings: boolean; frames: boolean; cover?: boolean; frame_count?: number };
   format: string;
+  // Which of Noni's four kinds of brief rebuilds this post. Read from the post
+  // itself, so a manager who pastes a link is never asked for a post type.
+  brief_type: BriefType;
+  // What the sound is. 'music' and 'silent' mean nobody speaks: any words the
+  // transcriber heard were a track's lyrics and are kept out of the beats.
+  audio: 'speech' | 'music' | 'silent';
   hook: {
     spoken: string;
     on_screen: string | null;
@@ -235,7 +241,16 @@ export type PlanClip = {
   // Ids of approved claims this clip states. A product claim with no id fails
   // the gate.
   claim_ids: string[];
+  // The company media library item this clip shows, by its id. Null when none fits.
+  media_id?: string | null;
+  // Green screen posts: the creator stands in front of something on this clip (the media item, when set).
+  green?: boolean;
+  // That item, ready for the app to place on the clip. Set by the engine, never the model.
+  media?: PlanMedia | null;
 };
+
+/** A media library file on a clip: a signed URL creators can open, and a poster for recordings. */
+export type PlanMedia = { src: string; poster: string | null; kind: 'image' | 'video'; label: string; dur: number };
 
 export type HookOption = { say: string; onScreen: string; visual: string; archetype: string };
 
@@ -252,6 +267,8 @@ export type BriefPlan = {
   tags: string[];
   // Outline mode: the loose plan the creator films in their own words.
   notes: string;
+  // Guided mode: the one line its Outline twin carries ("Video on ...").
+  outline_note?: string;
   // Set when the engine declines to write: the brain lacks what the post
   // needs. The client shows the reason instead of content.
   kill_reason: string | null;
@@ -260,6 +277,8 @@ export type BriefPlan = {
   // Set when a reference link was given: what was and was not read from it.
   // Null or absent when the reference was read in full or none was given.
   reference_note?: string | null;
+  // The kind of brief that was written. Says what the reference turned out to be when the request left it open.
+  type?: BriefType;
   // Checks code is certain about that still fail after the one revision. Shown
   // to the manager as suggestions; they never block.
   warnings?: string[];

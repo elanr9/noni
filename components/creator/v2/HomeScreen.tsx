@@ -1,6 +1,6 @@
 // Creator Home (V2Library.jsx CreatorHomeScreen): a greeting, three figures
-// and this week's posts with their state, under the company pill, the bell and
-// the strip that says another company needs you. Payout figures live under Earnings.
+// and this week's posts with their state, under the creator's photo (their
+// profile), the campaign chips and the bell. Payout figures live under Earnings.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
@@ -11,10 +11,10 @@ import { addDays, fmt, money, sunday, today } from '../../../lib/v2-format';
 import { usePostFrame } from '../../../lib/v2-media';
 import { creatorById, useV2Data, type V2Post } from '../../../lib/v2-posts';
 import { color, num, space, stateTone, text } from '../../../theme/v2';
-import { ContextRow, ElsewhereStrip } from '../../shared';
+import { CompanyMark, inCreatorFilter } from '../../shared';
 import { Button, Card, Chip, Empty, Icon, Press, Row, Screen, SectionTitle, Sheet, Skeleton, Thumb, useTabBarInset } from '../../v2';
 import { toast } from '../../v2/Toast';
-import { BellButton } from './BellButton';
+import { HomeHeader } from './HomeHeader';
 import { LoadError } from './LoadError';
 
 export interface HomeScreenProps {
@@ -26,6 +26,9 @@ export interface HomeScreenProps {
   /** Wallet credits this month in the active company, cents; null while loading or when it failed. */
   earnedCents?: number | null;
   onEarnings?: () => void;
+  /** The creator's photo, top left: it opens their profile. */
+  photo?: string | null;
+  onProfile?: () => void;
 }
 
 function Num({ value, label, tone }: { value: string | number; label: string; tone?: 'amber' }) {
@@ -39,14 +42,16 @@ function Num({ value, label, tone }: { value: string | number; label: string; to
 
 function PostRow({ p, last, onPress, onDiscard }: { p: V2Post; last: boolean; onPress: () => void; onDiscard?: () => void }) {
   const frame = usePostFrame(p);
+  const { creatorCompanies } = useCompany();
+  const company = creatorCompanies.length > 1 ? creatorCompanies.find((c) => c.companyId === p.companyId) : undefined;
   return (
     <Row last={last} chevron={!onDiscard} onPress={onPress}>
       <Thumb w={40} radius={8} post={{ frame, title: p.title, format: p.format }} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text numberOfLines={1} style={text.row}>{p.title}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
+          {company ? <CompanyMark companyId={company.companyId} name={company.name} logoPath={company.logoPath} size={18} /> : null}
           <Chip small tone={stateTone[p.state]} label={p.state === 'Recording' ? 'Draft' : p.state === 'Waiting' ? 'In review' : p.state} />
-          {p.state === 'Recording' ? <Text style={text.meta}>Tap to continue</Text> : null}
         </View>
       </View>
       {onDiscard ? (
@@ -58,8 +63,8 @@ function PostRow({ p, last, onPress, onDiscard }: { p: V2Post; last: boolean; on
   );
 }
 
-export function HomeScreen({ meId, firstName, onPost, onDiscard, earnedCents = null, onEarnings }: HomeScreenProps) {
-  const { openNotifications, unreadNotifications } = useCompany();
+export function HomeScreen({ meId, firstName, onPost, onDiscard, earnedCents = null, onEarnings, photo = null, onProfile }: HomeScreenProps) {
+  const { openNotifications, unreadNotifications, creatorFilter } = useCompany();
   const posts = useV2Data((s) => s.posts);
   const creators = useV2Data((s) => s.creators);
   const loaded = useV2Data((s) => s.loaded);
@@ -70,7 +75,7 @@ export function HomeScreen({ meId, firstName, onPost, onDiscard, earnedCents = n
   const [refreshing, setRefreshing] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const me = creatorById(creators, meId);
-  const mine = useMemo(() => posts.filter((p) => p.creatorId === meId), [posts, meId]);
+  const mine = useMemo(() => posts.filter((p) => p.creatorId === meId && inCreatorFilter(creatorFilter, p.companyId)), [posts, meId, creatorFilter]);
   // Unfinished posts stay up top until they are sent or discarded, whatever week they started.
   const drafts = useMemo(() => mine.filter((p) => p.state === 'Recording').sort((a, b) => b.date.getTime() - a.date.getTime()), [mine]);
   const week = useMemo(() => {
@@ -144,8 +149,8 @@ export function HomeScreen({ meId, firstName, onPost, onDiscard, earnedCents = n
         contentContainerStyle={{ paddingHorizontal: space.screen, paddingBottom: barInset }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={color.grey4} />}
       >
-        <ContextRow right={<BellButton count={unreadNotifications} onPress={openNotifications} />} />
-        <Text style={[text.title, { paddingTop: 8 }]}>{`Hi ${firstName}`}</Text>
+        <HomeHeader name={firstName} photo={photo} unread={unreadNotifications} onProfile={() => onProfile?.()} onBell={openNotifications} />
+        <Text style={[text.title, { paddingTop: 12 }]}>{`Hi ${firstName}`}</Text>
         <View style={{ flexDirection: 'row', minHeight: 26, marginTop: 6, marginBottom: 12 }}>
           {earnedCents !== null ? (
             <Animated.View entering={FadeIn.duration(200)}>
@@ -155,7 +160,6 @@ export function HomeScreen({ meId, firstName, onPost, onDiscard, earnedCents = n
             </Animated.View>
           ) : null}
         </View>
-        <ElsewhereStrip style={{ marginBottom: 12 }} />
         {!loaded ? (
           <>
             <Skeleton h={92} />
@@ -168,7 +172,7 @@ export function HomeScreen({ meId, firstName, onPost, onDiscard, earnedCents = n
           <Animated.View entering={FadeIn.duration(220)}>
             <Card style={{ flexDirection: 'row', gap: 12 }}>
               <Num value={posted} label="posted" />
-              <Num value={fmt(me?.views ?? mine.reduce((n, p) => n + p.views, 0))} label="views" />
+              <Num value={fmt(creatorFilter === 'all' && me ? me.views : mine.reduce((n, p) => n + p.views, 0))} label="views" />
               <Num value={waiting} label="in review" tone="amber" />
             </Card>
             {drafts.length ? (

@@ -1,68 +1,153 @@
-// Analytics pane (ANALYTICS.md 1a): range pills, the blue hero with period
-// arrows and keyed fades, the trend chart with a controlled selection, and
-// Top posts scoped to the period or the tapped point. Fits without scrolling.
-import { useMemo, useState, type ReactElement } from 'react';
-import { ScrollView, StyleSheet, Text, View, type RefreshControlProps } from 'react-native';
+// Analytics pane: how the creator program is doing, on one screen. Span pills
+// (7, 30, 90 days, all time), then one card: the three numbers that matter
+// (views, revenue, sign ups, for those who may see them), each a switch for
+// its line on the one big chart, so any of them can be read together, and the
+// TikTok against Instagram split of the views on one thin line. Dragging on
+// the chart reads any day in all of them, and a tap pins it. Under it a short
+// strip of the top posts, swiped sideways: the posts that gained the most in
+// the span, or on the pinned day, whenever they were posted, so an old post
+// that takes off shows on the day it did. Posts only ever show views: no sale
+// is put on a post, since nothing says which post it came from. The page itself never scrolls: the
+// chart takes all the height the rest leaves.
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { ScrollView, StyleSheet, Text, View, type RefreshControlProps, type ScrollViewInstance } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 
 import type { AnalyticsDay } from '../../../../lib/analytics-api';
-import { credit, creditLine, fmt, sales, shortDate, type SalesView } from '../../../../lib/v2-format';
-import type { V2Post } from '../../../../lib/v2-posts';
-import { color, radius, text } from '../../../../theme/v2';
-import { Card, Icon, PillTabs, Press, TabPane } from '../../../v2';
+import { fmt, type SalesView } from '../../../../lib/v2-format';
+import { creatorFor, type V2Creator, type V2Post } from '../../../../lib/v2-posts';
+import { color, radius, shadow } from '../../../../theme/v2';
+import { Icon, PillTabs, Press, useSwipeBlock } from '../../../v2';
+import { CreatorTag } from '../creator/PostGrid';
 import { PostFrame } from '../posts/PostFrame';
-import { byViews, chartPoints, firstDate, periodFor, postsBetween, RANGES, salesBetween, viewsBetween, viewsByDay, type Range } from './periods';
-import { TrendChart } from './TrendChart';
+import { MetricChart } from './MetricChart';
+import { firstDate, gainedBetween } from './periods';
+import { PlatformSplit, type Platform } from './PlatformSplit';
+import { bucketsFor, changeOf, metricsFor, SPANS, sumOf, windowFor, type Metric, type MetricKey, type Span } from './series';
 
 export interface AnalyticsPaneProps {
   /** Live posts in scope (scopedPosts). */
   posts: V2Post[];
+  /** Roster: with it each top post names who made it. Left out on one creator's own page. */
+  creators?: V2Creator[];
   days: AnalyticsDay[];
   onPost: (id: string) => void;
   onSeeAll: () => void;
-  /** Which of sign-ups and sales this viewer sees. The hero strip holds both, one, or is gone. */
-  view?: SalesView;
+  /** Which of sales and creator pay this viewer sees. */
+  view?: SalesView & { spend?: boolean };
   bottomInset: number;
   /** Pull to refresh; the pane still fits the screen without scrolling. */
   refreshControl?: ReactElement<RefreshControlProps>;
 }
 
-const NO_SALES: SalesView = { signups: false, sales: false };
-const HERO_GRADIENT = `linear-gradient(140deg, ${color.blue} 0%, ${color.blueDeep} 100%)`;
+const NO_SALES: SalesView = { sales: false };
+const CHART_MIN_H = 150;
+const TOP_HEAD_H = 36;
+const TOP_PAD = 12;
+const TOP_MAX = 12;
+/** Posters in sight: the quarter of a fourth says the strip swipes. */
+const TOP_IN_VIEW = 3.25;
+const TOP_GAP = 8;
 
-function Arrow({ dir, on, onPress }: { dir: 'left' | 'right'; on: boolean; onPress: () => void }) {
+function MetricTab({ m, on, value, change, onPress }: { m: Metric; on: boolean; value: string; change: number | null; onPress: () => void }) {
+  const up = change != null && change > 0;
   return (
-    <Press accessibilityRole="button" accessibilityLabel={dir === 'left' ? 'Earlier' : 'Later'} disabled={!on} onPress={onPress} style={[styles.arrow, { opacity: on ? 1 : 0.3 }]}>
-      <Icon name={dir === 'left' ? 'chevron_left' : 'chevron_right'} size={20} color={color.white} />
+    <Press accessibilityRole="switch" accessibilityLabel={m.label} accessibilityState={{ checked: on }} onPress={onPress} style={[styles.metric, on ? { backgroundColor: m.tint } : null]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <Text numberOfLines={1} style={[styles.metricLabel, on ? { color: color.ink } : null]}>
+          {m.label}
+        </Text>
+        {/* The switch itself: a check in the line's color when on the chart, a plus on a raised white disc when not. */}
+        <View style={[styles.metricMark, on ? { backgroundColor: m.color } : styles.metricMarkOff]}>
+          <Icon name={on ? 'check' : 'add'} size={13} weight={700} color={on ? color.white : m.color} />
+        </View>
+      </View>
+      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={styles.metricValue}>
+        {value}
+      </Text>
+      <View style={{ height: 14 }}>
+        {change != null ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 1 }}>
+            <Icon name="arrow_upward" size={10} weight={700} color={up ? color.green : color.grey4} style={up ? undefined : { transform: [{ rotate: '180deg' }] }} />
+            <Text
+              style={{
+                fontSize: 11,
+                lineHeight: 14,
+                fontWeight: '700',
+                color: up ? color.green : color.grey4,
+                fontVariant: ['tabular-nums'],
+              }}
+            >
+              {Math.abs(change) > 999 ? '999+' : Math.abs(change)}%
+            </Text>
+          </View>
+        ) : null}
+      </View>
     </Press>
   );
 }
 
-export function AnalyticsPane({ posts, days, onPost, onSeeAll, view = NO_SALES, bottomInset, refreshControl }: AnalyticsPaneProps) {
-  const [range, setRange] = useState<Range>('week');
-  const [off, setOff] = useState(0);
+export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = NO_SALES, bottomInset, refreshControl }: AnalyticsPaneProps) {
+  const [span, setSpan] = useState<Span>('30d');
+  const [picked, setPicked] = useState<MetricKey[]>(['views']);
   const [sel, setSel] = useState<number | null>(null);
+  const [platform, setPlatform] = useState<Platform>('all');
+  const [paneW, setPaneW] = useState(0);
+  const [chartH, setChartH] = useState(0);
 
-  const byDay = useMemo(() => viewsByDay(days), [days]);
+  const metrics = useMemo(() => metricsFor(view, platform), [view, platform]);
+  // The lines on the chart: every picked metric this viewer has, never none.
+  const shown = useMemo(() => {
+    const on = metrics.filter((m) => picked.includes(m.key));
+    return on.length ? on : metrics.slice(0, 1);
+  }, [metrics, picked]);
+  const toggle = (key: MetricKey) => {
+    const on = shown.map((m) => m.key);
+    if (!on.includes(key)) setPicked([...on, key]);
+    else if (on.length > 1) setPicked(on.filter((k) => k !== key));
+  };
+
   const since = useMemo(() => firstDate(days, posts), [days, posts]);
-  const period = periodFor(range, off, since);
-  const points = useMemo(() => chartPoints(range, period, byDay), [range, period, byDay]);
-  const selPt = sel != null ? (points[sel] ?? null) : null;
-  const periodKey = `${range}:${off}`;
+  const win = useMemo(() => windowFor(span, since), [span, since]);
+  const buckets = useMemo(() => bucketsFor(win.from, win.to, days, posts), [win, days, posts]);
+  const before = useMemo(() => (win.prevFrom ? bucketsFor(win.prevFrom, win.from, days, posts) : null), [win, days, posts]);
+  const at = sel != null ? (buckets[sel] ?? null) : null;
+  // The strip follows the cursor a beat behind, so a drag across the chart never waits on it.
+  const topAt = useDeferredValue(at);
+  const top = useMemo(() => {
+    const from = topAt ? topAt.from : win.from;
+    const to = topAt ? topAt.to : win.to;
+    return posts
+      .map((p) => ({ p, ...gainedBetween(p, from, to, platform) }))
+      .filter((r) => r.views > 0)
+      .sort((a, b) => b.views - a.views)
+      .slice(0, TOP_MAX);
+  }, [posts, win, platform, topAt]);
+  const strip = useRef<ScrollViewInstance>(null);
+  const block = useSwipeBlock();
+  useEffect(() => {
+    strip.current?.scrollTo({ x: 0, animated: false });
+  }, [topAt]);
+  // The split of the span, or of the day under the finger.
+  const igViews = at ? at.igViews : buckets.reduce((n, b) => n + b.igViews, 0);
+  const allViews = at ? at.views : buckets.reduce((n, b) => n + b.views, 0);
 
-  const views = viewsBetween(byDay, period.from, period.to);
-  const inPeriod = postsBetween(posts, period.from, period.to);
-  const sold = salesBetween(days, period.from, period.to);
-  const top = byViews(selPt ? postsBetween(posts, selPt.from, selPt.to) : inPeriod).slice(0, 3);
+  const series = useMemo(
+    () =>
+      shown.map((m) => ({
+        key: m.key,
+        values: buckets.map(m.of),
+        color: m.color,
+        format: m.format,
+      })),
+    [buckets, shown],
+  );
+  const labels = useMemo(() => buckets.map((b) => b.label), [buckets]);
 
-  const pickRange = (r: Range) => {
-    setRange(r);
-    setOff(0);
-    setSel(null);
-  };
-  const step = (d: number) => {
-    setOff(off + d);
-    setSel(null);
-  };
+  // Posters sized so three and a bit fit across the card.
+  const cardW = paneW - 40;
+  const posterW = Math.max(64, Math.floor((cardW - 14 - TOP_GAP * Math.floor(TOP_IN_VIEW)) / TOP_IN_VIEW));
+  const posterH = Math.round(posterW * 1.3);
 
   return (
     <ScrollView
@@ -70,112 +155,245 @@ export function AnalyticsPane({ posts, days, onPost, onSeeAll, view = NO_SALES, 
       alwaysBounceVertical={!!refreshControl}
       showsVerticalScrollIndicator={false}
       style={{ flex: 1 }}
-      contentContainerStyle={{ flex: 1, paddingHorizontal: 20, paddingBottom: bottomInset }}
+      onLayout={(e) => setPaneW(Math.round(e.nativeEvent.layout.width))}
+      contentContainerStyle={{
+        flexGrow: 1,
+        paddingHorizontal: 20,
+        paddingBottom: bottomInset,
+      }}
     >
-      <PillTabs items={RANGES} value={range} onChange={pickRange} style={{ marginBottom: 12 }} />
+      <PillTabs
+        items={SPANS}
+        value={span}
+        onChange={(s) => {
+          setSpan(s);
+          setSel(null);
+        }}
+        style={{ marginBottom: 10 }}
+      />
 
-      <View style={styles.hero}>
-        <View style={styles.heroTop}>
-          {range !== 'all' ? <Arrow dir="left" on={period.canBack} onPress={() => step(-1)} /> : <View style={{ width: 32 }} />}
-          <TabPane k={periodKey} duration={220} style={styles.heroLabel}>
-            <Text style={styles.heroTitle}>{period.label}</Text>
-            {period.dates !== period.label ? <Text style={styles.heroDates}>{period.dates}</Text> : null}
-          </TabPane>
-          {range !== 'all' ? <Arrow dir="right" on={period.canFwd} onPress={() => step(1)} /> : <View style={{ width: 32 }} />}
+      <View style={[styles.card, { flex: 1, padding: 8 }]}>
+        <View style={{ flexDirection: 'row', gap: 6 }}>
+          {metrics.map((m) => (
+            <MetricTab key={m.key} m={m} on={shown.includes(m)} value={m.format(at ? m.of(at) : sumOf(buckets, m))} change={at || !before ? null : changeOf(sumOf(buckets, m), sumOf(before, m))} onPress={() => toggle(m.key)} />
+          ))}
         </View>
-        <TabPane k={periodKey} style={styles.heroNums}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.big}>{fmt(views)}</Text>
-            <Text style={styles.bigLabel}>views</Text>
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.big}>{inPeriod.length}</Text>
-            <Text style={styles.bigLabel}>{inPeriod.length === 1 ? 'post' : 'posts'}</Text>
-          </View>
-        </TabPane>
-        {view.signups || view.sales ? (
-          <TabPane k={periodKey} style={styles.heroSales}>
-            {view.signups ? (
-              <View style={styles.heroSale}>
-                <Icon name="person_add" size={16} color={color.white} />
-                <Text style={styles.heroSaleNum}>{credit(sold.signups)}</Text>
-                <Text style={styles.heroSaleLabel}>{Math.round(sold.signups) === 1 ? 'sign-up' : 'sign-ups'}</Text>
-              </View>
-            ) : null}
-            {view.sales ? (
-              <View style={styles.heroSale}>
-                <Icon name="payments" size={16} color={color.white} />
-                <Text style={styles.heroSaleNum}>{sales(sold.salesCents)}</Text>
-                <Text style={styles.heroSaleLabel}>sales</Text>
-              </View>
-            ) : null}
-          </TabPane>
-        ) : null}
+        <View style={{ flex: 1, minHeight: CHART_MIN_H, paddingHorizontal: 6 }} onLayout={(e) => setChartH(Math.round(e.nativeEvent.layout.height))}>
+          {/* Laid over its slot, so the chart never props the card taller than the screen allows. */}
+          {chartH > 0 ? (
+            <View style={{ position: 'absolute', top: 0, left: 6, right: 6 }}>
+              <MetricChart series={series} labels={labels} sel={sel} onSel={setSel} pickable={span !== 'all'} endsToday k={`${span}:${shown.map((m) => m.key).join('+')}:${shown.some((m) => m.key === 'views') ? platform : ''}`} height={chartH} />
+            </View>
+          ) : null}
+        </View>
+        <View style={{ paddingHorizontal: 2, paddingTop: 6 }}>
+          <PlatformSplit
+            tiktok={allViews - igViews}
+            instagram={igViews}
+            picked={platform}
+            onPick={(p) => {
+              setPlatform(p);
+              // A platform only narrows views, so its line is on the chart.
+              if (p !== 'all' && !shown.some((m) => m.key === 'views')) setPicked([...shown.map((m) => m.key), 'views']);
+            }}
+          />
+        </View>
       </View>
 
-      <Card style={{ paddingTop: 12, paddingHorizontal: 16, paddingBottom: 8 }}>
-        <TabPane k={periodKey} style={{ flexGrow: 0, flexShrink: 0, flexBasis: 'auto' }}>
-          <TrendChart points={points} title={period.chartTitle} sel={sel} onSel={setSel} />
-        </TabPane>
-      </Card>
-
-      <Card style={{ paddingTop: 14, paddingHorizontal: 16, paddingBottom: 4, marginBottom: 0, flexShrink: 1, overflow: 'hidden' }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, flex: 1, minWidth: 0 }}>
-            <Text style={text.card}>Top posts</Text>
-            <TabPane k={`${sel}:${periodKey}`} duration={200} style={{ flex: 1 }}>
-              <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 18, fontWeight: '600', color: color.grey4 }}>
-                {selPt ? selPt.name : range === 'all' ? '' : period.dates}
-              </Text>
-            </TabPane>
+      <View style={[styles.card, styles.top]}>
+        <View style={styles.topHead}>
+          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text style={styles.topTitle}>Top posts</Text>
+            {at ? (
+              <Press accessibilityRole="button" accessibilityLabel={`${at.label}, clear`} onPress={() => setSel(null)} hitSlop={8} style={styles.day}>
+                <Text numberOfLines={1} style={styles.dayText}>
+                  {at.label}
+                </Text>
+                <Icon name="close" size={14} weight={700} color={color.white} />
+              </Press>
+            ) : null}
           </View>
           <Press accessibilityRole="button" onPress={onSeeAll} hitSlop={8}>
-            <Text style={{ fontSize: 14, lineHeight: 20, fontWeight: '600', color: color.blueDeep }}>See all</Text>
+            <Text
+              style={{
+                fontSize: 13,
+                lineHeight: 18,
+                fontWeight: '600',
+                color: color.blueDeep,
+              }}
+            >
+              See all
+            </Text>
           </Press>
         </View>
-        {top.length ? (
-          top.map((p, i) => (
-            <Press key={p.id} accessibilityRole="button" onPress={() => onPost(p.id)} style={[styles.row, i ? styles.rowLine : null]}>
-              <PostFrame post={p} width={34} height={44} radius={8} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={1} style={{ fontSize: 14, lineHeight: 18, fontWeight: '600', color: color.ink }}>
-                  {p.title}
-                </Text>
-                <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, fontWeight: '500', color: color.grey4 }}>
-                  {p.creatorName} {'·'} {shortDate(p.date)}
-                </Text>
-                {creditLine(view, p.salesCents, p.signups) ? (
-                  <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, fontWeight: '600', color: color.green }}>
-                    {creditLine(view, p.salesCents, p.signups)}
-                  </Text>
-                ) : null}
-              </View>
-              <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.ink }}>{fmt(p.views)}</Text>
-            </Press>
-          ))
-        ) : (
-          <Text style={{ paddingTop: 10, paddingBottom: 14, fontSize: 14, lineHeight: 18, fontWeight: '500', color: color.grey4 }}>{selPt ? 'No posts in this span' : period.emptyTop}</Text>
-        )}
-      </Card>
+        <View style={{ height: posterH }}>
+          {top.length === 0 ? (
+            <View
+              style={{
+                flex: 1,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 14,
+                  lineHeight: 18,
+                  fontWeight: '500',
+                  color: color.grey4,
+                }}
+              >
+                No posts
+              </Text>
+            </View>
+          ) : paneW > 0 ? (
+            <Animated.View key={`${span}:${platform}`} entering={FadeIn.duration(220)} style={{ flex: 1 }}>
+              <ScrollView ref={strip} horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -14 }} contentContainerStyle={{ paddingHorizontal: 14, gap: TOP_GAP }} {...block}>
+                {top.map(({ p, views }, i) => (
+                  <Press key={p.id} accessibilityRole="button" accessibilityLabel={p.title} onPress={() => onPost(p.id)} style={{ width: posterW }}>
+                    <PostFrame post={p} width={posterW} height={posterH} radius={10} />
+                    {creators ? <CreatorTag creator={creatorFor(creators, p)} max={posterW - 27} style={{ position: 'absolute', left: 24, top: 3 }} /> : null}
+                    <View style={[styles.rank, i === 0 ? { backgroundColor: color.blue } : null]}>
+                      <Text
+                        style={{
+                          fontSize: 10,
+                          lineHeight: 13,
+                          fontWeight: '800',
+                          color: i === 0 ? color.white : color.ink,
+                        }}
+                      >
+                        {i + 1}
+                      </Text>
+                    </View>
+                    {/* Views sit on the poster, as on the Posts grid. Money is never put on a post: nothing says which post a sale came from. */}
+                    <View style={styles.cardViews}>
+                      <Icon name="play_arrow" size={15} color={color.white} />
+                      <Text numberOfLines={1} style={styles.cardViewsText}>
+                        {fmt(views)}
+                      </Text>
+                    </View>
+                  </Press>
+                ))}
+              </ScrollView>
+            </Animated.View>
+          ) : null}
+        </View>
+      </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  hero: { borderRadius: radius.card, backgroundColor: color.blue, backgroundImage: HERO_GRADIENT, paddingTop: 14, paddingHorizontal: 16, paddingBottom: 16, marginBottom: 12, boxShadow: '0 6px 16px rgba(27,166,238,0.28)' },
-  heroTop: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -4, marginHorizontal: -6 },
-  arrow: { width: 32, height: 32, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.16)' },
-  heroLabel: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 8, minHeight: 0 },
-  heroTitle: { fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.white },
-  heroDates: { fontSize: 13, lineHeight: 20, fontWeight: '600', color: color.white, opacity: 0.85 },
-  heroNums: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', flexDirection: 'row', gap: 12, paddingTop: 12 },
-  big: { fontSize: 36, lineHeight: 40, fontWeight: '800', letterSpacing: -1, color: color.white, fontVariant: ['tabular-nums'] },
-  bigLabel: { fontSize: 13, lineHeight: 18, fontWeight: '500', color: color.white, opacity: 0.85 },
-  heroSales: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', flexDirection: 'row', gap: 12, marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.22)' },
-  heroSale: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 5 },
-  heroSaleNum: { fontSize: 17, lineHeight: 22, fontWeight: '800', color: color.white, fontVariant: ['tabular-nums'] },
-  heroSaleLabel: { fontSize: 13, lineHeight: 18, fontWeight: '500', color: color.white, opacity: 0.85 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 9 },
-  rowLine: { borderTopWidth: 1, borderTopColor: color.grey1 },
+  card: {
+    backgroundColor: color.card,
+    borderRadius: radius.card,
+    marginBottom: 10,
+    ...shadow.card,
+  },
+  metric: {
+    flex: 1,
+    minWidth: 0,
+    borderRadius: 12,
+    paddingLeft: 10,
+    paddingRight: 7,
+    paddingVertical: 7,
+    // Off still reads as a button: a grey tile with a plus to tap.
+    backgroundColor: color.grey1,
+  },
+  metricMark: {
+    width: 20,
+    height: 20,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  metricMarkOff: {
+    backgroundColor: color.card,
+    ...shadow.create,
+  },
+  metricLabel: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '600',
+    color: color.grey4,
+  },
+  metricValue: {
+    marginTop: 2,
+    fontSize: 22,
+    lineHeight: 26,
+    fontWeight: '800',
+    letterSpacing: -0.6,
+    color: color.ink,
+    fontVariant: ['tabular-nums'],
+  },
+  top: {
+    marginBottom: 0,
+    paddingHorizontal: 14,
+    paddingBottom: TOP_PAD,
+    overflow: 'hidden',
+  },
+  topHead: {
+    height: TOP_HEAD_H,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  day: {
+    height: 24,
+    paddingLeft: 10,
+    paddingRight: 7,
+    borderRadius: radius.pill,
+    backgroundColor: color.blue,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  dayText: {
+    fontSize: 13,
+    lineHeight: 16,
+    fontWeight: '700',
+    color: color.white,
+    fontVariant: ['tabular-nums'],
+  },
+  topTitle: {
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+    color: color.ink,
+  },
+  rank: {
+    position: 'absolute',
+    top: 5,
+    left: 4,
+    minWidth: 17,
+    height: 17,
+    paddingHorizontal: 4,
+    borderRadius: radius.pill,
+    backgroundColor: color.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadow.create,
+  },
+  cardViews: {
+    position: 'absolute',
+    left: 5,
+    bottom: 5,
+    height: 20,
+    paddingLeft: 3,
+    paddingRight: 7,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 1,
+  },
+  cardViewsText: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '700',
+    color: color.white,
+    fontVariant: ['tabular-nums'],
+  },
 });
-

@@ -6,7 +6,7 @@ import { color, screenTransition } from '../../../theme/v2';
 const ENTRIES: TabBarEntry[] = [
   { kind: 'route', name: 'review', icon: 'inbox', label: 'Review' },
   { kind: 'route', name: 'briefs', icon: 'list_alt', label: 'Briefs' },
-  { kind: 'create', label: 'Create' },
+  { kind: 'create', label: 'Create Post' },
   { kind: 'route', name: 'messages', icon: 'chat_bubble', label: 'Messages' },
   { kind: 'route', name: 'analytics', icon: 'bar_chart', label: 'Analytics' },
 ];

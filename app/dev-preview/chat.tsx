@@ -9,7 +9,7 @@ const at = (h: number, min: number) => {
   d.setHours(h, min, 0, 0);
   return d.toISOString();
 };
-const post = { assignmentId: 'a1', title: 'The pass map that got me a trial', format: 'Reel' as const, typeLabel: 'Talking head', attempt: 2, mediaPath: null, mediaFormat: 'video' as const, status: 'submitted' };
+const post = { assignmentId: 'a1', title: 'The pass map that got me a trial', format: 'Reel' as const, typeLabel: 'Talking head', attempt: 2, mediaPath: null, mediaFormat: 'video' as const, status: 'submitted', creatorId: 'fab', by: null };
 const SAMPLE: ChatMessage[] = [
   { id: '1', authorId: 'fab', authorName: 'Fabrizio', mine: false, text: 'Hey, take 2 is up. Moved the FieldVision plug to point 3 like you said.', at: at(9, 12), media: null, post: null, eventLabel: null },
   { id: '2', authorId: 'me', authorName: 'You', mine: true, text: 'Saw it. Hook is way better.', at: at(9, 14), media: null, post: null, eventLabel: null },

@@ -39,6 +39,9 @@ export type ChatPost = {
   mediaPath: string | null;
   mediaFormat: 'video' | 'photo_carousel';
   status: string;
+  creatorId: string;
+  /** The creator's name, set when the post is not the thread creator's own. */
+  by: string | null;
 };
 
 export type ChatMedia = {
@@ -70,7 +73,8 @@ export function chatTargetKey(target: ChatTarget): string {
   return target.kind === 'creator' ? `creator:${target.creatorId}` : `chat:${target.chatId}`;
 }
 
-export function toChatPost(s: PostSummary): ChatPost {
+/** `threadCreatorId` is the creator the thread is with; their own posts carry no name. */
+export function toChatPost(s: PostSummary, threadCreatorId?: string): ChatPost {
   return {
     assignmentId: s.assignmentId,
     title: s.title,
@@ -80,6 +84,8 @@ export function toChatPost(s: PostSummary): ChatPost {
     mediaPath: s.mediaPath,
     mediaFormat: s.format,
     status: s.status,
+    creatorId: s.creatorId,
+    by: s.creatorId === threadCreatorId ? null : s.creatorName,
   };
 }
 
@@ -108,7 +114,7 @@ async function loadCreatorThread(companyId: string, meId: string, creatorId: str
       text,
       at: m.createdAt,
       media: media ? { kind: media.media, path: media.url, bucket: 'videos', len: media.len ?? null } : null,
-      post: summary ? toChatPost(summary) : null,
+      post: summary ? toChatPost(summary, creatorId) : null,
       eventLabel: null,
     };
   });
@@ -124,7 +130,7 @@ async function loadCreatorThread(companyId: string, meId: string, creatorId: str
       text: '',
       at: e.at,
       media: null,
-      post: toChatPost(summary),
+      post: toChatPost(summary, creatorId),
       eventLabel: e.label,
     });
   }

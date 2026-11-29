@@ -43,7 +43,7 @@ export default function CreatorChat() {
       target={{ kind: 'creator', creatorId: meId }}
       header={{ name: `${company} team`, meta: managersLine(managers), tone: 'blue' }}
       onBack={() => router.back()}
-      onOpenPost={(p) => router.push(`/(creator)/posts/${p.assignmentId}`)}
+      onOpenPost={(p) => router.push(p.creatorId === meId ? `/(creator)/posts/${p.assignmentId}` : `/(creator)/shared-post/${p.assignmentId}`)}
       showAuthors
     />
   );

@@ -78,20 +78,24 @@ function parseWords(raw: unknown): TranscriptWord[] | null {
 /**
  * What the planner knows about the brief. A post made from a library brief
  * reads its script, on-screen text and sound from library_briefs; a post the
- * creator started on their own has only its title.
+ * creator started on their own has only its title. Each creator films their
+ * own version of a library brief (reworded text, their own clip order, frozen
+ * in post_variants), so the plan is checked against that version when there
+ * is one and against the manager's master when there is not.
  */
 async function loadBrief(
   admin: SupabaseClient,
-  assignment: { brief_id: string | null; library_brief_id: string | null },
+  assignment: { brief_id: string | null; library_brief_id: string | null; creator_id: string | null },
   productName: string | null,
 ): Promise<{ brief: PlannerBrief; link: string | null; track: Record<string, unknown> | null }> {
   const brief: PlannerBrief = { title: '', type: null, kind: null, notes: '', productName, clips: [], sound: null };
   if (assignment.library_brief_id) {
-    const { data: row } = await admin
-      .from('library_briefs')
-      .select('title, type, kind, notes, link, audio, clips, g, lt')
-      .eq('id', assignment.library_brief_id)
-      .maybeSingle();
+    const [{ data: row }, { data: own }] = await Promise.all([
+      admin.from('library_briefs').select('title, type, kind, notes, link, audio, clips, g, lt').eq('id', assignment.library_brief_id).maybeSingle(),
+      assignment.creator_id
+        ? admin.from('post_variants').select('clips, long_text').eq('library_brief_id', assignment.library_brief_id).eq('creator_id', assignment.creator_id).maybeSingle()
+        : Promise.resolve({ data: null }),
+    ]);
     if (row) {
       const g = rec(row.g);
       const lt = rec(row.lt);
@@ -99,13 +103,20 @@ async function loadBrief(
       brief.type = str(row.type);
       brief.kind = str(row.kind);
       brief.notes = [str(row.notes), str(g?.notes)].filter(Boolean).join('\n');
-      const clips = Array.isArray(row.clips) ? row.clips : Array.isArray(g?.clips) ? (g!.clips as unknown[]) : [];
+      const ownClips = Array.isArray(own?.clips) && own.clips.length > 0 ? (own.clips as unknown[]) : null;
+      const clips = ownClips ?? (Array.isArray(row.clips) ? row.clips : Array.isArray(g?.clips) ? (g!.clips as unknown[]) : []);
       for (const c of clips) {
         const clip = rec(c);
         if (!clip) continue;
         brief.clips.push({ say: str(clip.text) ?? '', onScreen: str(clip.onScreen) ?? '', cta: clip.cta === true });
       }
       if (brief.clips.length === 0 && str(lt?.onScreen)) brief.clips.push({ say: '', onScreen: str(lt!.onScreen)!, cta: false });
+      // A Long Text post is one text on screen: this creator's copy of it stands in for the master.
+      const ownText = brief.type === 'Long Text' ? str(own?.long_text) : null;
+      if (ownText) {
+        if (brief.clips.length) brief.clips[0] = { ...brief.clips[0], onScreen: ownText };
+        else brief.clips.push({ say: '', onScreen: ownText, cta: false });
+      }
       const audio = rec(row.audio) ?? rec(g?.audio);
       const track = audio && audio.mode !== 'none' ? rec(audio.track) : null;
       if (track && str(track.title)) brief.sound = { title: str(track.title)!, artist: str(track.artist) ?? '' };
@@ -182,7 +193,7 @@ Deno.serve(async (req) => {
     let productName = str(rec(company?.settings)?.product_name) ?? companyName;
     const briefLoad = wordsOnly
       ? null
-      : loadBrief(admin, { brief_id: (assignment.brief_id ?? null) as string | null, library_brief_id: (assignment.library_brief_id ?? null) as string | null }, productName);
+      : loadBrief(admin, { brief_id: (assignment.brief_id ?? null) as string | null, library_brief_id: (assignment.library_brief_id ?? null) as string | null, creator_id: (assignment.creator_id ?? null) as string | null }, productName);
 
     // Started now so it runs while the takes are transcribed; the plan never waits on it past BRAIN_WAIT_MS.
     const brainLoad = briefLoad

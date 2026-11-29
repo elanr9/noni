@@ -23,7 +23,9 @@ export type Slide = {
 };
 
 export const FRAME_ASPECT = 9 / 16;
-const KEY = (briefId: string) => `noni.slides.${briefId}`;
+// v2: drafts saved before creators had their own version hold the master's words and are dropped.
+export const slidesDraftKey = (briefId: string) => `noni.slides.v2.${briefId}`;
+const KEY = slidesDraftKey;
 
 export function slidesFromBrief(b: Brief): Slide[] {
   const clips = b.clips ?? [];

@@ -181,13 +181,6 @@ export function newOverlayBox(params: {
   };
 }
 
-/** Company wide theme color from companies.settings.overlay_theme. */
-export function parseOverlayThemeColor(settings: unknown): string | null {
-  if (!isRecord(settings) || !isRecord(settings.overlay_theme)) return null;
-  const hex = settings.overlay_theme.color;
-  return typeof hex === 'string' && parseHex(hex) !== null ? hex : null;
-}
-
 function parseBox(value: unknown, index: number): OverlayBox | null {
   if (!isRecord(value)) return null;
   const text = typeof value.text === 'string' ? value.text : '';

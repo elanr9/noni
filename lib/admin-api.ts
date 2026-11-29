@@ -456,40 +456,61 @@ export async function listCreatorSocialStatus(): Promise<CreatorSocialStatus[]> 
   return ((data as { members?: CreatorSocialStatus[] }).members ?? []);
 }
 
+/** Calls invite-campaign-manager and throws the function's own message on a refusal (402 plan cap, 403, 400). */
+async function callInvites(body: Record<string, unknown>): Promise<void> {
+  const { data, error } = await supabase.functions.invoke('invite-campaign-manager', { body });
+  if (error) {
+    const context = (error as { context?: unknown }).context;
+    const payload =
+      context instanceof Response
+        ? ((await context.json().catch(() => null)) as { error?: string } | null)
+        : null;
+    if (payload?.error) throw new Error(inviteErrorText(payload.error));
+    throw error;
+  }
+  const result = data as { error?: string } | null;
+  if (result?.error) throw new Error(inviteErrorText(result.error));
+}
+
+function inviteErrorText(raw: string): string {
+  if (raw.includes('already creates')) return 'Already a creator here';
+  if (raw.includes('already manages')) return 'Already a manager here';
+  if (raw === 'forbidden') return 'Ask your company admin to invite';
+  return raw;
+}
+
 /**
  * Emails a creator invite. The invitee downloads the app and signs in with
- * Google on the invited email; signup attaches them to the company.
+ * Google on the invited email; signup attaches them to the company. Someone
+ * already on Noni gets a push and accepts in the app.
  */
 export async function inviteCreator(
   companyId: string,
   name: string,
   email: string,
 ): Promise<void> {
-  const { data, error } = await supabase.functions.invoke(
-    'invite-campaign-manager',
-    {
-      body: {
-        action: 'invite',
-        company_id: companyId,
-        role: 'creator',
-        name,
-        email,
-      },
-    },
-  );
-  if (error) {
-    // Non-2xx (e.g. 402 plan cap, 403, 400): surface the function's own
-    // message instead of the client's generic non-2xx error.
-    const context = (error as { context?: unknown }).context;
-    const payload =
-      context instanceof Response
-        ? ((await context.json().catch(() => null)) as { error?: string } | null)
-        : null;
-    if (payload?.error) throw new Error(payload.error);
-    throw error;
-  }
-  const result = data as { error?: string } | null;
-  if (result?.error) throw new Error(result.error);
+  await callInvites({ action: 'invite', company_id: companyId, role: 'creator', name, email });
+}
+
+export type PendingCreatorInvite = { id: string; email: string; name: string | null; createdAt: string };
+
+/** Creator invites still out for the company, newest first. Empty for a member who may not see invites. */
+export async function listPendingCreatorInvites(companyId: string): Promise<PendingCreatorInvite[]> {
+  const { data, error } = await supabase
+    .from('company_invites')
+    .select('id, email, invited_name, created_at')
+    .eq('company_id', companyId)
+    .eq('role', 'creator')
+    .is('accepted_at', null)
+    .gt('expires_at', new Date().toISOString())
+    .order('created_at', { ascending: false });
+  if (error) return [];
+  return (data ?? []).map((r) => ({ id: r.id, email: r.email, name: r.invited_name?.trim() || null, createdAt: r.created_at }));
+}
+
+/** Sends the invite email again and restarts its 14 days. */
+export async function resendInvite(inviteId: string): Promise<void> {
+  await callInvites({ action: 'resend', invite_id: inviteId });
 }
 
 export async function listCreators(companyId: string): Promise<Profile[]> {

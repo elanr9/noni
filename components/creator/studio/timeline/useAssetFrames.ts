@@ -3,9 +3,10 @@
 // module; elsewhere expo-video-thumbnails is one call per frame, so the
 // fallback keeps the count small.
 import * as VideoThumbnails from 'expo-video-thumbnails';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import type { MediaAsset } from '../../../../lib/edit-document';
+import { resolveLocalUri } from '../../../../lib/studio-uploads';
 import { isVideoEditorAvailable, thumbnails } from '../../../../modules/video-editor';
 
 export type AssetFrames = { frames: string[]; frameIntervalMs: number };
@@ -45,15 +46,23 @@ function loadFrames(uri: string, durationMs: number): Promise<string[]> {
   const interval = frameIntervalFor(durationMs);
   const count = Math.max(1, Math.ceil(durationMs / interval));
   const times = Array.from({ length: count }, (_, k) => k * interval);
-  const promise = (
-    isVideoEditorAvailable() ? thumbnails(uri, times, FRAME_HEIGHT) : loadFallback(uri, times)
-  ).catch((): string[] => []);
+  const promise = (isVideoEditorAvailable() ? thumbnails(uri, times, FRAME_HEIGHT) : loadFallback(uri, times))
+    .catch((): string[] => [])
+    .then((frames) => {
+      // A take read right after Stop can still be flushing: a load that got nothing is not kept, so the next ask tries again.
+      if (!frames.some((f) => f.length > 0)) cache.delete(uri);
+      return frames;
+    });
   cache.set(uri, promise);
   return promise;
 }
 
+const RETRY_MS = [1200, 3000, 6000];
+
 export function useAssetFrames(asset: MediaAsset | null): AssetFrames {
-  const uri = asset?.kind === 'video' ? (asset.localUri ?? '') : '';
+  // The file as it is on this phone now: iOS moves the app's folder on an update.
+  const stored = asset?.kind === 'video' ? asset.localUri : null;
+  const uri = useMemo(() => resolveLocalUri(stored) ?? '', [stored]);
   const durationMs = asset?.durationMs ?? 0;
   const frameIntervalMs = frameIntervalFor(durationMs);
   const [loaded, setLoaded] = useState<{ uri: string; frames: string[] }>({ uri: '', frames: [] });
@@ -61,11 +70,18 @@ export function useAssetFrames(asset: MediaAsset | null): AssetFrames {
   useEffect(() => {
     if (uri.length === 0 || durationMs <= 0) return;
     let alive = true;
-    void loadFrames(uri, durationMs).then((frames) => {
-      if (alive) setLoaded({ uri, frames });
-    });
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const load = (attempt: number) => {
+      void loadFrames(uri, durationMs).then((frames) => {
+        if (!alive) return;
+        if (frames.some((f) => f.length > 0)) setLoaded({ uri, frames });
+        else if (attempt < RETRY_MS.length) timer = setTimeout(() => load(attempt + 1), RETRY_MS[attempt]);
+      });
+    };
+    load(0);
     return () => {
       alive = false;
+      if (timer) clearTimeout(timer);
     };
   }, [uri, durationMs]);
 

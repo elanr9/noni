@@ -5,8 +5,8 @@
 // usenoni.app; signing in with Google on the invited email makes the account
 // that company's single admin.
 //
-// campaign_manager invites: sent by the company admin (or a manager holding
-// invite_members, or the platform admin). The email routes to the web invite page (TestFlight until the App Store listing is live);
+// campaign_manager invites: sent by the company admin or the platform admin,
+// never by a campaign manager. The email routes to the web invite page (TestFlight until the App Store listing is live);
 // signing in with Google on the invited email creates the manager with the
 // preset permission toggles from the invite (all off unless the admin chose
 // otherwise).
@@ -18,10 +18,12 @@
 //
 // Existing accounts accept from https://www.usenoni.app/invite/[token] while
 // signed in, which adds a membership (or the second role on the seat they
-// already hold) and moves them into the invited company.
+// already hold) and moves them into the invited company. A creator who
+// already has the app also gets a push, and the app shows a sheet to accept
+// (migration 175: my_pending_invites, answer_my_invite).
 
 import type { SupabaseClient, User } from 'npm:@supabase/supabase-js@2';
-import { adminClient, handleCors, hasPermission, jsonResponse } from '../_shared/wp8.ts';
+import { adminClient, handleCors, jsonResponse } from '../_shared/wp8.ts';
 import { sendEmail } from '../_shared/email.ts';
 import { inviteEmail } from '../_shared/inviteEmail.ts';
 import { creatorInviteBlock, gateAudience } from '../_shared/plan.ts';
@@ -95,18 +97,15 @@ async function companyAllowsCreatorInvites(
   return access.invite_creators === true;
 }
 
+/* A campaign manager invites creators only, and only when the company allows
+   it. Inviting campaign managers is for admins. */
 async function managerMayInvite(
   admin: SupabaseClient,
-  userId: string,
   companyId: string,
   role: InviteRole | undefined,
 ): Promise<boolean> {
-  if (role === 'creator') return await companyAllowsCreatorInvites(admin, companyId);
-  return await hasPermission(
-    admin,
-    { userId, companyId, platformAdmin: false, companyAdmin: false },
-    'invite_members',
-  );
+  if (role !== 'creator') return false;
+  return await companyAllowsCreatorInvites(admin, companyId);
 }
 
 async function sendInviteEmail(
@@ -176,6 +175,33 @@ async function userIdForEmail(email: string): Promise<string | null> {
   if (!res.ok) throw new Error(`auth admin users ${res.status}: ${await res.text()}`);
   const json = (await res.json()) as { users?: { id: string; email?: string }[] };
   return json.users?.find((u) => (u.email ?? '').toLowerCase() === email)?.id ?? null;
+}
+
+/* A creator invite to someone already on Noni: a push to their phone. The app
+   shows the accept sheet when it opens (components/shared/InviteSheet). No
+   row in the notifications feed: they are not in this company yet, so a feed
+   row could not open it. Never fails the invite. */
+async function pushCreatorInvite(
+  admin: SupabaseClient,
+  userId: string | null,
+  companyId: string,
+  company: string,
+): Promise<void> {
+  if (!userId) return;
+  try {
+    const { data } = await admin.from('profiles').select('expo_push_token').eq('id', userId).maybeSingle();
+    const to = typeof data?.expo_push_token === 'string' ? data.expo_push_token.trim() : '';
+    if (!to) return;
+    const line = `You've been invited to join ${company}'s UGC Campaign!`;
+    const res = await fetch('https://exp.host/--/api/v2/push/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify([{ to, title: line, body: line, sound: 'default', data: { event: 'creator_invite', invite_company_id: companyId } }]),
+    });
+    if (!res.ok) console.error('creator invite push failed', res.status, await res.text());
+  } catch (e) {
+    console.error('creator invite push failed', e);
+  }
 }
 
 /* A company has one admin: a seated one, or an unexpired admin invite still
@@ -271,6 +297,7 @@ async function handleInvite(
       role,
       permissions: role === 'campaign_manager' ? sanitizePermissions(body.permissions) : {},
       invited_by: user.id,
+      invited_name: typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 120) : null,
     })
     .select('*')
     .single();
@@ -284,6 +311,7 @@ async function handleInvite(
     body.name,
     await inviterName(admin, user.id),
   );
+  if (role === 'creator') await pushCreatorInvite(admin, existingUserId, body.company_id, name);
   return jsonResponse({ invite });
 }
 
@@ -334,6 +362,9 @@ async function handleResend(
     undefined,
     await inviterName(admin, user.id),
   );
+  if (row.role === 'creator') {
+    await pushCreatorInvite(admin, await userIdForEmail(row.email.toLowerCase()), row.company_id, name ?? 'a company');
+  }
   return jsonResponse({ invite });
 }
 
@@ -428,8 +459,8 @@ Deno.serve(async (req) => {
 
     // Platform admin invites anywhere (any role). Company admins invite
     // campaign managers and creators into a company they administer. Campaign
-    // managers holding invite_members there can invite other managers; creator
-    // invites also need companies.settings.manager_access.invite_creators.
+    // managers invite creators only, when
+    // companies.settings.manager_access.invite_creators is on.
     const { data: callerProfile } = await admin
       .from('profiles')
       .select('role')
@@ -456,7 +487,7 @@ Deno.serve(async (req) => {
       const allowed =
         membership?.role === 'company_admin' ||
         (membership?.role === 'campaign_manager' &&
-          (await managerMayInvite(admin, user.id, companyId, inviteRole)));
+          (await managerMayInvite(admin, companyId, inviteRole)));
       if (!allowed) return jsonResponse({ error: 'forbidden' }, 403);
     }
 

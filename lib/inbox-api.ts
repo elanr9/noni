@@ -83,7 +83,7 @@ export async function listTeam(companyId: string): Promise<TeamMember[]> {
 }
 
 async function loadQueue(companyId: string): Promise<QueueInboxRow[]> {
-  const queue = await listAssignmentQueue();
+  const queue = await listAssignmentQueue(companyId);
   const mine = queue.filter((a) => a.company_id === companyId);
   const subs = await latestSubmissionsByAssignment(mine.map((a) => a.id));
   const typeIds = [...new Set(mine.map((a) => a.briefs.post_type_id).filter((x): x is string => x !== null))];

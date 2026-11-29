@@ -1,23 +1,46 @@
-import { useState } from 'react';
-import { Linking, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 
+import { LoadingScreen } from '../../components/Screen';
 import { Screen } from '../../components/layout/Screen';
 import { Button } from '../../components/ui/Button';
 import { Wordmark } from '../../components/ui/Wordmark';
+import { applyState, getStartedName, guestId } from '../../lib/apply-chat';
 import { useAuth } from '../../lib/auth';
 import { color, space, type } from '../../theme/tokens';
 
 /**
- * A session exists but the signup trigger found no invite for the email, so
- * no profile was created. Noni is invite only and invites match by email; the
- * user signs out and retries with the account their invite was sent to.
+ * A session exists but there is no profile: no invite matched the email and
+ * they have not finished the Get Started chat. A creator starts (or picks up)
+ * that chat from here; an invited manager signs out and retries with the
+ * account their invite was sent to.
  * Sign in with Apple's "Hide My Email" gives a private relay address that can
  * never match an invite, so that case gets its own explanation.
  */
 export default function InviteRequiredScreen() {
   const { session, signOut } = useAuth();
   const [busy, setBusy] = useState(false);
+  const [checked, setChecked] = useState(false);
+  const userId = session?.user?.id;
+
+  // Half way through the Get Started chat: straight back into it.
+  useEffect(() => {
+    if (!userId) return;
+    let alive = true;
+    void applyState()
+      .then((state) => {
+        if (!alive) return;
+        if (getStartedName() || guestId() || state.status === 'draft' || state.status === 'approved') router.replace('/(auth)/get-started');
+        else setChecked(true);
+      })
+      .catch(() => {
+        if (alive) setChecked(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [userId]);
   const email = session?.user?.email ?? 'this account';
   const provider = session?.user?.app_metadata?.provider;
   const hiddenAppleEmail = /@privaterelay\.appleid\.com$/i.test(email);
@@ -31,6 +54,8 @@ export default function InviteRequiredScreen() {
       router.replace('/(auth)/login');
     }
   }
+
+  if (userId && !checked) return <LoadingScreen />;
 
   return (
     <Screen edges={['top', 'left', 'right', 'bottom']} contentStyle={styles.content}>
@@ -48,13 +73,8 @@ export default function InviteRequiredScreen() {
           </Text>
         ) : (
           <Text style={styles.body}>
-            There is no Noni account for {email} yet. New here? Apply on
-            usenoni.app and we will email you when you are in. Invited by a
-            company? Sign in with the account (Google or Apple) that uses the
-            email address your invite was sent to.
-            {provider === 'apple'
-              ? ' If you used Apple, check that it shared the same email your invite went to.'
-              : ''}
+            No Noni account for {email}.
+            {provider === 'apple' ? ' Check that Apple shared the email your invite went to.' : ''}
           </Text>
         )}
       </View>
@@ -63,9 +83,9 @@ export default function InviteRequiredScreen() {
         <Button
           size="lg"
           block
-          onPress={() => void Linking.openURL('https://www.usenoni.app/apply')}
+          onPress={() => router.push('/(auth)/get-started')}
         >
-          Apply to join
+          Get Started
         </Button>
         <Button
           size="lg"

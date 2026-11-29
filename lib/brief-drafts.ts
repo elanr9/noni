@@ -12,7 +12,7 @@ export type WizardState = {
   v: typeof WIZ_V;
   step: WizardStep;
   type?: BriefType;
-  /** 'Long Text' skips the format step. */
+  /** 'Long Text' is a guided Long Text: it has a form of its own. */
   kind?: BriefKind | 'Long Text';
   /** Outline fields. */
   title?: string;

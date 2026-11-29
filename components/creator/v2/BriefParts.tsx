@@ -67,7 +67,7 @@ export function BriefBeats({ clips }: { clips: BriefClip[] }) {
   );
 }
 
-/** A 7 second text post: the words in a small 9:16 frame and in full beside it. */
+/** A 6 second text post: the words in a small 9:16 frame and in full beside it. */
 export function LongTextCard({ text: words }: { text: string }) {
   const W = 72;
   const H = 128;

@@ -28,6 +28,18 @@ import {
   sortCreators,
   spotsLabel,
   standing,
+  campaignFacts,
+  earnCurve,
+  earnScale,
+  exploreFeed,
+  feedNiches,
+  hasViewPay,
+  isFreshListing,
+  payAtViews,
+  payRangeLabel,
+  podium,
+  topPayCents,
+  viewsAtCap,
   unreadByApplication,
   type FeedListing,
   type MarketCreator,
@@ -88,8 +100,8 @@ describe('feed', () => {
   const feed = PREVIEW_FEED as FeedListing[];
   it('puts invites first, then the closest niche fit', () => {
     const ordered = orderFeed(feed);
-    expect(ordered[0].application_status).toBe('invited');
-    expect(ordered[1].id).toBe('l1');
+    expect(ordered.slice(0, 2).map((l) => l.application_status)).toEqual(['offered', 'invited']);
+    expect(ordered[2].id).toBe('l1');
   });
   it('labels where the creator stands', () => {
     expect(standing(feed[0])).toBeNull();
@@ -116,8 +128,9 @@ describe('groupCampaigns', () => {
   it('splits active, applied and past, with work first and invites leading', () => {
     const g = groupCampaigns(PREVIEW_CAMPAIGNS);
     expect(g.active.map((c) => c.company_name)).toEqual(['Inkbound AI', 'FieldVision', 'socialcrumbs']);
-    expect(g.applied.map((c) => c.kind)).toEqual(['invited', 'applied']);
-    expect(g.past).toHaveLength(1);
+    expect(g.applied.map((c) => c.kind).sort()).toEqual(['applied', 'invited', 'offered']);
+    expect(g.applied.at(-1)?.kind).toBe('applied');
+    expect(g.past).toHaveLength(3);
   });
 
   it('says what is waiting, or nothing when caught up', () => {
@@ -154,8 +167,8 @@ describe('campaign terms', () => {
     expect(payLines({ ...DEFAULT_TERMS, min_views: 0, view_pay_cap_cents: 0 })).toEqual(['$10 a video', '$5 a slideshow']);
   });
   it('gives every preview campaign its own terms', () => {
-    expect(PREVIEW_FEED.map(payHeadline)).toEqual(['$10/video', '$25/video', '$15/video', '$12.50/video']);
-    expect(PREVIEW_FEED.map(postsPerDayLabel)).toEqual(['2 to 3 posts a day', '1 post a day', '3 posts a day', '2 to 3 posts a day']);
+    expect(PREVIEW_FEED.slice(0, 4).map(payHeadline)).toEqual(['$10/video', '$25/video', '$15/video', '$12.50/video']);
+    expect(PREVIEW_FEED.slice(0, 4).map(postsPerDayLabel)).toEqual(['2 to 3 posts a day', '1 post a day', '3 posts a day', '2 to 3 posts a day']);
   });
 });
 
@@ -205,5 +218,111 @@ describe('application messages', () => {
     const sent = await creator.send('See you Monday');
     expect(sent).toMatchObject({ mine: true, from_company: false, body: 'See you Monday' });
     expect((await creator.load()).at(-1)).toBe(sent);
+  });
+});
+
+describe('what a post could earn', () => {
+  const t = DEFAULT_TERMS;
+  it('pays nothing under the minimum, the base at it, then the rate for every whole 1,000 views', () => {
+    expect(payAtViews(t, 0)).toBe(0);
+    expect(payAtViews(t, 499)).toBe(0);
+    expect(payAtViews(t, 500)).toBe(1000);
+    expect(payAtViews(t, 999)).toBe(1000);
+    expect(payAtViews(t, 1000)).toBe(1100);
+    expect(payAtViews(t, 1999)).toBe(1100);
+    expect(payAtViews(t, 100_000)).toBe(11_000);
+    expect(payAtViews(t, 500, 'static')).toBe(500);
+  });
+  it('stops at the cap', () => {
+    expect(viewsAtCap(t)).toBe(300_000);
+    expect(payAtViews(t, 300_000)).toBe(31_000);
+    expect(payAtViews(t, 3_000_000)).toBe(31_000);
+    expect(topPayCents(t)).toBe(31_000);
+    expect(topPayCents(t, 'static')).toBe(30_500);
+  });
+  it('counts view pay before the minimum is reached, as the server does', () => {
+    expect(payAtViews({ ...t, min_views: 5000 }, 4200)).toBe(400);
+    expect(payAtViews({ ...t, min_views: 5000 }, 5000)).toBe(1500);
+  });
+  it('pays the base alone with no view pay', () => {
+    const flat = { ...t, view_pay_cap_cents: 0 };
+    expect(hasViewPay(flat)).toBe(false);
+    expect(payAtViews(flat, 2_000_000)).toBe(1000);
+    expect(viewsAtCap(flat)).toBe(0);
+    expect(earnScale(flat)).toBeNull();
+    expect(payRangeLabel(flat)).toBe('$10 per video');
+  });
+  it('writes the range a video can pay', () => {
+    expect(payRangeLabel(t)).toBe('$10–$310 per video');
+    expect(PREVIEW_FEED.slice(0, 4).map(payRangeLabel)).toEqual(['$10–$310 per video', '$25–$525 per video', '$15–$315 per video', '$12.50–$212.50 per video']);
+  });
+  it('sizes the chart past the cap in round steps', () => {
+    expect(earnScale(t)).toEqual({ maxViews: 380_000, step: 10_000, startViews: 100_000, capViews: 300_000 });
+    for (const l of PREVIEW_FEED) {
+      const s = earnScale(l);
+      if (!s) continue;
+      expect(s.maxViews).toBeGreaterThan(s.capViews);
+      expect(s.maxViews % s.step).toBe(0);
+      expect(s.maxViews / s.step).toBeLessThanOrEqual(60);
+      expect(payAtViews(l, s.maxViews)).toBe(topPayCents(l));
+    }
+  });
+  it('draws the line through the same numbers', () => {
+    expect(earnCurve(t, 380_000)).toEqual([[0, 0], [500, 50], [500, 1050], [300_000, 31_000], [380_000, 31_000]]);
+    expect(earnCurve({ ...t, min_views: 0 }, 380_000)[0]).toEqual([0, 1000]);
+    const xs = earnCurve(t, 380_000).map((p) => p[0]);
+    expect([...xs].sort((a, b) => a - b)).toEqual(xs);
+  });
+});
+
+describe('campaign facts', () => {
+  it('lists the campaign in its own numbers', () => {
+    const facts = campaignFacts(PREVIEW_FEED[0]);
+    expect(facts.map((f) => `${f.label} ${f.value}`)).toEqual([
+      'Video $10', 'Slideshow $5', 'Per 1k views $1', 'View pay cap $300', 'Paid at 500 views', 'Posts a day 2 to 3', 'Platforms TikTok, Instagram', 'Spots left 9', 'First post In 3 days',
+    ]);
+  });
+  it('leaves out what does not apply', () => {
+    const keys = campaignFacts({ ...PREVIEW_FEED[0], view_pay_cap_cents: 0, min_views: 0, spots: null, spots_left: null, start_days: 0, min_age: 21, platforms: ['tiktok'], posts_per_day_min: 1, posts_per_day_max: 1 });
+    expect(keys.map((f) => `${f.label} ${f.value}`)).toEqual(['Video $10', 'Slideshow $5', 'Posts a day 1', 'Platform TikTok', 'First post Same day', 'Age 21+']);
+  });
+});
+
+describe('explore', () => {
+  const feed = PREVIEW_FEED as FeedListing[];
+  it('pins what waits on the creator whatever the filter', () => {
+    for (const f of ['all', 'for_you', 'music']) {
+      expect(exploreFeed(feed, f).pinned.map((l) => l.application_status)).toEqual(['offered', 'invited']);
+    }
+  });
+  it('lists open campaigns the creator is not in, and filters them', () => {
+    const all = exploreFeed(feed).list;
+    expect(all.some((l) => l.application_status === 'offered' || l.application_status === 'invited')).toBe(false);
+    expect(all.find((l) => l.id === 'l3')?.application_status).toBe('applied');
+    expect(exploreFeed(feed, 'for_you').list.every((l) => l.niche_overlap > 0)).toBe(true);
+    expect(exploreFeed(feed, 'music').list.map((l) => l.id)).toEqual(['l10']);
+    expect(exploreFeed([{ ...feed[0], is_member: true }, { ...feed[3], status: 'paused' }]).list).toEqual([]);
+  });
+  it('offers a chip for every niche with an open campaign, the busiest first', () => {
+    const niches = feedNiches(feed);
+    expect(niches[0]).toBe('lifestyle');
+    expect(niches).toContain('music');
+    expect(niches).not.toContain('gaming');
+    expect(feedNiches([{ ...feed[0], status: 'closed' }])).toEqual([]);
+  });
+  it('marks a campaign new for a week, until it is opened or applied to', () => {
+    const now = Date.parse('2026-11-28T12:00:00Z');
+    const l = { id: 'x', opened_at: '2026-11-25T12:00:00Z', application_status: null, is_member: false };
+    expect(isFreshListing(l, new Set(), now)).toBe(true);
+    expect(isFreshListing(l, new Set(['x']), now)).toBe(false);
+    expect(isFreshListing({ ...l, opened_at: '2026-11-20T12:00:00Z' }, new Set(), now)).toBe(false);
+    expect(isFreshListing({ ...l, application_status: 'applied' }, new Set(), now)).toBe(false);
+    expect(isFreshListing({ ...l, opened_at: null }, new Set(), now)).toBe(false);
+  });
+  it('orders top posts as a podium', () => {
+    const p = (views: number) => ({ views, tiktok_url: 'https://www.tiktok.com/x', instagram_url: null, posted_at: null });
+    expect(podium([p(5), p(50), p(20), p(1)]).map((x) => [x.rank, x.views])).toEqual([[2, 20], [1, 50], [3, 5]]);
+    expect(podium([p(7)]).map((x) => x.rank)).toEqual([1]);
+    expect(podium([])).toEqual([]);
   });
 });

@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useV2Data } from '../../../../lib/v2-posts';
 import { color, shadow } from '../../../../theme/v2';
 import { ContextRow } from '../../../shared/ContextRow';
-import { Icon, Press, Skeleton, TabPane, UnderlineTabs, useTabBarInset } from '../../../v2';
+import { Icon, Press, Skeleton, SwipeTabs, TabPane, UnderlineTabs, useTabBarInset } from '../../../v2';
 import { LoadError } from '../posts/LoadError';
 import { useV2Failed } from '../posts/useV2Refresh';
 import { useSalesView } from '../useSalesView';
@@ -23,12 +23,11 @@ const TABS: readonly { key: Tab; label: string }[] = [
   { key: 'creators', label: 'Creators' },
   { key: 'posts', label: 'Posts' },
 ];
+const TAB_KEYS = TABS.map((t) => t.key);
 const SKELETON_MS = 450;
 
 export interface AnalyticsScreenProps {
   onSettings?: () => void;
-  /** Pushes the Creators list (roster, invite). */
-  onCreators?: () => void;
   onCreator: (id: string) => void;
   onPost: (id: string) => void;
   /** Pull to refresh on every pane. */
@@ -38,7 +37,7 @@ export interface AnalyticsScreenProps {
   onRetry?: () => void;
 }
 
-export function AnalyticsScreen({ onSettings, onCreators, onCreator, onPost, refreshing = false, onRefresh, onRetry }: AnalyticsScreenProps) {
+export function AnalyticsScreen({ onSettings, onCreator, onPost, refreshing = false, onRefresh, onRetry }: AnalyticsScreenProps) {
   const insets = useSafeAreaInsets();
   const bottomInset = useTabBarInset();
   const [tab, setTab] = useState<Tab>('analytics');
@@ -66,37 +65,58 @@ export function AnalyticsScreen({ onSettings, onCreators, onCreator, onPost, ref
           style={{ paddingTop: 8, paddingBottom: 8 }}
           right={
             onSettings ? (
-              <Press accessibilityRole="button" accessibilityLabel="Settings" onPress={onSettings} style={{ width: 40, height: 40, borderRadius: 999, backgroundColor: color.card, alignItems: 'center', justifyContent: 'center', ...shadow.card }}>
+              <Press
+                accessibilityRole="button"
+                accessibilityLabel="Settings"
+                onPress={onSettings}
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 999,
+                  backgroundColor: color.card,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  ...shadow.card,
+                }}
+              >
                 <Icon name="settings" size={20} color={color.ink} />
               </Press>
             ) : undefined
           }
         />
-        <UnderlineTabs items={TABS} value={tab} onChange={setTab} size={17} style={{ marginBottom: 14 }} />
+        <UnderlineTabs items={TABS} value={tab} onChange={setTab} size={17} fill style={{ marginBottom: 14 }} />
       </View>
+      <SwipeTabs keys={TAB_KEYS} value={tab} onChange={setTab} style={{ flex: 1 }}>
       {failed ? (
-        <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: bottomInset + 24 }} refreshControl={refresh}>
+        <ScrollView
+          contentContainerStyle={{
+            paddingHorizontal: 20,
+            paddingBottom: bottomInset + 24,
+          }}
+          refreshControl={refresh}
+        >
           <LoadError onRetry={onRetry ?? onRefresh ?? (() => undefined)} what="analytics" />
         </ScrollView>
       ) : !ready || !loaded || empty ? (
         <View style={{ paddingHorizontal: 20, gap: 12 }}>
           <Skeleton h={44} />
-          <Skeleton h={150} />
-          <Skeleton h={220} />
+          <Skeleton h={290} />
+          <Skeleton h={190} />
         </View>
       ) : tab === 'analytics' ? (
         <TabPane k="a">
-          <AnalyticsPane posts={live} days={days} onPost={onPost} onSeeAll={() => setTab('posts')} view={view} bottomInset={bottomInset} refreshControl={refresh} />
+          <AnalyticsPane posts={live} creators={creators} days={days} onPost={onPost} onSeeAll={() => setTab('posts')} view={view} bottomInset={bottomInset} refreshControl={refresh} />
         </TabPane>
       ) : tab === 'creators' ? (
         <TabPane k="c">
-          <CreatorsPane creators={creators} onCreator={onCreator} onManage={onCreators} view={view} bottomInset={bottomInset} refreshControl={refresh} />
+          <CreatorsPane creators={creators} onCreator={onCreator} bottomInset={bottomInset} refreshControl={refresh} />
         </TabPane>
       ) : (
         <TabPane k="p">
           <PostsPane posts={live} creators={creators} onPost={onPost} bottomInset={bottomInset} refreshControl={refresh} />
         </TabPane>
       )}
+      </SwipeTabs>
     </View>
   );
 }

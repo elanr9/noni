@@ -14,6 +14,7 @@ import {
   MAX_BODY_FRAMES,
   MODEL_ANALYSIS_SCHEMA,
   type ModelAnalysis,
+  pickBriefType,
   planSheets,
   ReferenceAnalysisError,
   type ReferenceSource,
@@ -77,6 +78,8 @@ function source(over: Partial<ReferenceSource> = {}): ReferenceSource {
 function model(over: Partial<ModelAnalysis> = {}): ModelAnalysis {
   return {
     format: 'discovery',
+    audio: 'speech',
+    brief_type: 'Talking Head',
     hook: { spoken: 'stop using spreadsheets for this', on_screen: 'STOP doing this', visual: 'Woman at a desk, close up', archetype: 'stop doing X', ends_ms: 1300 },
     beats: [
       { start_ms: 0, end_ms: 1300, role: 'hook', spoken: 'Stop using spreadsheets for this.', visual: 'Close up, pointing at laptop', shot: 'talking_head', function: 'calls out the old way' },
@@ -89,6 +92,7 @@ function model(over: Partial<ModelAnalysis> = {}): ModelAnalysis {
     cta: { kind: 'link_in_bio', wording: 'Link in bio.' },
     why_it_works: ['Names the old way in the first second.'],
     transfer: { keep: ['"Stop using [incumbent] for [job]" hook'], replace: ['Spreadsheets as the enemy'] },
+    slide_text: [],
     ...over,
   };
 }
@@ -210,7 +214,9 @@ Deno.test('verifySpoken without timing keeps the longest real run or drops the c
 
 Deno.test('buildAnalysis keeps spoken text verbatim and clamps times', () => {
   const a = buildAnalysis(source(), model());
-  assertEquals(a.version, 2);
+  assertEquals(a.version, 3);
+  assertEquals(a.brief_type, 'Talking Head');
+  assertEquals(a.audio, 'speech');
   assertEquals(a.observed, { transcript: true, word_timings: true, frames: true, cover: false, frame_count: 10 });
   assertEquals(a.beats.map((b) => b.index), [0, 1, 2]);
   for (const b of a.beats) assert(TRANSCRIPT.includes(b.spoken), b.spoken);
@@ -226,9 +232,9 @@ Deno.test('buildAnalysis keeps spoken text verbatim and clamps times', () => {
 });
 
 Deno.test('buildAnalysis without frames marks visuals inferred and blanks what cannot be known', () => {
-  const a = buildAnalysis(source({ frameTimestamps: [], cover: true }), model());
+  const a = buildAnalysis(source({ frameTimestamps: [], cover: false }), model());
   assertEquals(a.observed.frames, false);
-  assertEquals(a.observed.cover, true);
+  assertEquals(a.observed.cover, false);
   assert(a.beats.every((b) => b.visual.startsWith('Inferred: ')));
   assert(a.hook.visual.startsWith('Inferred: '));
   assertEquals(a.hook.on_screen, null);
@@ -274,7 +280,7 @@ Deno.test('renderReferenceForPrompt leads with the beat sheet and labels each se
   assert(text.includes('1.3M views'));
   assert(text.includes('0:01.8-0:03.5 [demo, screen_recording] shows the fix'));
   assert(text.includes('said: "I found an app that does it."'));
-  assert(text.includes('0:00.0-0:06.0 [hook, upper] "STOP doing this"'));
+  assert(text.includes('0:00.0-0:06.0 [hook, upper, 3 words] "STOP doing this"'));
   assert(text.includes('enters at 0:01.8 (30% in)'));
   assert(text.includes('Observed: speech with word timing and 10 sampled frames.'));
 });
@@ -360,3 +366,51 @@ Deno.test('awaitReferenceAnalysis gives up on a run that outlasts the wait, and 
   assertEquals([fresh, analysed], [done, 1]);
 });
 
+
+Deno.test('buildAnalysis reads a silent text video as Long Text and keeps lyrics out of it', () => {
+  const block = 'nothing is more humbling than applying to 200 jobs\nand hearing back from 3';
+  const a = buildAnalysis(
+    source({ durationMs: 6000 }),
+    model({ audio: 'music', brief_type: 'Long Text', on_screen_text: [{ text: block, start_ms: 0, end_ms: 6000, position: 'center', role: 'other' }] }),
+  );
+  assertEquals(a.brief_type, 'Long Text');
+  assertEquals(a.audio, 'music');
+  assertEquals(a.transcript, '');
+  assertEquals(a.hook.spoken, '');
+  assert(a.beats.length > 0 && a.beats.every((b) => b.spoken === ''));
+  assertEquals(a.on_screen_text[0].text, block);
+  assert(a.editing.notes.includes('Nobody speaks'));
+  const rendered = renderReferenceForPrompt(a);
+  assert(rendered.includes('Kind of brief that rebuilds it: Long Text'));
+  assert(!rendered.includes('Said:'));
+});
+
+Deno.test('buildAnalysis keeps text read from the cover when no frames were sampled', () => {
+  const a = buildAnalysis(
+    source({ transcript: '', words: [], wordTimings: false, frameTimestamps: [], cover: true, durationMs: 7000 }),
+    model({ audio: 'silent', brief_type: 'Talking Head', on_screen_text: [{ text: 'How to pass your driving test:', start_ms: 0, end_ms: 0, position: 'center', role: 'other' }] }),
+  );
+  assertEquals(a.observed.frames, false);
+  assertEquals(a.on_screen_text.length, 1);
+  // Nobody speaks, so a spoken kind from the model does not stand.
+  assertEquals(a.brief_type, 'Long Text');
+});
+
+Deno.test('pickBriefType holds what code can be sure of', () => {
+  const base = { slideshow: false, speech: true, textSeen: true, beats: 5, onScreenWords: 20, durationMs: 30_000 };
+  assertEquals(pickBriefType({ ...base, slideshow: true, model: 'Talking Head' }), 'Slideshow');
+  assertEquals(pickBriefType({ ...base, model: 'Greenscreen' }), 'Greenscreen');
+  assertEquals(pickBriefType({ ...base, model: 'Long Text' }), 'Talking Head');
+  assertEquals(pickBriefType({ ...base, speech: false, model: 'Slideshow' }), 'Slideshow');
+  assertEquals(pickBriefType({ ...base, speech: false, model: 'Talking Head' }), 'Slideshow');
+  assertEquals(pickBriefType({ ...base, speech: false, model: 'Talking Head', durationMs: 6000, beats: 1 }), 'Long Text');
+});
+
+Deno.test('buildAnalysis fills a slide the separate read left blank from what the analysis read', () => {
+  const a = buildAnalysis(
+    source({ media: 'slideshow', slides: ['', 'Number one'], transcript: '', words: [], wordTimings: false, frameTimestamps: [], durationMs: null }),
+    model({ slide_text: ['USING IT WRONG.', 'something else'] }),
+  );
+  assertEquals(a.slides, ['USING IT WRONG.', 'Number one']);
+  assertEquals(a.hook.on_screen, 'USING IT WRONG.');
+});

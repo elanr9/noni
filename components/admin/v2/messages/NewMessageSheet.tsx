@@ -1,6 +1,7 @@
 import { Text, View } from 'react-native';
 
 import { color, radius, text, type Tone } from '../../../../theme/v2';
+import { HashDisc } from '../../../shared/messages';
 import { Avatar, Icon, Label, Press, Sheet } from '../../../v2';
 
 export type NewMessagePerson = { id: string; name: string; meta: string | null; kind: 'creator' | 'team'; photo: string | null; tone: Tone };
@@ -10,12 +11,14 @@ export interface NewMessageSheetProps {
   onClose: () => void;
   people: NewMessagePerson[];
   onPick: (p: NewMessagePerson) => void;
-  /** Shown as a row under the list (and as the empty state's action). */
+  /** Shown as a row under the list. */
   onInvite?: () => void;
+  /** Shown as the first row. */
+  onNewChannel?: () => void;
 }
 
 /** The pencil: pick a creator or a teammate and open that thread. */
-export function NewMessageSheet({ open, onClose, people, onPick, onInvite }: NewMessageSheetProps) {
+export function NewMessageSheet({ open, onClose, people, onPick, onInvite, onNewChannel }: NewMessageSheetProps) {
   const creators = people.filter((p) => p.kind === 'creator').sort((a, b) => a.name.localeCompare(b.name));
   const team = people.filter((p) => p.kind === 'team').sort((a, b) => a.name.localeCompare(b.name));
   const group = (label: string, rows: NewMessagePerson[]) =>
@@ -36,9 +39,15 @@ export function NewMessageSheet({ open, onClose, people, onPick, onInvite }: New
     ) : null;
   return (
     <Sheet open={open} onClose={onClose} title="New message">
+      {onNewChannel ? (
+        <Press onPress={onNewChannel} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, marginBottom: 12 }}>
+          <HashDisc size={40} />
+          <Text style={[text.row, { flex: 1 }]}>New channel</Text>
+          <Icon name="chevron_right" size={22} color={color.grey3} />
+        </Press>
+      ) : null}
       {group('Creators', creators)}
       {group('Team', team)}
-      {people.length === 0 ? <Text style={[text.body, { color: color.grey4, textAlign: 'center', paddingVertical: 12 }]}>No one to message yet. Invite a creator and their thread opens here.</Text> : null}
       {onInvite ? (
         <Press onPress={onInvite} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 }}>
           <View style={{ width: 40, height: 40, borderRadius: radius.pill, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' }}>

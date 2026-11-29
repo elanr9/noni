@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect } from 'expo-router';
@@ -11,6 +11,7 @@ import {
   reactToMessage,
   sendReply,
   supportsReplies,
+  type AttachablePosts,
   type MessageExtras,
   type PostState,
 } from '../../../lib/admin-messages-extras';
@@ -25,10 +26,11 @@ import {
   type ChatPost,
   type ChatTarget,
 } from '../../../lib/chat-thread';
+import { openReport, useBlocks } from '../../../lib/moderation';
 import type { PostSummary } from '../../../lib/post-event-labels';
 import { usePostFrame } from '../../../lib/v2-media';
 import { color, radius, text } from '../../../theme/v2';
-import { Chip, Icon, Press, Sheet, Skeleton, Thumb, type IconName } from '../../v2';
+import { Chip, Icon, Press, Seg, Sheet, Skeleton, Thumb, type IconName } from '../../v2';
 import { toast } from '../../v2/Toast';
 import { ChatScreen, type ChatHeader, type ChatRow } from './ChatScreen';
 
@@ -50,7 +52,7 @@ export interface ChatThreadProps {
   onBack: () => void;
   onHeaderPress?: () => void;
   onOpenPost?: (post: ChatPost) => void;
-  /** Real state pill and hint for post cards (campaign manager side). */
+  /** Real state pill for post cards (campaign manager side). */
   describePost?: (post: ChatPost) => PostState;
   /** Attach this post to the first message sent (opened from a post). */
   initialPost?: { assignmentId: string; title: string } | null;
@@ -61,10 +63,12 @@ export interface ChatThreadProps {
   /** Manager chats: long press offers reply and reactions (copy is always there). */
   allowReactions?: boolean;
   emptyText?: string;
+  /** A message of mine reached the server. */
+  onSent?: () => void;
 }
 
 /** Loads, subscribes, marks read and sends optimistically for any ChatTarget. */
-export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPress, onOpenPost, describePost, initialPost = null, placeholder, showAuthors, allowPostAttach, allowReactions, emptyText }: ChatThreadProps) {
+export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPress, onOpenPost, describePost, initialPost = null, placeholder, showAuthors, allowPostAttach, allowReactions, emptyText, onSent }: ChatThreadProps) {
   const [messages, setMessages] = useState<ChatRow[] | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [extras, setExtras] = useState<Map<string, MessageExtras>>(() => new Map());
@@ -78,6 +82,9 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
   const seq = useRef(0);
   const targetKey = target.kind === 'creator' ? target.creatorId : target.chatId;
   const rich = !!allowReactions && supportsReplies(target);
+  const blockedUsers = useBlocks((b) => b.users);
+  // Nothing from a blocked person is shown.
+  const shown = useMemo(() => (messages && blockedUsers.size > 0 ? messages.filter((m) => m.mine || !m.authorId || !blockedUsers.has(m.authorId)) : messages), [messages, blockedUsers]);
 
   const merge = useCallback((server: ChatMessage[]) => {
     const pending = local.current.filter((p) => p.pending || p.failed);
@@ -139,6 +146,7 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
         await sendChatMessage({ companyId, meId, target, text: body, assignmentId: post?.assignmentId });
       }
       setMessages((m) => (m ?? []).filter((x) => x.id !== id));
+      onSent?.();
       await load();
     } catch {
       setMessages((m) => (m ?? []).map((x) => (x.id === id ? { ...x, pending: false, failed: true } : x)));
@@ -147,7 +155,7 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
 
   const sendPost = (summary: PostSummary) => {
     setPicking(false);
-    const post = toChatPost(summary);
+    const post = toChatPost(summary, target.kind === 'creator' ? target.creatorId : undefined);
     void send('', undefined, { assignmentId: summary.assignmentId, post });
   };
 
@@ -236,7 +244,7 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
     <>
       <ChatScreen
         header={header}
-        messages={messages}
+        messages={shown}
         error={loadError}
         onReload={() => {
           setLoadError(false);
@@ -261,20 +269,19 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
       <Sheet open={attach} onClose={() => setAttach(false)} title="Attach">
         {allowPostAttach && target.kind === 'creator' ? (
           <AttachRow
-            icon="list_alt"
-            label="A post"
-            meta="Share one of this creator's posts"
+            icon="movie"
+            label="Post"
             onPress={() => {
               setAttach(false);
               setPicking(true);
             }}
           />
         ) : null}
-        <AttachRow icon="photo_library" label="Photo or video" meta="From your library" onPress={() => void pick(false)} />
-        <AttachRow icon="photo_camera" label="Camera" meta="Take a photo or video" onPress={() => void pick(true)} />
+        <AttachRow icon="photo_library" label="Photo or video" onPress={() => void pick(false)} />
+        <AttachRow icon="photo_camera" label="Camera" onPress={() => void pick(true)} />
       </Sheet>
       {allowPostAttach && target.kind === 'creator' ? (
-        <PostPicker open={picking} onClose={() => setPicking(false)} companyId={companyId} creatorId={target.creatorId} onPick={sendPost} />
+        <PostPicker open={picking} onClose={() => setPicking(false)} companyId={companyId} creatorId={target.creatorId} creatorName={header.name} onPick={sendPost} />
       ) : null}
       <Sheet open={actionFor !== null} onClose={() => setActionFor(null)}>
         {actionFor ? (
@@ -296,14 +303,28 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
               <AttachRow
                 icon="reply"
                 label="Reply"
-                meta="Quote this message"
                 onPress={() => {
                   setReplyTo(actionFor);
                   setActionFor(null);
                 }}
               />
             ) : null}
-            {actionFor.text.trim() ? <AttachRow icon="content_copy" label="Copy" meta="Copy the text" onPress={() => void copy(actionFor)} /> : null}
+            {actionFor.text.trim() ? <AttachRow icon="content_copy" label="Copy" onPress={() => void copy(actionFor)} /> : null}
+            {!actionFor.mine && actionFor.id.startsWith('m:') ? (
+              <AttachRow
+                icon="flag"
+                label="Report"
+                onPress={() => {
+                  const m = actionFor;
+                  setActionFor(null);
+                  openReport({
+                    kind: target.kind === 'creator' ? 'message' : 'manager_message',
+                    targetId: m.id.slice(2),
+                    block: m.authorId ? { userId: m.authorId, label: m.authorName } : null,
+                  });
+                }}
+              />
+            ) : null}
           </View>
         ) : null}
       </Sheet>
@@ -311,35 +332,40 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
   );
 }
 
-function AttachRow({ icon, label, meta, onPress }: { icon: IconName; label: string; meta: string; onPress: () => void }) {
+function AttachRow({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }) {
   return (
-    <Press onPress={onPress} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 56, paddingVertical: 8 }}>
-      <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name={icon} size={24} color={color.blueDeep} />
-      </View>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={text.row}>{label}</Text>
-        <Text style={text.meta}>{meta}</Text>
-      </View>
+    <Press onPress={onPress} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 14, height: 56 }}>
+      <Icon name={icon} size={24} color={color.ink} />
+      <Text style={[text.row, { flex: 1 }]}>{label}</Text>
       <Icon name="chevron_right" size={22} color={color.grey3} />
     </Press>
   );
 }
 
 const STATUS_LABEL: Record<string, { label: string; tone: 'blue' | 'amber' | 'green' | 'grey' }> = {
-  assigned: { label: 'Assigned', tone: 'grey' },
+  assigned: { label: 'Not started', tone: 'grey' },
   recorded: { label: 'Recording', tone: 'blue' },
-  submitted: { label: 'Waiting on you', tone: 'blue' },
-  changes_requested: { label: 'Changes requested', tone: 'amber' },
+  submitted: { label: 'Waiting', tone: 'blue' },
+  changes_requested: { label: 'Sent back', tone: 'amber' },
   approved: { label: 'Approved', tone: 'green' },
   posted: { label: 'Live', tone: 'green' },
 };
 
-/** "A post": this creator's recent posts; picking one sends it as a card. */
-function PostPicker({ open, onClose, companyId, creatorId, onPick }: { open: boolean; onClose: () => void; companyId: string; creatorId: string; onPick: (s: PostSummary) => void }) {
-  const [posts, setPosts] = useState<PostSummary[] | null>(null);
+type Whose = 'theirs' | 'others';
+
+/** "Post": this creator's posts in every state, or another creator's post to show them; picking one sends it as a card. */
+function PostPicker({ open, onClose, companyId, creatorId, creatorName, onPick }: { open: boolean; onClose: () => void; companyId: string; creatorId: string; creatorName: string; onPick: (s: PostSummary) => void }) {
+  const { height } = useWindowDimensions();
+  const [posts, setPosts] = useState<AttachablePosts | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [whose, setWhose] = useState<Whose>('theirs');
+  // Each opening starts on this creator's own posts.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setWhose('theirs');
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -356,41 +382,55 @@ function PostPicker({ open, onClose, companyId, creatorId, onPick }: { open: boo
     };
   }, [open, companyId, creatorId, attempt]);
 
+  const list = posts ? posts[whose] : null;
+  const first = creatorName.trim().split(/\s+/)[0] || 'Theirs';
+
   return (
     <Sheet open={open} onClose={onClose} title="Share a post">
-      {failed ? (
-        <View style={{ alignItems: 'center', gap: 10, paddingVertical: 16 }}>
-          <Text style={[text.body, { color: color.grey4 }]}>Could not load posts.</Text>
-          <Press accessibilityRole="button" onPress={() => {
-            setFailed(false);
-            setPosts(null);
-            setAttempt((n) => n + 1);
-          }} style={{ paddingHorizontal: 16, height: 36, borderRadius: radius.pill, backgroundColor: color.blueTint, justifyContent: 'center' }}>
-            <Text style={{ fontSize: 15, fontWeight: '700', color: color.blueDeep }}>Try again</Text>
-          </Press>
-        </View>
-      ) : posts === null ? (
-        <View style={{ gap: 8 }}>
-          {[0, 1, 2].map((i) => <Skeleton key={i} h={60} />)}
-        </View>
-      ) : posts.length === 0 ? (
-        <Text style={[text.body, { color: color.grey4, textAlign: 'center', paddingVertical: 16 }]}>No posts with this creator yet. Assign a brief and it shows up here.</Text>
-      ) : (
-        posts.map((p, i) => <PickerRow key={p.assignmentId} post={p} last={i === posts.length - 1} onPress={() => onPick(p)} />)
-      )}
+      {/* A fixed height, so switching sides never makes the sheet jump. */}
+      <View style={{ height: Math.round(height * 0.5) }}>
+        <Seg<Whose> style={{ marginBottom: 8 }} value={whose} onChange={setWhose} options={[{ key: 'theirs', label: first }, { key: 'others', label: 'Other creators' }]} />
+        {failed ? (
+          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+            <Text style={text.row}>Could not load</Text>
+            <Press accessibilityRole="button" onPress={() => {
+              setFailed(false);
+              setPosts(null);
+              setAttempt((n) => n + 1);
+            }} style={{ paddingHorizontal: 16, height: 36, borderRadius: radius.pill, backgroundColor: color.blueTint, justifyContent: 'center' }}>
+              <Text style={{ fontSize: 15, fontWeight: '700', color: color.blueDeep }}>Retry</Text>
+            </Press>
+          </View>
+        ) : list === null ? (
+          <View style={{ gap: 8, paddingTop: 8 }}>
+            {[0, 1, 2].map((i) => <Skeleton key={i} h={60} />)}
+          </View>
+        ) : list.length === 0 ? (
+          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={[text.row, { color: color.grey3 }]}>No posts yet</Text>
+          </View>
+        ) : (
+          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            {list.map((p, i) => <PickerRow key={p.assignmentId} post={p} showCreator={whose === 'others'} last={i === list.length - 1} onPress={() => onPick(p)} />)}
+          </ScrollView>
+        )}
+      </View>
     </Sheet>
   );
 }
 
-function PickerRow({ post, last, onPress }: { post: PostSummary; last: boolean; onPress: () => void }) {
+function PickerRow({ post, showCreator, last, onPress }: { post: PostSummary; showCreator: boolean; last: boolean; onPress: () => void }) {
   const frame = usePostFrame({ mediaPath: post.mediaPath, mediaFormat: post.format });
   const s = STATUS_LABEL[post.status] ?? STATUS_LABEL.assigned;
   return (
-    <Press onPress={onPress} accessibilityRole="button" accessibilityLabel={post.title} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: last ? 0 : 1, borderBottomColor: color.grey1 }}>
+    <Press onPress={onPress} accessibilityRole="button" accessibilityLabel={`Share ${post.title}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: last ? 0 : 1, borderBottomColor: color.grey1 }}>
       <Thumb w={40} radius={8} post={{ frame, type: post.typeLabel, title: post.title, format: post.format === 'photo_carousel' ? 'Slideshow' : 'Reel' }} />
       <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
         <Text numberOfLines={1} style={text.row}>{post.title}</Text>
-        <Chip small tone={s.tone} label={s.label} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Chip small tone={s.tone} label={s.label} />
+          {showCreator ? <Text numberOfLines={1} style={[text.meta, { flexShrink: 1 }]}>{post.creatorName}</Text> : null}
+        </View>
       </View>
       <Icon name="send" size={20} color={color.blue} />
     </Press>

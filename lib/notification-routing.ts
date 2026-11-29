@@ -118,7 +118,7 @@ export function routeNotificationTap(
     }
     if (kind === 'Guided' && type === 'Slideshow') {
       router.push({ pathname: '/(creator)/slides/[id]', params: { id: briefId } });
-    } else if (kind === 'Guided' && type !== 'Long Text') {
+    } else if (kind === 'Guided') {
       router.push({ pathname: '/(creator)/capture', params: { mode: 'guided', id: briefId } });
     } else {
       router.push({ pathname: '/(creator)/outline/[id]', params: { id: briefId } });
@@ -146,7 +146,7 @@ export function routeNotificationTap(
       return;
     }
     if (tiktok || ig) {
-      router.push('/(creator)/(tabs)/profile');
+      router.push('/(creator)/profile');
       return;
     }
   }

@@ -2,8 +2,8 @@
 // editor over the studio document saved for this creator-started assignment,
 // background uploads, autosave. Next opens the send step: name the post,
 // watch the clips finish uploading, then it goes to review.
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
 
@@ -11,21 +11,23 @@ import { useAuth } from '../../../../lib/auth';
 import { appliedEdit, applyEditPlan, autoFeatures, logEditPlanDelta, readAutoEdit, requestEditPlan, timelineTakes, undoEditPlan } from '../../../../lib/auto-edit';
 import { renameCreatorPost } from '../../../../lib/creator-posts-api';
 import { listLibraryFeatures } from '../../../../lib/library-api';
-import { loadProject, saveProject } from '../../../../lib/projects-api';
+import { blockRanges } from '../../../../lib/edit-document';
+import { loadProject } from '../../../../lib/projects-api';
 import { clearDraft } from '../../../../lib/recording-drafts';
-import { onVideo, useProjectAutosave, useStudioStore } from '../../../../lib/studio-store';
+import { flushProjectSave, onVideo, saveProjectNow, useProjectAutosave, useStudioStore } from '../../../../lib/studio-store';
 import { useStudioUploads } from '../../../../lib/studio-uploads';
 import { submitProject } from '../../../../lib/submissions';
 import { getAssignment, type AssignmentWithBrief } from '../../../../lib/tasks-api';
 import { useV2Data } from '../../../../lib/v2-posts';
-import { color, text } from '../../../../theme/v2';
+import { color, editor, text } from '../../../../theme/v2';
 import { Button, Icon, Sheet } from '../../../v2';
 import { toast } from '../../../v2/Toast';
 import { TikTokSoundCard } from '../../../admin/v2/audio/TikTokSoundCard';
 import type { PostAudio } from '../../../../lib/brief-library';
 import { ReelEditor } from '../../briefs/reel/ReelEditor';
 import { SentOverlay } from '../SentOverlay';
-import { clearRecordDraft, loadEditHandoff, type EditHandoff } from './model';
+import { clearRecordDraft, loadEditHandoff, saveEditHandoff, type EditHandoff } from './model';
+import { missingTarget } from './send';
 import { SendSheet, type SendPhase } from './SendSheet';
 
 type LoadState = 'loading' | 'ready' | 'missing' | 'error';
@@ -39,6 +41,9 @@ function suggestName(scripts: Record<string, string>): string {
   return words.length < line.length ? words : line;
 }
 
+/** A save or send still running after this long may be put away; it finishes on its own. */
+const SLOW_MS = 30_000;
+
 export function EditorScreen({ assignmentId }: { assignmentId: string }) {
   const router = useRouter();
   const { profile } = useAuth();
@@ -51,7 +56,6 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
   const [attempt, setAttempt] = useState(0);
   const [assignment, setAssignment] = useState<AssignmentWithBrief | null>(null);
   const [handoff, setHandoff] = useState<EditHandoff | null>(null);
-  const [projectId, setProjectId] = useState<string | null>(null);
   const [sendOpen, setSendOpen] = useState(false);
   const [name, setName] = useState('');
   const [phase, setPhase] = useState<SendPhase>('idle');
@@ -63,6 +67,9 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
   /** Auto edit: the call is running; the sheet with what it did is open, and whether it just ran. */
   const [editing, setEditing] = useState(false);
   const [editSheet, setEditSheet] = useState<'closed' | 'fresh' | 'again'>('closed');
+  const [slow, setSlow] = useState(false);
+  /** One send at a time, whatever the sheet is doing. */
+  const sending = useRef(false);
   useProjectAutosave(scope);
   const uploads = useStudioUploads(scope);
 
@@ -83,7 +90,6 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
         const base: EditHandoff = h ?? { title: creatorStarted && serverTitle === 'New post' ? '' : serverTitle, scripts: {}, draftKey: null };
         setHandoff(base);
         setName(base.title || (creatorStarted && serverTitle !== 'New post' ? serverTitle : '') || suggestName(base.scripts));
-        if (project) setProjectId(project.id);
         const store = useStudioStore.getState();
         const inStore = store.ownerId === assignmentId && store.document?.format === 'video';
         if (!inStore) {
@@ -114,21 +120,21 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
   }, [router]);
 
   const finishSend = useCallback(async () => {
-    if (!scope || !assignment) return;
+    if (!scope || !assignment || sending.current) return;
     const current = useStudioStore.getState().document;
     if (!current || current.format !== 'video' || current.blocks.length === 0) {
       setPhase('idle');
-      setSendError('Record or add a clip first.');
+      setSendError('Add a clip first');
       return;
     }
+    sending.current = true;
     try {
       setPhase('saving');
       const creatorStarted = assignment.briefs?.created_by === scope.creatorId;
       const title = name.trim();
       if (creatorStarted && title && title !== assignment.briefs?.title) await renameCreatorPost(assignmentId, title);
-      const pid = projectId ?? (await saveProject({ ...scope, document: current }));
-      await saveProject({ ...scope, document: current });
-      useStudioStore.getState().markSaved(current);
+      // Through the same queue as autosave, so no older save can land after this one.
+      const pid = await saveProjectNow(scope);
       setPhase('sending');
       const fresh = (await getAssignment(scope.companyId, assignmentId)) ?? assignment;
       await submitProject({ assignment: fresh, companyId: scope.companyId, creatorId: scope.creatorId, projectId: pid, document: current });
@@ -146,9 +152,12 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
       done();
     } catch (e) {
       setPhase('idle');
-      setSendError(e instanceof Error ? `Could not send. ${e.message}` : 'Could not send. Try again.');
+      setSendOpen(true);
+      setSendError(e instanceof Error ? `Not sent. ${e.message}` : 'Not sent. Try again.');
+    } finally {
+      sending.current = false;
     }
-  }, [scope, assignment, name, assignmentId, projectId, handoff, done]);
+  }, [scope, assignment, name, assignmentId, handoff, done]);
 
   const runAutoEdit = useCallback(async () => {
     if (!scope) return;
@@ -159,7 +168,7 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
     const heard = readAutoEdit(current)?.words ?? {};
     if (takes.some((t) => !t.storagePath && !(t.id in heard))) {
       if (uploads.failed > 0) uploads.retry();
-      toast.show('Clips are still uploading');
+      toast.show('Clips still uploading');
       return;
     }
     setEditing(true);
@@ -186,7 +195,7 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
       store.setPlayhead(0);
       setEditSheet('fresh');
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Auto edit failed. Try again.');
+      toast.error(e instanceof Error ? e.message : 'Auto edit failed');
     } finally {
       setEditing(false);
     }
@@ -200,36 +209,76 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
     toast.show('Edit undone');
   };
 
+  /** A clip or picture this phone has lost: say which, and select it so it can be seen and removed. */
+  const blockOnMissing = useCallback((): boolean => {
+    const store = useStudioStore.getState();
+    const current = store.document;
+    if (uploads.missing.length === 0 || !current || current.format !== 'video') return false;
+    const target = missingTarget(current, uploads.missing);
+    if (!target) return false;
+    if (target.blockId) {
+      store.select({ kind: 'block', blockId: target.blockId, cellIndex: 0 });
+      const range = blockRanges(current).find((r) => r.block.id === target.blockId);
+      if (range) store.setPlayhead(range.startMs);
+    } else if (target.overlayId) {
+      const overlay = current.overlays.find((o) => o.id === target.overlayId);
+      store.select({ kind: 'overlay', overlayId: target.overlayId });
+      if (overlay) store.setPlayhead(overlay.startMs);
+    }
+    setPhase('idle');
+    setSendError(`${target.label} is not on this phone. Delete it or record it again.`);
+    return true;
+  }, [uploads.missing]);
+
   // Uploading: wait for every clip to land, then save and send.
   useEffect(() => {
     if (phase !== 'uploading') return;
     if (uploads.failed > 0) return;
-    if (uploads.pending > 0 || uploads.missing.length > 0) return;
+    if (uploads.missing.length > 0) {
+      // A file vanished while we waited: this can never finish on its own.
+      const t = setTimeout(() => blockOnMissing(), 0);
+      return () => clearTimeout(t);
+    }
+    if (uploads.pending > 0) return;
     const t = setTimeout(() => void finishSend(), 0);
     return () => clearTimeout(t);
-  }, [phase, uploads.pending, uploads.failed, uploads.missing.length, finishSend]);
+  }, [phase, uploads.pending, uploads.failed, uploads.missing.length, finishSend, blockOnMissing]);
+
+  // A save or send that drags on can be put away; it still finishes.
+  useEffect(() => {
+    if (phase !== 'saving' && phase !== 'sending') return;
+    const t = setTimeout(() => setSlow(true), SLOW_MS);
+    return () => {
+      clearTimeout(t);
+      setSlow(false);
+    };
+  }, [phase]);
 
   const send = () => {
+    if (phase !== 'idle' || sending.current) return;
     setSendError(null);
-    if (uploads.missing.length > 0) {
-      setSendError('A clip is missing from this phone. Remove it or record it again.');
-      return;
-    }
+    if (blockOnMissing()) return;
     setUploadTotal(uploads.pending + uploads.failed);
     if (uploads.failed > 0) uploads.retry();
     setPhase('uploading');
   };
 
+  // Script edits ride in the hand-off, so they are there next time the editor opens.
+  useEffect(() => {
+    if (!handoff || state !== 'ready') return;
+    const t = setTimeout(() => void saveEditHandoff(assignmentId, handoff), 600);
+    return () => clearTimeout(t);
+  }, [handoff, assignmentId, state]);
+
   if (state !== 'ready' || !scope || !doc || !handoff) {
     const missing = state === 'missing';
     return (
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: color.ink, alignItems: 'center', justifyContent: 'center', padding: 32 }]}>
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: editor.black, alignItems: 'center', justifyContent: 'center', padding: 32 }]}>
         {state === 'missing' || state === 'error' ? (
-          <Animated.View entering={FadeIn.duration(200)} style={{ alignItems: 'center', gap: 12, width: '100%' }}>
+          <Animated.View entering={FadeIn.duration(200)} style={{ alignItems: 'center', gap: 16, width: '100%' }}>
             <Icon name={missing ? 'movie' : 'cloud_off'} size={40} color={color.grey3} />
-            <Text style={[text.card, { color: color.white, textAlign: 'center' }]}>{missing ? 'Nothing to edit here' : 'Could not open the editor'}</Text>
-            <Text style={[text.body, { color: color.grey3, textAlign: 'center' }]}>{missing ? 'This post has no clips yet, or it was already sent.' : 'Check your connection and try again.'}</Text>
-            <View style={{ flexDirection: 'row', gap: 8, alignSelf: 'stretch', marginTop: 8 }}>
+            <Text style={[text.card, { color: color.white, textAlign: 'center' }]}>{missing ? 'No clips yet' : 'Could not open'}</Text>
+            <View style={{ flexDirection: 'row', gap: 8, alignSelf: 'stretch' }}>
               <Button variant="quiet" label="Close" onPress={() => router.back()} />
               {missing ? (
                 <Button icon="videocam" label="Record" onPress={() => router.replace({ pathname: '/(creator)/capture', params: { mode: 'free', post: assignmentId } })} />
@@ -245,7 +294,9 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
               )}
             </View>
           </Animated.View>
-        ) : null}
+        ) : (
+          <ActivityIndicator color={color.white} />
+        )}
       </View>
     );
   }
@@ -265,9 +316,10 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
     }
   }
   const hasScripts = Object.keys(scripts).length > 0;
+
   const creatorStarted = assignment?.briefs?.created_by === scope.creatorId;
   return (
-    <View style={{ flex: 1, backgroundColor: color.ink }}>
+    <View style={{ flex: 1, backgroundColor: editor.black }}>
       <ReelEditor
         doc={doc}
         items={[]}
@@ -276,7 +328,12 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
         place="any"
         status={name.trim() || handoff.title || 'New post'}
         onBack={() => {
-          if (doc.blocks.length > 0) toast.show('Saved to your drafts');
+          // Say where the draft went only once it is really there.
+          const kept = doc.blocks.length > 0;
+          void flushProjectSave(scope).then((ok) => {
+            if (ok && kept) toast.show('Draft saved to Home');
+            else if (!ok) toast.error('Draft not saved', { label: 'Retry', onPress: () => void flushProjectSave(scope).then((again) => (again ? toast.show('Draft saved to Home') : toast.error('Draft not saved'))) });
+          });
           router.back();
         }}
         onNext={() => {
@@ -295,6 +352,7 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
         }}
         aiLabel={editing ? 'Editing' : 'Auto edit'}
         captions={!!readAutoEdit(doc)}
+        missing={uploads.missing}
       />
       <Sheet
         open={editSheet !== 'closed' && applied !== null}
@@ -339,6 +397,8 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
         error={sendError}
         onSend={send}
         onRetryUploads={() => uploads.retry()}
+        onStop={() => setPhase('idle')}
+        slow={slow}
       />
       <Sheet open={tiktok !== null} onClose={() => undefined} title="Add the sound on TikTok">
         {tiktok ? (

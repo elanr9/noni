@@ -1,32 +1,39 @@
-// Posts pane (ANALYTICS.md 1c): pinned toolbar with the by-posts / by-creators
-// toggle, the list / calendar toggle and the filter button; in calendar mode
-// the month label and the shared week card; then the only scrolling list,
-// as post cards or as expanding creator cards. Filter sheet: creator, format,
-// sort.
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { ScrollView, StyleSheet, Text, View, type RefreshControlProps, type ScrollViewInstance } from 'react-native';
+// Posts pane: one header row, with what is showing on the left (the post count
+// over its views; in calendar mode the month over both) and the grid / calendar
+// toggle and filter button together on the right; in calendar mode the week
+// card; then every matching post as a three across grid.
+// The grid is a virtual list, so a company with thousands of posts scrolls the
+// same as one with ten. Filter sheet: sort, format, and a creator list that
+// searches once it is long. A tap in the sheet answers at once: the grid
+// behind it redraws after, off the tap's own frame.
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { FlatList, Text, TextInput, View, useWindowDimensions, type RefreshControlProps } from 'react-native';
 import { useScrollToTop } from 'expo-router';
-import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
-import { fmt, MONTHS, sameDay, shortDate } from '../../../../lib/v2-format';
+import { fmt, MONTHS, sameDay } from '../../../../lib/v2-format';
+import { BRIEF_TYPES, type BriefType } from '../../../../lib/brief-library';
 import { creatorFor, type V2Creator, type V2Post } from '../../../../lib/v2-posts';
-import { color, motion, radius, shadow } from '../../../../theme/v2';
-import { Avatar, Button, FilterButton, Icon, IconToggle, Label, Press, Sheet, TabPane } from '../../../v2';
-import { Marks, PostCard, Views } from '../posts/PostCard';
-import { PostFrame } from '../posts/PostFrame';
+import { color, radius, text } from '../../../../theme/v2';
+import { Avatar, Button, FilterButton, Icon, IconToggle, Label, Press, Seg, Sheet } from '../../../v2';
+import { GridTile } from '../creator/PostGrid';
 import { HOT_VIEWS, WeekCard, weekDays } from '../posts/WeekCard';
 
-type By = 'posts' | 'creators';
 type Mode = 'list' | 'cal';
 type Sort = 'views' | 'new' | 'old';
-type Format = 'All' | 'Reel' | 'Slideshow';
+type Format = 'All' | BriefType;
 
-const SORTS: readonly [Sort, string][] = [
-  ['views', 'Most views'],
-  ['new', 'Newest'],
-  ['old', 'Oldest'],
+const SORTS: readonly { key: Sort; label: string }[] = [
+  { key: 'views', label: 'Most views' },
+  { key: 'new', label: 'Newest' },
+  { key: 'old', label: 'Oldest' },
 ];
-const FORMATS: readonly Format[] = ['All', 'Reel', 'Slideshow'];
+const FORMATS: readonly Format[] = ['All', ...BRIEF_TYPES];
+
+const COLS = 3;
+const GAP = 6;
+const SIDE = 20;
+/** The creator list gets a search field past this many creators. */
+const SEARCH_FROM = 8;
 
 export interface PostsPaneProps {
   posts: V2Post[];
@@ -36,202 +43,184 @@ export interface PostsPaneProps {
   refreshControl?: ReactElement<RefreshControlProps>;
 }
 
-function CreatorGroup({ creator, posts, views, open, onToggle, onPost }: { creator: V2Creator; posts: V2Post[]; views: number; open: boolean; onToggle: () => void; onPost: (id: string) => void }) {
-  const rot = useSharedValue(open ? 180 : 0);
-  useEffect(() => {
-    rot.set(withTiming(open ? 180 : 0, { duration: 220, easing: motion.tabEase }));
-  }, [open, rot]);
-  const chev = useAnimatedStyle(() => ({ transform: [{ rotate: `${rot.get()}deg` }] }));
+/** A creator in the filter sheet: one tap picks them; the picked one carries a blue check. */
+const Choice = memo(function Choice({ c, n, on, onPick }: { c: V2Creator; n: number; on: boolean; onPick: (id: string) => void }) {
   return (
-    <View style={styles.group}>
-      <Press accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={onToggle} style={styles.groupHead}>
-        <Avatar name={creator.name} photo={creator.photo} tone={creator.tone} size={48} ring={false} />
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text numberOfLines={1} style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: color.ink }}>
-            {creator.name}
-          </Text>
-          <Text style={[styles.meta, { marginTop: 2 }]}>
-            {posts.length} {posts.length === 1 ? 'post' : 'posts'}
-          </Text>
-        </View>
-        <Views n={views} />
-        <Animated.View style={chev}>
-          <Icon name="expand_more" size={22} color={color.grey3} />
-        </Animated.View>
-      </Press>
-      {open ? (
-        <TabPane k={creator.id} duration={220} style={{ flex: 0, paddingHorizontal: 12, paddingBottom: 12, gap: 8 }}>
-          {posts.map((p) => (
-            <Press key={p.id} accessibilityRole="button" onPress={() => onPost(p.id)} style={styles.inner}>
-              <PostFrame post={p} width={40} height={54} radius={9} />
-              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                <Text numberOfLines={2} style={{ fontSize: 14, lineHeight: 18, fontWeight: '600', color: color.ink }}>
-                  {p.title}
-                </Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Marks />
-                  <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: '500', color: color.grey4 }}>{shortDate(p.date)}</Text>
-                </View>
-              </View>
-              <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.ink }}>{fmt(p.views)}</Text>
-              <Icon name="chevron_right" size={18} color={color.grey3} />
-            </Press>
-          ))}
-        </TabPane>
-      ) : null}
-    </View>
+    <Press accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => onPick(c.id)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52 }}>
+      <Avatar name={c.name} photo={c.photo} tone={c.tone} size={36} ring={false} />
+      <Text numberOfLines={1} style={[text.row, { flex: 1, color: on ? color.blueDeep : color.ink }]}>{c.name}</Text>
+      <Text style={text.meta}>{n}</Text>
+      <View style={{ width: 22 }}>{on ? <Icon name="check" size={22} weight={700} color={color.blue} /> : null}</View>
+    </Press>
   );
-}
+});
+
+/** One format in the filter sheet. */
+const FormatPill = memo(function FormatPill({ format, on, onPick }: { format: Format; on: boolean; onPick: (f: Format) => void }) {
+  return (
+    <Press accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => onPick(format)} style={{ height: 40, paddingHorizontal: 16, borderRadius: radius.pill, justifyContent: 'center', backgroundColor: on ? color.blue : color.grey1 }}>
+      <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: on ? '700' : '600', color: on ? color.white : color.ink }}>{format}</Text>
+    </Press>
+  );
+});
 
 export function PostsPane({ posts, creators, onPost, bottomInset, refreshControl }: PostsPaneProps) {
-  const scrollRef = useRef<ScrollViewInstance>(null);
-  useScrollToTop(scrollRef);
-  const [by, setBy] = useState<By>('posts');
+  const listRef = useRef<FlatList<V2Post>>(null);
+  useScrollToTop(listRef);
+  const { width: screen } = useWindowDimensions();
+  const tile = Math.floor((screen - SIDE * 2 - GAP * (COLS - 1)) / COLS);
   const [mode, setMode] = useState<Mode>('list');
   const [week, setWeek] = useState(0);
   const [day, setDay] = useState<Date | null>(null);
   const [filt, setFilt] = useState(false);
-  const [fCreator, setFCreator] = useState('All');
-  const [fFormat, setFFormat] = useState<Format>('All');
+  const [creatorId, setCreatorId] = useState<string | null>(null);
+  const [format, setFormat] = useState<Format>('All');
   const [sort, setSort] = useState<Sort>('views');
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [q, setQ] = useState('');
 
-  const active = (fCreator !== 'All' ? 1 : 0) + (fFormat !== 'All' ? 1 : 0) + (sort !== 'views' ? 1 : 0);
-  const filtered = useMemo(() => posts.filter((p) => (fCreator === 'All' || p.creatorId === fCreator) && (fFormat === 'All' || p.format === fFormat)), [posts, fCreator, fFormat]);
-  const days = weekDays(week);
+  const active = (creatorId ? 1 : 0) + (format !== 'All' ? 1 : 0) + (sort !== 'views' ? 1 : 0);
+  const filtered = useMemo(() => posts.filter((p) => (!creatorId || p.creatorId === creatorId) && (format === 'All' || p.type === format)), [posts, creatorId, format]);
+  const days = useMemo(() => weekDays(week), [week]);
   const postsOn = (d: Date) => filtered.filter((p) => sameDay(p.date, d));
-  const list = (mode === 'cal' ? (day ? postsOn(day) : days.flatMap(postsOn)) : filtered)
-    .slice()
-    .sort((a, b) => (sort === 'views' ? b.views - a.views : sort === 'new' ? b.date.getTime() - a.date.getTime() : a.date.getTime() - b.date.getTime()));
+  const list = useMemo(() => {
+    const on = (d: Date) => filtered.filter((p) => sameDay(p.date, d));
+    return (mode === 'cal' ? (day ? on(day) : days.flatMap(on)) : filtered)
+      .slice()
+      .sort((a, b) => (sort === 'views' ? b.views - a.views : sort === 'new' ? b.date.getTime() - a.date.getTime() : a.date.getTime() - b.date.getTime()));
+  }, [filtered, mode, day, days, sort]);
+  const views = useMemo(() => list.reduce((n, p) => n + p.views, 0), [list]);
 
-  const groups = useMemo(() => {
-    const map = new Map<string, { creator: V2Creator; posts: V2Post[]; views: number }>();
-    for (const p of list) {
-      const c = creatorFor(creators, p);
-      const g = map.get(c.id) ?? { creator: c, posts: [], views: 0 };
-      g.posts.push(p);
-      g.views += p.views;
-      map.set(c.id, g);
-    }
-    return [...map.values()].sort((x, y) => (sort === 'views' ? y.views - x.views : y.posts.length - x.posts.length));
-  }, [list, creators, sort]);
+  // The grid is the heavy part: it follows the filters a beat behind, so the tap itself never waits on it.
+  const grid = useDeferredValue(list);
+  const tagged = useDeferredValue(!creatorId);
+  const byId = useMemo(() => new Map(creators.map((c) => [c.id, c])), [creators]);
+  const open = useRef(onPost);
+  useEffect(() => {
+    open.current = onPost;
+  }, [onPost]);
+  const openPost = useCallback((id: string) => open.current(id), []);
+  const renderItem = useCallback(
+    ({ item }: { item: V2Post }) => <GridTile p={item} width={tile} corner={12} creator={tagged ? ((item.creatorId ? byId.get(item.creatorId) : undefined) ?? creatorFor([], item)) : undefined} onPost={openPost} />,
+    [tile, tagged, byId, openPost],
+  );
+  const pickCreator = useCallback((id: string) => setCreatorId((cur) => (cur === id ? null : id)), []);
+
+  /** Creators with their post counts, most posts first. */
+  const roster = useMemo(() => {
+    const count = new Map<string, number>();
+    for (const p of posts) if (p.creatorId) count.set(p.creatorId, (count.get(p.creatorId) ?? 0) + 1);
+    return creators.map((c) => ({ c, n: count.get(c.id) ?? 0 })).sort((a, b) => b.n - a.n || a.c.name.localeCompare(b.c.name));
+  }, [posts, creators]);
+  const needle = q.trim().toLowerCase();
+  const shownRoster = useMemo(() => (needle ? roster.filter((r) => r.c.name.toLowerCase().includes(needle)) : roster), [roster, needle]);
+
+  // A new set of posts starts from the top.
+  useEffect(() => {
+    listRef.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [grid]);
 
   const monthOf = day ?? days[3];
+  const count = `${list.length.toLocaleString('en-US')} ${list.length === 1 ? 'post' : 'posts'}`;
   const empty = mode === 'cal' ? (day ? 'No posts this day' : 'No posts this week') : 'No posts';
-
-  const opt = (on: boolean, label: string, onPress: () => void) => (
-    <Press key={label} onPress={onPress} style={{ height: 40, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: on ? color.blue : color.grey1, justifyContent: 'center' }}>
-      <Text style={{ fontSize: 15, fontWeight: '600', color: on ? color.white : color.ink }}>{label}</Text>
-    </Press>
-  );
+  const closeFilters = () => {
+    setFilt(false);
+    setQ('');
+  };
 
   return (
     <View style={{ flex: 1 }}>
-      <View style={{ paddingHorizontal: 20 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12 }}>
+      <View style={{ paddingHorizontal: SIDE }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 2, marginBottom: 12 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={1} style={{ fontSize: 18, lineHeight: 24, fontWeight: '700', letterSpacing: -0.3, color: color.ink }}>
+              {mode === 'cal' ? `${MONTHS[monthOf.getMonth()]} ${monthOf.getFullYear()}` : count}
+            </Text>
+            <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 18, fontWeight: '600', color: color.grey4 }}>
+              {mode === 'cal' ? `${count} · ${fmt(views)} views` : `${fmt(views)} views`}
+            </Text>
+          </View>
           <IconToggle
             options={[
-              { key: 'posts', icon: 'movie', label: 'By posts' },
-              { key: 'creators', icon: 'person', label: 'By creators' },
+              { key: 'list', icon: 'format_list_bulleted', label: 'All posts' },
+              { key: 'cal', icon: 'calendar_month', label: 'Calendar' },
             ]}
-            value={by}
-            onChange={(v) => {
-              setBy(v);
-              setExpanded(null);
-            }}
+            value={mode}
+            onChange={setMode}
           />
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <IconToggle
-              options={[
-                { key: 'list', icon: 'format_list_bulleted', label: 'List' },
-                { key: 'cal', icon: 'calendar_month', label: 'Calendar' },
-              ]}
-              value={mode}
-              onChange={setMode}
-            />
-            <FilterButton active={active} onPress={() => setFilt(true)} />
-          </View>
+          <FilterButton active={active} onPress={() => setFilt(true)} />
         </View>
         {mode === 'cal' ? (
-          <TabPane k="cal" duration={220} style={{ flex: 0 }}>
-            <Text style={{ fontSize: 18, lineHeight: 24, fontWeight: '700', letterSpacing: -0.3, color: color.ink, paddingHorizontal: 2, paddingBottom: 8 }}>
-              {MONTHS[monthOf.getMonth()]} {monthOf.getFullYear()}
-            </Text>
-            <View style={{ marginBottom: 14 }}>
-              <WeekCard
-                week={week}
-                onWeek={setWeek}
-                selected={day}
-                onSelect={setDay}
-                marks={(d) => {
-                  const ps = postsOn(d);
-                  return { count: ps.length, hot: ps.some((p) => p.views > HOT_VIEWS) };
-                }}
-              />
-            </View>
-          </TabPane>
+          <View style={{ marginBottom: 12 }}>
+            <WeekCard
+              week={week}
+              onWeek={setWeek}
+              selected={day}
+              onSelect={setDay}
+              marks={(d) => {
+                const ps = postsOn(d);
+                return { count: ps.length, hot: ps.some((p) => p.views > HOT_VIEWS) };
+              }}
+            />
+          </View>
         ) : null}
       </View>
-      <TabPane k={mode === 'cal' ? `${by}:cal:${week}:${day ? day.getTime() : 'week'}` : `${by}:list`} duration={motion.tabInShort}>
-      <ScrollView ref={scrollRef} refreshControl={refreshControl} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 2, paddingHorizontal: 20, paddingBottom: bottomInset + 24, gap: 10 }}>
-        {list.length === 0 ? (
-          <Text style={{ paddingVertical: 32, textAlign: 'center', fontSize: 15, lineHeight: 20, fontWeight: '600', color: color.grey4 }}>{empty}</Text>
-        ) : by === 'posts' ? (
-          list.map((p) => <PostCard key={p.id} p={p} creator={creatorFor(creators, p)} onPress={() => onPost(p.id)} />)
-        ) : (
-          groups.map((g) => (
-            <CreatorGroup
-              key={g.creator.id}
-              creator={g.creator}
-              posts={g.posts}
-              views={g.views}
-              open={expanded === g.creator.id}
-              onToggle={() => {
-                setExpanded(expanded === g.creator.id ? null : g.creator.id);
-              }}
-              onPost={onPost}
-            />
-          ))
-        )}
-      </ScrollView>
-      </TabPane>
+      <FlatList
+        ref={listRef}
+        data={grid}
+        keyExtractor={(p) => p.id}
+        numColumns={COLS}
+        refreshControl={refreshControl}
+        showsVerticalScrollIndicator={false}
+        initialNumToRender={15}
+        maxToRenderPerBatch={15}
+        windowSize={7}
+        removeClippedSubviews
+        columnWrapperStyle={{ gap: GAP }}
+        contentContainerStyle={{ gap: GAP, paddingHorizontal: SIDE, paddingBottom: bottomInset + 24 }}
+        renderItem={renderItem}
+        ListEmptyComponent={<Text style={{ paddingVertical: 40, textAlign: 'center', fontSize: 15, lineHeight: 20, fontWeight: '600', color: color.grey4 }}>{empty}</Text>}
+      />
       <Sheet
         open={filt}
-        onClose={() => setFilt(false)}
-        title="Filter and sort"
+        onClose={closeFilters}
+        title="Filter"
         footer={
           <>
-            <Button
-              variant="secondary"
-              label="Reset"
-              onPress={() => {
-                setFCreator('All');
-                setFFormat('All');
-                setSort('views');
-              }}
-            />
-            <Button label={`Show ${list.length}`} onPress={() => setFilt(false)} />
+            {active ? (
+              <Button
+                variant="secondary"
+                label="Reset"
+                onPress={() => {
+                  setCreatorId(null);
+                  setFormat('All');
+                  setSort('views');
+                  setQ('');
+                }}
+              />
+            ) : null}
+            <Button label={`Show ${list.length.toLocaleString('en-US')}`} onPress={closeFilters} />
           </>
         }
       >
-        <Label style={{ marginTop: 4, marginBottom: 10 }}>Creator</Label>
-        <View style={styles.chips}>
-          {opt(fCreator === 'All', 'All', () => setFCreator('All'))}
-          {creators.map((c) => opt(fCreator === c.id, c.name, () => setFCreator(c.id)))}
+        <Label style={{ marginBottom: 8 }}>Sort</Label>
+        <Seg options={SORTS} value={sort} onChange={setSort} style={{ marginBottom: 18 }} />
+        <Label style={{ marginBottom: 8 }}>Format</Label>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 18 }}>
+          {FORMATS.map((f) => (
+            <FormatPill key={f} format={f} on={format === f} onPick={setFormat} />
+          ))}
         </View>
-        <Label style={{ marginTop: 4, marginBottom: 10 }}>Format</Label>
-        <View style={styles.chips}>{FORMATS.map((f) => opt(fFormat === f, f, () => setFFormat(f)))}</View>
-        <Label style={{ marginTop: 4, marginBottom: 10 }}>Sort</Label>
-        <View style={[styles.chips, { marginBottom: 0 }]}>{SORTS.map(([k, l]) => opt(sort === k, l, () => setSort(k)))}</View>
+        <Label style={{ marginBottom: 8 }}>Creator</Label>
+        {roster.length >= SEARCH_FROM ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 44, paddingHorizontal: 14, marginBottom: 6, borderRadius: radius.pill, backgroundColor: color.grey1 }}>
+            <Icon name="search" size={20} color={color.grey3} />
+            <TextInput value={q} onChangeText={setQ} placeholder="Search" placeholderTextColor={color.grey3} autoCapitalize="none" autoCorrect={false} style={{ flex: 1, height: 44, padding: 0, fontSize: 16, color: color.ink }} />
+          </View>
+        ) : null}
+        {shownRoster.map(({ c, n }) => (
+          <Choice key={c.id} c={c} n={n} on={creatorId === c.id} onPick={pickCreator} />
+        ))}
       </Sheet>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  meta: { fontSize: 13, lineHeight: 18, fontWeight: '500', color: color.grey4 },
-  group: { borderRadius: 18, backgroundColor: color.card, overflow: 'hidden', ...shadow.card },
-  groupHead: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 14, paddingLeft: 16, paddingRight: 14 },
-  inner: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10, borderRadius: 14, backgroundColor: color.grey1 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 20 },
-});

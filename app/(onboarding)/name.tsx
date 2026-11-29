@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Linking, Text, View } from 'react-native';
+import { Linking, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import Animated, { FadeIn } from 'react-native-reanimated';
@@ -8,10 +8,10 @@ import { Avatar, Button, Field } from '../../components/v2';
 import { toast } from '../../components/v2/Toast';
 import { useAuth } from '../../lib/auth';
 import { saveCreatorProfile } from '../../lib/creator-onboarding';
-import { color, space, text } from '../../theme/v2';
+import { space } from '../../theme/v2';
 import { OnboardingShell } from './_shell';
 
-/** Step 1: full name and an optional selfie. The team sees both next to every post. */
+/** Step 1 for an invited creator: full name and an optional selfie. The team sees both next to every post. */
 export default function NameScreen() {
   const { profile, refreshProfile } = useAuth();
   const [name, setName] = useState(profile?.full_name?.trim() ?? '');
@@ -44,7 +44,7 @@ export default function NameScreen() {
     try {
       await saveCreatorProfile(profile.id, profile.active_company_id ?? null, name.trim(), photo);
       await refreshProfile().catch(() => undefined);
-      router.push('/(onboarding)/earn');
+      router.push('/(onboarding)/notifications');
     } catch (e) {
       toast.error(e instanceof Error && e.message ? `Could not save your name. ${e.message}` : 'Could not save your name. Try again.', {
         label: 'Retry',
@@ -59,7 +59,6 @@ export default function NameScreen() {
     <OnboardingShell
       step={1}
       title="What's your name?"
-      subtitle="Your team sees this next to every post you send."
       primaryLabel={busy ? 'Saving' : 'Next'}
       primaryBusy={busy}
       primaryDisabled={!name.trim()}
@@ -87,7 +86,6 @@ export default function NameScreen() {
             <Button pill variant="secondary" icon="photo_camera" label={photo ? 'Retake' : 'Take a selfie'} disabled={busy} onPress={() => void pick(true)} />
             <Button pill variant="quiet" icon="photo_library" label="Pick" disabled={busy} onPress={() => void pick(false)} />
           </View>
-          <Text style={[text.meta, { color: color.grey4 }]}>Optional. You can add one later in Settings.</Text>
         </View>
       </View>
     </OnboardingShell>

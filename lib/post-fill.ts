@@ -11,7 +11,6 @@ import {
   DEFAULT_TEXT_OVERLAY,
   findEmptySlot,
   generatePost,
-  getOverlayThemeColor,
   listBriefSegments,
   listBriefWeeks,
   listCampaignBriefs,
@@ -475,11 +474,11 @@ export async function fillPostSlot(params: {
   });
 
   const derived = await assistDeriveSegments(params.briefId, draft.overlay_labels);
-  const themeColor = await getOverlayThemeColor();
+  // Post text starts Classic: a company has no text color of its own.
   const rows = await seedOverlayBoxes(
     derived,
-    themeColor,
-    resolveTextStyle(DEFAULT_TEXT_OVERLAY, themeColor),
+    null,
+    resolveTextStyle(DEFAULT_TEXT_OVERLAY, null),
   );
   if (params.source.kind === 'port') {
     await carryScreenshots(params.source.sourceBriefId, rows);

@@ -1,11 +1,11 @@
 // Creator's view of an outline or a Long Text post (V2Library.jsx OutlineScreen):
-// hero, direction, beats, the on-screen words for a 7 second post, and the
+// hero, direction, beats, the on-screen words for a 6 second post, and the
 // record button in the footer.
 import { useMemo } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
-import { varyLongText } from '../../../lib/brief-ai';
+import { isSixSecond, LONG_TEXT_SECONDS, longTextMaster } from '../../../lib/long-text';
 import type { Brief } from '../../../lib/brief-library';
 import { color, text } from '../../../theme/v2';
 import { Button, Card, Icon, Screen, Skeleton } from '../../v2';
@@ -20,8 +20,9 @@ export interface OutlineScreenProps {
 }
 
 export function OutlineScreen({ brief: b, loaded = true, onBack, onRecord }: OutlineScreenProps) {
-  const seven = !!b && b.type === 'Long Text' && b.kind === 'Guided' && !!b.clips?.length;
-  const myText = useMemo(() => (seven && b ? varyLongText(b.clips?.[0]?.onScreen || b.lt?.onScreen || b.title) : ''), [seven, b]);
+  const seven = isSixSecond(b);
+  // An outline has no text of the manager's: the creator writes it after filming.
+  const myText = useMemo(() => (seven && b && b.kind === 'Guided' ? longTextMaster(b) || b.title : ''), [seven, b]);
   if (!b && !loaded) {
     return (
       <Screen back={onBack} title="Outline">
@@ -52,7 +53,7 @@ export function OutlineScreen({ brief: b, loaded = true, onBack, onRecord }: Out
     <Screen
       back={onBack}
       title={seven ? 'Long Text' : 'Outline'}
-      footer={<Button icon="videocam" label={seven ? 'Record 7 seconds' : 'Start recording'} onPress={() => onRecord(seven ? 'guided' : 'outline', myText)} />}
+      footer={<Button icon="videocam" label={seven ? `Record ${LONG_TEXT_SECONDS} seconds` : 'Start recording'} onPress={() => onRecord(seven ? 'guided' : 'outline', myText)} />}
     >
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 24 }}>
         <BriefHero b={b} />

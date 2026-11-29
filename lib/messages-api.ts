@@ -370,15 +370,17 @@ export async function sendMessage(params: {
 export async function isCreatorThreadMuted(
   creatorId: string,
   profileId: string,
+  companyId?: string,
 ): Promise<boolean> {
-  const { data, error } = await supabase
+  let query = supabase
     .from('chat_mutes')
     .select('creator_id')
     .eq('creator_id', creatorId)
-    .eq('profile_id', profileId)
-    .maybeSingle();
+    .eq('profile_id', profileId);
+  if (companyId) query = query.eq('company_id', companyId);
+  const { data, error } = await query.limit(1);
   if (error) throw error;
-  return data !== null;
+  return (data ?? []).length > 0;
 }
 
 export async function setCreatorThreadMuted(params: {
@@ -400,6 +402,7 @@ export async function setCreatorThreadMuted(params: {
     .from('chat_mutes')
     .delete()
     .eq('creator_id', params.creatorId)
-    .eq('profile_id', params.profileId);
+    .eq('profile_id', params.profileId)
+    .eq('company_id', params.companyId);
   if (error) throw error;
 }

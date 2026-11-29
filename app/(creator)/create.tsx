@@ -11,6 +11,7 @@ import { videoAsset } from '../../components/creator/studio/capture/media-assets
 import { CreateSheet } from '../../components/creator/v2/CreateSheet';
 import { SetupGateSheet } from '../../components/creator/v2/SetupGateSheet';
 import { recordToDoc, saveEditHandoff } from '../../components/creator/v2/record/model';
+import { CompanyPicker } from '../../components/shared';
 import { toast } from '../../components/v2/Toast';
 import { useAuth } from '../../lib/auth';
 import { startCreatorPost } from '../../lib/creator-posts-api';
@@ -97,9 +98,9 @@ export default function CreateRoute() {
       <SetupGateSheet
         state={setup.state}
         onClose={() => router.back()}
-        onOpen={(href) => {
+        onOpen={() => {
           router.back();
-          router.push(href);
+          router.navigate('/(creator)/(tabs)');
         }}
       />
     );
@@ -119,6 +120,7 @@ export default function CreateRoute() {
 
   return (
     <CreateSheet
+      top={<CompanyPicker />}
       onClose={() => router.back()}
       onPick={(choice) => {
         if (choice === 'library') {

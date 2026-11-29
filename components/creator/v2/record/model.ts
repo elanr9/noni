@@ -6,6 +6,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { clipTexts, stText, type Brief, type BriefClip, type GsMedia, type StText } from '../../../../lib/brief-library';
 import { emptyVideoDocument, type Block, type MediaAsset, type Overlay, type VideoDocument } from '../../../../lib/edit-document';
 import { toTextOverlay } from '../../../../lib/brief-template-doc';
+import { longTextOverlay, longTextPreview } from '../../../../lib/long-text';
+import { slidesDraftKey } from '../slides/model';
 
 export type RecordMode = 'free' | 'outline' | 'guided';
 
@@ -46,17 +48,14 @@ export function clearRecordDraft(key: string): void {
   AsyncStorage.removeItem(KEY(key)).catch(() => undefined);
 }
 
-/** "0:07" from seconds. */
+/** "0:06" from seconds. */
 export function clock(s: number): string {
   return `0:${String(Math.max(0, Math.floor(s))).padStart(2, '0')}`;
 }
 
 /** The words shown over the camera for a clip: the clip's own text document, else its on-screen line in TikTok classic. */
 export function clipScreenTexts(c: BriefClip | null, override?: { text: string; seven: boolean }): StText[] {
-  if (override && override.seven) {
-    const multi = /\n/.test(override.text);
-    return override.text ? [stText(override.text, { x: 50, y: 44, w: multi ? 86 : 90, size: multi ? 15 : 24, style: 'outline' })] : [];
-  }
+  if (override && override.seven) return override.text.trim() ? [longTextPreview(override.text)] : [];
   if (!c) return [];
   const own = clipTexts(c);
   if (own.length) return own;
@@ -89,7 +88,17 @@ export function recordToDoc(clips: RecordClip[], brief: Brief | null, override?:
     blocks.push({ id: blockId, layout: 'single', cells: [{ id: `cell-${blockId}`, assetId: clip.asset.id, inMs: 0, outMs: ms, speed: 1, muted: false, crop: null }] });
     const tc = brief?.clips?.[clip.slot] ?? null;
     if (tc?.text) scripts[blockId] = tc.text;
-    for (const t of clipScreenTexts(tc, override)) overlays.push(toTextOverlay({ ...t, id: `${t.id}-${clip.slot}` }, at, at + ms));
+    // A Long Text goes to the render unwrapped and centred on its y; every other text as the camera drew it.
+    const texts = override?.seven ? (override.text.trim() ? [longTextOverlay(override.text)] : []) : clipScreenTexts(tc);
+    for (const t of texts) overlays.push(toTextOverlay({ ...t, id: `${t.id}-${clip.slot}` }, at, at + ms));
+    // Screenshots the template placed on this clip, where the manager put them.
+    for (const o of tc?.doc?.overlays ?? []) {
+      const src = o.kind === 'video' ? null : fileUri(o.src);
+      if (!src) continue;
+      const pic: MediaAsset = { id: `tpl-${o.id}-${clip.slot}`, kind: 'image', localUri: src, storagePath: null, durationMs: null, width: null, height: null };
+      assets.push(pic);
+      overlays.push({ kind: 'image', id: `o-${pic.id}`, assetId: pic.id, x: o.x / 100, y: o.y / 100, width: o.w / 100, startMs: at, endMs: at + ms });
+    }
     const gs = clip.gs;
     const uri = gs && gs.kind === 'image' ? fileUri(gs.src) : null;
     if (gs && uri) {
@@ -139,5 +148,5 @@ export async function forgetPostDrafts(assignmentId: string, libraryBriefId: str
     }),
   );
   await AsyncStorage.removeItem(`noni.edit.${assignmentId}`).catch(() => undefined);
-  if (libraryBriefId) await AsyncStorage.removeItem(`noni.slides.${libraryBriefId}`).catch(() => undefined);
+  if (libraryBriefId) await AsyncStorage.removeItem(slidesDraftKey(libraryBriefId)).catch(() => undefined);
 }

@@ -1,4 +1,5 @@
-import { Alert, Linking } from 'react-native';
+import { Linking } from 'react-native';
+import { create } from 'zustand';
 
 /** Public support inbox for Noni. */
 export const SUPPORT_EMAIL = 'founders@usenoni.app';
@@ -6,6 +7,7 @@ export const SUPPORT_EMAIL = 'founders@usenoni.app';
 /** Public support SMS number for Noni (US). */
 export const SUPPORT_PHONE = '5613995015';
 export const SUPPORT_PHONE_E164 = '+15613995015';
+export const SUPPORT_PHONE_SHOWN = '(561) 399-5015';
 
 export async function openSupportEmail(subject?: string): Promise<void> {
   const query = subject
@@ -19,31 +21,13 @@ export async function openSupportText(body?: string): Promise<void> {
   await Linking.openURL(`sms:${SUPPORT_PHONE_E164}${query}`);
 }
 
-/** Email or text support. */
-export function contactSupport(
-  subject = 'Noni support',
-  userName?: string | null,
-): void {
-  const name = userName?.trim() || 'a Noni user';
-  Alert.alert('Contact support', 'Email or text the founders.', [
-    { text: 'Cancel', style: 'cancel' },
-    {
-      text: 'Email',
-      onPress: () => {
-        void openSupportEmail(subject).catch(() => {
-          Alert.alert('Email us', SUPPORT_EMAIL);
-        });
-      },
-    },
-    {
-      text: 'Text',
-      onPress: () => {
-        void openSupportText(`Hi! I'm ${name}, I have a question about Noni`).catch(
-          () => {
-            Alert.alert('Text us', SUPPORT_PHONE_E164);
-          },
-        );
-      },
-    },
-  ]);
+/** The support sheet: open with what the email and the text should start with. */
+export const useSupportSheet = create<{ ask: { subject: string; name: string } | null; close: () => void }>((set) => ({
+  ask: null,
+  close: () => set({ ask: null }),
+}));
+
+/** Opens the support sheet (SupportSheet, mounted once at the root). */
+export function contactSupport(subject = 'Noni support', userName?: string | null): void {
+  useSupportSheet.setState({ ask: { subject, name: userName?.trim() || 'a Noni user' } });
 }

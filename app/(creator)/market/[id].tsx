@@ -1,14 +1,17 @@
-import { useCallback, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { ListingScreen } from '../../../components/marketplace/ListingScreen';
-import { Empty, Screen } from '../../../components/v2';
+import { markOpened } from '../../../components/marketplace/creator/opened';
+import { Button, Screen, Skeleton } from '../../../components/v2';
 import { toast } from '../../../components/v2/Toast';
 import { useAuth } from '../../../lib/auth';
-import type { CreatorResume, FeedListing } from '../../../lib/marketplace';
-import { applyToListing, loadFeed, loadMyResume, loadThreadUnread, signAgreement, withdrawApplication } from '../../../lib/marketplace-api';
-import { color } from '../../../theme/v2';
+import { loadLegal, loadLegalStatus } from '../../../lib/legal';
+import type { CreatorResume, FeedListing, TopPost } from '../../../lib/marketplace';
+import { registerPushToken } from '../../../lib/notifications';
+import { applyToListing, loadFeed, loadMyResume, loadThreadUnread, loadTopPosts, signAgreement, withdrawApplication } from '../../../lib/marketplace-api';
+import { space, text } from '../../../theme/v2';
 
 /** One campaign: read it and apply; once accepted, sign the agreement made for you. */
 export default function CreatorListing() {
@@ -19,14 +22,35 @@ export default function CreatorListing() {
   const [listing, setListing] = useState<FeedListing | null | undefined>(undefined);
   const [resume, setResume] = useState<CreatorResume | null>(null);
   const [unread, setUnread] = useState(0);
+  // Legal details (asked once) come before the first signature. Unknown counts as ready: the server decides.
+  const [legal, setLegal] = useState<{ ready: boolean; name: string } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [topPosts, setTopPosts] = useState<TopPost[]>([]);
+
+  // Opening a campaign takes its "new" dot off the list, and asks once for its top posts.
+  useEffect(() => {
+    if (!id || !meId) return;
+    void markOpened(meId, id);
+    let live = true;
+    void loadTopPosts(id).then((rows) => {
+      if (live) setTopPosts(rows);
+    });
+    return () => {
+      live = false;
+    };
+  }, [id, meId]);
 
   const load = useCallback(async () => {
     if (!meId) return;
     try {
       const [feed, mine] = await Promise.all([loadFeed(), loadMyResume(meId)]);
+      void Promise.all([loadLegalStatus(), loadLegal(meId)])
+        .then(([status, details]) => setLegal({ ready: status.ready, name: details ? `${details.firstName} ${details.lastName}`.trim() : '' }))
+        .catch(() => undefined);
       const found = feed.find((l) => l.id === id) ?? null;
       setListing(found);
       setResume(mine);
+      setFailed(false);
       if (found?.application_id) {
         const appId = found.application_id;
         void loadThreadUnread([appId])
@@ -34,7 +58,7 @@ export default function CreatorListing() {
           .catch(() => undefined);
       }
     } catch {
-      setListing((cur) => cur ?? null);
+      setFailed(true);
     }
   }, [meId, id]);
 
@@ -45,20 +69,43 @@ export default function CreatorListing() {
     }, [load]),
   );
 
+  if (listing === undefined && failed) {
+    return (
+      <Screen back>
+        <View style={{ alignItems: 'center', paddingTop: 80, gap: 16 }}>
+          <Text style={[text.card, { textAlign: 'center' }]}>Could not load</Text>
+          <Button
+            pill
+            icon="refresh"
+            label="Try again"
+            onPress={() => {
+              setFailed(false);
+              void load();
+            }}
+          />
+        </View>
+      </Screen>
+    );
+  }
   if (listing === undefined) {
     return (
       <Screen back>
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-          <ActivityIndicator color={color.grey4} />
+        <View style={{ paddingHorizontal: space.screen, paddingTop: 4 }}>
+          <Skeleton h={76} w={76} r={21} style={{ marginBottom: 14 }} />
+          <Skeleton h={30} w="62%" r={10} style={{ marginBottom: 10 }} />
+          <Skeleton h={16} w="84%" r={8} style={{ marginBottom: 22 }} />
+          <Skeleton h={120} />
+          <Skeleton h={300} />
         </View>
       </Screen>
     );
   }
   if (listing === null) {
     return (
-      <Screen back title="Campaign">
-        <View style={{ padding: 20 }}>
-          <Empty>This campaign is no longer open.</Empty>
+      <Screen back>
+        <View style={{ alignItems: 'center', paddingTop: 80, gap: 16 }}>
+          <Text style={[text.card, { textAlign: 'center' }]}>Campaign closed</Text>
+          <Button pill label="Back" onPress={() => router.back()} />
         </View>
       </Screen>
     );
@@ -66,15 +113,21 @@ export default function CreatorListing() {
 
   return (
     <ListingScreen
+      key={legal?.ready === false ? 'legal' : `sign:${legal?.name ?? ''}`}
       listing={listing}
       resume={resume}
-      defaultName={profile?.full_name?.trim() ?? ''}
+      defaultName={legal?.name || (profile?.full_name?.trim() ?? '')}
+      legalReady={legal?.ready !== false}
+      onLegal={() => router.push('/(creator)/legal')}
       unread={unread}
+      topPosts={topPosts}
       onMessagesRead={() => setUnread(0)}
       onBack={() => router.back()}
       onEditProfile={() => router.push('/(creator)/market/profile')}
       onApply={async () => {
         const result = await applyToListing(listing.id);
+        // The answer comes as a push: this is the moment to ask for them.
+        if (meId) void registerPushToken(meId);
         await load();
         return result;
       }}

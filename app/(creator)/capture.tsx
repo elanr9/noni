@@ -1,6 +1,7 @@
 // Record: the v2 camera for a free post, an outline or a guided brief. Kept
 // clips go to recording_drafts as they land; Next builds the studio document
-// and opens the editor; a Long Text post submits straight from here.
+// and opens the editor; a Long Text post opens with the creator's copy of the
+// text on screen, takes one 6 second clip and submits straight from here.
 //
 // One post per draft: the post id rides in the local draft, so closing and
 // reopening the camera keeps filming into the same post instead of starting
@@ -27,10 +28,12 @@ import { toast } from '../../components/v2/Toast';
 import { useAuth } from '../../lib/auth';
 import { useLibStore } from '../../lib/brief-library-api';
 import { ensureCreatorPost, findOpenCreatorPost, getOpenCreatorPost, startCreatorPost } from '../../lib/creator-posts-api';
-import type { MediaAsset, VideoDocument } from '../../lib/edit-document';
+import { documentDurationMs, MAX_BLOCKS, type MediaAsset, type VideoDocument } from '../../lib/edit-document';
+import { longTextMaster } from '../../lib/long-text';
+import { useCreatorBrief } from '../../lib/post-variant-api';
 import { loadProject, saveProject } from '../../lib/projects-api';
 import { loadDraftSegments, saveDraftSegment } from '../../lib/recording-drafts';
-import { useStudioStore } from '../../lib/studio-store';
+import { onVideo, saveProjectNow, useStudioStore } from '../../lib/studio-store';
 import { supabase } from '../../lib/supabase';
 import { draftClipPath, submitProject, uploadClip } from '../../lib/submissions';
 import type { Assignment } from '../../lib/tasks';
@@ -71,7 +74,8 @@ export default function CaptureRoute() {
   const companyId = profile?.active_company_id ?? null;
   const creatorId = profile?.id ?? null;
   const load = useLibStore((s) => s.load);
-  const brief = useLibStore((s) => (briefId ? s.briefs.find((b) => b.id === briefId) : undefined));
+  // This creator's own version of the brief: the camera, the script and the edit all read these clips.
+  const { brief, ready, longText: myCopy } = useCreatorBrief(briefId);
   const loaded = useLibStore((s) => s.loaded);
   const [initialClip, setInitialClip] = useState<MediaAsset | null | undefined>(param(params.clip) ? undefined : null);
   const assignmentRef = useRef<Assignment | null>(null);
@@ -101,15 +105,14 @@ export default function CaptureRoute() {
       const a = await getOpenCreatorPost(companyId, creatorId, postId).catch(() => null);
       if (!live) return;
       if (!a) {
-        toast.error('This post was already sent or removed.');
+        toast.error('Post already sent');
         router.back();
         return;
       }
       assignmentRef.current = a;
       if (adding) {
-        const key = `add:${postId}`;
-        clearRecordDraft(key);
-        setDraftKey(key);
+        // Takes filmed for this edit and not added yet are still here: closing the camera never drops them.
+        setDraftKey(`add:${postId}`);
         return;
       }
       for (const k of [briefId ? `brief:${briefId}` : 'free', postDraftKey(postId)]) {
@@ -139,7 +142,7 @@ export default function CaptureRoute() {
       assignmentRef.current = open;
       const project = await loadProject(companyId, open.id).catch(() => null);
       if (live && project?.document.format === 'video' && project.document.blocks.length > 0) {
-        toast.show('Picking up your draft');
+        toast.show('Opening your draft');
         router.replace({ pathname: '/(creator)/edit/[id]', params: { id: open.id } });
       }
     })();
@@ -173,18 +176,18 @@ export default function CaptureRoute() {
 
   // Server side draft: upload the clip and record it, so another launch or phone can pick it up.
   const onClip = useCallback(
-    async (clip: RecordClip, draftAssignmentId: string | null): Promise<string | null> => {
-      if (!companyId || !creatorId || !clip.asset.localUri || adding) return null;
+    async (clip: RecordClip, draftAssignmentId: string | null): Promise<{ assignmentId: string | null; storagePath: string | null }> => {
+      if (!companyId || !creatorId || !clip.asset.localUri || adding) return { assignmentId: null, storagePath: null };
       try {
         const a = await ensure(draftAssignmentId);
         const path = draftClipPath(companyId, a.id, clip.slot);
         await uploadClip(clip.asset.localUri, path);
         await saveDraftSegment({ companyId, assignmentId: a.id, creatorId, segment: { slot_index: clip.slot, kind: clip.slot === 0 ? 'hook' : 'point', storage_path: path, duration_ms: clip.asset.durationMs ?? 0 } });
-        clip.asset.storagePath = path;
-        return a.id;
+        // The camera writes the path into its draft; the clip object here is never changed in place.
+        return { assignmentId: a.id, storagePath: path };
       } catch {
         // The clip stays on the phone; the editor uploads it again before sending.
-        return assignmentRef.current?.id ?? null;
+        return { assignmentId: assignmentRef.current?.id ?? null, storagePath: null };
       }
     },
     [companyId, creatorId, ensure, adding],
@@ -196,11 +199,22 @@ export default function CaptureRoute() {
       if (adding && postId) {
         // Back to the editor that opened the camera, with the new clips at the end.
         const store = useStudioStore.getState();
-        const current = store.ownerId === postId && store.document?.format === 'video' ? store.document : (await loadProject(companyId, postId))?.document;
+        const held = store.ownerId === postId && store.document?.format === 'video' ? store.document : null;
+        const current = held ?? (await loadProject(companyId, postId))?.document;
         if (!current || current.format !== 'video') throw new Error('Could not find the edit for this post');
-        const next = appendClips(current, clips);
-        useStudioStore.getState().load(next, postId);
-        await saveProject({ companyId, creatorId, assignmentId: postId, document: next });
+        if (current.blocks.length + clips.length > MAX_BLOCKS) throw new Error(`A post holds ${MAX_BLOCKS} clips`);
+        const at = documentDurationMs(current);
+        if (held) {
+          // One undo step in the editor's own history, and the playhead on the first new clip.
+          store.commit(onVideo((d) => appendClips(d, clips)));
+          useStudioStore.getState().setPlayhead(at);
+          await saveProjectNow({ companyId, creatorId, assignmentId: postId });
+        } else {
+          const next = appendClips(current, clips);
+          store.load(next, postId);
+          useStudioStore.getState().setPlayhead(at);
+          await saveProject({ companyId, creatorId, assignmentId: postId, document: next });
+        }
         clearRecordDraft(draftKey);
         router.back();
         return;
@@ -240,8 +254,11 @@ export default function CaptureRoute() {
     [companyId, creatorId, ensure, brief, draftKey],
   );
 
-  const initialText = useMemo(() => param(params.text) ?? '', [params.text]);
-  const waiting = !profile || (briefId && !brief && !loaded) || initialClip === undefined || draftKey === null;
+  // A Long Text opens with this creator's copy of the master already on screen.
+  // An outline Long Text opens with no text: the creator writes their own.
+  const longText = !!brief && brief.type === 'Long Text' && brief.kind === 'Guided';
+  const initialText = useMemo(() => (longText && brief ? (myCopy ?? (longTextMaster(brief) || brief.title)) : (param(params.text) ?? '')), [longText, brief, myCopy, params.text]);
+  const waiting = !profile || (briefId && !brief && !loaded) || !ready || initialClip === undefined || draftKey === null;
   if (waiting) return <View style={{ flex: 1, backgroundColor: color.ink }} />;
   return (
     <RecordScreen

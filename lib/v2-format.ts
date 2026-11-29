@@ -23,23 +23,12 @@ export function sales(cents: number): string {
   return `$${fmt(cents / 100)}`;
 }
 
-/** A credited count, which a split can leave fractional: whole from 1 up, "<1" for a sliver, "0" for none. */
-export function credit(n: number): string {
-  return n > 0 && n < 1 ? '<1' : fmt(n);
-}
+/** What the viewer may see: sales once Stripe is connected, sign ups once the company's accounts are read, and the company lets them. */
+export type SalesView = { sales: boolean; signups?: boolean };
 
-/** "3 sign-ups", "1 sign-up", "<1 sign-up". */
-export function signupsLabel(n: number): string {
-  return `${credit(n)} ${n > 0 && Math.round(n) <= 1 ? 'sign-up' : 'sign-ups'}`;
-}
-
-/** What the viewer may see of sign-ups and sales: the source is connected and the company lets them. */
-export type SalesView = { signups: boolean; sales: boolean };
-
-/** "$840 sales · 3 sign-ups" from the parts the viewer may see that are above zero, or null with nothing to say. */
-export function creditLine(view: SalesView, salesCents: number, signups: number): string | null {
-  const parts = [view.sales && salesCents > 0 ? `${sales(salesCents)} sales` : null, view.signups && signups > 0 ? signupsLabel(signups) : null].filter(Boolean);
-  return parts.length ? parts.join(' · ') : null;
+/** "$840 sales" when the viewer may see sales and there are some, or null with nothing to say. */
+export function creditLine(view: SalesView, salesCents: number): string | null {
+  return view.sales && salesCents > 0 ? `${sales(salesCents)} sales` : null;
 }
 
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'] as const;

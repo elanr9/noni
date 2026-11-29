@@ -52,7 +52,7 @@ export function routeForDeepLink(link: DeepLink): string {
   if (link.role === 'creator') {
     if (screen === 'home') return `${CREATOR_ROOT}/(tabs)`;
     // The posts list lives on Profile; Earnings is its own tab.
-    if ((screen === 'posts' && !id) || screen === 'profile') return `${CREATOR_ROOT}/(tabs)/profile`;
+    if ((screen === 'posts' && !id) || screen === 'profile') return `${CREATOR_ROOT}/profile`;
     if (screen === 'earnings') return `${CREATOR_ROOT}/(tabs)/earnings`;
     if (screen === 'market') return id ? `${CREATOR_ROOT}/market/${id}` : `${CREATOR_ROOT}/(tabs)/market`;
     if (screen === 'chat') return `${CREATOR_ROOT}/chat`;

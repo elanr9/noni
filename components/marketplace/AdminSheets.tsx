@@ -25,6 +25,7 @@ import {
   type MarketCreator,
 } from '../../lib/marketplace';
 import { fmt, money } from '../../lib/v2-format';
+import { openReport } from '../../lib/moderation';
 import { color, radius, text } from '../../theme/v2';
 import { Avatar, Button, Field, Icon, Press, Sheet } from '../v2';
 import { Figures, MatchPill, NicheTags, Pills, toneFor } from './parts';
@@ -94,6 +95,14 @@ export function CreatorSheet({ creator, photo, listing, busy, onClose, onInvite,
           <Text numberOfLines={1} style={text.meta}>{creatorFactLine(c) || 'New to Noni'}</Text>
         </View>
         <MatchPill score={c.match_score} ai={c.match_ai} />
+        <Press
+          accessibilityRole="button"
+          accessibilityLabel="Report or block"
+          hitSlop={10}
+          onPress={() => openReport({ kind: 'creator', targetId: c.creator_id, block: { userId: c.creator_id, label: name }, onBlocked: onClose })}
+        >
+          <Icon name="flag" size={22} color={color.grey3} />
+        </Press>
       </View>
 
       {c.match_reason ? (

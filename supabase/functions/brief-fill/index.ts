@@ -10,7 +10,8 @@ import type { BriefMode, BriefType } from '../_shared/ai/contracts.ts';
 type Body = {
   mode?: BriefMode | 'questions';
   answers?: unknown;
-  type?: BriefType;
+  /** 'auto' with a link: the reference post decides the kind of brief. */
+  type?: BriefType | 'auto';
   title?: string;
   link?: string;
   linkNotes?: string;
@@ -53,7 +54,7 @@ Deno.serve(async (req) => {
     const result = await writeBrief(admin, {
       companyId,
       mode,
-      type,
+      type: body.type === 'auto' && text(body.link, 600)?.trim() ? 'auto' : type,
       title: text(body.title, 300),
       link: text(body.link, 600),
       linkNotes: text(body.linkNotes, 1000),
@@ -76,6 +77,7 @@ Deno.serve(async (req) => {
         kill_reason: null,
         questions: [],
         reference_note: result.reference_note ?? null,
+        type: result.type ?? type,
       });
     }
     return ({
@@ -86,12 +88,14 @@ Deno.serve(async (req) => {
       clips: result.clips,
       caption: result.caption,
       tags: result.tags,
+      outline_note: result.outline_note ?? '',
       angle: result.angle,
       hooks: result.hooks,
       kill_reason: null,
       questions: [],
       reference_note: result.reference_note ?? null,
       warnings: result.warnings ?? [],
+      type: result.type ?? type,
     });
   });
 });

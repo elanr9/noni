@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, Text, TextInput, View } from 'react-native';
-import Animated, { Easing, FadeIn, FadeOut, LinearTransition, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 
-import { askGuided, planGuided, referenceWithin, type AskAnswer, type AskQuestion, type Declined, type GuidedPlan } from '../../../../lib/brief-ai';
+import { askGuided, isOutline, planGuided, referenceWithin, type AskAnswer, type AskQuestion, type Declined, type GuidedPlan } from '../../../../lib/brief-ai';
 import { toast } from '../../../v2/Toast';
 import { newClip, type BriefClip, type BriefHook, type BriefType, type GsMedia, type GuidedState } from '../../../../lib/brief-library';
 import { color, editor, radius, shadow } from '../../../../theme/v2';
-import { Icon, Label, Option, Press, Sheet, Toggle } from '../../../v2';
+import { Icon, Label, Option, Press, Seg, Sheet, Toggle } from '../../../v2';
 import { AiFillButton, DONE_MS, GUIDED_STEPS, SLIDES_STEPS, type AiPhase } from './AiFillButton';
 import { AiNote } from './AiNote';
 import { AskCard } from './AskCard';
@@ -41,11 +41,24 @@ const GHOST_CLIPS = 3;
 /** Guided compose: pinned Add link / Fill in with AI, then title, sound, notes and the clip grid. */
 export function GuidedForm({ g, type, update, ai, setAi, editingExisting, onOpenClip }: GuidedFormProps) {
   const set = (patch: Partial<GuidedState>) => update((cur) => ({ ...cur, ...patch }));
+  /** The hook is the title: its text follows the title while it still reads as the old one. */
+  const setTitle = (t: string) =>
+    update((cur) => {
+      const c = cur.clips[0];
+      const old = cur.title.trim();
+      if (!c || type === 'Long Text' || (c.onScreen.trim() && c.onScreen.trim() !== old)) return { ...cur, title: t };
+      const doc = c.doc && c.doc.texts[0] && (!c.doc.texts[0].text.trim() || c.doc.texts[0].text.trim() === old) ? { ...c.doc, texts: c.doc.texts.map((x, i) => (i === 0 ? { ...x, text: t.trim(), spans: [] } : x)) } : c.doc;
+      return { ...cur, title: t, clips: [{ ...c, onScreen: t.trim(), doc }, ...cur.clips.slice(1)] };
+    });
   const setClip = (id: string, patch: Partial<BriefClip>) => update((cur) => ({ ...cur, clips: cur.clips.map((c) => (c.id === id ? { ...c, ...patch } : c)) }));
   const [linkOpen, setLinkOpen] = useState(false);
   const [gsPick, setGsPick] = useState<'all' | string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [hookOpen, setHookOpen] = useState(false);
+  /** The pane's visible height and where the grid starts in it, so the grid fits without a scroll. */
+  const [paneH, setPaneH] = useState(0);
+  const [gridY, setGridY] = useState(0);
+  const [pane, setPane] = useState<'clips' | 'caption' | 'notes'>('clips');
   const [declined, setDeclined] = useState<Declined | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [doneKey, setDoneKey] = useState(0);
@@ -80,7 +93,9 @@ export function GuidedForm({ g, type, update, ai, setAi, editingExisting, onOpen
 
   // The questions for this idea are fetched once typing pauses, so they are ready by the time Fill in with AI is tapped.
   const idea = g.title.trim();
-  const canAsk = !editingExisting && !g.link && !g.filled && idea.length >= 8;
+  // Shorthand with its points listed is already decided: nothing to ask.
+  const outlined = isOutline(g.title);
+  const canAsk = !editingExisting && !g.link && !g.filled && idea.length >= 8 && !outlined;
   useEffect(() => {
     if (!canAsk) return;
     const t = setTimeout(() => void askGuided(idea, type, g.notes || ''), 1200);
@@ -99,7 +114,7 @@ export function GuidedForm({ g, type, update, ai, setAi, editingExisting, onOpen
       return;
     }
     const known = answered.current.get(idea.toLowerCase());
-    if (known || !idea || g.link) {
+    if (known || !idea || g.link || outlined) {
       void write(known ?? []);
       return;
     }
@@ -160,7 +175,7 @@ export function GuidedForm({ g, type, update, ai, setAi, editingExisting, onOpen
       ]),
     );
     // A caption or tags typed before the fill stay; the AI only fills what is empty.
-    steps.push(['caption', () => update((cur) => ({ ...cur, caption: /\S/.test(cur.caption || '') ? cur.caption : plan.caption, tags: (cur.tags || []).length ? cur.tags : plan.tags, filled: true }))]);
+    steps.push(['caption', () => update((cur) => ({ ...cur, caption: /\S/.test(cur.caption || '') ? cur.caption : plan.caption, outlineNote: plan.outlineNote || cur.outlineNote, tags: (cur.tags || []).length ? cur.tags : plan.tags, filled: true }))]);
     setPlanned(plan.clips.length);
     setAi({ stage: 'title', i: 0, n: steps.length });
     steps.forEach(([, run], i) =>
@@ -199,39 +214,49 @@ export function GuidedForm({ g, type, update, ai, setAi, editingExisting, onOpen
     });
   const referenceNote = !g.link ? null : (declined?.referenceNote ?? g.ai?.referenceNote ?? (reference.status === 'failed' ? (reference.reason ?? null) : null));
 
+  // The pill has the row to itself from the tap until the fields have landed, questions included, so the row changes once each way.
+  const solo = !!ai || thinking || celebrating || !!ask;
+  const share = useSharedValue(1);
+  useEffect(() => {
+    share.set(withTiming(solo ? 0 : 1, { duration: 260, easing: Easing.bezier(0.2, 0.8, 0.2, 1) }));
+  }, [solo, share]);
+  const linkSlot = useAnimatedStyle(() => ({ flexGrow: share.get(), marginLeft: 10 * share.get(), opacity: share.get() * share.get() }));
+
   const gsLabel = g.gs ? (g.gs.kind === 'video' ? `Video, ${g.gs.dur}s. Creators record to its length` : 'Image, untimed') : 'Add an image or video';
 
   return (
     <>
-      {/* The idea first, then the one action: the writer. The link is a small second option beside it. */}
+      {/* The idea first, then the writer and the link, half and half. */}
       <View style={{ paddingHorizontal: 20, paddingBottom: 12, gap: 10 }}>
         {editingExisting ? null : <Text style={{ textAlign: 'center', fontSize: 17, lineHeight: 22, fontWeight: '700', color: color.grey4 }}>{long ? 'Long Text post' : 'Guided post'}</Text>}
+        <Label style={{ marginHorizontal: 4, marginBottom: -4 }}>Title</Label>
         {pend('title') ? (
           <View style={[FIELD, { paddingVertical: 13, paddingHorizontal: 16 }]}>
             <ShimmerLine />
           </View>
         ) : (
-          <TitleInput value={g.title} onChange={(t) => set({ title: t })} placeholder="What is the post about?" noIdeas={!!editingExisting} type={type} />
+          <TitleInput value={g.title} onChange={setTitle} placeholder="What is the post about?" />
         )}
         {editingExisting ? null : (
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            <Animated.View layout={LinearTransition.duration(260).easing(Easing.bezier(0.2, 0.8, 0.2, 1))} style={{ flex: 1, minWidth: 0 }}>
+          <View style={{ flexDirection: 'row' }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
               <AiFillButton label={ask ? 'Write it now' : g.filled ? 'Fill in again' : 'Fill in with AI'} enabled={typed} phase={phase} filled={ai && ai.n > 1 ? (ai.i + 1) / ai.n : 0} steps={slides ? SLIDES_STEPS : GUIDED_STEPS} doneKey={doneKey} onPress={() => void fill()} />
-            </Animated.View>
-            {/* While the AI works the pill takes the whole row. */}
-            {ai || thinking || celebrating ? null : (
-              <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(140)}>
+            </View>
+            {/* While the AI works the pill takes the whole row: the link button stays in the row and narrows to nothing, so nothing ever sits over anything else. */}
+              <Animated.View pointerEvents={solo ? 'none' : 'auto'} style={[{ flexBasis: 0, minWidth: 0 }, linkSlot]}>
                 <Press
-                  disabled={locked}
+                  disabled={locked || solo}
                   onPress={() => setLinkOpen(true)}
                   accessibilityRole="button"
-                  accessibilityLabel={g.link ? 'Link added' : 'Add a link'}
-                  style={{ width: 56, height: 56, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: g.link ? color.blueTint : locked ? color.grey1 : color.card, boxShadow: g.link || locked ? undefined : shadow.card.boxShadow }}
+                  accessibilityLabel={g.link ? 'Link added' : 'Add link'}
+                  style={{ height: 56, borderRadius: radius.pill, flexDirection: 'row', gap: 8, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: g.link ? color.blueTint : locked ? color.grey1 : color.card, boxShadow: g.link || locked ? undefined : shadow.card.boxShadow }}
                 >
-                  <Icon name={locked ? 'link_off' : 'link'} size={22} color={g.link ? color.blueDeep : locked ? color.grey3 : color.ink} />
+                  <Icon name={locked ? 'link_off' : 'link'} size={20} color={g.link ? color.blueDeep : locked ? color.grey3 : color.ink} />
+                  <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, fontWeight: '700', color: g.link ? color.blueDeep : locked ? color.grey3 : color.ink }}>
+                    {g.link ? 'Link added' : 'Add link'}
+                  </Text>
                 </Press>
               </Animated.View>
-            )}
           </View>
         )}
         {g.link && !editingExisting ? (
@@ -243,18 +268,36 @@ export function GuidedForm({ g, type, update, ai, setAi, editingExisting, onOpen
             style={[FIELD, { paddingVertical: 11, paddingHorizontal: 16, fontSize: 16, lineHeight: 22, color: color.ink }]}
           />
         ) : null}
+        {ask ? null : (
+          <Seg
+            options={[
+              { key: 'clips' as const, label: long ? 'Clip' : slides ? 'Slides' : 'Clips' },
+              { key: 'caption' as const, label: 'Caption' },
+              { key: 'notes' as const, label: 'Notes' },
+            ]}
+            value={pane}
+            onChange={setPane}
+          />
+        )}
       </View>
-      <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} scrollEnabled={!dragging} style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 2, paddingHorizontal: 20, paddingBottom: 12, gap: 10 }}>
+      <ScrollView onLayout={(e) => setPaneH(e.nativeEvent.layout.height)} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} scrollEnabled={!dragging} style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 2, paddingHorizontal: 20, paddingBottom: 12, gap: 10 }}>
         {referenceNote && !editingExisting ? <AiNote icon="link_off" body={referenceNote} /> : null}
         {warnings.length && !ai ? <AiNote title="To check" lines={warnings} /> : null}
         {ask ? (
           <AskCard questions={ask} onDone={(answers) => void write(answers)} />
+        ) : pane === 'caption' ? (
+          <CaptionCard caption={g.caption || ''} tags={g.tags || []} onCaption={(t) => set({ caption: t })} onTags={(tags) => set({ tags })} pending={pend('caption')} />
+        ) : pane === 'notes' ? (
+          <View style={{ backgroundColor: color.card, borderRadius: radius.card, paddingTop: 10, paddingHorizontal: 16, paddingBottom: 12, gap: 4, ...shadow.card }}>
+            <Label>Notes for the creator</Label>
+            <TextInput multiline value={g.notes || ''} onChangeText={(t) => set({ notes: t })} placeholder="Add a note" placeholderTextColor={color.grey3} style={{ fontSize: 15, lineHeight: 21, color: color.ink, padding: 0, minHeight: 84 }} />
+          </View>
         ) : (
           <>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2, marginHorizontal: 4 }}>
-          <Label>{long ? 'Clip' : slides ? 'Slides' : 'Clips'}</Label>
+        {long || isGreen ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginTop: 2, marginHorizontal: 4 }}>
           {long ? (
-            <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: '600', color: color.grey4 }}>7 seconds, one take</Text>
+            <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: '600', color: color.grey4 }}>6 seconds, one take</Text>
           ) : isGreen ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: '600', color: color.grey4 }}>Same for whole video</Text>
@@ -262,6 +305,7 @@ export function GuidedForm({ g, type, update, ai, setAi, editingExisting, onOpen
             </View>
           ) : null}
         </View>
+        ) : null}
         {isGreen && g.fullGreen ? (
           <Press onPress={() => setGsPick('all')} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10, borderRadius: radius.card, backgroundColor: color.card, ...shadow.card }}>
             <View style={{ width: 44, height: 58, borderRadius: 8, overflow: 'hidden' }}>
@@ -293,7 +337,9 @@ export function GuidedForm({ g, type, update, ai, setAi, editingExisting, onOpen
             <Icon name="chevron_right" size={22} color={color.grey3} />
           </Press>
         ) : null}
+        <View onLayout={(e) => setGridY(e.nativeEvent.layout.y)}>
         <ClipGrid
+          fitHeight={paneH ? paneH - gridY - 12 : undefined}
           clips={shownClips}
           type={type}
           isGreen={isGreen}
@@ -319,10 +365,6 @@ export function GuidedForm({ g, type, update, ai, setAi, editingExisting, onOpen
           onPickBackground={(id) => setGsPick(id)}
           onDragging={setDragging}
         />
-        <CaptionCard caption={g.caption || ''} tags={g.tags || []} onCaption={(t) => set({ caption: t })} onTags={(tags) => set({ tags })} pending={pend('caption')} />
-        <View style={{ backgroundColor: color.card, borderRadius: radius.card, paddingTop: 10, paddingHorizontal: 16, paddingBottom: 12, gap: 4, ...shadow.card }}>
-          <Label>Notes for the creator</Label>
-          <TextInput multiline value={g.notes || ''} onChangeText={(t) => set({ notes: t })} placeholder="Add a note" placeholderTextColor={color.grey3} style={{ fontSize: 15, lineHeight: 21, color: color.ink, padding: 0, minHeight: 21 }} />
         </View>
           </>
         )}

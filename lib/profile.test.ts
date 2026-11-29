@@ -60,7 +60,7 @@ describe('destinationForProfile for a manager in several companies', () => {
     }) as unknown as Profile;
 
   it('skips the checklist where it is done and shows it in a new company', () => {
-    expect(destinationForProfile(manager(A), true, 'admin')).toBe('/(admin)/(tabs)');
+    expect(destinationForProfile(manager(A), true, 'admin')).toBe('/(admin)/(tabs)/analytics');
     expect(destinationForProfile(manager(B), true, 'admin')).toBe('/(admin)/(tabs)/setup');
   });
 });

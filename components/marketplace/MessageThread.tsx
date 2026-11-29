@@ -2,13 +2,14 @@
 // other in plain text. Both sides draw this one. Mine sit right in the
 // campaign's colour, theirs left in grey, newest at the bottom.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, Text, TextInput, View, useWindowDimensions, type ScrollViewInstance, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { ZoomIn } from 'react-native-reanimated';
+import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions, type ScrollViewInstance, type StyleProp, type ViewStyle } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 
 import { useKeyboardHeight } from '../../lib/keyboard';
 import { MESSAGE_MAX, coverColor, isLightColor, mergeThread, messageBody, type ThreadMessage } from '../../lib/marketplace';
 import { loadThread, sendThreadMessage } from '../../lib/marketplace-api';
+import { openReport } from '../../lib/moderation';
 import { color, radius, text } from '../../theme/v2';
 import { Press, Sheet } from '../v2';
 
@@ -117,7 +118,11 @@ export function MessageThread({ applicationId, tint, source, onRead, style }: Me
           {messages.map((m, i) => {
             const joined = i > 0 && messages[i - 1].mine === m.mine;
             const bubble = (
-              <View
+              <Pressable
+                disabled={m.mine}
+                delayLongPress={300}
+                accessibilityHint={m.mine ? undefined : 'Long press to report'}
+                onLongPress={() => openReport({ kind: 'marketplace_message', targetId: m.id })}
                 style={{
                   maxWidth: '82%',
                   paddingHorizontal: 14,
@@ -127,11 +132,11 @@ export function MessageThread({ applicationId, tint, source, onRead, style }: Me
                 }}
               >
                 <Text style={[text.body, { color: m.mine ? onBrand : color.ink }]}>{m.body}</Text>
-              </View>
+              </Pressable>
             );
             const row: ViewStyle = { flexDirection: 'row', justifyContent: m.mine ? 'flex-end' : 'flex-start', marginTop: joined || i === 0 ? 0 : 6 };
             return fresh.includes(m.id) ? (
-              <Animated.View key={m.id} entering={ZoomIn.springify().damping(12)} style={[row, { transformOrigin: 'right bottom' }]}>
+              <Animated.View key={m.id} entering={FadeIn.duration(180)} style={[row, { transformOrigin: 'right bottom' }]}>
                 {bubble}
               </Animated.View>
             ) : (

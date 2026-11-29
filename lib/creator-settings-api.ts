@@ -21,15 +21,25 @@ export async function signedAvatarUrl(path: string | null | undefined): Promise<
 }
 
 /**
- * Shrinks to a 512 wide JPEG, uploads to avatars/{company}/{user}.jpg (the path
+ * Where a person's photo lives: avatars/{company}/{user}.jpg, the only path the
+ * storage policies of migration 007 let them write. A creator no company has
+ * taken on yet has no such folder; theirs is avatars/{user}/{user}.jpg, which
+ * needs the policies of migration 186.
+ */
+export function avatarPathFor(companyId: string | null | undefined, userId: string): string {
+  return `${companyId || userId}/${userId}.jpg`;
+}
+
+/**
+ * Shrinks to a 512 wide JPEG, uploads to the person's avatar path (the path
  * every avatar reader signs), and points profiles.avatar_path at it.
  */
-export async function uploadMyAvatar(companyId: string, userId: string, localUri: string): Promise<string> {
+export async function uploadMyAvatar(companyId: string | null | undefined, userId: string, localUri: string): Promise<string> {
   const small = await ImageManipulator.manipulateAsync(localUri, [{ resize: { width: AVATAR_PX } }], {
     compress: 0.85,
     format: ImageManipulator.SaveFormat.JPEG,
   });
-  const path = `${companyId}/${userId}.jpg`;
+  const path = avatarPathFor(companyId, userId);
   try {
     await uploadFileToStorage({ bucket: AVATAR_BUCKET, path, localUri: small.uri, contentType: 'image/jpeg', upsert: true });
   } catch {
@@ -101,4 +111,75 @@ export function handleStateLabel(s: HandleState): string {
     default:
       return 'Not added';
   }
+}
+
+/** Where one company's account setup stands, in one line for a settings row. */
+export type AccountsStatus = {
+  /** Handles still to add or send, plus platforms not linked for publishing. */
+  todo: number;
+  changes: boolean;
+  inReview: boolean;
+  label: string;
+  tone: 'green' | 'amber' | 'grey';
+  /** The screen that moves it forward. */
+  next: 'handles' | 'connect';
+};
+
+const HANDLE_TODO: HandleState[] = ['missing', 'draft', 'changes'];
+
+function statusOf(handlesTodo: number, publishingTodo: number, changes: boolean, inReview: boolean): AccountsStatus {
+  const todo = handlesTodo + publishingTodo;
+  return {
+    todo,
+    changes,
+    inReview,
+    label: changes ? 'Changes needed' : todo > 0 ? `${todo} to connect` : inReview ? 'In review' : 'Connected',
+    tone: changes || todo > 0 ? 'amber' : inReview ? 'grey' : 'green',
+    next: handlesTodo > 0 || publishingTodo === 0 ? 'handles' : 'connect',
+  };
+}
+
+function handlesTodo(v: CreatorAccountsView): number {
+  return [v.tiktok, v.instagram].filter((a) => HANDLE_TODO.includes(a.state)).length;
+}
+
+function publishingTodo(v: CreatorAccountsView): number {
+  return v.publishing ? [v.publishing.tiktok, v.publishing.instagram].filter((a) => !a.connected).length : 0;
+}
+
+export function accountsStatus(v: CreatorAccountsView): AccountsStatus {
+  return statusOf(handlesTodo(v), publishingTodo(v), v.tiktok.state === 'changes' || v.instagram.state === 'changes', v.tiktok.state === 'in_review' || v.instagram.state === 'in_review');
+}
+
+/** Every company at once. Publishing is linked once per person, so it counts once. */
+export function accountsStatusAll(views: CreatorAccountsView[]): AccountsStatus | null {
+  if (views.length === 0) return null;
+  const each = views.map(accountsStatus);
+  return statusOf(
+    views.reduce((n, v) => n + handlesTodo(v), 0),
+    publishingTodo(views[0]),
+    each.some((s) => s.changes),
+    each.some((s) => s.inReview),
+  );
+}
+
+/** The accounts view of every company the creator is in, keyed by company id. One publishing check for all. */
+export async function loadCreatorAccountsAll(companyIds: string[], creatorId: string): Promise<Record<string, CreatorAccountsView>> {
+  if (companyIds.length === 0) return {};
+  const [rows, social] = await Promise.all([Promise.all(companyIds.map((id) => getCreatorAccount(id, creatorId))), getSocialConnectStatus().catch(() => null)]);
+  const raw = social?.social_accounts ?? {};
+  const publishing = social ? { tiktok: parseSocialAccount(raw.tiktok), instagram: parseSocialAccount(raw.instagram) } : null;
+  const out: Record<string, CreatorAccountsView> = {};
+  companyIds.forEach((id, i) => {
+    const row = rows[i];
+    const tiktok = at(row?.tiktok_handle);
+    const instagram = at(row?.instagram_handle);
+    out[id] = {
+      tiktok: { handle: tiktok, state: handleState(row, tiktok) },
+      instagram: { handle: instagram, state: handleState(row, instagram) },
+      reason: row?.status === 'needs_changes' ? (row.reason ?? null) : null,
+      publishing,
+    };
+  });
+  return out;
 }

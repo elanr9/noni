@@ -1,0 +1,192 @@
+// Creator setup: what a creator does before the first post. It stands in for
+// Home until every step is done. Each step is a card with its own picture and
+// colour, a title and one short line saying why; the one to do now carries a
+// blue Start, the ones after it are locked, the ones done wear a green check.
+import { useEffect, useRef, type ReactNode } from 'react';
+import { ScrollView, Text, View } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import Animated, { FadeIn } from 'react-native-reanimated';
+
+import type { SetupState } from '../../../../lib/setup';
+import { color, radius, shadow, space, text, tone as tones, type Tone } from '../../../../theme/v2';
+import { CountChip, Progress } from '../../../admin/v2/setup/ManagerSetup';
+import { Chip, Icon, Press, Skeleton, useTabBarInset, type IconName } from '../../../v2';
+import { LoadError } from '../LoadError';
+
+export type SetupStepKey = 'profile' | 'legal' | 'agreement' | 'accounts' | 'warmup' | 'bank' | 'campaign';
+
+export type SetupStep = {
+  key: SetupStepKey;
+  icon: IconName;
+  tone: Tone;
+  title: string;
+  /** One short line: why this step. */
+  body: string;
+  done: boolean;
+  /** Sent, and now with someone else (a review, an email to open). */
+  waiting?: boolean;
+  waitingLabel?: string;
+  /** Can be done at any point, whatever is still open before it. */
+  anytime?: boolean;
+};
+
+const STEP = {
+  profile: { key: 'profile', icon: 'person', tone: 'purple', title: 'Complete your profile', body: 'Brands see it before they pick you' },
+  legal: { key: 'legal', icon: 'badge', tone: 'amber', title: 'Add legal details', body: 'Asked once, so you can be paid' },
+  agreement: { key: 'agreement', icon: 'description', tone: 'blue', title: 'Sign your agreement', body: 'What you make and what you earn' },
+  campaign: { key: 'campaign', icon: 'storefront', tone: 'blue', title: 'Apply for your first campaign', body: 'Pick a brand you like' },
+  accounts: { key: 'accounts', icon: 'link', tone: 'pink', title: 'Connect your accounts', body: 'The TikTok and Instagram you post from' },
+  warmup: { key: 'warmup', icon: 'bolt', tone: 'amber', title: 'Warm up your accounts', body: 'Get them ready for your first post' },
+  bank: { key: 'bank', icon: 'payments', tone: 'green', title: 'Connect your bank', body: 'Where your pay is sent' },
+} as const satisfies Record<SetupStepKey, Omit<SetupStep, 'done'>>;
+
+/** The steps a campaign asks for, in the order they are done. */
+export function campaignSteps(state: SetupState, submitting = false): SetupStep[] {
+  const steps: SetupStep[] = [];
+  if (state.full) {
+    steps.push({ ...STEP.profile, done: state.profile === 'done' });
+    steps.push({ ...STEP.legal, done: state.legal === 'done' });
+    if (state.agreement !== null) steps.push({ ...STEP.agreement, done: state.agreement === 'done' });
+  }
+  steps.push({ ...STEP.accounts, done: state.accounts === 'done' && state.connect === 'done' });
+  // While the proof is still uploading there is no account row yet, so the step would read as open.
+  const warmup = submitting ? 'in_review' : state.warmup;
+  steps.push({ ...STEP.warmup, done: warmup === 'done', waiting: warmup === 'in_review' });
+  // The bank never holds posting back, so it is open from the moment legal details are in.
+  steps.push({ ...STEP.bank, done: state.bank === 'done', waiting: state.bank === 'in_review', waitingLabel: 'Check your email', anytime: state.legal === 'done' });
+  return steps;
+}
+
+/** Before any campaign: the profile and legal details, then the way to a first campaign. */
+export function starterSteps(s: { profileReady: boolean; legalReady: boolean; campaign: 'none' | 'applied' | 'offered' }): SetupStep[] {
+  return [
+    { ...STEP.profile, done: s.profileReady },
+    { ...STEP.legal, done: s.legalReady },
+    s.campaign === 'offered' ? { ...STEP.agreement, body: 'A brand said yes', done: false } : { ...STEP.campaign, done: false, waiting: s.campaign === 'applied', waitingLabel: 'Applied' },
+  ];
+}
+
+const TILE = 52;
+
+/** One step. Nothing springs or jumps when it changes: finishing one is a tick in the hand and a green check. */
+function SetupCard({ step, next, locked, onPress }: { step: SetupStep; next: boolean; locked: boolean; onPress: () => void }) {
+  const wasDone = useRef(step.done);
+  useEffect(() => {
+    if (step.done && !wasDone.current) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    wasDone.current = step.done;
+  }, [step.done]);
+  const t = tones[step.tone];
+  const state = step.done ? 'done' : step.waiting ? 'in review' : locked ? 'locked' : 'to do';
+  return (
+    <Press
+      accessibilityRole="button"
+      accessibilityLabel={`${step.title}, ${state}`}
+      disabled={locked || step.done}
+      onPress={onPress}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14, marginBottom: space.cardGap, borderRadius: radius.card, backgroundColor: color.card, ...shadow.card }}
+    >
+      <View style={{ width: TILE, height: TILE, borderRadius: 16, backgroundColor: step.done ? color.greenTint : locked ? color.grey1 : t.tint, alignItems: 'center', justifyContent: 'center' }}>
+        <Icon name={step.done ? 'check' : step.icon} size={step.done ? 28 : 26} weight={step.done ? 700 : undefined} color={step.done ? color.green : locked ? color.grey3 : t.fg} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        {/* Titles and their line are never cut off: they wrap. */}
+        <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.2, color: locked || step.done ? color.grey4 : color.ink }}>
+          {step.title}
+        </Text>
+        <Text style={{ fontSize: 14, lineHeight: 19, fontWeight: '500', color: locked ? color.grey3 : color.grey4 }}>
+          {step.done ? 'Done' : step.body}
+        </Text>
+      </View>
+      {step.done ? null : step.waiting ? (
+        <Chip small tone="amber" label={step.waitingLabel ?? 'In review'} style={{ alignSelf: 'center' }} />
+      ) : locked ? (
+        <Icon name="lock" size={18} color={color.grey3} />
+      ) : next ? (
+        <View style={{ height: 34, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ fontSize: 15, fontWeight: '700', color: color.white }}>Start</Text>
+        </View>
+      ) : (
+        <Icon name="chevron_right" size={22} color={color.blue} />
+      )}
+    </Press>
+  );
+}
+
+export interface SetupChecklistProps {
+  header: ReactNode;
+  /** Which campaign the list is for, when the creator is in more than one. */
+  context?: ReactNode;
+  /** Null while loading. */
+  steps: SetupStep[] | null;
+  failed?: boolean;
+  retrying?: boolean;
+  onRetry?: () => void;
+  onStep: (key: SetupStepKey) => void;
+  /** A notice above the steps (an upload that did not send). */
+  notice?: { title: string; body: string; onPress: () => void } | null;
+}
+
+export function SetupChecklist({ header, context, steps, failed = false, retrying = false, onRetry, onStep, notice }: SetupChecklistProps) {
+  const barInset = useTabBarInset();
+  const done = steps ? steps.filter((s) => s.done).length : 0;
+  // A step in review holds the place: nothing after it opens until it comes back.
+  const nextKey = steps?.find((s) => !s.done)?.key;
+  return (
+    <ScrollView
+      showsVerticalScrollIndicator={false}
+      alwaysBounceVertical={false}
+      style={{ flex: 1 }}
+      contentContainerStyle={{ paddingHorizontal: space.screen, paddingBottom: barInset }}
+    >
+      {header}
+      {context ? <View style={{ paddingTop: 12 }}>{context}</View> : null}
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingTop: 8, paddingBottom: 8 }}>
+        <Text style={text.title}>Get set up</Text>
+        {steps?.length ? <CountChip done={done} total={steps.length} /> : null}
+      </View>
+
+      {steps === null ? (
+        failed ? (
+          <View style={{ marginTop: 24 }}>
+            <LoadError title="Could not load your setup" retrying={retrying} onRetry={() => onRetry?.()} />
+          </View>
+        ) : (
+          <View style={{ marginTop: 32 }}>
+            {[0, 1, 2, 3, 4].map((i) => (
+              <Skeleton key={i} h={80} />
+            ))}
+          </View>
+        )
+      ) : (
+        <Animated.View entering={FadeIn.duration(220)}>
+          <Progress share={steps.length ? done / steps.length : 0} />
+          {notice ? (
+            <Press
+              accessibilityRole="button"
+              accessibilityLabel={`${notice.title}. ${notice.body}`}
+              onPress={notice.onPress}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, marginBottom: space.cardGap, borderRadius: radius.card, backgroundColor: color.pinkTint }}
+            >
+              <Icon name="error" size={20} color={color.pink} />
+              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <Text style={[text.body, { fontWeight: '700', color: color.pink }]}>{notice.title}</Text>
+                <Text style={[text.meta, { color: color.pink }]}>{notice.body}</Text>
+              </View>
+              <Icon name="refresh" size={20} color={color.pink} />
+            </Press>
+          ) : null}
+          {steps.map((s) => (
+            <SetupCard
+              key={s.key}
+              step={s}
+              next={s.key === nextKey}
+              // A step in review stays open so its status can be read.
+              locked={!s.done && s.key !== nextKey && !s.anytime}
+              onPress={() => onStep(s.key)}
+            />
+          ))}
+        </Animated.View>
+      )}
+    </ScrollView>
+  );
+}

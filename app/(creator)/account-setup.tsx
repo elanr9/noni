@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Image, ScrollView, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
+import { useRouter } from 'expo-router';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 
 import { LoadError } from '../../components/creator/v2/LoadError';
@@ -57,6 +58,7 @@ function existingPath(
 }
 
 export default function AccountSetupScreen() {
+  const router = useRouter();
   const { profile } = useAuth();
   const company = useCompanyNiche();
   const [account, setAccount] = useState<CreatorAccount | null>(null);
@@ -136,14 +138,14 @@ export default function AccountSetupScreen() {
   const save = async () => {
     if (!profile) return;
     if (tiktokHandle.trim().length === 0 || instagramHandle.trim().length === 0) {
-      toast.error('Add both your new TikTok and Instagram handles.');
+      toast.error('Add both handles');
       return;
     }
     const missing = SLOTS.filter(
       (slot) => picked[slot.kind] === undefined && existingPath(account, slot.kind) === null,
     );
     if (missing.length > 0) {
-      toast.error(`Add your ${missing.map((s) => s.label).join(' and ')} first.`);
+      toast.error(`Add your ${missing.map((s) => s.label).join(' and ')}`);
       return;
     }
     setBusy(true);
@@ -174,8 +176,14 @@ export default function AccountSetupScreen() {
         tiktokScreenshotPath: paths['tiktok-screenshot'],
       });
       setPicked({});
+      // First save: straight on to connecting them. An edit goes back where it came from.
+      if (account === null) {
+        toast.success('Accounts saved');
+        router.replace('/(creator)/setup/connect');
+        return;
+      }
       await load();
-      toast.success('Accounts saved. Next up: connect them, then warm them up.');
+      toast.success('Accounts saved');
     } catch (e) {
       toast.error(e instanceof Error && e.message ? `Could not save. ${e.message}` : 'Could not save. Try again.', { label: 'Retry', onPress: () => void save() });
     } finally {
@@ -192,7 +200,7 @@ export default function AccountSetupScreen() {
     ) : undefined;
 
   return (
-    <Screen back title="Account setup" footer={footer}>
+    <Screen back title="Your accounts" footer={footer}>
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={{ paddingHorizontal: space.screen, paddingTop: space[2], paddingBottom: space[8] }}
@@ -219,16 +227,14 @@ export default function AccountSetupScreen() {
         ) : (
           <Animated.View entering={FadeIn.duration(220)}>
             {status === 'approved' ? (
-              <Notice tone="green" icon="check_circle" title="Accounts approved" body="You are cleared to receive posts." />
+              <Notice tone="green" icon="check_circle" title="Accounts approved" />
             ) : null}
             {status === 'pending' ? (
-              <Notice tone="blue" icon="schedule" title="In review" body="Your accounts are submitted. You will hear back soon." />
+              <Notice tone="blue" icon="schedule" title="In review" />
             ) : null}
             {status === 'needs_changes' && account?.reason != null ? <SentBackNote reason={account.reason} /> : null}
 
-            <Text style={[text.body, { color: color.grey4 }]}>
-              Make a fresh TikTok and a fresh Instagram. Use the examples below, then save your handles and one screenshot of each profile.
-            </Text>
+            {formOpen ? <Text style={[text.body, { color: color.grey4 }]}>Make a new TikTok and a new Instagram for this campaign.</Text> : null}
 
             <SetupLabel>Example usernames</SetupLabel>
             <Group>

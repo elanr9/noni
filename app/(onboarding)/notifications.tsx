@@ -5,11 +5,11 @@ import { useAuth } from '../../lib/auth';
 import { registerPushToken } from '../../lib/notifications';
 import { OnboardingShell, QuietButton, StepCard } from './_shell';
 
-/** Step 4: push, so a new brief or a review never waits on the creator opening the app. */
+/** Step 2, the last: push, so a new brief or a review never waits on the creator opening the app. Everything else (accounts, warm up, agreement) is on the setup list. */
 export default function NotificationsScreen() {
   const { session } = useAuth();
   const [busy, setBusy] = useState(false);
-  const next = () => router.push('/(onboarding)/connect');
+  const next = () => router.push('/(onboarding)/done');
 
   const allow = async () => {
     setBusy(true);
@@ -21,18 +21,17 @@ export default function NotificationsScreen() {
 
   return (
     <OnboardingShell
-      step={4}
+      step={2}
       onBack={() => router.back()}
       title="Turn on notifications"
-      subtitle="We tell you when there is something to record and when your team reviews a post."
       primaryLabel="Allow notifications"
       primaryBusy={busy}
       onPrimary={() => void allow()}
       footerExtra={<QuietButton label="Not now" disabled={busy} onPress={next} />}
     >
-      <StepCard icon="inbox" label="New briefs" hint="A post is ready for you to record." />
-      <StepCard icon="mark_chat_unread" label="Reviews and messages" hint="Your post is approved, or your team asks for a change." />
-      <StepCard icon="trending_up" label="Going live" hint="Your post is up and earning views." />
+      <StepCard icon="inbox" label="New briefs" />
+      <StepCard icon="mark_chat_unread" label="Reviews and messages" />
+      <StepCard icon="payments" label="Getting paid" />
     </OnboardingShell>
   );
 }

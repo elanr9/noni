@@ -37,7 +37,6 @@ import {
 import {
   newOverlayBox,
   parseOverlayBoxes,
-  parseOverlayThemeColor,
   serializeOverlayBoxes,
   styleColors,
   type OverlayTextStyle,
@@ -247,7 +246,8 @@ export default function PostEditorScreen() {
   const [overlaySaving, setOverlaySaving] = useState(false);
   /** The brand account shown on the merged caption preview. */
   const [accountName, setAccountName] = useState('');
-  const [themeColor, setThemeColor] = useState<string | null>(null);
+  /** A company has no text color of its own: Theme is the stock bubble. */
+  const themeColor: string | null = null;
   const [textOverlay, setTextOverlay] = useState<TextOverlay>(DEFAULT_TEXT_OVERLAY);
   const [textStyle, setTextStyle] = useState<OverlayTextStyle>('classic');
   const [textStyleBusy, setTextStyleBusy] = useState(false);
@@ -323,13 +323,13 @@ export default function PostEditorScreen() {
           getBrief(id),
           listPostTypes(),
           listBriefSegments(id),
-          supabase.from('brand_profiles').select('hashtag_bank').maybeSingle(),
+          supabase.from('brand_profiles').select('hashtag_bank').eq('company_id', profile?.active_company_id ?? '').maybeSingle(),
           supabase
             .from('campaign_briefs')
             .select('position, campaign_id')
             .eq('brief_id', id)
             .maybeSingle(),
-          supabase.from('companies').select('slug, name, settings').maybeSingle(),
+          supabase.from('companies').select('slug, name, settings').eq('id', profile?.active_company_id ?? '').maybeSingle(),
         ]);
         if (!brief) {
           setMissing(true);
@@ -342,11 +342,9 @@ export default function PostEditorScreen() {
         // No posting-account handle lives in the data; the slug is the
         // closest stable stand-in for the merged preview.
         setAccountName(company?.slug ?? company?.name ?? '');
-        const companyTheme = parseOverlayThemeColor(company?.settings);
-        setThemeColor(companyTheme);
         const overlay = parseTextOverlay(brief.text_overlay);
         setTextOverlay(overlay);
-        setTextStyle(resolveTextStyle(overlay, companyTheme));
+        setTextStyle(resolveTextStyle(overlay, null));
 
         const options = parseHookOptions(brief.hook_options);
         const chosen = brief.hook ? options.indexOf(brief.hook) : 0;

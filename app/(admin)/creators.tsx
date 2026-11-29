@@ -4,13 +4,17 @@ import { router, Stack, useFocusEffect } from "expo-router";
 import Animated, { FadeInDown, LinearTransition } from "react-native-reanimated";
 
 import { InviteCreatorsSheet } from "../../components/admin/v2/review/InviteCreatorsSheet";
-import { ErrorCard, StateCard } from "../../components/admin/v2/review/ReviewStates";
-import { Avatar, Button, Card, Icon, Press, Screen, Seg, Skeleton, TextButton } from "../../components/v2";
+import { ErrorCard } from "../../components/admin/v2/review/ReviewStates";
+import { Avatar, Button, Card, Icon, Press, Screen, SectionTitle, Seg, Skeleton, TextButton } from "../../components/v2";
+import { toast } from "../../components/v2/Toast";
 import { useAuth } from "../../lib/auth";
 import {
   fetchCreatorLeaderboard,
   listApprovedCreators,
+  listPendingCreatorInvites,
+  resendInvite,
   type CreatorLeaderboardRow,
+  type PendingCreatorInvite,
 } from "../../lib/admin-api";
 import { formatMetric } from "../../lib/analytics";
 import { supabase } from "../../lib/supabase";
@@ -89,6 +93,8 @@ export default function CreatorsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>("views");
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [invited, setInvited] = useState<PendingCreatorInvite[]>([]);
+  const [resending, setResending] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!profile) return;
@@ -107,6 +113,7 @@ export default function CreatorsScreen() {
       setLoading(false);
       setRefreshing(false);
     }
+    void listPendingCreatorInvites(profile.active_company_id).then(setInvited);
     // Handles and photos arrive after the roster; rows fall back gracefully.
     void fetchCreatorExtras(profile.active_company_id)
       .then(setExtras)
@@ -129,6 +136,20 @@ export default function CreatorsScreen() {
   );
   const canInvite = managerAccess.inviteCreators;
 
+  const resend = async (invite: PendingCreatorInvite) => {
+    if (resending) return;
+    setResending(invite.id);
+    try {
+      await resendInvite(invite.id);
+      toast.success("Sent again");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not send. Try again.");
+    } finally {
+      setResending(null);
+    }
+  };
+  const nothing = !loading && !failed && sorted.length === 0 && invited.length === 0;
+
   return (
     <Screen
       back
@@ -138,7 +159,7 @@ export default function CreatorsScreen() {
       <Stack.Screen options={{ headerShown: false }} />
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40 }}
+        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40 }}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -167,23 +188,17 @@ export default function CreatorsScreen() {
             setLoading(true);
             void load();
           }} />
-        ) : sorted.length === 0 ? (
-          <StateCard
-            icon="person"
-            title="No creators yet"
-            body={
-              canInvite
-                ? "Invite your first creators. They sign in, set up their accounts, you approve them in Review, then briefs start landing."
-                : "Creators show up here once they join. They upload warm-up proof, you approve, then briefs start landing."
-            }
-          >
+        ) : nothing ? (
+          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingBottom: 80 }}>
+            <EmptySeats />
+            <Text style={[text.card, { fontSize: 24, lineHeight: 30, marginTop: 24 }]}>No creators yet</Text>
             {canInvite ? (
-              <View style={{ flexDirection: "row" }}>
-                <Button label="Invite creators" icon="send" onPress={() => setInviteOpen(true)} />
+              <View style={{ flexDirection: "row", width: 240, marginTop: 20 }}>
+                <Button label="Invite a creator" icon="person_add" onPress={() => setInviteOpen(true)} />
               </View>
             ) : null}
-          </StateCard>
-        ) : (
+          </View>
+        ) : sorted.length === 0 ? null : (
           <Card pad={0} style={{ paddingHorizontal: 16 }}>
             {sorted.map((c, i) => {
               const extra = extras.get(c.creatorId);
@@ -214,8 +229,50 @@ export default function CreatorsScreen() {
             })}
           </Card>
         )}
+        {!loading && invited.length > 0 ? (
+          <>
+            <SectionTitle right={String(invited.length)}>Invited</SectionTitle>
+            <Card pad={0} style={{ paddingHorizontal: 16 }}>
+              {invited.map((inv, i) => (
+                <Animated.View
+                  key={inv.id}
+                  entering={FadeInDown.duration(240).delay(Math.min(i, 8) * 30)}
+                  layout={LinearTransition.duration(240)}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 64, paddingVertical: 12, borderTopWidth: i ? 1 : 0, borderTopColor: color.grey1 }}
+                >
+                  <Avatar name={inv.name ?? inv.email} size={44} ring={false} tone="grey" />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text numberOfLines={1} style={text.row}>{inv.name ?? inv.email}</Text>
+                    {inv.name ? <Text numberOfLines={1} style={text.meta}>{inv.email}</Text> : null}
+                  </View>
+                  {canInvite ? (
+                    <Button pill variant="secondary" label={resending === inv.id ? "Sending" : "Resend"} disabled={resending !== null} onPress={() => void resend(inv)} />
+                  ) : null}
+                </Animated.View>
+              ))}
+            </Card>
+          </>
+        ) : null}
       </ScrollView>
-      <InviteCreatorsSheet open={inviteOpen} companyId={profile?.active_company_id} onClose={() => setInviteOpen(false)} />
+      <InviteCreatorsSheet open={inviteOpen} companyId={profile?.active_company_id} onClose={() => setInviteOpen(false)} onSent={() => void load()} />
     </Screen>
+  );
+}
+
+/** Three empty seats, the middle one forward: who will sit here is not known yet. */
+function EmptySeats() {
+  const seat = (size: number, z: number) => (
+    <View
+      style={{ width: size, height: size, borderRadius: size / 2, marginHorizontal: -10, zIndex: z, backgroundColor: color.grey2, borderWidth: 4, borderColor: color.bg, alignItems: "center", justifyContent: "center" }}
+    >
+      <Icon name="person" size={size * 0.5} color={color.grey3} style={{ width: size * 0.6, height: size * 0.6, lineHeight: size * 0.6 }} />
+    </View>
+  );
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center" }}>
+      {seat(64, 0)}
+      {seat(88, 1)}
+      {seat(64, 0)}
+    </View>
   );
 }

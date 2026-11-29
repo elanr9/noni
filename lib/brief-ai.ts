@@ -4,7 +4,7 @@
  * audience, voice, features, approved claims). Nothing here is canned copy:
  * when the call fails the caller shows an error and the form stays as typed.
  */
-import { newClip, stText, type BriefAi, type BriefClip, type BriefHook, type BriefType, type GuidedState } from './brief-library';
+import { newClip, stText, uid, type BriefAi, type BriefClip, type BriefHook, type BriefType, type GuidedState } from './brief-library';
 import { supabase } from './supabase';
 
 /** A fill the writer declined: the reason, and what it would need to know. */
@@ -17,11 +17,28 @@ export type GuidedPlan = {
   caption: string;
   tags: string[];
   angle: string;
+  /** One line for the Outline twin. */
+  outlineNote: string;
   ai: BriefAi;
   declined: Declined | null;
 };
 
-type FillClip = { say: string; onScreen: string; cta: boolean; shot?: string };
+type FillMedia = { src: string; poster: string | null; kind: 'image' | 'video'; label: string; dur: number };
+type FillClip = { say: string; onScreen: string; cta: boolean; shot?: string; media?: FillMedia | null; green?: boolean };
+
+/**
+ * The manager typed the post in shorthand: a head and its points ("5 tips for
+ * X: a, b, c"), lines, or a numbered list. The writer keeps those points, so
+ * nothing is asked first. Mirrors managerOutline in the brief engine.
+ */
+export function isOutline(raw: string): boolean {
+  const text = raw.trim();
+  const points = (rest: string) => rest.split(/\n|;|,(?![^(]*\))|\s(?=\d+[.)]\s)/).map((p) => p.trim()).filter(Boolean).length;
+  const colon = text.indexOf(':');
+  if (colon > 0 && colon < 160 && points(text.slice(colon + 1)) >= 2) return true;
+  if (text.split('\n').filter((l) => l.trim()).length >= 3) return true;
+  return text.split(/\s(?=\d+[.)]\s)/).length >= 3;
+}
 export type FillResponse = {
   title?: string;
   phrase?: string;
@@ -36,6 +53,7 @@ export type FillResponse = {
   questions?: string[];
   reference_note?: string | null;
   warnings?: string[];
+  outline_note?: string;
   error?: string;
 };
 
@@ -45,7 +63,6 @@ export type FillResponse = {
  * a request at 150 seconds. Title ideas and questions are one short call.
  */
 export const FILL_TIMEOUT_MS = 150_000;
-const TITLES_TIMEOUT_MS = 25_000;
 
 async function errorMessage(error: { message: string }): Promise<string> {
   // FunctionsHttpError carries the response; surface the server's message when there is one.
@@ -114,10 +131,20 @@ function aiOf(res: FillResponse): BriefAi {
   };
 }
 
-/** Green screen, per clip mode: hook and CTA face to camera, the points get the creator's own background. */
-function greenify(clips: BriefClip[], g: GuidedState, type: BriefType): BriefClip[] {
+/**
+ * Green screen, per clip mode: the writer picks which clips stand in front of
+ * something, and library media it cites goes behind the creator. A writer that
+ * says nothing about green falls back to hook and CTA face to camera, the
+ * points green with the creator's own background.
+ */
+function greenify(clips: BriefClip[], raw: FillClip[], g: GuidedState, type: BriefType): BriefClip[] {
   if (type !== 'Greenscreen' || g.fullGreen) return clips;
-  return clips.map((c, i) => ({ ...c, green: i > 0 && !c.cta, gs: null }));
+  const decided = raw.some((c) => typeof c.green === 'boolean');
+  return clips.map((c, i) => {
+    const green = decided ? !!raw[i]?.green : i > 0 && !c.cta;
+    const m = green ? raw[i]?.media : null;
+    return { ...c, green, gs: m?.src ? { src: m.src, label: m.label, kind: m.kind, dur: m.dur, poster: m.poster } : null };
+  });
 }
 
 /** A guided plan (title, search phrase, clips, caption, tags) for this company, or why the writer declined. Throws on failure. */
@@ -126,23 +153,34 @@ export async function planGuided(g: GuidedState, type: BriefType, answers: AskAn
   return guidedPlanOf(res, g, type);
 }
 
+/** A clip the writer put library media on: its text up top, the screenshot or recording placed below it. */
+function mediaDoc(onScreen: string, m: FillMedia) {
+  return {
+    texts: onScreen.trim() ? [stText(onScreen)] : [],
+    overlays: [{ id: uid(), src: m.src, label: m.label, x: 50, y: 56, w: 62, kind: m.kind, poster: m.poster, dur: m.dur }],
+  };
+}
+
 /** The app's plan from a guided answer of brief-fill or brief-import. */
 export function guidedPlanOf(res: FillResponse, g: GuidedState, type: BriefType): GuidedPlan {
   const raw = res.clips ?? [];
   const clips = raw.map((c) => {
     const shot = (c.shot ?? '').trim();
     const extra = shot ? { shot } : {};
+    // On a green clip the library item is the background, not a picture on top.
+    const overlay = c.media?.src && !(type === 'Greenscreen' && !g.fullGreen && c.green);
     return type === 'Slideshow' && c.cta
       ? newClip('', { onScreen: c.onScreen, cta: true, doc: { texts: [stText(c.onScreen, { y: 22, size: 20 })], overlays: [] }, ...extra })
-      : newClip(type === 'Slideshow' || type === 'Long Text' ? '' : c.say, { onScreen: c.onScreen, cta: c.cta, ...extra });
+      : newClip(type === 'Slideshow' || type === 'Long Text' ? '' : c.say, { onScreen: c.onScreen, cta: c.cta, ...extra, ...(overlay && c.media ? { doc: mediaDoc(c.onScreen, c.media) } : {}) });
   });
   return {
     title: (res.title || g.title || '').trim(),
     phrase: (res.phrase || '').trim(),
-    clips: greenify(clips, g, type),
+    clips: greenify(clips, raw, g, type),
     caption: (res.caption || '').trim(),
     tags: res.tags ?? [],
     angle: (res.angle || '').trim(),
+    outlineNote: (res.outline_note || '').trim(),
     ai: aiOf(res),
     declined: declinedOf(res),
   };
@@ -200,37 +238,6 @@ export async function longTextPlan(title: string): Promise<LongTextPlan> {
   return { onScreen: (res.clips?.[0]?.onScreen || '').trim(), ai: aiOf(res), declined: declinedOf(res) };
 }
 
-export const LONG_TEXT_NOTES = 'One take, eyes on the lens, natural light. Hold the frame for the full 7 seconds.';
-
-/** Title ideas for what is typed so far, written for this company. */
-export async function fetchTitleIdeas(typed: string, type: BriefType | null): Promise<string[]> {
-  const res = await callFill({ mode: 'titles', type: type ?? 'Talking Head', typed }, TITLES_TIMEOUT_MS);
-  return (res.titles ?? []).filter(Boolean);
-}
-
-const pick = <T,>(a: readonly T[]): T => a[Math.floor(Math.random() * a.length)];
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
-/** A creator's copy of a stored long text: `{a|b}` spins resolve again so no two accounts post the same string. */
-export function varyLongText(src: string): string {
-  if (!src.includes('{')) return src;
-  const spin = (s: string) =>
-    s
-      .replace(/\{([^{}]+)\}/g, (_, g: string) => pick(g.split('|')))
-      .replace(/\s+([.,!?])/g, '$1')
-      .replace(/ {2,}/g, ' ')
-      .trim();
-  return src
-    .split('\n\n')
-    .map((p) => cap(spin(p)))
-    .join('\n\n');
-}
-
-/** Words of `t` that start with a typed word, for bolding in the suggestion list. */
-export function matchedWords(t: string, typed: string): { text: string; hit: boolean }[] {
-  const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
-  return t.split(/(\s+)/).map((w) => ({ text: w, hit: !!w.trim() && words.some((q) => w.toLowerCase().startsWith(q)) }));
-}
 
 /** The first http(s) or bare tiktok/instagram/youtube link in pasted text, or null. */
 export function linkFrom(text: string): string | null {

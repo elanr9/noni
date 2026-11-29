@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
+import { create } from 'zustand';
+
+import { parseAccountTemplate } from './account-template';
 import { CREATOR_ROSTER_OR } from './active-mode';
 import { getSocialConnectStatus, type SocialConnectStatus } from './admin-api';
 import { getCreatorAccount, type CreatorAccount } from './creator-accounts-api';
 import {
   CREATOR_INVITED_KEY,
   hasCompanyFlag,
+  isManagerSetupCompleteFlag,
   MANAGER_SETUP_COMPLETE_KEY,
   SETUP_COMPLETE_KEY,
   withCompanyFlag,
@@ -13,6 +17,7 @@ import {
 import { parseSocialAccount } from './social-accounts';
 import { supabase } from './supabase';
 import type { Json } from './types';
+import { getOrCreateWallet, type CreatorWallet } from './wallet-api';
 
 export { isSetupCompleteFlag } from './profile';
 
@@ -24,13 +29,41 @@ export { isSetupCompleteFlag } from './profile';
 
 export type SetupStepStatus = 'todo' | 'in_review' | 'done';
 
+/**
+ * What the creator owes the campaign itself (migration 184): the profile, the
+ * legal details and the signed agreement. Someone who manages the company and
+ * also posts for it owes none of it (`full` is false).
+ */
+export type CampaignSetup = {
+  full: boolean;
+  profileReady: boolean;
+  legalReady: boolean;
+  agreement: 'none' | 'to_sign' | 'signed';
+  applicationId: string | null;
+  listingId: string | null;
+};
+
+export const NO_CAMPAIGN_SETUP: CampaignSetup = { full: false, profileReady: true, legalReady: true, agreement: 'none', applicationId: null, listingId: null };
+
 export type SetupState = {
+  /** The campaign asks for the profile, legal details and agreement too. */
+  full: boolean;
+  /** Age and a TikTok or Instagram on the profile. */
+  profile: SetupStepStatus;
+  /** Legal name, birthday and address, given once for every campaign. */
+  legal: SetupStepStatus;
+  /** This campaign's agreement; null when it has none to sign. */
+  agreement: SetupStepStatus | null;
+  /** The campaign the agreement belongs to, for the signing screen. */
+  listingId: string | null;
   /** Step 1: creator_accounts row exists (handles + screenshots saved). */
   accounts: SetupStepStatus;
   /** Step 2: both socials linked through Upload-Post. */
   connect: SetupStepStatus;
   /** Step 3: warm-up proof; pending = in review, approved = done. */
   warmup: SetupStepStatus;
+  /** The bank account pay goes to: set up once the wallet says payouts are ready, waiting while the secure link is out. Never holds posting back. */
+  bank: SetupStepStatus;
   /** Admin send-back note on the account row, if any. */
   accountReason: string | null;
   instagramConnected: boolean;
@@ -41,6 +74,8 @@ export type SetupState = {
 export function deriveSetupState(
   account: CreatorAccount | null,
   social: SocialConnectStatus | null,
+  campaign: CampaignSetup = NO_CAMPAIGN_SETUP,
+  wallet: Pick<CreatorWallet, 'payout_ready' | 'mercury_onboarding_url' | 'mercury_invite_sent_at'> | null = null,
 ): SetupState {
   const socialAccounts = social?.social_accounts ?? {};
   const instagramConnected = parseSocialAccount(socialAccounts.instagram).connected;
@@ -56,15 +91,62 @@ export function deriveSetupState(
           ? 'in_review'
           : 'todo';
 
+  const profile: SetupStepStatus = !campaign.full || campaign.profileReady ? 'done' : 'todo';
+  const legal: SetupStepStatus = !campaign.full || campaign.legalReady ? 'done' : 'todo';
+  const agreement: SetupStepStatus | null =
+    !campaign.full || campaign.agreement === 'none' ? null : campaign.agreement === 'signed' ? 'done' : 'todo';
+  const paperwork = profile === 'done' && legal === 'done' && agreement !== 'todo';
+
   return {
+    full: campaign.full,
+    profile,
+    legal,
+    agreement,
+    listingId: campaign.listingId,
     accounts: account !== null ? 'done' : 'todo',
     connect: bothConnected ? 'done' : 'todo',
     warmup,
+    bank: wallet?.payout_ready ? 'done' : wallet?.mercury_onboarding_url || wallet?.mercury_invite_sent_at ? 'in_review' : 'todo',
     accountReason: account?.reason ?? null,
     instagramConnected,
     tiktokConnected,
-    complete: account?.status === 'approved' && bothConnected,
+    complete: account?.status === 'approved' && bothConnected && paperwork,
   };
+}
+
+type CampaignSetupRow = { full?: boolean; profile_ready?: boolean; legal_ready?: boolean; agreement?: string; application_id?: string | null; listing_id?: string | null };
+
+type SetupRpc = {
+  rpc(fn: string, args: Record<string, unknown>): PromiseLike<{ data: unknown; error: { message: string; code?: string } | null }>;
+};
+const setupDb = supabase as unknown as SetupRpc;
+
+/**
+ * Where the profile, legal details and agreement stand for this campaign.
+ * Null when the server could not say (offline, or it predates migration 184):
+ * the caller keeps what it last knew.
+ */
+export async function loadCampaignSetup(companyId: string): Promise<CampaignSetup | null> {
+  const { data, error } = await setupDb.rpc('my_campaign_setup', { p_company_id: companyId });
+  if (error || !data) return null;
+  const r = data as CampaignSetupRow;
+  return {
+    full: r.full === true,
+    profileReady: r.profile_ready === true,
+    legalReady: r.legal_ready === true,
+    agreement: r.agreement === 'signed' ? 'signed' : r.agreement === 'to_sign' ? 'to_sign' : 'none',
+    applicationId: r.application_id ?? null,
+    listingId: r.listing_id ?? null,
+  };
+}
+
+/** Writes this creator's agreement for the campaign (when none is waiting) and says where to sign it. */
+export async function startCampaignAgreement(companyId: string): Promise<{ listingId: string; applicationId: string | null; signed: boolean }> {
+  const { data, error } = await setupDb.rpc('start_campaign_agreement', { p_company_id: companyId });
+  if (error) throw new Error(error.message || 'Could not open the agreement. Try again.');
+  const r = (data ?? {}) as { listing_id?: string; application_id?: string; signed?: boolean };
+  if (!r.listing_id) throw new Error('Could not open the agreement. Try again.');
+  return { listingId: r.listing_id, applicationId: r.application_id ?? null, signed: r.signed === true };
 }
 
 // ---------------------------------------------------------------------------
@@ -78,6 +160,8 @@ type SetupSnapshot = {
   state: SetupState | null;
   loading: boolean;
 };
+
+const campaignCache = new Map<string, CampaignSetup>();
 
 let snapshot: SetupSnapshot = {
   creatorId: null,
@@ -114,11 +198,16 @@ export async function refreshSetupState(
     state: sameKey ? snapshot.state : null,
     loading: true,
   });
-  const [account, social] = await Promise.all([
+  const [account, social, campaign, wallet] = await Promise.all([
     getCreatorAccount(companyId, creatorId).catch(() => null),
     getSocialConnectStatus().catch(() => null),
+    loadCampaignSetup(companyId).catch(() => null),
+    getOrCreateWallet(companyId, creatorId).catch(() => null),
   ]);
-  const state = deriveSetupState(account, social);
+  // A read that failed keeps what this campaign last said, so a step never flips back on a bad connection.
+  const known = campaign ?? (campaignCache.get(`${companyId}:${creatorId}`) ?? NO_CAMPAIGN_SETUP);
+  if (campaign) campaignCache.set(`${companyId}:${creatorId}`, campaign);
+  const state = deriveSetupState(account, social, known, wallet);
   // The creator switched company while this was loading: the newer request
   // owns the snapshot.
   if (snapshot.creatorId !== creatorId || snapshot.companyId !== companyId) {
@@ -189,6 +278,22 @@ async function mergeOnboardingAnswers(
   if (writeError) throw writeError;
 }
 
+/** The welcome and how it works pages have been read: they show once. */
+export async function markCreatorIntroSeen(creatorId: string): Promise<void> {
+  await mergeOnboardingAnswers(creatorId, { creator_intro_seen: true });
+}
+export function creatorIntroSeen(answers: Json | null): boolean {
+  return answersRecord(answers).creator_intro_seen === true;
+}
+
+/** The creator has been through their profile themselves: what the sign-up chat filled in does not count as done. */
+export async function markProfileConfirmed(creatorId: string): Promise<void> {
+  await mergeOnboardingAnswers(creatorId, { profile_confirmed: true });
+}
+export function profileConfirmed(answers: Json | null): boolean {
+  return answersRecord(answers).profile_confirmed === true;
+}
+
 export async function markWarmupTutorialSeen(creatorId: string): Promise<void> {
   await mergeOnboardingAnswers(creatorId, { warmup_tutorial_seen: true });
 }
@@ -217,12 +322,28 @@ async function markCompanyFlag(
 // ---------------------------------------------------------------------------
 // Campaign manager setup (the temporary admin Onboarding tab).
 
+
 export type ManagerSetupState = {
-  /** The company has at least one brief. */
-  brief: boolean;
+  /** The library has a Guided post. */
+  guided: boolean;
+  /** The library has an Outline post of its own, not the twin a Guided post saves. */
+  outline: boolean;
+  /** This manager has sent a message. */
+  message: boolean;
+  /** The company's General chat, where the first message goes. */
+  generalChatId: string | null;
   /** A creator joined the roster, or this manager already sent an invite. */
   creators: boolean;
+  /** The account template has its bio, link and example account, so creators know what to set up. */
+  template: boolean;
 };
+
+/** Which steps this person has: one they have no access to is the company admin's. */
+export type ManagerSetupNeeds = { creators: boolean; template: boolean };
+
+export function managerSetupDone(state: ManagerSetupState, needs: ManagerSetupNeeds, hasPhoto: boolean): boolean {
+  return hasPhoto && state.guided && state.outline && state.message && (!needs.template || state.template) && (!needs.creators || state.creators);
+}
 
 /**
  * Derived from live company data, like the creator checklist. Invited
@@ -232,25 +353,47 @@ export type ManagerSetupState = {
 export async function fetchManagerSetupState(
   companyId: string,
   answers: Json | null,
+  meId: string,
 ): Promise<ManagerSetupState> {
-  const [briefs, creators] = await Promise.all([
-    supabase
-      .from('briefs')
-      .select('id', { count: 'exact', head: true })
-      .eq('company_id', companyId)
-      .is('library_item_id', null),
+  const [guided, outline, sent, general, creators, company] = await Promise.all([
+    supabase.from('library_briefs').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('kind', 'Guided'),
+    // A Guided brief saves an Outline twin under its id plus "-o": that one is not an Outline post someone made.
+    supabase.from('library_briefs').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('kind', 'Outline').not('id', 'like', '%-o'),
+    supabase.from('manager_messages').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('author_id', meId),
+    supabase.from('manager_chats').select('id').eq('company_id', companyId).eq('is_general', true).limit(1).maybeSingle(),
     supabase
       .from('company_roster')
       .select('id', { count: 'exact', head: true })
       .eq('company_id', companyId)
+      // A manager who can also create is not the creator this step asks for.
+      .neq('id', meId)
       .or(CREATOR_ROSTER_OR),
+    supabase.from('companies').select('settings').eq('id', companyId).maybeSingle(),
   ]);
+  const settings = company.data?.settings ?? null;
+  const template = parseAccountTemplate(settings);
   return {
-    brief: (briefs.count ?? 0) > 0,
+    guided: (guided.count ?? 0) > 0,
+    outline: (outline.count ?? 0) > 0,
+    message: (sent.count ?? 0) > 0,
+    generalChatId: general.data?.id ?? null,
+    template: !!template && (template.instagramBio.trim() || template.tiktokBio.trim()).length > 0 && template.instagramLink.trim().length > 0 && template.exampleScreenshotPath !== null,
     creators:
       (creators.count ?? 0) > 0 ||
       hasCompanyFlag(answers, CREATOR_INVITED_KEY, companyId),
   };
+}
+
+/**
+ * Posts are waiting for review, as the tab layout last counted. The first tab
+ * is the setup list until setup is done, but never while a creator waits.
+ */
+export const useSetupGate = create<{ waiting: boolean }>(() => ({ waiting: false }));
+
+/** The first tab shows the setup list in place of Review. */
+export function useShowManagerSetup(profile: { onboarding_answers: Json | null; active_company_id: string } | null): boolean {
+  const waiting = useSetupGate((s) => s.waiting);
+  return !!profile && !!profile.active_company_id && !waiting && !isManagerSetupCompleteFlag(profile.onboarding_answers, profile.active_company_id);
 }
 
 export async function markCreatorInvited(

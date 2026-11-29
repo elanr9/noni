@@ -1,21 +1,18 @@
 // Empty, error and first-run states for the Review screens.
 import type { ReactNode } from 'react';
 import { Text, View } from 'react-native';
-import Animated, { FadeIn, FadeInDown, ZoomIn } from 'react-native-reanimated';
+import Animated, { FadeIn } from 'react-native-reanimated';
 
-import { color, radius, text, tone as tones, type Tone } from '../../../../theme/v2';
+import { color, control, text } from '../../../../theme/v2';
 import { Button, Card, Icon, type IconName } from '../../../v2';
 
-export function StateCard({ icon, tone = 'blue', title, body, children }: { icon: IconName; tone?: Tone; title: string; body?: string; children?: ReactNode }) {
-  const t = tones[tone];
+/** A card for a screen with nothing to show: one grey icon, a title of 2 to 4 words, then the buttons. No sentence under the title. */
+export function StateCard({ icon, title, children }: { icon: IconName; title: string; children?: ReactNode }) {
   return (
     <Animated.View entering={FadeIn.duration(260)}>
       <Card style={{ alignItems: 'center', paddingVertical: 28, paddingHorizontal: 20 }}>
-        <View style={{ width: 56, height: 56, borderRadius: radius.pill, backgroundColor: t.tint, alignItems: 'center', justifyContent: 'center', marginBottom: 14 }}>
-          <Icon name={icon} size={28} color={t.fg} />
-        </View>
-        <Text style={[text.card, { textAlign: 'center' }]}>{title}</Text>
-        {body ? <Text style={[text.body, { color: color.grey4, textAlign: 'center', marginTop: 6 }]}>{body}</Text> : null}
+        <Icon name={icon} size={32} color={color.grey3} style={{ width: 44, height: 44, lineHeight: 44 }} />
+        <Text style={[text.card, { textAlign: 'center', marginTop: 8 }]}>{title}</Text>
         {children ? <View style={{ alignSelf: 'stretch', gap: 8, marginTop: 18 }}>{children}</View> : null}
       </Card>
     </Animated.View>
@@ -23,9 +20,9 @@ export function StateCard({ icon, tone = 'blue', title, body, children }: { icon
 }
 
 /** Could not load: says so and offers Retry. */
-export function ErrorCard({ message, onRetry }: { message?: string | null; onRetry: () => void }) {
+export function ErrorCard({ onRetry }: { message?: string | null; onRetry: () => void }) {
   return (
-    <StateCard icon="cloud_off" tone="pink" title="Could not load the queue" body={message ? `${message}. Pull down or tap Retry.` : 'Check your connection, then pull down or tap Retry.'}>
+    <StateCard icon="cloud_off" title="Could not load">
       <View style={{ flexDirection: 'row' }}>
         <Button label="Retry" icon="refresh" variant="secondary" onPress={onRetry} />
       </View>
@@ -35,32 +32,31 @@ export function ErrorCard({ message, onRetry }: { message?: string | null; onRet
 
 export interface LaneEmptyProps {
   icon: IconName;
-  tone?: Tone;
   /** 2 to 4 plain words. */
   title: string;
-  /** The one thing to do from here. */
-  action: string;
+  /** The one thing to do from here, when there is one. */
+  action?: string;
   actionIcon?: IconName;
-  onAction: () => void;
+  onAction?: () => void;
 }
 
-/** A Review lane with nothing in it: fills the lane, a flat tinted disc that pops in, the title, one button. */
-export function LaneEmpty({ icon, tone = 'blue', title, action, actionIcon, onAction }: LaneEmptyProps) {
-  const t = tones[tone];
+const EMPTY_ICON = 48;
+
+/** A Review lane with nothing in it: one plain grey icon, the title and one button. No color, nothing moves. */
+export function LaneEmpty({ icon, title, action, actionIcon, onAction }: LaneEmptyProps) {
   return (
     <View style={{ flex: 1, minHeight: 300, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingBottom: 24 }}>
-      <Animated.View
-        entering={ZoomIn.springify().damping(11)}
-        style={{ width: 120, height: 120, borderRadius: radius.pill, backgroundColor: t.tint, alignItems: 'center', justifyContent: 'center' }}
-      >
-        <Icon name={icon} size={64} color={t.fg} />
-      </Animated.View>
-      <Animated.Text entering={FadeInDown.duration(260).delay(80)} style={[text.card, { fontSize: 24, lineHeight: 30, textAlign: 'center', marginTop: 24 }]}>
-        {title}
-      </Animated.Text>
-      <Animated.View entering={FadeInDown.duration(260).delay(140)} style={{ flexDirection: 'row', width: 220, marginTop: 20 }}>
-        <Button label={action} icon={actionIcon} onPress={onAction} />
-      </Animated.View>
+      {/* The line box is taller than the glyph: at this size a line as tall as the font clips the top of round icons on iOS. */}
+      <Icon name={icon} size={EMPTY_ICON} color={color.grey3} style={{ width: EMPTY_ICON + 16, height: EMPTY_ICON + 16, lineHeight: EMPTY_ICON + 16 }} />
+      <Text style={[text.card, { textAlign: 'center', marginTop: 12 }]}>{title}</Text>
+      {action ? (
+        <View style={{ flexDirection: 'row', width: 200, marginTop: 20 }}>
+          <Button label={action} icon={actionIcon} variant="secondary" onPress={onAction} />
+        </View>
+      ) : (
+        // No button on this lane: keep its space, so the icon and title sit where they do on the other lanes.
+        <View style={{ height: control.button, marginTop: 20 }} />
+      )}
     </View>
   );
 }

@@ -137,6 +137,28 @@ export function postsBetween(posts: V2Post[], from: Date, to: Date): V2Post[] {
   return posts.filter((p) => p.date >= from && p.date < to);
 }
 
+/**
+ * What a post did inside [from, to): the views it gained there (on one platform, or both) and the
+ * sales credited to it, whenever it was posted. A post with no day by day record counts whole on
+ * the day it went live.
+ */
+export function gainedBetween(p: V2Post, from: Date, to: Date, platform: 'all' | 'tt' | 'ig' = 'all'): { views: number; salesCents: number } {
+  const out = { views: 0, salesCents: 0 };
+  if (!p.daily) {
+    if (p.date < from || p.date >= to) return out;
+    return { views: platform === 'tt' ? p.tiktok.views : platform === 'ig' ? p.instagram.views : p.views, salesCents: p.salesCents };
+  }
+  const a = dayKey(from);
+  const b = dayKey(to);
+  for (const key in p.daily) {
+    if (key < a || key >= b) continue;
+    const d = p.daily[key];
+    out.views += platform === 'tt' ? d.views - d.instagramViews : platform === 'ig' ? d.instagramViews : d.views;
+    out.salesCents += d.salesCents;
+  }
+  return out;
+}
+
 export function byViews(posts: V2Post[]): V2Post[] {
   return posts.slice().sort((a, b) => b.views - a.views);
 }

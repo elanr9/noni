@@ -5,7 +5,7 @@ import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withTimi
 import { color, motion } from '../../../../theme/v2';
 import { Icon, Press, type IconName } from '../../../v2';
 
-export type OptionDef = { label: string; icon: IconName; sub: string };
+export type OptionDef = { label: string; icon: IconName };
 
 export interface OptionCardsProps {
   options: readonly OptionDef[];
@@ -46,12 +46,13 @@ function OptionCard({ o, i, on, picked, grid, onPress }: { o: OptionDef; i: numb
   const disc = useAnimatedStyle(() => ({ transform: [{ scale: 1 + 0.08 * sel.get() }] }));
   const check = useAnimatedStyle(() => ({ opacity: sel.get(), transform: [{ scale: sel.get() }] }));
   return (
-    <Animated.View style={[grid ? { width: '48%', flexGrow: 1 } : { width: '100%' }, card]}>
+    <Animated.View style={[grid ? { width: '48%', flexGrow: 1, alignSelf: 'stretch' } : { width: '100%' }, card]}>
       <Press
         onPress={onPress}
         accessibilityRole="button"
         accessibilityState={{ selected: on }}
         style={{
+          flex: grid ? 1 : undefined,
           borderRadius: 22,
           minHeight: grid ? 150 : 0,
           paddingTop: grid ? 20 : 18,
@@ -69,7 +70,6 @@ function OptionCard({ o, i, on, picked, grid, onPress }: { o: OptionDef; i: numb
         </Animated.View>
         <View style={{ flex: grid ? 0 : 1, minWidth: 0 }}>
           <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.2, color: on ? color.blueDeep : color.ink }}>{o.label}</Text>
-          <Text style={{ marginTop: 3, fontSize: 13, lineHeight: 18, color: color.grey4 }}>{o.sub}</Text>
         </View>
         <Animated.View style={[{ position: 'absolute', top: 14, right: 14, width: 24, height: 24, borderRadius: 999, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center' }, check]}>
           <Icon name="check" size={16} weight={700} color={color.white} />

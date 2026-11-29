@@ -2778,6 +2778,101 @@ export type Database = {
           },
         ]
       }
+      content_reports: {
+        Row: {
+          company_id: string | null
+          created_at: string
+          excerpt: string | null
+          id: string
+          kind: string
+          reason: string
+          reporter_id: string | null
+          resolved_at: string | null
+          resolved_by: string | null
+          status: string
+          target_id: string
+          target_user_id: string | null
+        }
+        Insert: {
+          company_id?: string | null
+          created_at?: string
+          excerpt?: string | null
+          id?: string
+          kind: string
+          reason: string
+          reporter_id?: string | null
+          resolved_at?: string | null
+          resolved_by?: string | null
+          status?: string
+          target_id: string
+          target_user_id?: string | null
+        }
+        Update: {
+          company_id?: string | null
+          created_at?: string
+          excerpt?: string | null
+          id?: string
+          kind?: string
+          reason?: string
+          reporter_id?: string | null
+          resolved_at?: string | null
+          resolved_by?: string | null
+          status?: string
+          target_id?: string
+          target_user_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "content_reports_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "content_reports_reporter_id_fkey"
+            columns: ["reporter_id"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "content_reports_reporter_id_fkey"
+            columns: ["reporter_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "content_reports_resolved_by_fkey"
+            columns: ["resolved_by"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "content_reports_resolved_by_fkey"
+            columns: ["resolved_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "content_reports_target_user_id_fkey"
+            columns: ["target_user_id"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "content_reports_target_user_id_fkey"
+            columns: ["target_user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       content_tasks: {
         Row: {
           assigned_to: string | null
@@ -3187,6 +3282,87 @@ export type Database = {
             foreignKeyName: "creator_accounts_decided_by_fkey"
             columns: ["decided_by"]
             isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      creator_legal: {
+        Row: {
+          address_line1: string
+          address_line2: string | null
+          attested_at: string | null
+          city: string
+          completed_at: string | null
+          country: string
+          created_at: string
+          date_of_birth: string
+          identity_error: string | null
+          identity_name_match: boolean | null
+          identity_session_id: string | null
+          identity_status: string
+          identity_verified_at: string | null
+          legal_first_name: string
+          legal_last_name: string
+          postal_code: string | null
+          region: string | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          address_line1: string
+          address_line2?: string | null
+          attested_at?: string | null
+          city: string
+          completed_at?: string | null
+          country: string
+          created_at?: string
+          date_of_birth: string
+          identity_error?: string | null
+          identity_name_match?: boolean | null
+          identity_session_id?: string | null
+          identity_status?: string
+          identity_verified_at?: string | null
+          legal_first_name: string
+          legal_last_name: string
+          postal_code?: string | null
+          region?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          address_line1?: string
+          address_line2?: string | null
+          attested_at?: string | null
+          city?: string
+          completed_at?: string | null
+          country?: string
+          created_at?: string
+          date_of_birth?: string
+          identity_error?: string | null
+          identity_name_match?: boolean | null
+          identity_session_id?: string | null
+          identity_status?: string
+          identity_verified_at?: string | null
+          legal_first_name?: string
+          legal_last_name?: string
+          postal_code?: string | null
+          region?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "creator_legal_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: true
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "creator_legal_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: true
             referencedRelation: "profiles"
             referencedColumns: ["id"]
           },
@@ -3839,6 +4015,7 @@ export type Database = {
         Row: {
           audio: Json | null
           caption: string | null
+          clip_variants: Json | null
           clips: Json | null
           company_id: string
           created_at: string
@@ -3854,10 +4031,12 @@ export type Database = {
           title: string
           type: string
           updated_at: string
+          variants: Json | null
         }
         Insert: {
           audio?: Json | null
           caption?: string | null
+          clip_variants?: Json | null
           clips?: Json | null
           company_id: string
           created_at?: string
@@ -3873,10 +4052,12 @@ export type Database = {
           title: string
           type: string
           updated_at?: string
+          variants?: Json | null
         }
         Update: {
           audio?: Json | null
           caption?: string | null
+          clip_variants?: Json | null
           clips?: Json | null
           company_id?: string
           created_at?: string
@@ -3892,6 +4073,7 @@ export type Database = {
           title?: string
           type?: string
           updated_at?: string
+          variants?: Json | null
         }
         Relationships: [
           {
@@ -4386,6 +4568,7 @@ export type Database = {
           listing_id: string
           note: string | null
           origin: string
+          pay_terms: Json | null
           signature_svg: string | null
           signed_at: string | null
           signed_ip: string | null
@@ -4412,6 +4595,7 @@ export type Database = {
           listing_id: string
           note?: string | null
           origin: string
+          pay_terms?: Json | null
           signature_svg?: string | null
           signed_at?: string | null
           signed_ip?: string | null
@@ -4438,6 +4622,7 @@ export type Database = {
           listing_id?: string
           note?: string | null
           origin?: string
+          pay_terms?: Json | null
           signature_svg?: string | null
           signed_at?: string | null
           signed_ip?: string | null
@@ -4517,6 +4702,7 @@ export type Database = {
           contract_version: number
           created_at: string
           created_by: string | null
+          extra_terms: string | null
           id: string
           min_age: number
           min_views: number
@@ -4547,6 +4733,7 @@ export type Database = {
           contract_version?: number
           created_at?: string
           created_by?: string | null
+          extra_terms?: string | null
           id?: string
           min_age?: number
           min_views?: number
@@ -4577,6 +4764,7 @@ export type Database = {
           contract_version?: number
           created_at?: string
           created_by?: string | null
+          extra_terms?: string | null
           id?: string
           min_age?: number
           min_views?: number
@@ -5178,6 +5366,24 @@ export type Database = {
           },
         ]
       }
+      platform_flags: {
+        Row: {
+          enabled: boolean
+          key: string
+          updated_at: string
+        }
+        Insert: {
+          enabled?: boolean
+          key: string
+          updated_at?: string
+        }
+        Update: {
+          enabled?: boolean
+          key?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       platform_stripe_companies: {
         Row: {
           company_id: string
@@ -5312,6 +5518,68 @@ export type Database = {
             columns: ["company_id"]
             isOneToOne: false
             referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      post_variants: {
+        Row: {
+          clips: Json | null
+          company_id: string
+          created_at: string
+          creator_id: string
+          library_brief_id: string
+          long_text: string | null
+          slot: number
+          updated_at: string
+        }
+        Insert: {
+          clips?: Json | null
+          company_id: string
+          created_at?: string
+          creator_id: string
+          library_brief_id: string
+          long_text?: string | null
+          slot: number
+          updated_at?: string
+        }
+        Update: {
+          clips?: Json | null
+          company_id?: string
+          created_at?: string
+          creator_id?: string
+          library_brief_id?: string
+          long_text?: string | null
+          slot?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "post_variants_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "post_variants_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "post_variants_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "post_variants_library_brief_id_fkey"
+            columns: ["library_brief_id"]
+            isOneToOne: false
+            referencedRelation: "library_briefs"
             referencedColumns: ["id"]
           },
         ]
@@ -6007,8 +6275,96 @@ export type Database = {
           },
         ]
       }
+      scout_pool: {
+        Row: {
+          age: string | null
+          avatar_url: string | null
+          bio: string | null
+          classified_at: string | null
+          created_at: string
+          email: string | null
+          engagement_rate: number | null
+          followers: number | null
+          gender: string | null
+          handle: string
+          id: string
+          is_person: boolean | null
+          kind: string | null
+          last_post_at: string | null
+          likely_minor: boolean
+          median_views: number | null
+          name: string | null
+          on_camera: boolean | null
+          platform: string
+          posts_per_week: number | null
+          read_at: string
+          search: unknown
+          search_text: string
+          topics: string[]
+          updated_at: string
+          videos: Json
+        }
+        Insert: {
+          age?: string | null
+          avatar_url?: string | null
+          bio?: string | null
+          classified_at?: string | null
+          created_at?: string
+          email?: string | null
+          engagement_rate?: number | null
+          followers?: number | null
+          gender?: string | null
+          handle: string
+          id?: string
+          is_person?: boolean | null
+          kind?: string | null
+          last_post_at?: string | null
+          likely_minor?: boolean
+          median_views?: number | null
+          name?: string | null
+          on_camera?: boolean | null
+          platform: string
+          posts_per_week?: number | null
+          read_at?: string
+          search?: unknown
+          search_text?: string
+          topics?: string[]
+          updated_at?: string
+          videos?: Json
+        }
+        Update: {
+          age?: string | null
+          avatar_url?: string | null
+          bio?: string | null
+          classified_at?: string | null
+          created_at?: string
+          email?: string | null
+          engagement_rate?: number | null
+          followers?: number | null
+          gender?: string | null
+          handle?: string
+          id?: string
+          is_person?: boolean | null
+          kind?: string | null
+          last_post_at?: string | null
+          likely_minor?: boolean
+          median_views?: number | null
+          name?: string | null
+          on_camera?: boolean | null
+          platform?: string
+          posts_per_week?: number | null
+          read_at?: string
+          search?: unknown
+          search_text?: string
+          topics?: string[]
+          updated_at?: string
+          videos?: Json
+        }
+        Relationships: []
+      }
       scout_runs: {
         Row: {
+          auto: boolean
           brief: string
           company_id: string
           counts: Json
@@ -6024,6 +6380,7 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          auto?: boolean
           brief?: string
           company_id: string
           counts?: Json
@@ -6039,6 +6396,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          auto?: boolean
           brief?: string
           company_id?: string
           counts?: Json
@@ -6136,6 +6494,90 @@ export type Database = {
           created_at?: string
           email?: string
           id?: never
+        }
+        Relationships: []
+      }
+      signed_agreements: {
+        Row: {
+          application_id: string
+          campaign_title: string | null
+          company_id: string
+          company_name: string
+          company_signed_at: string | null
+          company_signed_by: string | null
+          company_signed_name: string | null
+          contract_body: string
+          contract_sha256: string
+          contract_title: string
+          contract_version: number | null
+          created_at: string
+          creator_id: string
+          creator_name: string | null
+          ended_at: string | null
+          ended_reason: string | null
+          id: string
+          listing_id: string | null
+          pay_terms: Json | null
+          signature_svg: string | null
+          signed_at: string
+          signed_ip: string | null
+          signed_name: string
+          signed_user_agent: string | null
+          start_date: string | null
+        }
+        Insert: {
+          application_id: string
+          campaign_title?: string | null
+          company_id: string
+          company_name: string
+          company_signed_at?: string | null
+          company_signed_by?: string | null
+          company_signed_name?: string | null
+          contract_body: string
+          contract_sha256: string
+          contract_title: string
+          contract_version?: number | null
+          created_at?: string
+          creator_id: string
+          creator_name?: string | null
+          ended_at?: string | null
+          ended_reason?: string | null
+          id?: string
+          listing_id?: string | null
+          pay_terms?: Json | null
+          signature_svg?: string | null
+          signed_at: string
+          signed_ip?: string | null
+          signed_name: string
+          signed_user_agent?: string | null
+          start_date?: string | null
+        }
+        Update: {
+          application_id?: string
+          campaign_title?: string | null
+          company_id?: string
+          company_name?: string
+          company_signed_at?: string | null
+          company_signed_by?: string | null
+          company_signed_name?: string | null
+          contract_body?: string
+          contract_sha256?: string
+          contract_title?: string
+          contract_version?: number | null
+          created_at?: string
+          creator_id?: string
+          creator_name?: string | null
+          ended_at?: string | null
+          ended_reason?: string | null
+          id?: string
+          listing_id?: string | null
+          pay_terms?: Json | null
+          signature_svg?: string | null
+          signed_at?: string
+          signed_ip?: string | null
+          signed_name?: string
+          signed_user_agent?: string | null
+          start_date?: string | null
         }
         Relationships: []
       }
@@ -6523,6 +6965,39 @@ export type Database = {
           },
         ]
       }
+      terms_acceptances: {
+        Row: {
+          accepted_at: string
+          audience: string
+          company_id: string | null
+          id: string
+          ip: string | null
+          user_agent: string | null
+          user_id: string
+          version: string
+        }
+        Insert: {
+          accepted_at?: string
+          audience: string
+          company_id?: string | null
+          id?: string
+          ip?: string | null
+          user_agent?: string | null
+          user_id: string
+          version: string
+        }
+        Update: {
+          accepted_at?: string
+          audience?: string
+          company_id?: string | null
+          id?: string
+          ip?: string | null
+          user_agent?: string | null
+          user_id?: string
+          version?: string
+        }
+        Relationships: []
+      }
       trend_items: {
         Row: {
           author_handle: string | null
@@ -6663,6 +7138,69 @@ export type Database = {
           {
             foreignKeyName: "trend_items_labeled_by_fkey"
             columns: ["labeled_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      user_blocks: {
+        Row: {
+          blocked_company_id: string | null
+          blocked_user_id: string | null
+          blocker_id: string
+          created_at: string
+          id: string
+          label: string | null
+        }
+        Insert: {
+          blocked_company_id?: string | null
+          blocked_user_id?: string | null
+          blocker_id?: string
+          created_at?: string
+          id?: string
+          label?: string | null
+        }
+        Update: {
+          blocked_company_id?: string | null
+          blocked_user_id?: string | null
+          blocker_id?: string
+          created_at?: string
+          id?: string
+          label?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_blocks_blocked_company_id_fkey"
+            columns: ["blocked_company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "user_blocks_blocked_user_id_fkey"
+            columns: ["blocked_user_id"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "user_blocks_blocked_user_id_fkey"
+            columns: ["blocked_user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "user_blocks_blocker_id_fkey"
+            columns: ["blocker_id"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "user_blocks_blocker_id_fkey"
+            columns: ["blocker_id"]
             isOneToOne: false
             referencedRelation: "profiles"
             referencedColumns: ["id"]
@@ -6902,8 +7440,16 @@ export type Database = {
       }
     }
     Functions: {
+      accept_terms: {
+        Args: { p_audience: string; p_company_id?: string; p_version: string }
+        Returns: undefined
+      }
       active_membership_can_create: { Args: never; Returns: boolean }
       active_membership_role: { Args: never; Returns: string }
+      answer_my_invite: {
+        Args: { p_accept: boolean; p_invite_id: string }
+        Returns: string
+      }
       application_messages: {
         Args: { p_application: string }
         Returns: {
@@ -6946,6 +7492,7 @@ export type Database = {
           listing_id: string
           note: string | null
           origin: string
+          pay_terms: Json | null
           signature_svg: string | null
           signed_at: string | null
           signed_ip: string | null
@@ -6988,6 +7535,10 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      assignment_pay_rates: {
+        Args: { p_company: string; p_creator: string }
+        Returns: Json
       }
       assignment_publish_at: {
         Args: { p_assignment_id: string }
@@ -7053,6 +7604,25 @@ export type Database = {
       claim_post_milestone: {
         Args: { p_post_id: string; p_threshold: number }
         Returns: boolean
+      }
+      claim_post_variant: {
+        Args: { p_library_brief_id: string }
+        Returns: {
+          clips: Json | null
+          company_id: string
+          created_at: string
+          creator_id: string
+          library_brief_id: string
+          long_text: string | null
+          slot: number
+          updated_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "post_variants"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       company_attention: { Args: { p_company_id: string }; Returns: Json }
       company_local_date: { Args: { p_company_id: string }; Returns: string }
@@ -7130,6 +7700,7 @@ export type Database = {
         Args: { p_boxes: Json; p_segment_id: string }
         Returns: undefined
       }
+      creator_legal_ready: { Args: { p_user: string }; Returns: boolean }
       creator_pay_rates: { Args: never; Returns: Json }
       creator_place_segment: {
         Args: {
@@ -7190,6 +7761,7 @@ export type Database = {
           listing_id: string
           note: string | null
           origin: string
+          pay_terms: Json | null
           signature_svg: string | null
           signed_at: string | null
           signed_ip: string | null
@@ -7268,6 +7840,7 @@ export type Database = {
           contract_version: number
           created_at: string
           created_by: string | null
+          extra_terms: string | null
           id: string
           min_age: number
           min_views: number
@@ -7301,6 +7874,10 @@ export type Database = {
         Returns: string
       }
       has_permission: { Args: { p_key: string }; Returns: boolean }
+      has_signed_agreement: {
+        Args: { p_company: string; p_creator: string }
+        Returns: boolean
+      }
       hook_require_invite: { Args: { event: Json }; Returns: Json }
       invite_creator_to_listing: {
         Args: { p_creator_id: string; p_listing_id: string; p_message?: string }
@@ -7321,6 +7898,7 @@ export type Database = {
           listing_id: string
           note: string | null
           origin: string
+          pay_terms: Json | null
           signature_svg: string | null
           signed_at: string | null
           signed_ip: string | null
@@ -7340,6 +7918,7 @@ export type Database = {
       is_admin: { Args: never; Returns: boolean }
       is_campaign_manager: { Args: never; Returns: boolean }
       is_company_admin: { Args: never; Returns: boolean }
+      is_demo_company: { Args: { p_company_id: string }; Returns: boolean }
       is_manager_of: { Args: { p_company_id: string }; Returns: boolean }
       is_member_of: { Args: { p_company_id: string }; Returns: boolean }
       is_platform_admin: { Args: never; Returns: boolean }
@@ -7397,6 +7976,10 @@ export type Database = {
           p_company: string
         }
         Returns: string
+      }
+      listing_pay_terms: {
+        Args: { l: Database["public"]["Tables"]["marketplace_listings"]["Row"] }
+        Returns: Json
       }
       mark_all_notifications_read: { Args: never; Returns: undefined }
       mark_notification_read: { Args: { p_id: string }; Returns: undefined }
@@ -7575,6 +8158,7 @@ export type Database = {
         }[]
       }
       member_role: { Args: { p_company_id: string }; Returns: string }
+      my_campaign_setup: { Args: { p_company_id: string }; Returns: Json }
       my_companies: {
         Args: never
         Returns: {
@@ -7589,6 +8173,16 @@ export type Database = {
           permissions: Json
           role: string
           slug: string
+        }[]
+      }
+      my_legal_status: { Args: never; Returns: Json }
+      my_pending_invites: {
+        Args: never
+        Returns: {
+          company_id: string
+          company_name: string
+          id: string
+          logo_path: string
         }[]
       }
       notifications_feed: {
@@ -7617,7 +8211,12 @@ export type Database = {
         Returns: Json
       }
       pay_assignment: {
-        Args: { p_assignment: string; p_post_id?: string; p_views: number }
+        Args: {
+          p_assignment: string
+          p_best_post_views?: number
+          p_post_id?: string
+          p_views: number
+        }
         Returns: Json
       }
       pick_assignment_publish_slot: {
@@ -7686,6 +8285,47 @@ export type Database = {
         Args: { p_company: string; p_user: string }
         Returns: undefined
       }
+      save_creator_legal: {
+        Args: {
+          p_address_line1: string
+          p_address_line2: string
+          p_attest: boolean
+          p_city: string
+          p_country: string
+          p_date_of_birth: string
+          p_first_name: string
+          p_last_name: string
+          p_postal_code: string
+          p_region: string
+        }
+        Returns: {
+          address_line1: string
+          address_line2: string | null
+          attested_at: string | null
+          city: string
+          completed_at: string | null
+          country: string
+          created_at: string
+          date_of_birth: string
+          identity_error: string | null
+          identity_name_match: boolean | null
+          identity_session_id: string | null
+          identity_status: string
+          identity_verified_at: string | null
+          legal_first_name: string
+          legal_last_name: string
+          postal_code: string | null
+          region: string | null
+          updated_at: string
+          user_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "creator_legal"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       save_creator_profile: {
         Args: { p_patch: Json }
         Returns: {
@@ -7734,6 +8374,7 @@ export type Database = {
           contract_version: number
           created_at: string
           created_by: string | null
+          extra_terms: string | null
           id: string
           min_age: number
           min_views: number
@@ -7761,6 +8402,29 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      save_post_variant: {
+        Args: {
+          p_clips?: Json
+          p_library_brief_id: string
+          p_long_text?: string
+        }
+        Returns: {
+          clips: Json | null
+          company_id: string
+          created_at: string
+          creator_id: string
+          library_brief_id: string
+          long_text: string | null
+          slot: number
+          updated_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "post_variants"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       schedule_assignment_publish: {
         Args: { p_assignment_id: string }
         Returns: string
@@ -7772,6 +8436,54 @@ export type Database = {
       scout_claim: { Args: { p_code?: string; p_slug: string }; Returns: Json }
       scout_join_page: { Args: { p_slug: string }; Returns: Json }
       scout_join_slug: { Args: { p_company_id: string }; Returns: string }
+      scout_pool_search: {
+        Args: {
+          p_ages: string[]
+          p_company_id: string
+          p_genders: string[]
+          p_kinds: string[]
+          p_limit: number
+          p_max: number
+          p_min: number
+          p_on_camera: boolean
+          p_platforms: string[]
+          p_topics: string[]
+        }
+        Returns: {
+          age: string | null
+          avatar_url: string | null
+          bio: string | null
+          classified_at: string | null
+          created_at: string
+          email: string | null
+          engagement_rate: number | null
+          followers: number | null
+          gender: string | null
+          handle: string
+          id: string
+          is_person: boolean | null
+          kind: string | null
+          last_post_at: string | null
+          likely_minor: boolean
+          median_views: number | null
+          name: string | null
+          on_camera: boolean | null
+          platform: string
+          posts_per_week: number | null
+          read_at: string
+          search: unknown
+          search_text: string
+          topics: string[]
+          updated_at: string
+          videos: Json
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "scout_pool"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
       seed_company_post_types: {
         Args: { p_company_id: string }
         Returns: undefined
@@ -7884,6 +8596,7 @@ export type Database = {
           listing_id: string
           note: string | null
           origin: string
+          pay_terms: Json | null
           signature_svg: string | null
           signed_at: string | null
           signed_ip: string | null
@@ -7900,6 +8613,7 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      signature_name_key: { Args: { p_name: string }; Returns: string }
       signup_tracking_on: { Args: never; Returns: boolean }
       slot_publish_time: {
         Args: { p_rank: number; p_total: number }
@@ -7918,6 +8632,10 @@ export type Database = {
           p_kind: string
           p_post_id?: string
         }
+        Returns: Json
+      }
+      start_campaign_agreement: {
+        Args: { p_company_id: string }
         Returns: Json
       }
       start_creator_post: {
@@ -8053,6 +8771,37 @@ export type Database = {
         Args: { p_company_id: string }
         Returns: number
       }
+      wallet_ledger_balance: {
+        Args: { p_company: string; p_creator: string }
+        Returns: number
+      }
+      wallet_move: {
+        Args: { p_available: number; p_pending: number; p_wallet: string }
+        Returns: {
+          available_cents: number
+          company_id: string
+          creator_id: string
+          id: string
+          mercury_invite_id: string | null
+          mercury_invite_reminder_sent_at: string | null
+          mercury_invite_sent_at: string | null
+          mercury_invite_status: string
+          mercury_onboarded_at: string | null
+          mercury_onboarding_url: string | null
+          mercury_recipient_id: string | null
+          mercury_w9_status: string
+          payout_rail: string
+          payout_ready: boolean
+          pending_cents: number
+          stripe_connect_account_id: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "creator_wallets"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       withdraw_marketplace_application: {
         Args: { p_id: string }
         Returns: {
@@ -8072,6 +8821,7 @@ export type Database = {
           listing_id: string
           note: string | null
           origin: string
+          pay_terms: Json | null
           signature_svg: string | null
           signed_at: string | null
           signed_ip: string | null

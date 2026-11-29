@@ -1,26 +1,10 @@
 import { supabase } from './supabase';
-import { parseOverlayThemeColor } from './overlay-boxes';
 import { CREATOR_ROSTER_OR } from './active-mode';
 
 /** Web console for Brand Brain, features, team permissions and billing. */
 export const WEB_CONSOLE_URL = 'https://www.usenoni.app/admin';
 export const TERMS_URL = 'https://www.usenoni.app/terms';
-
-/**
- * TikTok's own text background palette, so a company theme reads like a
- * native caption. Content data stored on companies.settings, not UI colour.
- */
-export const TEXT_THEME_SWATCHES = [
-  '#EA403F',
-  '#FF933D',
-  '#F2CD46',
-  '#78C25E',
-  '#3496F0',
-  '#5756D4',
-  '#F7D7E9',
-  '#EB4C89',
-  '#000000',
-] as const;
+export const PRIVACY_URL = 'https://www.usenoni.app/privacy';
 
 export type TeamMember = {
   id: string;
@@ -34,14 +18,13 @@ export type InvitedManager = { id: string; email: string; createdAt: string };
 
 export type CompanySettingsSummary = {
   name: string;
-  themeColor: string | null;
   creatorCount: number;
 };
 
-/** The active company's name, post text theme and creator count. */
+/** The active company's name and creator count. */
 export async function fetchCompanySettings(companyId: string): Promise<CompanySettingsSummary> {
   const [company, creators] = await Promise.all([
-    supabase.from('companies').select('name, settings').eq('id', companyId).maybeSingle(),
+    supabase.from('companies').select('name').eq('id', companyId).maybeSingle(),
     supabase
       .from('company_roster')
       .select('id', { count: 'exact', head: true })
@@ -52,7 +35,6 @@ export async function fetchCompanySettings(companyId: string): Promise<CompanySe
   if (creators.error) throw creators.error;
   return {
     name: company.data?.name ?? 'Your company',
-    themeColor: parseOverlayThemeColor(company.data?.settings ?? null),
     creatorCount: creators.count ?? 0,
   };
 }
@@ -99,7 +81,7 @@ export async function listPendingManagerInvites(companyId: string): Promise<Invi
   return (data ?? []).map((r) => ({ id: r.id, email: r.email, createdAt: r.created_at }));
 }
 
-/** Emails a campaign manager invite for the company. Needs invite_members. */
+/** Emails a campaign manager invite for the company. Admins only. */
 export async function inviteManager(companyId: string, name: string, email: string): Promise<void> {
   const { data, error } = await supabase.functions.invoke('invite-campaign-manager', {
     body: { action: 'invite', company_id: companyId, role: 'campaign_manager', name, email },
@@ -116,6 +98,6 @@ export async function inviteManager(companyId: string, name: string, email: stri
 function friendlyInviteError(raw: string | undefined): string | null {
   if (!raw) return null;
   if (raw.includes('already a member')) return 'That person is already on this team.';
-  if (raw.includes('forbidden') || raw.includes('permission')) return 'You do not have permission to invite managers. Ask your company admin.';
+  if (raw.includes('forbidden') || raw.includes('permission')) return 'Only an admin can invite managers.';
   return raw;
 }

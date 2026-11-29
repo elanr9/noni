@@ -536,7 +536,7 @@ Deno.test('a voice answer with links becomes liked and disliked references the b
   const { db, admin, deps } = setup((call) => empty(offered(call)));
   const answered = await recordSurveyAnswer(admin, CO, 'voice', VOICE_ANSWER, USER, deps);
   const analysis = (url: string): ReferenceAnalysis => ({
-    version: 2, url, platform: 'tiktok', media: 'video', duration_ms: 20000, author: 'planner', caption: `caption for ${url}`, hashtags: [],
+    version: 3, brief_type: 'Talking Head', audio: 'speech', url, platform: 'tiktok', media: 'video', duration_ms: 20000, author: 'planner', caption: `caption for ${url}`, hashtags: [],
     metrics: { views: null, likes: null, comments: null, shares: null, saves: null }, posted_at: null, sound: { title: null, original: null },
     transcript: `Every sunday I plan the week. ${url}`, words: [], observed: { transcript: true, word_timings: false, frames: false },
     format: 'talking head', hook: { spoken: 'Every sunday I plan the week.', on_screen: null, visual: '', archetype: 'routine', ends_ms: 2000 },

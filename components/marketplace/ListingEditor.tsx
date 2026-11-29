@@ -4,7 +4,7 @@
 // one Save.
 import { useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, View } from 'react-native';
-import Animated, { ZoomIn } from 'react-native-reanimated';
+import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { BRAND_COLORS, NICHES, PAY_FLOORS, PLATFORMS, coverColor, type CardCampaign, type Listing } from '../../lib/marketplace';
 import type { ListingPatch } from '../../lib/marketplace-api';
@@ -66,7 +66,7 @@ export function ListingEditor({ listing, companyName, logoPath, startTab = 'card
   const [perK, setPerK] = useState(fromCents(listing.cents_per_1k_views));
   const [cap, setCap] = useState(fromCents(listing.view_pay_cap_cents));
   const [contractTitle, setContractTitle] = useState(listing.contract_title);
-  const [contract, setContract] = useState(listing.contract_body);
+  const [extra, setExtra] = useState(listing.extra_terms ?? '');
   const [open, setOpen] = useState(listing.status === 'open');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -114,8 +114,8 @@ export function ListingEditor({ listing, companyName, logoPath, startTab = 'card
         start_days: Math.min(60, Number(startDays) || 0),
         min_age: Math.max(18, Number(minAge) || 18),
         contract_title: contractTitle.trim(),
-        // An agreement nobody edited keeps following the campaign's numbers on the server.
-        ...(contract !== listing.contract_body ? { contract_body: contract } : {}),
+        // The standard terms are fixed (migration 187); the company adds its own section under them.
+        extra_terms: extra.trim(),
         status: open ? 'open' : listing.status === 'open' ? 'paused' : listing.status,
       });
     } catch (e) {
@@ -194,7 +194,7 @@ export function ListingEditor({ listing, companyName, logoPath, startTab = 'card
                         style={{ width: 36, height: 36, borderRadius: radius.pill, backgroundColor: hex, alignItems: 'center', justifyContent: 'center' }}
                       >
                         {on ? (
-                          <Animated.View entering={ZoomIn.springify().damping(11)}>
+                          <Animated.View entering={FadeIn.duration(180)}>
                             <Icon name="check" size={20} weight={700} color={color.white} />
                           </Animated.View>
                         ) : null}
@@ -267,15 +267,23 @@ export function ListingEditor({ listing, companyName, logoPath, startTab = 'card
             {tab === 'terms' ? (
               <>
                 <Field label="Title" value={contractTitle} onChange={setContractTitle} maxLength={80} />
-                <View style={{ height: 250, paddingHorizontal: 16, paddingVertical: 14, backgroundColor: color.card, borderRadius: radius.card, ...shadow.card }}>
+                <View style={{ height: 96, paddingHorizontal: 16, paddingVertical: 14, backgroundColor: color.card, borderRadius: radius.card, ...shadow.card }}>
                   <TextInput
-                    value={contract}
-                    onChangeText={setContract}
+                    value={extra}
+                    onChangeText={(v) => setExtra(v.slice(0, 4000))}
                     multiline
-                    accessibilityLabel="Agreement"
+                    placeholder="Your extra terms"
+                    accessibilityLabel="Your extra terms"
                     placeholderTextColor={color.grey3}
                     style={{ flex: 1, padding: 0, margin: 0, fontSize: 15, lineHeight: 20, color: color.ink, textAlignVertical: 'top' }}
                   />
+                </View>
+                <View style={{ height: 190, marginTop: 12, paddingHorizontal: 16, backgroundColor: color.card, borderRadius: radius.card, ...shadow.card }}>
+                  <ScrollView nestedScrollEnabled showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 14 }}>
+                    <Text accessibilityLabel="Agreement" style={{ fontSize: 14, lineHeight: 20, color: color.grey4 }}>
+                      {listing.contract_body}
+                    </Text>
+                  </ScrollView>
                 </View>
               </>
             ) : null}
@@ -327,9 +335,7 @@ function Stepper({ label, value, onChange }: { label: string; value: number; onC
     <View style={{ flex: 1, height: 56, flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 14, paddingRight: 8, backgroundColor: color.card, borderRadius: radius.card, ...shadow.card }}>
       <Text style={[text.meta, { flex: 1 }]}>{label}</Text>
       <StepButton icon="remove" label={`${label}, one less`} disabled={value <= 1} onPress={() => step(-1)} />
-      <Animated.Text key={value} entering={ZoomIn.springify().damping(12)} style={[num.sm, { width: 22, textAlign: 'center' }]}>
-        {value}
-      </Animated.Text>
+      <Text style={[num.sm, { width: 22, textAlign: 'center' }]}>{value}</Text>
       <StepButton icon="add" label={`${label}, one more`} disabled={value >= 7} onPress={() => step(1)} />
     </View>
   );

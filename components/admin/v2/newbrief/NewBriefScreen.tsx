@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Keyboard, ScrollView, Text, View } from 'react-native';
 import { useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { logBriefEdit, planOutline, referenceWithin, type Declined } from '../../../../lib/brief-ai';
+import { logBriefEdit } from '../../../../lib/brief-ai';
 import { clearDraft, loadDraft, saveDraft, WIZ_V, type WizardState } from '../../../../lib/brief-drafts';
 import { useLibStore } from '../../../../lib/brief-library-api';
-import { briefWord, emptyGuided, emptyLongText, newClip, outlineTwinId, uid, type Brief, type BriefKind, type BriefType, type GuidedState, type LongTextState } from '../../../../lib/brief-library';
+import { briefWord, emptyGuided, outlineLine, emptyLongText, newClip, outlineTwinId, uid, type Brief, type BriefKind, type BriefType, type GuidedState, type LongTextState } from '../../../../lib/brief-library';
 import { useKeyboardHeight } from '../../../../lib/keyboard';
 import { color, radius, shadow, text } from '../../../../theme/v2';
 import { postsForBrief, useV2Data } from '../../../../lib/v2-posts';
-import { Button, Icon, Press, TabPane, TextButton, UnderlineTabs, type IconName } from '../../../v2';
+import { Button, Icon, Press, SwipeTabs, TabPane, TextButton, UnderlineTabs, type IconName } from '../../../v2';
 import { BriefPostsPanel } from '../posts/BriefPostsPanel';
 import { LongTextView, OutlineView, TemplateView } from './BriefViews';
 import { toast } from '../../../v2/Toast';
@@ -29,26 +29,66 @@ const STEPS: Step[] = [
     key: 'type',
     title: 'Post type',
     options: [
-      { label: 'Talking Head', icon: 'record_voice_over', sub: 'Creator to camera' },
-      { label: 'Long Text', icon: 'subject', sub: 'Text on screen, voiceover under it' },
-      { label: 'Slideshow', icon: 'photo_library', sub: 'Images with text, swiped through' },
-      { label: 'Greenscreen', icon: 'wallpaper', sub: 'Creator over a screenshot or clip' },
+      { label: 'Talking Head', icon: 'record_voice_over' },
+      { label: 'Long Text', icon: 'subject' },
+      { label: 'Slideshow', icon: 'photo_library' },
+      { label: 'Greenscreen', icon: 'wallpaper' },
     ],
   },
   {
     key: 'kind',
     title: 'Which format?',
     options: [
-      { label: 'Guided', icon: 'format_list_numbered' as IconName, sub: 'Clips, overlays, teleprompter' },
-      { label: 'Outline', icon: 'segment', sub: 'Just a title and notes' },
+      { label: 'Guided', icon: 'format_list_numbered' as IconName },
+      { label: 'Outline', icon: 'segment' },
     ],
   },
   { key: 'compose' },
 ];
 
+/** What each format is, in the owner's words, shown full screen before a manager's first one. */
+const KIND_INTRO: Record<BriefKind, { title: string; body: string }> = {
+  Guided: {
+    title: "What's a guided post?",
+    body: 'Guided posts are templates your creators record clip by clip. You write the text on screen and a short teleprompter script for each clip, and your creators just film it!',
+  },
+  Outline: {
+    title: "What's an outline post?",
+    body: 'Outline posts are where your creators have much more freedom. You set a post title with some notes, and your creators film it however they want!',
+  },
+};
+
+/** A small picture of the format: three numbered clips with their text on screen, or a card with a title and notes. */
+function KindArt({ kind }: { kind: BriefKind }) {
+  if (kind === 'Guided') {
+    return (
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 32 }}>
+        {[1, 2, 3].map((n) => (
+          <View key={n} style={{ width: 72, height: 128, borderRadius: 14, backgroundColor: n === 2 ? color.blue : color.blueTint, alignItems: 'center', paddingTop: 22, transform: [{ translateY: n === 2 ? -8 : 0 }] }}>
+            <View style={{ width: 44, height: 12, borderRadius: radius.pill, backgroundColor: color.white }} />
+            <View style={{ position: 'absolute', bottom: 10, width: 24, height: 24, borderRadius: radius.pill, backgroundColor: color.white, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ fontSize: 13, lineHeight: 16, fontWeight: '800', color: color.blueDeep }}>{n}</Text>
+            </View>
+          </View>
+        ))}
+      </View>
+    );
+  }
+  return (
+    <View style={{ width: 220, padding: 18, borderRadius: radius.card, backgroundColor: color.card, gap: 10, marginBottom: 32, ...shadow.card }}>
+      <View style={{ width: '62%', height: 14, borderRadius: radius.pill, backgroundColor: color.blue }} />
+      <View style={{ width: '100%', height: 9, borderRadius: radius.pill, backgroundColor: color.grey2, marginTop: 4 }} />
+      <View style={{ width: '88%', height: 9, borderRadius: radius.pill, backgroundColor: color.grey2 }} />
+      <View style={{ width: '54%', height: 9, borderRadius: radius.pill, backgroundColor: color.grey2 }} />
+    </View>
+  );
+}
+
 export interface NewBriefScreenProps {
   /** `new` for a post from the Create button (its draft survives closing); a saved brief's id to edit it. */
   slot: string;
+  /** The format is already chosen: the format step is skipped and Long Text, which has none, is not offered. */
+  startKind?: BriefKind;
   /** Briefs tab root to land on after the celebration. */
   briefsHref: string;
   /** Route prefix for a post made from this brief, `<prefix>/<postId>`. */
@@ -60,7 +100,7 @@ export interface NewBriefScreenProps {
 
 /** The brief a saved template or outline reopens as. */
 function fromBrief(b: Brief): Pick<WizardState, 'g' | 'lt'> {
-  if (b.type === 'Long Text') {
+  if (b.type === 'Long Text' && b.kind === 'Guided') {
     return { lt: b.lt || { title: b.title, notes: b.notes || '', onScreen: b.clips?.[0]?.onScreen || b.title, doc: b.clips?.[0]?.doc || null } };
   }
   if (b.kind !== 'Guided') return {};
@@ -78,16 +118,16 @@ function fromBrief(b: Brief): Pick<WizardState, 'g' | 'lt'> {
   };
 }
 
-function draftOk(d: WizardState | null, existing: Brief | undefined): d is WizardState {
+/** A draft worth coming back to: something was written. Picks alone are not, so a new post starts at step 1. */
+function draftOk(d: WizardState | null): d is WizardState {
   if (!d) return false;
-  if (!existing) return true;
   if (d.g) return /\S/.test(d.g.title) || d.g.clips.some((c) => /\S/.test(c.text));
   if (d.lt) return /\S/.test(d.lt.title);
   return /\S/.test(d.title || '');
 }
 
 /** Create a post (type, format, compose) or edit a saved brief. Drafts persist per slot. */
-export function NewBriefScreen({ slot, briefsHref, postHref, userId = null, companyId = '' }: NewBriefScreenProps) {
+export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId = null, companyId = '' }: NewBriefScreenProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardHeight();
@@ -95,7 +135,9 @@ export function NewBriefScreen({ slot, briefsHref, postHref, userId = null, comp
   const saveBrief = useLibStore((s) => s.saveBrief);
   const removeBrief = useLibStore((s) => s.removeBrief);
   const setJustMade = useLibStore((s) => s.setJustMade);
-  const key = `${existing ? 'edit.' : ''}${slot}`;
+  // A post with its format fixed keeps its own draft, so it never opens or writes over the Create button's.
+  const fixedKind = existing ? undefined : startKind;
+  const key = `${existing ? 'edit.' : ''}${slot}${fixedKind ? `.${fixedKind}` : ''}`;
   const posts = useV2Data((s) => s.posts);
   const madeCount = existing ? postsForBrief(posts, existing).length : 0;
 
@@ -104,12 +146,16 @@ export function NewBriefScreen({ slot, briefsHref, postHref, userId = null, comp
   const [page, setPage] = useState<'brief' | 'posts'>('brief');
   const [editor, setEditor] = useState<{ clip: string | null } | null>(null);
   const [gai, setGai] = useState<AiState | null>(null);
-  const [oai, setOai] = useState(false);
-  const [outlineDone, setOutlineDone] = useState(0);
-  const [outlineNote, setOutlineNote] = useState<{ declined: Declined | null; referenceNote: string | null }>({ declined: null, referenceNote: null });
   const [party, setParty] = useState<{ id: string; twin: boolean } | null>(null);
   const [arm, setArm] = useState(false);
   const [saving, setSaving] = useState(false);
+  /** What this format is, before step 1 of a post whose format is fixed. */
+  const [intro, setIntro] = useState(false);
+  // The library is otherwise loaded by the Briefs tab only. Opened from the setup list before that tab
+  // was ever visited, it had no company and every save was refused.
+  useEffect(() => {
+    if (companyId && useLibStore.getState().companyId !== companyId) void useLibStore.getState().load(companyId);
+  }, [companyId]);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const advancing = useRef(false);
   useEffect(() => {
@@ -123,18 +169,20 @@ export function NewBriefScreen({ slot, briefsHref, postHref, userId = null, comp
     void loadDraft(key).then((d) => {
       if (!live) return;
       const ex = useLibStore.getState().briefs.find((b) => b.id === slot);
-      // A saved brief always opens as saved; only a new post resumes its draft.
-      const init: WizardState = !ex && draftOk(d, ex)
+      // A saved brief always opens as saved; only a new post resumes its draft, and only one with writing in it.
+      const init: WizardState = !ex && draftOk(d)
         ? d
         : ex
-          ? { v: WIZ_V, step: 2, type: ex.type, kind: ex.type === 'Long Text' ? 'Long Text' : ex.kind, title: ex.title, notes: ex.notes, link: ex.link || '', music: !!ex.audio && ex.audio.mode !== 'none', g: null, lt: null, ...fromBrief(ex) }
-          : { v: WIZ_V, step: 0 };
-      setSt(ex ? { ...init, step: 2, type: ex.type, kind: ex.type === 'Long Text' ? 'Long Text' : ex.kind, editingExisting: true } : init);
+          ? { v: WIZ_V, step: 2, type: ex.type, kind: ex.type === 'Long Text' && ex.kind === 'Guided' ? 'Long Text' : ex.kind, title: ex.title, notes: ex.notes, link: ex.link || '', music: !!ex.audio && ex.audio.mode !== 'none', g: null, lt: null, ...fromBrief(ex) }
+          : { v: WIZ_V, step: 0, ...(fixedKind ? { kind: fixedKind } : {}) };
+      // Unfinished writing goes straight back to where it was.
+      setIntro(!!fixedKind && init.step === 0);
+      setSt(ex ? { ...init, step: 2, type: ex.type, kind: ex.type === 'Long Text' && ex.kind === 'Guided' ? 'Long Text' : ex.kind, editingExisting: true } : init);
     });
     return () => {
       live = false;
     };
-  }, [key, slot]);
+  }, [key, slot, fixedKind]);
 
   // Persist on every change, debounced a little. A saved brief only drafts while editing.
   useEffect(() => {
@@ -147,15 +195,35 @@ export function NewBriefScreen({ slot, briefsHref, postHref, userId = null, comp
 
   if (!st) return <View style={{ flex: 1, backgroundColor: color.bg }} />;
 
+  if (intro && fixedKind) {
+    const about = KIND_INTRO[fixedKind];
+    return (
+      <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
+        <View style={{ height: 52, justifyContent: 'center', paddingLeft: 4 }}>
+          <Press accessibilityRole="button" accessibilityLabel="Close" onPress={() => router.back()} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="close" size={26} color={color.ink} />
+          </Press>
+        </View>
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 28, paddingBottom: 40 }}>
+          <KindArt kind={fixedKind} />
+          <Text style={[text.title, { textAlign: 'center' }]}>{about.title}</Text>
+          <Text style={{ marginTop: 14, fontSize: 18, lineHeight: 26, fontWeight: '500', textAlign: 'center', color: color.grey4 }}>{about.body}</Text>
+        </View>
+        <View style={{ flexDirection: 'row', paddingHorizontal: 20, paddingBottom: Math.max(insets.bottom, 20) }}>
+          <Button label="Get started" onPress={() => setIntro(false)} />
+        </View>
+      </View>
+    );
+  }
+
   const step = STEPS[st.step];
   const compose = step.key === 'compose';
-  const longText = st.type === 'Long Text';
   const guided = compose && st.kind === 'Guided';
   const isLong = compose && st.kind === 'Long Text';
   const type = (st.type ?? 'Talking Head') as BriefType;
   const g: GuidedState = st.g ?? emptyGuided();
   const lt: LongTextState = st.lt ?? emptyLongText();
-  const dots = longText ? [0, 2] : [0, 1, 2];
+  const dots = fixedKind ? [0, 2] : [0, 1, 2];
   const val = compose
     ? guided
       ? /\S/.test(g.title) && g.clips.some((c) => /\S/.test(c.text) || /\S/.test(c.onScreen) || !!c.doc?.texts.some((t) => /\S/.test(t.text)))
@@ -167,7 +235,10 @@ export function NewBriefScreen({ slot, briefsHref, postHref, userId = null, comp
   const next = () =>
     setSt((x) => {
       if (!x) return x;
-      if (x.step === 0 && x.type === 'Long Text') return { ...x, kind: 'Long Text', step: 2 };
+      // A guided Long Text has a form of its own (one clip, its text); an outline one is a plain outline.
+      const kindOf = (k: WizardState['kind']) => (x.type === 'Long Text' && k === 'Guided' ? 'Long Text' : k);
+      if (x.step === 0 && fixedKind) return { ...x, kind: kindOf(fixedKind), step: 2 };
+      if (x.step === 1) return { ...x, kind: kindOf(x.kind), step: 2 };
       return { ...x, step: Math.min(2, x.step + 1) as WizardState['step'] };
     });
   const pick = (v: string) => {
@@ -187,27 +258,7 @@ export function NewBriefScreen({ slot, briefsHref, postHref, userId = null, comp
       router.back();
       return;
     }
-    setSt((x) => (x ? { ...x, step: (x.step === 2 && x.type === 'Long Text' ? 0 : x.step - 1) as WizardState['step'] } : x));
-  };
-
-  const fillOutline = async () => {
-    if (oai) return;
-    setOai(true);
-    setOutlineNote({ declined: null, referenceNote: null });
-    try {
-      // The post behind the link is read from the moment it is pasted; give it a moment when it is not done yet.
-      if (st.link) await referenceWithin(st.link, 90_000);
-      const f = await planOutline({ title: st.title || '', link: st.link || '', notes: st.notes || '' });
-      setOutlineNote({ declined: f.declined, referenceNote: f.referenceNote });
-      if (!f.declined) {
-        setSt((x) => (x ? { ...x, title: (x.title || '').trim() || f.title, notes: f.notes || x.notes, filled: true } : x));
-        setOutlineDone((k) => k + 1);
-      }
-    } catch {
-      toast.error("Couldn't write the outline. Check your connection and try again.", { label: 'Retry', onPress: () => void fillOutline() });
-    } finally {
-      setOai(false);
-    }
+    setSt((x) => (x ? { ...x, step: (x.step === 2 && fixedKind ? 0 : x.step - 1) as WizardState['step'] } : x));
   };
 
   const celebrate = (id: string, twin: boolean) => {
@@ -224,7 +275,8 @@ export function NewBriefScreen({ slot, briefsHref, postHref, userId = null, comp
         } catch {
           // already at the root
         }
-        router.navigate(briefsHref as Href);
+        // Made from the onboarding list: back to it, where the step now shows done.
+        router.navigate((fixedKind ? '/(admin)/(tabs)' : briefsHref) as Href);
       }, 2300),
     );
   };
@@ -256,6 +308,8 @@ export function NewBriefScreen({ slot, briefsHref, postHref, userId = null, comp
 
   const finish = async () => {
     if (saving) return;
+    // The keyboard would sit over the result of the save.
+    Keyboard.dismiss();
     const by = { userId, name: 'You' };
     const id = existing ? existing.id : slot === 'new' ? uid() : slot;
     if (guided) {
@@ -268,6 +322,7 @@ export function NewBriefScreen({ slot, briefsHref, postHref, userId = null, comp
           kind: 'Guided',
           title: g.title.trim(),
           notes,
+          outlineNotes: outlineLine(g.title, g.outlineNote),
           link: g.link || '',
           g,
           audio: g.audio,
@@ -281,7 +336,7 @@ export function NewBriefScreen({ slot, briefsHref, postHref, userId = null, comp
       return;
     }
     if (isLong) {
-      const { synced } = saveBrief({ id, type: 'Long Text', kind: 'Guided', noTwin: true, title: lt.title.trim(), notes: lt.notes || '', lt, clips: [newClip(lt.notes || '', { onScreen: lt.onScreen, doc: lt.doc || null })] }, by);
+      const { synced } = saveBrief({ id, type: 'Long Text', kind: 'Guided', noTwin: true, title: lt.title.trim(), notes: lt.notes || '', lt, clips: [newClip(lt.notes || '', { onScreen: lt.onScreen, doc: null })] }, by);
       await afterSave(synced, id, false);
       return;
     }
@@ -296,6 +351,8 @@ export function NewBriefScreen({ slot, briefsHref, postHref, userId = null, comp
         notes,
         audio: { mode: st.music ? 'creator' : 'none', track: null },
         link: (st.link || '').trim(),
+        // A Long Text outline is still the 6 second clip: one empty clip, the creator writes the text.
+        ...(type === 'Long Text' ? { clips: [newClip('', { onScreen: '', doc: null })] } : {}),
       },
       by,
     );
@@ -318,7 +375,7 @@ export function NewBriefScreen({ slot, briefsHref, postHref, userId = null, comp
   };
 
   const word = existing ? briefWord(existing) : '';
-  const busy = oai || !!gai;
+  const busy = !!gai;
   const viewing = !!existing && !editMode;
   const showPosts = viewing && page === 'posts';
   const updateG = (fn: (cur: GuidedState) => GuidedState) => setSt((x) => (x ? { ...x, g: fn(x.g ?? emptyGuided()) } : x));
@@ -362,6 +419,7 @@ export function NewBriefScreen({ slot, briefsHref, postHref, userId = null, comp
         </View>
       ) : null}
 
+      <SwipeTabs keys={['brief', 'posts'] as const} value={page} onChange={setPage} enabled={viewing} style={{ flex: 1 }}>
       {showPosts && existing ? (
         <TabPane k="posts">
           <BriefPostsPanel brief={existing} onOpen={(p) => router.push(`${postHref}/${p.id}` as Href)} />
@@ -390,14 +448,9 @@ export function NewBriefScreen({ slot, briefsHref, postHref, userId = null, comp
             <LongTextForm lt={lt} set={setLt} ai={gai} setAi={setGai} editingExisting={!!st.editingExisting} />
           ) : (
             <OutlineForm
-              st={{ title: st.title || '', notes: st.notes || '', link: st.link || '', music: !!st.music, filled: !!st.filled }}
+              st={{ title: st.title || '', notes: st.notes || '' }}
               set={(p) => patch(p)}
-              ai={oai}
-              onFill={() => void fillOutline()}
-              doneKey={outlineDone}
               editingExisting={!!st.editingExisting}
-              declined={outlineNote.declined}
-              referenceNote={outlineNote.referenceNote}
             />
           )}
         </TabPane>
@@ -405,13 +458,14 @@ export function NewBriefScreen({ slot, briefsHref, postHref, userId = null, comp
         <TabPane k={`step${st.step}`}>
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 8, paddingHorizontal: 20, paddingBottom: 24 }}>
             <Text style={[text.meta, { fontWeight: '600' }]}>
-              Step {st.step + 1} of {longText && st.step ? 2 : dots.length}
+              Step {st.step + 1} of {dots.length}
             </Text>
             <Text style={[text.title, { marginTop: 6, marginBottom: 20 }]}>{step.title}</Text>
-            <OptionCards options={step.options} value={st[step.key]} onPick={pick} grid={step.options.length > 2} />
+            <OptionCards options={step.options} value={step.key === 'kind' && st.kind === 'Long Text' ? 'Guided' : st[step.key]} onPick={pick} grid={step.options.length > 2} />
           </ScrollView>
         </TabPane>
       )}
+      </SwipeTabs>
 
       {compose && !showPosts ? (
         <View style={{ flexDirection: 'row', paddingTop: 12, paddingHorizontal: 20, paddingBottom: keyboard ? 12 : Math.max(insets.bottom, 20) + 14, backgroundColor: color.card, ...shadow.footer }}>
@@ -442,7 +496,7 @@ export function NewBriefScreen({ slot, briefsHref, postHref, userId = null, comp
         />
       ) : null}
 
-      {party ? <Celebration twin={party.twin} /> : null}
+      {party ? <Celebration twin={party.twin} title={fixedKind ? `First ${fixedKind.toLowerCase()} post made!` : undefined} sub={fixedKind ? '' : undefined} /> : null}
     </View>
   );
 }

@@ -92,6 +92,24 @@ export async function loadPayoutSummary(companyId: string, creatorId: string): P
   return { wallet, payouts, paidCents };
 }
 
+/** One summary over several companies: balances added, payouts side by side, ready only when every wallet is. */
+export async function loadPayoutSummaryAll(companyIds: string[], creatorId: string): Promise<PayoutSummary | null> {
+  if (companyIds.length === 0) return null;
+  if (companyIds.length === 1) return loadPayoutSummary(companyIds[0], creatorId);
+  const parts = await Promise.all(companyIds.map((id) => loadPayoutSummary(id, creatorId)));
+  const first = parts[0].wallet;
+  const wallet: CreatorWallet = {
+    ...first,
+    available_cents: parts.reduce((n, p) => n + p.wallet.available_cents, 0),
+    pending_cents: parts.reduce((n, p) => n + p.wallet.pending_cents, 0),
+    payout_ready: parts.every((p) => p.wallet.payout_ready),
+    mercury_onboarding_url: parts.find((p) => p.wallet.mercury_onboarding_url)?.wallet.mercury_onboarding_url ?? null,
+    mercury_invite_sent_at: parts.find((p) => p.wallet.mercury_invite_sent_at)?.wallet.mercury_invite_sent_at ?? null,
+  };
+  const payouts = parts.flatMap((p) => p.payouts).sort((x, y) => (y.created_at ?? '').localeCompare(x.created_at ?? ''));
+  return { wallet, payouts, paidCents: parts.reduce((n, p) => n + p.paidCents, 0) };
+}
+
 /** Completed payouts whose day falls in [from, to), cents. */
 export function paidBetween(payouts: Payout[], from: Date, to: Date): number {
   return payouts.reduce((n, p) => {

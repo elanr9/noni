@@ -651,7 +651,7 @@ export async function listManagerInbox(
       if (row.lastMessageAt !== null || channel === undefined) return row;
       const creator = others.find((m) => m.id === channel.created_by);
       const preview = channel.is_general
-        ? 'Everyone on the team is here.'
+        ? ''
         : channel.created_by === myId || creator === undefined
           ? 'You created this channel.'
           : `${firstName(creator.name)} created this channel.`;

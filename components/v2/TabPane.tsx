@@ -1,8 +1,9 @@
 import { useEffect, type ReactNode } from 'react';
-import type { StyleProp, ViewStyle } from 'react-native';
+import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { motion } from '../../theme/v2';
+import { useInTabSwitch } from './SwipeTabs';
 
 export interface TabPaneProps {
   /** Key of the content shown. A change remounts the pane and replays the entrance. */
@@ -23,10 +24,16 @@ export function TabPane({ k, children, style, duration = motion.tabIn }: TabPane
 }
 
 function TabPaneInner({ children, style, duration }: { children: ReactNode; style?: StyleProp<ViewStyle>; duration: number }) {
-  const t = useSharedValue(0);
+  // Inside SwipeTabs a tab switch already carries the pane in; a second entrance on top would fight it.
+  const carried = useInTabSwitch();
+  const t = useSharedValue(carried ? 1 : 0);
   useEffect(() => {
     t.set(withTiming(1, { duration, easing: motion.tabEase }));
   }, [t, duration]);
   const animated = useAnimatedStyle(() => ({ opacity: t.get(), transform: [{ translateY: 6 * (1 - t.get()) }] }));
-  return <Animated.View style={[{ flex: 1, minHeight: 0 }, style, animated]}>{children}</Animated.View>;
+  // On the phone `flex: 1` pins the basis to 0 and a later `flexBasis: 'auto'` does not undo it, so a pane
+  // that asks to hug its content (flexGrow 0) would collapse to nothing. Those panes get no flex at all.
+  const flat = StyleSheet.flatten(style) ?? {};
+  const hug = flat.flexGrow === 0 || flat.flex === 0;
+  return <Animated.View style={[hug ? null : { flex: 1, minHeight: 0 }, style, hug ? { flexGrow: 0, flexShrink: 0, flexBasis: undefined } : null, animated]}>{children}</Animated.View>;
 }

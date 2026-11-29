@@ -11,9 +11,10 @@ import { fetch as expoFetch } from 'expo/fetch';
 import { File } from 'expo-file-system';
 import { Platform } from 'react-native';
 
-import { LONG_TEXT_NOTES, callAi, guidedPlanOf, type FillResponse, type GuidedPlan } from './brief-ai';
+import { callAi, guidedPlanOf, type FillResponse, type GuidedPlan } from './brief-ai';
+import { LONG_TEXT_NOTES } from './long-text';
 import type { SaveBriefInput } from './brief-library-api';
-import { emptyGuided, newClip, uid, type BriefType, type GuidedState } from './brief-library';
+import { emptyGuided, newClip, outlineLine, uid, type BriefType, type GuidedState } from './brief-library';
 import { supabase } from './supabase';
 
 export const IMPORT_BUCKET = 'brief-imports';
@@ -35,7 +36,7 @@ export type ImportSource =
   | { id: string; kind: 'link'; name: string; url: string };
 
 /** A post as the server names it. Sent back as it came when the post is written. */
-export type PlannedPost = { index: number; title: string; type: BriefType; origin: 'document' | 'new'; angle: string; hook: string; source?: string; direction?: string };
+export type PlannedPost = { index: number; title: string; type: BriefType; origin: 'document' | 'new'; angle: string; hook: string; source?: string; direction?: string; /** The example video the brief points to for this post. */ link?: string };
 export type Skipped = { name: string; reason: string };
 export type ImportPlanResult = { importId: string; count: number; skipped: Skipped[] };
 
@@ -50,7 +51,7 @@ export type PlanHandlers = {
   signal?: AbortSignal;
 };
 
-export type WrittenPost = { index: number; type: BriefType; plan: GuidedPlan };
+export type WrittenPost = { index: number; type: BriefType; plan: GuidedPlan; /** The example video the brief points to for this post. */ link?: string };
 
 /** What the picker offers: documents, slides, sheets, text and pictures of pages. */
 const PICK_TYPES = [
@@ -141,7 +142,7 @@ function postOf(data: Record<string, unknown>): PlannedPost | null {
   const title = text(data.title).trim();
   if (!Number.isInteger(index) || index < 0 || !title) return null;
   const type = TYPES.includes(data.type as BriefType) ? (data.type as BriefType) : 'Talking Head';
-  return { index, title, type, origin: data.origin === 'new' ? 'new' : 'document', angle: text(data.angle), hook: text(data.hook), source: text(data.source), direction: text(data.direction) };
+  return { index, title, type, origin: data.origin === 'new' ? 'new' : 'document', angle: text(data.angle), hook: text(data.hook), source: text(data.source), direction: text(data.direction), link: text(data.link) };
 }
 
 /**
@@ -232,7 +233,7 @@ export async function writeImportPost(importId: string, post: PlannedPost): Prom
   const res = await callAi<FillResponse>('brief-import', { action: 'write', import_id: importId, post }, WRITE_TIMEOUT_MS);
   const plan = guidedPlanOf(res, emptyGuided(), post.type);
   if (!plan.clips.length) throw new Error('empty plan');
-  return { index: post.index, type: post.type, plan: { ...plan, title: plan.title || post.title } };
+  return { index: post.index, type: post.type, plan: { ...plan, title: plan.title || post.title }, link: post.link || '' };
 }
 
 /** The manager saved or left: the uploaded files are removed. Never throws. */
@@ -256,7 +257,7 @@ export async function pool<T>(items: T[], limit: number, work: (item: T) => Prom
 /** A written post as the template it becomes: what the review shows, and what the editor changes. */
 export function guidedOf(post: WrittenPost): GuidedState {
   const { plan } = post;
-  return { ...emptyGuided(), title: plan.title.trim(), phrase: plan.phrase, clips: plan.clips, caption: plan.caption, tags: plan.tags, angle: plan.angle, ai: plan.ai, filled: true };
+  return { ...emptyGuided(), title: plan.title.trim(), link: post.link || '', phrase: plan.phrase, clips: plan.clips, caption: plan.caption, tags: plan.tags, angle: plan.angle, outlineNote: plan.outlineNote, ai: plan.ai, filled: true };
 }
 
 /** A written post as the Briefs library saves it: the same shape Create writes after Fill in with AI. `edited` is the template after the manager changed it in review. */
@@ -266,8 +267,8 @@ export function importSaveInput(post: WrittenPost, id: string = uid(), edited?: 
   if (type === 'Long Text') {
     const first = (edited?.clips ?? plan.clips)[0];
     const onScreen = first?.doc?.texts[0]?.text ?? first?.onScreen ?? '';
-    const lt = { title, onScreen, notes: LONG_TEXT_NOTES, doc: first?.doc ?? null, ai: plan.ai };
-    return { id, type, kind: 'Guided', noTwin: true, title, notes: lt.notes, lt, clips: [newClip(lt.notes, { onScreen, doc: lt.doc })] };
+    const lt = { title, onScreen, notes: LONG_TEXT_NOTES, doc: null, ai: plan.ai };
+    return { id, type, kind: 'Guided', noTwin: true, title, notes: lt.notes, lt, clips: [newClip(lt.notes, { onScreen, doc: null })] };
   }
   const g: GuidedState = edited ?? guidedOf(post);
   const phrase = (g.phrase || g.title).trim();
@@ -278,7 +279,8 @@ export function importSaveInput(post: WrittenPost, id: string = uid(), edited?: 
     kind: 'Guided',
     title,
     notes,
-    link: '',
+    outlineNotes: outlineLine(title, g.outlineNote),
+    link: g.link || '',
     g,
     audio: g.audio,
     caption: g.caption,

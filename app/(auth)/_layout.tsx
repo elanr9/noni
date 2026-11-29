@@ -14,7 +14,7 @@ export default function AuthLayout() {
 
   if (session) {
     const dest = destinationForProfile(profile, true, activeMode);
-    if (dest !== '/(auth)/login' && dest !== '/(auth)/invite-required') {
+    if (dest !== '/(auth)/login' && dest !== '/(auth)/invite-required' && dest !== '/(auth)/get-started') {
       return <Redirect href={dest} />;
     }
   }
@@ -26,6 +26,9 @@ export default function AuthLayout() {
         animation: screenTransition.push,
         animationDuration: motion.base,
       }}
-    />
+    >
+      {/* No swipe back on the chat: the age track is dragged sideways from the screen's left edge, and that drag must never close the chat. The back arrow still leaves. */}
+      <Stack.Screen name="get-started" options={{ gestureEnabled: false }} />
+    </Stack>
   );
 }

@@ -11,6 +11,7 @@ import { CreatorSlides } from '../../../components/creator/v2/slides/CreatorSlid
 import { Button, Icon } from '../../../components/v2';
 import { useAuth } from '../../../lib/auth';
 import { useLibStore } from '../../../lib/brief-library-api';
+import { useCreatorBrief } from '../../../lib/post-variant-api';
 import { ensureCreatorPost, getOpenCreatorPost } from '../../../lib/creator-posts-api';
 import { submitSlideshow } from '../../../lib/submissions';
 import { creatorById, useV2Data } from '../../../lib/v2-posts';
@@ -23,14 +24,15 @@ export default function SlidesRoute() {
   const companyId = profile?.active_company_id;
   const load = useLibStore((s) => s.load);
   const loaded = useLibStore((s) => s.loaded);
-  const brief = useLibStore((s) => s.briefs.find((b) => b.id === id));
+  // The slides open with this creator's own order and wording.
+  const { brief, ready } = useCreatorBrief(id);
   const creators = useV2Data((s) => s.creators);
 
   useEffect(() => {
     if (companyId) void load(companyId);
   }, [companyId, load]);
 
-  if (!brief || !profile || !companyId) {
+  if (!brief || !profile || !companyId || !ready) {
     const missing = loaded && !!profile && !brief;
     return (
       <View style={{ flex: 1, backgroundColor: color.ink, alignItems: 'center', justifyContent: 'center', padding: 32 }}>

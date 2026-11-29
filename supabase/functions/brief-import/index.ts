@@ -22,7 +22,7 @@
 
 import { addSource } from '../_shared/ai/brain.ts';
 import { type ImportPlan, type ImportPost, type ImportRules, ImportUnreadableError, liftRules, listPosts, tidyPost, writeImport } from '../_shared/ai/briefImport.ts';
-import { DocReadError, type ImageType, type ReadDoc, readBytes, readLink, toBase64 } from '../_shared/ai/docText.ts';
+import { DocReadError, type ImageType, type ReadDoc, readFile, readLinkAll, toBase64 } from '../_shared/ai/docText.ts';
 import { adminClient, authenticate, handleCors, jsonResponse, type SseEmit, sseResponse, streamJsonResponse, wantsSse } from '../_shared/wp8.ts';
 
 const BUCKET = 'brief-imports';
@@ -42,7 +42,8 @@ type Body = {
 
 /** A document as the import row keeps it, so every write can read it again. */
 type StoredSource =
-  | { kind: 'text'; name: string; text: string }
+  // A Word file, a sheet or a text file is kept as its text; `path` is the upload it was read from, removed when the import is done.
+  | { kind: 'text'; name: string; text: string; path?: string }
   | { kind: 'pdf'; name: string; path: string }
   | { kind: 'image'; name: string; path: string; mediaType: ImageType };
 
@@ -61,7 +62,7 @@ function fromBase64(b64: string): Uint8Array {
 /** Where each document can be read again: text in the row, files in the bucket. */
 async function storeSources(admin: Admin, companyId: string, importId: string, docs: { doc: ReadDoc; path: string | null }[]): Promise<StoredSource[]> {
   return await Promise.all(docs.map(async ({ doc, path }, i): Promise<StoredSource> => {
-    if (doc.kind === 'text') return { kind: 'text', name: doc.name, text: doc.text };
+    if (doc.kind === 'text') return { kind: 'text', name: doc.name, text: doc.text, ...(path ? { path } : {}) };
     let at = path;
     if (!at) {
       // A file that came from a link has no copy in the bucket yet.
@@ -136,6 +137,7 @@ Deno.serve(async (req) => {
         clips: result.clips,
         caption: result.caption,
         tags: result.tags,
+        outline_note: result.outline_note ?? '',
         angle: result.angle,
         hooks: result.hooks,
         kill_reason: null,
@@ -177,25 +179,26 @@ Deno.serve(async (req) => {
         try {
           const { data, error } = await admin.storage.from(BUCKET).download(f.path);
           if (error || !data) throw new DocReadError(`${name} did not finish uploading. Try it again.`);
-          return { doc: readBytes(new Uint8Array(await data.arrayBuffer()), name, f.mime), path: f.path as string | null };
+          // The upload is the file itself; what is found inside it (pictures, link addresses) has no copy in the bucket yet.
+          return readFile(new Uint8Array(await data.arrayBuffer()), name, f.mime).map((doc, i) => ({ doc, path: i === 0 ? (f.path as string | null) : null, main: i === 0 }));
         } catch (e) {
           console.error('brief-import: file not read', name, e);
           skipped.push({ name, reason: reasonOf(e, `${name} could not be read. Export it as a PDF and try again.`) });
-          return null;
+          return [];
         }
       }),
       ...links.map(async (link) => {
         try {
-          return { doc: await readLink(link), path: null as string | null };
+          return (await readLinkAll(link)).map((doc, i) => ({ doc, path: null as string | null, main: i === 0 }));
         } catch (e) {
           console.error('brief-import: link not read', link, e);
           skipped.push({ name: link, reason: reasonOf(e, 'That link could not be read. Add the file instead.') });
-          return null;
+          return [];
         }
       }),
-    ])).filter((d): d is { doc: ReadDoc; path: string | null } => !!d);
+    ])).flat();
 
-    emit('sources', { read: read.map((r) => ({ name: r.doc.name, kind: r.doc.kind })), skipped });
+    emit('sources', { read: read.filter((r) => r.main).map((r) => ({ name: r.doc.name, kind: r.doc.kind })), skipped });
     if (!read.length) throw new Error(skipped[0]?.reason ?? 'Nothing could be read.');
     const docs = read.map((r) => r.doc);
     const importId = crypto.randomUUID();
@@ -220,8 +223,8 @@ Deno.serve(async (req) => {
       await admin.from('brief_imports').update({ plan: { ...rules, posts } satisfies ImportPlan }).eq('id', importId);
 
       // What the brief says is company knowledge: the brain reads it on its next scan.
-      for (const d of docs) {
-        if (d.kind !== 'text') continue;
+      for (const { doc: d, main } of read) {
+        if (d.kind !== 'text' || !main) continue;
         void addSource(admin, { companyId, kind: 'upload', content: d.text, title: d.name, createdBy: caller.userId, meta: { via: 'brief-import', import_id: importId } })
           .catch((e) => console.error('brief-import: brain source not added', e));
       }

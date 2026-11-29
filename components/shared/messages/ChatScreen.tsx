@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Image, ScrollView, Text, TextInput, View,
+import { ActivityIndicator, Image, Platform, ScrollView, Text, TextInput, View,
   type ScrollViewInstance, type TextInputInstance,
 } from 'react-native';
-import Animated, { FadeIn, FadeInDown, FadeOut, LinearTransition } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeInDown, FadeOut, LinearTransition, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { MessageExtras, PostState } from '../../../lib/admin-messages-extras';
@@ -13,7 +13,7 @@ import { color, motion, radius, shadow, text, type Tone } from '../../../theme/v
 import { Avatar, Button, Chip, Icon, Press, Skeleton, Thumb } from '../../v2';
 import { HashDisc } from './InboxScreen';
 import { MediaViewer } from './MediaViewer';
-import { bubbleAt } from './model';
+import { bubbleAt, needsStamp, stampAt } from './model';
 
 export type ChatHeader = {
   name: string;
@@ -67,9 +67,13 @@ export interface ChatScreenProps {
 }
 
 const BUBBLE_MAX = 280;
+const BUBBLE_R = 20;
+const BUBBLE_TIGHT = 6;
+const INPUT_MIN = 44;
+const INPUT_MAX = 128;
 
 /** Pinned header and composer; only the thread scrolls. New rows scroll into view. */
-export function ChatScreen({ header, messages, error, onReload, onBack, onHeaderPress, onSend, onRetry, onOpenPost, describePost, onAttach, pendingPost, placeholder = 'Message', above, showAuthors, extras, onLongPressMessage, onToggleReaction, replyingTo, emptyText = 'No messages yet. Say hi.' }: ChatScreenProps) {
+export function ChatScreen({ header, messages, error, onReload, onBack, onHeaderPress, onSend, onRetry, onOpenPost, describePost, onAttach, pendingPost, placeholder = 'Message', above, showAuthors, extras, onLongPressMessage, onToggleReaction, replyingTo, emptyText = 'No messages yet' }: ChatScreenProps) {
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardHeight();
   const [draft, setDraft] = useState('');
@@ -95,10 +99,13 @@ export function ChatScreen({ header, messages, error, onReload, onBack, onHeader
     if (replyingTo) inputRef.current?.focus();
   }, [replyingTo]);
 
+  const pop = useSharedValue(1);
+  const sendStyle = useAnimatedStyle(() => ({ transform: [{ scale: pop.get() }] }));
   const send = () => {
     const body = draft.trim();
     if (!body) return;
     setDraft('');
+    pop.set(withSequence(withTiming(0.8, { duration: motion.press }), withSpring(1, { stiffness: 420, damping: 14 })));
     onSend(body);
   };
   const canSend = draft.trim().length > 0;
@@ -130,7 +137,7 @@ export function ChatScreen({ header, messages, error, onReload, onBack, onHeader
       <ScrollView
         ref={scrollRef}
         style={{ flex: 1, minHeight: 0 }}
-        contentContainerStyle={{ paddingTop: 16, paddingHorizontal: 20, paddingBottom: 12, gap: 4, flexGrow: 1 }}
+        contentContainerStyle={{ paddingTop: 16, paddingHorizontal: 16, paddingBottom: 12, gap: 2, flexGrow: 1 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         showsVerticalScrollIndicator={false}
@@ -140,7 +147,6 @@ export function ChatScreen({ header, messages, error, onReload, onBack, onHeader
             <Animated.View entering={FadeIn.duration(motion.tabIn)} style={{ alignItems: 'center', gap: 12, marginTop: 40, paddingHorizontal: 24 }}>
               <Icon name="cloud_off" size={36} color={color.grey3} />
               <Text style={[text.row, { textAlign: 'center' }]}>Could not load this chat</Text>
-              <Text style={[text.body, { color: color.grey4, textAlign: 'center' }]}>Check your connection and try again.</Text>
               {onReload ? <Button pill variant="secondary" icon="refresh" label="Try again" onPress={onReload} /> : null}
             </Animated.View>
           ) : (
@@ -151,19 +157,25 @@ export function ChatScreen({ header, messages, error, onReload, onBack, onHeader
             </>
           )
         ) : messages.length === 0 ? (
-          <Animated.View entering={FadeIn.duration(motion.tabIn)} style={{ alignItems: 'center', gap: 8, marginTop: 40, paddingHorizontal: 24 }}>
-            <Icon name="chat_bubble" size={36} color={color.grey3} />
-            <Text style={[text.body, { color: color.grey4, textAlign: 'center' }]}>{emptyText}</Text>
+          <Animated.View entering={FadeIn.duration(motion.tabIn)} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+            {header.channel ? <HashDisc size={72} /> : <Avatar name={header.name} photo={header.photo} tone={header.tone ?? 'blue'} size={72} ring={false} />}
+            <Text style={[text.row, { color: color.grey4, textAlign: 'center' }]}>{emptyText}</Text>
           </Animated.View>
         ) : (
           messages.map((m, i) => {
             const prev = messages[i - 1];
             const next = messages[i + 1];
-            const newGroup = !prev || prev.authorId !== m.authorId || prev.mine !== m.mine;
-            const endGroup = !next || next.authorId !== m.authorId || next.mine !== m.mine;
-            if (m.eventLabel && !m.post) {
-              return <EventRow key={m.id} label={m.eventLabel} tone={m.eventTone ?? 'grey'} notes={m.notes} at={m.at} author={m.authorName} />;
+            const isEvent = (r: ChatRow | undefined) => !!r && !!r.eventLabel && !r.post;
+            const stamp = needsStamp(prev?.at, m.at);
+            const newGroup = stamp || !prev || isEvent(prev) || prev.authorId !== m.authorId || prev.mine !== m.mine;
+            const endGroup = !next || isEvent(next) || next.authorId !== m.authorId || next.mine !== m.mine || needsStamp(m.at, next.at);
+            if (isEvent(m)) {
+              return <EventRow key={m.id} label={m.eventLabel as string} tone={m.eventTone ?? 'grey'} notes={m.notes} at={m.at} author={m.authorName} />;
             }
+            // The sender's side stays tight between bubbles of one group; the group's outer corners stay round.
+            const top = newGroup ? BUBBLE_R : BUBBLE_TIGHT;
+            const bottom = endGroup ? BUBBLE_R : BUBBLE_TIGHT;
+            const corners = { borderRadius: BUBBLE_R, borderTopRightRadius: m.mine ? top : BUBBLE_R, borderBottomRightRadius: m.mine ? bottom : BUBBLE_R, borderTopLeftRadius: m.mine ? BUBBLE_R : top, borderBottomLeftRadius: m.mine ? BUBBLE_R : bottom };
             const extra = extras?.get(m.id);
             const longPress = onLongPressMessage && !m.pending && !m.failed && !m.id.startsWith('e:') ? () => onLongPressMessage(m) : undefined;
             return (
@@ -171,8 +183,9 @@ export function ChatScreen({ header, messages, error, onReload, onBack, onHeader
                 key={m.id}
                 entering={settled ? FadeInDown.duration(motion.tabInShort) : undefined}
                 layout={LinearTransition.duration(motion.tabInShort)}
-                style={{ alignItems: m.mine ? 'flex-end' : 'flex-start', marginTop: i > 0 && newGroup ? 12 : 0, opacity: m.pending ? 0.6 : 1 }}
+                style={{ alignItems: m.mine ? 'flex-end' : 'flex-start', marginTop: i > 0 && newGroup && !stamp ? 10 : 0, opacity: m.pending ? 0.6 : 1 }}
               >
+                {stamp ? <Text style={[text.meta, { alignSelf: 'center', fontSize: 12, fontWeight: '600', color: color.grey3, marginTop: i > 0 ? 16 : 0, marginBottom: 10 }]}>{stampAt(m.at)}</Text> : null}
                 {showAuthors && newGroup && !m.mine ? <Text style={[text.meta, { marginBottom: 4, marginLeft: 4 }]}>{m.authorName}</Text> : null}
                 {m.post ? <PostBubble post={m.post} eventLabel={m.eventLabel} describe={describePost} onPress={onOpenPost ? () => onOpenPost(m.post as ChatPost) : undefined} /> : null}
                 {m.media ? <MediaBubble media={m.media} localUri={m.localUri} mine={m.mine} uploading={!!m.pending} onOpen={openMedia} onLongPress={longPress} /> : null}
@@ -187,11 +200,8 @@ export function ChatScreen({ header, messages, error, onReload, onBack, onHeader
                       maxWidth: BUBBLE_MAX,
                       paddingVertical: 10,
                       paddingHorizontal: 14,
-                      borderRadius: 18,
-                      borderBottomRightRadius: m.mine ? 6 : 18,
-                      borderBottomLeftRadius: m.mine ? 18 : 6,
+                      ...corners,
                       backgroundColor: m.mine ? color.blue : color.card,
-                      ...(m.mine ? {} : shadow.card),
                     }}
                   >
                     {extra?.replyTo ? (
@@ -200,7 +210,7 @@ export function ChatScreen({ header, messages, error, onReload, onBack, onHeader
                         <Text numberOfLines={2} style={[text.meta, { color: m.mine ? color.white : color.grey4 }]}>{extra.replyTo.snippet}</Text>
                       </View>
                     ) : null}
-                    <Text selectable={!longPress} style={[text.body, { color: m.mine ? color.white : color.ink }]}>{m.text}</Text>
+                    <Text selectable={!longPress} style={{ fontSize: 16, lineHeight: 21, color: m.mine ? color.white : color.ink }}>{m.text}</Text>
                   </Press>
                 ) : null}
                 {extra && extra.reactions.length > 0 ? (
@@ -224,8 +234,8 @@ export function ChatScreen({ header, messages, error, onReload, onBack, onHeader
                   <Press onPress={onRetry ? () => onRetry(m) : undefined} accessibilityRole="button" style={{ marginTop: 4 }}>
                     <Text style={[text.meta, { color: color.amber, fontWeight: '600' }]}>Not sent. Tap to retry</Text>
                   </Press>
-                ) : endGroup ? (
-                  <Text style={[text.meta, { marginTop: 4 }]}>{m.pending ? (m.localUri ? 'Sending...' : 'now') : bubbleAt(m.at)}</Text>
+                ) : m.pending && m.localUri ? (
+                  <Text style={[text.meta, { marginTop: 4 }]}>Sending...</Text>
                 ) : null}
               </Animated.View>
             );
@@ -257,24 +267,37 @@ export function ChatScreen({ header, messages, error, onReload, onBack, onHeader
           </View>
         </Animated.View>
       ) : null}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 8, paddingHorizontal: 20, paddingBottom: keyboard > 0 ? 8 : Math.max(insets.bottom, 16), backgroundColor: color.card, boxShadow: replyingTo || pendingPost ? undefined : `0 -1px 0 ${color.grey2}` }}>
-        <Press accessibilityRole="button" accessibilityLabel="Attach" onPress={onAttach} disabled={!onAttach} style={{ width: 44, height: 44, borderRadius: radius.pill, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center', opacity: onAttach ? 1 : 0.5 }}>
-          <Icon name="add" size={24} weight={700} color={color.blueDeep} />
-        </Press>
-        <TextInput
-          ref={inputRef}
-          value={draft}
-          onChangeText={setDraft}
-          placeholder={placeholder}
-          placeholderTextColor={color.grey3}
-          onSubmitEditing={send}
-          returnKeyType="send"
-          blurOnSubmit={false}
-          style={{ flex: 1, height: 44, borderRadius: radius.pill, backgroundColor: color.grey1, paddingHorizontal: 16, fontSize: 15, color: color.ink }}
-        />
-        <Press accessibilityRole="button" accessibilityLabel="Send" onPress={send} disabled={!canSend} haptic={canSend} style={{ width: 44, height: 44, borderRadius: radius.pill, backgroundColor: canSend ? color.blue : color.grey2, alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="arrow_upward" size={24} weight={700} color={color.white} />
-        </Press>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6, paddingTop: 8, paddingLeft: 8, paddingRight: 12, paddingBottom: keyboard > 0 ? 8 : Math.max(insets.bottom, 12), backgroundColor: color.card, boxShadow: replyingTo || pendingPost ? undefined : `0 -1px 0 ${color.grey2}` }}>
+        {onAttach ? (
+          <Press accessibilityRole="button" accessibilityLabel="Attach" onPress={onAttach} style={{ width: 44, height: INPUT_MIN, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="add" size={28} color={color.grey4} />
+          </Press>
+        ) : <View style={{ width: 4 }} />}
+        <View style={{ flex: 1, flexDirection: 'row', alignItems: 'flex-end', minHeight: INPUT_MIN, borderRadius: 22, backgroundColor: color.grey1, paddingLeft: 16, paddingRight: 4 }}>
+          <TextInput
+            ref={inputRef}
+            value={draft}
+            onChangeText={setDraft}
+            placeholder={placeholder}
+            placeholderTextColor={color.grey3}
+            multiline
+            numberOfLines={1}
+            onKeyPress={(e) => {
+              // Desktop web: Return sends, Shift+Return breaks the line.
+              const k = e.nativeEvent as unknown as { key: string; shiftKey?: boolean };
+              if (Platform.OS === 'web' && k.key === 'Enter' && !k.shiftKey) {
+                e.preventDefault();
+                send();
+              }
+            }}
+            style={{ flex: 1, minHeight: INPUT_MIN, maxHeight: INPUT_MAX, paddingTop: 11, paddingBottom: 11, paddingHorizontal: 0, margin: 0, fontSize: 16, lineHeight: 21, color: color.ink, textAlignVertical: 'center' }}
+          />
+          <Animated.View style={[{ marginBottom: 4, marginLeft: 6 }, sendStyle]}>
+            <Press accessibilityRole="button" accessibilityLabel="Send" onPress={send} disabled={!canSend} haptic={canSend} style={{ width: 36, height: 36, borderRadius: radius.pill, backgroundColor: canSend ? color.blue : color.grey2, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="arrow_upward" size={22} weight={700} color={color.white} />
+            </Press>
+          </Animated.View>
+        </View>
       </View>
       <MediaViewer media={viewing?.media ?? null} url={viewing?.url ?? null} onClose={() => setViewing(null)} />
     </View>
@@ -290,11 +313,10 @@ function PostBubble({ post, eventLabel, describe, onPress }: { post: ChatPost; e
     <Press onPress={onPress} disabled={!onPress} accessibilityRole="button" accessibilityLabel={`${post.title}, ${chipLabel}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10, marginBottom: 6, maxWidth: BUBBLE_MAX, backgroundColor: color.card, borderRadius: radius.card, ...shadow.card }}>
       <Thumb w={44} radius={8} post={{ frame, type: post.typeLabel, title: post.title, format: post.format }} />
       <View style={{ minWidth: 0, flex: 1 }}>
-        {state && eventLabel ? <Text numberOfLines={1} style={[text.meta, { fontSize: 12 }]}>{eventLabel}</Text> : null}
+        {state && eventLabel ? <Text numberOfLines={1} style={[text.meta, { fontSize: 12 }]}>{eventLabel}</Text> : post.by ? <Text numberOfLines={1} style={[text.meta, { fontSize: 12 }]}>{post.by}</Text> : null}
         <Text numberOfLines={1} style={text.row}>{post.title}</Text>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
+        <View style={{ flexDirection: 'row', marginTop: 4 }}>
           <Chip tone={state?.tone ?? 'amber'} small label={chipLabel} />
-          {onPress && state?.hint ? <Text numberOfLines={1} style={[text.meta, { flexShrink: 1 }]}>{state.hint}</Text> : null}
         </View>
       </View>
       {onPress ? <Icon name="chevron_right" size={20} color={color.grey3} /> : null}
@@ -312,7 +334,7 @@ function MediaBubble({ media, localUri, mine, uploading, onOpen, onLongPress }: 
       live = false;
     };
   }, [media, localUri]);
-  const corners = { borderRadius: 18, borderBottomRightRadius: mine ? 6 : 18, borderBottomLeftRadius: mine ? 18 : 6 };
+  const corners = { borderRadius: BUBBLE_R };
   const open = uploading ? undefined : () => onOpen(media, url);
   if (media.kind === 'image') {
     return (
@@ -325,7 +347,7 @@ function MediaBubble({ media, localUri, mine, uploading, onOpen, onLongPress }: 
   const voice = media.kind === 'voice';
   const fg = mine ? color.white : color.ink;
   return (
-    <Press onPress={open} onLongPress={onLongPress} disabled={uploading} accessibilityRole="button" accessibilityLabel={voice ? 'Play voice note' : 'Play video'} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, height: 48, paddingLeft: 6, paddingRight: 16, borderRadius: radius.pill, backgroundColor: mine ? color.blue : color.card, marginBottom: 4, ...(mine ? {} : shadow.card) }}>
+    <Press onPress={open} onLongPress={onLongPress} disabled={uploading} accessibilityRole="button" accessibilityLabel={voice ? 'Play voice note' : 'Play video'} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, height: 48, paddingLeft: 6, paddingRight: 16, borderRadius: radius.pill, backgroundColor: mine ? color.blue : color.card, marginBottom: 4 }}>
       <View style={{ width: 36, height: 36, borderRadius: radius.pill, backgroundColor: mine ? color.white : color.blueTint, alignItems: 'center', justifyContent: 'center' }}>
         {uploading ? <ActivityIndicator size="small" color={color.blue} /> : <Icon name="play_arrow" size={22} color={mine ? color.blue : color.blueDeep} />}
       </View>

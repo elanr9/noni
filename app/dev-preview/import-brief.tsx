@@ -46,7 +46,7 @@ const api: ImportApi = {
     return {
       index: post.index,
       type: post.type,
-      plan: { title: post.title, phrase: 'how to keep ferns alive', clips, caption: 'How to keep ferns alive when you have killed every one so far.', tags: ['#planttok', '#ferns', '#plantcare'], angle: '', ai: { hooks: [], warnings: [], referenceNote: null, questions: [], draft: null }, declined: null },
+      plan: { title: post.title, phrase: 'how to keep ferns alive', clips, caption: 'How to keep ferns alive when you have killed every one so far.', tags: ['#planttok', '#ferns', '#plantcare'], angle: '', outlineNote: 'Video on keeping ferns alive', ai: { hooks: [], warnings: [], referenceNote: null, questions: [], draft: null }, declined: null },
     };
   },
   finish: () => undefined,

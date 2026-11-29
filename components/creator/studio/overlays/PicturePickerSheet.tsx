@@ -50,7 +50,7 @@ export function PicturePickerSheet(props: {
       .catch(() => {
         if (cancelled) return;
         setItems([]);
-        toast.error("Could not load your team's pictures. Your camera roll still works.");
+        toast.error('Brand library did not load');
       });
     return () => {
       cancelled = true;
@@ -83,7 +83,7 @@ export function PicturePickerSheet(props: {
         <Pressable accessibilityLabel="Close" style={styles.scrim} onPress={onClose} />
         <View style={[styles.panel, { paddingBottom: Math.max(insets.bottom, 12) }]}>
           <View style={styles.header}>
-            <Text style={styles.title}>Add a picture</Text>
+            <Text style={styles.title}>Add image</Text>
             <Press accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={10} style={styles.headerBtn}>
               <Icon name="close" size={20} color={color.white} />
             </Press>
@@ -103,7 +103,7 @@ export function PicturePickerSheet(props: {
           {items === null ? (
             <ActivityIndicator color={color.white} style={styles.loader} />
           ) : items.length === 0 ? (
-            <Text style={styles.empty}>No screenshots in the brand library yet.</Text>
+            <Text style={styles.empty}>No screenshots yet</Text>
           ) : (
             <FlatList
               data={items}

@@ -1,7 +1,7 @@
 // Shown once, the moment both socials finish linking through Upload-Post:
 // a green seal that pops in and the two linked handles.
 import { Text, View } from 'react-native';
-import Animated, { FadeInDown, ZoomIn } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 
 import { formatHandle } from '../../../../lib/social-accounts';
 import { color, motion, radius, space, text } from '../../../../theme/v2';
@@ -39,7 +39,7 @@ export function ConnectedSheet({ open, instagramHandle, tiktokHandle, onDone }: 
       <View style={{ alignItems: 'center', paddingTop: 4 }}>
         {open ? (
           <Animated.View
-            entering={ZoomIn.duration(motion.sheet).easing(motion.spring)}
+            entering={FadeIn.duration(180)}
             style={{ width: 68, height: 68, borderRadius: radius.pill, backgroundColor: color.green, alignItems: 'center', justifyContent: 'center' }}
           >
             <Icon name="check" size={36} weight={700} color={color.white} />

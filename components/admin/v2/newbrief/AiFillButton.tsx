@@ -2,10 +2,11 @@
 // sparkle turns, the line under it says what the writer is doing right now
 // (the steps the brief engine really runs, in order), and a soft bar fills
 // the pill from the left so a minute of writing never looks stuck. When the
-// fields have landed the pill turns green with a check for a beat.
+// fields have landed the pill turns green with a check for a beat. Nothing
+// here springs or jumps: the line under the sparkle fades to the next one.
 import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
-import Animated, { Easing, FadeInDown, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, FadeIn, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 
 import { briefs, color, motion, radius } from '../../../../theme/v2';
 import { Icon, Press } from '../../../v2';
@@ -71,7 +72,6 @@ export function AiFillButton({ label, enabled, phase, filled = 0, steps, doneKey
   const p = useSharedValue(0);
   const spin = useSharedValue(0);
   const pulse = useSharedValue(1);
-  const pop = useSharedValue(1);
 
   // The writer's steps tick by the clock; a new run starts from the first.
   useEffect(() => {
@@ -105,21 +105,19 @@ export function AiFillButton({ label, enabled, phase, filled = 0, steps, doneKey
     if (doneKey === seenDone.current) return;
     seenDone.current = doneKey;
     setDone(true);
-    pop.set(withSequence(withTiming(0.96, { duration: 0 }), withTiming(1.04, { duration: 300, easing: motion.spring }), withTiming(1, { duration: 200, easing: motion.tabEase })));
     const t = setTimeout(() => setDone(false), DONE_MS);
     return () => clearTimeout(t);
-  }, [doneKey, pop]);
+  }, [doneKey]);
 
   const bar = useAnimatedStyle(() => ({ width: p.get() * width }));
   const icon = useAnimatedStyle(() => ({ transform: [{ rotate: `${spin.get()}deg` }, { scale: pulse.get() }] }));
-  const pill = useAnimatedStyle(() => ({ transform: [{ scale: pop.get() }] }));
 
   const on = enabled || busy || done;
   const fg = on ? color.white : color.grey3;
   const text = done ? 'Done' : phase === 'thinking' ? 'Thinking' : phase === 'reference' ? 'Reading the link' : phase === 'filling' ? 'Filling in' : phase === 'writing' ? steps[Math.min(step, steps.length - 1)][1] : label;
 
   return (
-    <Animated.View style={[{ flex: 1, minWidth: 0 }, pill]}>
+    <View style={{ flex: 1, minWidth: 0 }}>
       <Press
         disabled={!enabled || busy || done}
         onPress={onPress}
@@ -134,13 +132,13 @@ export function AiFillButton({ label, enabled, phase, filled = 0, steps, doneKey
           <Animated.View style={icon}>
             <Icon name={done ? 'check' : 'auto_awesome'} size={20} color={fg} />
           </Animated.View>
-          <Animated.View key={text} entering={FadeInDown.duration(240)} style={{ flexShrink: 1 }}>
+          <Animated.View key={text} entering={FadeIn.duration(200)} style={{ flexShrink: 1 }}>
             <Text numberOfLines={1} style={{ fontSize, fontWeight: '700', color: fg }}>
               {text}
             </Text>
           </Animated.View>
         </View>
       </Press>
-    </Animated.View>
+    </View>
   );
 }

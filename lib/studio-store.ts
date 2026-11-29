@@ -2,10 +2,11 @@
 // state every panel shares (playhead, selection, playing). Every document
 // change goes through commit() or a gesture; nothing writes the document
 // directly, so undo and autosave always see a consistent history.
-import { useEffect, useRef } from 'react';
+import { useEffect, useState } from 'react';
+import { AppState } from 'react-native';
 import { create } from 'zustand';
 
-import type { EditDocument, SlideshowDocument, VideoDocument } from './edit-document';
+import { documentDurationMs, type EditDocument, type SlideshowDocument, type VideoDocument } from './edit-document';
 import { saveProject } from './projects-api';
 
 export type StudioSelection =
@@ -49,6 +50,31 @@ type StudioState = {
 
 const HISTORY_LIMIT = 100;
 
+/**
+ * The playhead and the selection that still make sense on a document: a
+ * video's playhead never sits past its end, and a selected clip or overlay
+ * that is no longer there is let go. Slideshow selections are left alone.
+ */
+export function settleOn(
+  document: EditDocument,
+  selection: StudioSelection | null,
+  playheadMs: number,
+): { selection: StudioSelection | null; playheadMs: number } {
+  if (document.format !== 'video') return { selection, playheadMs };
+  const head = Math.max(0, Math.min(playheadMs, documentDurationMs(document)));
+  let kept = selection;
+  if (selection?.kind === 'block') {
+    const block = document.blocks.find((b) => b.id === selection.blockId);
+    if (!block) kept = null;
+    else if (selection.cellIndex >= block.cells.length) kept = { ...selection, cellIndex: 0 };
+  } else if (selection?.kind === 'overlay') {
+    if (!document.overlays.some((o) => o.id === selection.overlayId)) kept = null;
+  } else if (selection?.kind === 'slide') {
+    kept = null;
+  }
+  return { selection: kept, playheadMs: head };
+}
+
 export const useStudioStore = create<StudioState>((set, get) => ({
   document: null,
   ownerId: null,
@@ -65,19 +91,19 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   commit(update) {
-    const { document, past } = get();
+    const { document, past, selection, playheadMs } = get();
     if (!document) return;
     const next = update(document);
     if (next === document) return;
-    set({ document: next, past: [...past, document].slice(-HISTORY_LIMIT), future: [], dirty: true });
+    set({ document: next, past: [...past, document].slice(-HISTORY_LIMIT), future: [], dirty: true, ...settleOn(next, selection, playheadMs) });
   },
 
   amend(update) {
-    const { document, gestureBase } = get();
+    const { document, gestureBase, selection, playheadMs } = get();
     if (!document || gestureBase) return;
     const next = update(document);
     if (next === document) return;
-    set({ document: next, dirty: true });
+    set({ document: next, dirty: true, ...settleOn(next, selection, playheadMs) });
   },
 
   gestureBegin() {
@@ -87,10 +113,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   gestureUpdate(update) {
-    const { document, gestureBase } = get();
+    const { document, gestureBase, selection, playheadMs } = get();
     if (!document || !gestureBase) return;
     const next = update(document);
-    if (next !== document) set({ document: next });
+    if (next !== document) set({ document: next, ...settleOn(next, selection, playheadMs) });
   },
 
   gestureEnd() {
@@ -104,17 +130,20 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   undo() {
-    const { document, past, future } = get();
-    if (!document || past.length === 0) return;
+    const { document, past, future, gestureBase, selection, playheadMs } = get();
+    // A drag in progress owns the document; stepping history under it would record the wrong base.
+    if (!document || gestureBase || past.length === 0) return;
     const previous = past[past.length - 1];
-    set({ document: previous, past: past.slice(0, -1), future: [document, ...future], dirty: true, selection: null });
+    const kept = previous.format === 'video' ? settleOn(previous, selection, playheadMs) : { selection: null, playheadMs };
+    set({ document: previous, past: past.slice(0, -1), future: [document, ...future].slice(0, HISTORY_LIMIT), dirty: true, ...kept });
   },
 
   redo() {
-    const { document, past, future } = get();
-    if (!document || future.length === 0) return;
+    const { document, past, future, gestureBase, selection, playheadMs } = get();
+    if (!document || gestureBase || future.length === 0) return;
     const [next, ...rest] = future;
-    set({ document: next, past: [...past, document], future: rest, dirty: true, selection: null });
+    const kept = next.format === 'video' ? settleOn(next, selection, playheadMs) : { selection: null, playheadMs };
+    set({ document: next, past: [...past, document].slice(-HISTORY_LIMIT), future: rest, dirty: true, ...kept });
   },
 
   markSaved(saved) {
@@ -126,11 +155,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   setPlayhead(positionMs) {
-    set({ playheadMs: Math.max(0, Math.round(positionMs)) });
+    const { document, playheadMs } = get();
+    const floor = Math.max(0, Math.round(Number.isFinite(positionMs) ? positionMs : 0));
+    const next = document?.format === 'video' ? Math.min(floor, documentDurationMs(document)) : floor;
+    if (next !== playheadMs) set({ playheadMs: next });
   },
 
   setPlaying(playing) {
-    set({ playing });
+    if (playing !== get().playing) set({ playing });
   },
 }));
 
@@ -155,31 +187,91 @@ export function onSlideshow(
 }
 
 const AUTOSAVE_DELAY_MS = 1500;
+const AUTOSAVE_RETRY_MAX_MS = 30_000;
+
+export type ProjectScope = { companyId: string; creatorId: string; assignmentId: string };
+
+/** Saves run one at a time and each writes the document as it is when its
+ * turn comes, so an older save can never land on top of a newer one. */
+let saveQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueSave(scope: ProjectScope, force: boolean): Promise<{ ok: boolean; id: string | null; error: unknown }> {
+  const run = async () => {
+    const { document, dirty, ownerId } = useStudioStore.getState();
+    const mine = ownerId === null || ownerId === scope.assignmentId;
+    if (!document || !mine || (!dirty && !force)) return { ok: true, id: null, error: null };
+    try {
+      const id = await saveProject({ ...scope, document });
+      useStudioStore.getState().markSaved(document);
+      return { ok: true, id, error: null };
+    } catch (e) {
+      console.warn('project save failed', e);
+      return { ok: false, id: null, error: e };
+    }
+  };
+  const next = saveQueue.then(run, run);
+  saveQueue = next;
+  return next;
+}
+
+/**
+ * Save the store's document now when it has unsaved changes. Resolves true
+ * once the server holds the document as it was when this save ran, false
+ * when the save failed (the document stays dirty). Another assignment's
+ * document is never saved here.
+ */
+export function flushProjectSave(scope: ProjectScope): Promise<boolean> {
+  return enqueueSave(scope, false).then((r) => r.ok);
+}
+
+/**
+ * Save the store's document whether or not it changed, after every save
+ * already queued, and answer with the project id. Throws when the save
+ * fails or the store holds another assignment's document.
+ */
+export async function saveProjectNow(scope: ProjectScope): Promise<string> {
+  const r = await enqueueSave(scope, true);
+  if (!r.ok) throw r.error instanceof Error ? r.error : new Error('Could not save');
+  if (!r.id) throw new Error('Nothing to save');
+  return r.id;
+}
 
 /** Debounced save of the document to creator_projects whenever it changes
- * outside of an active gesture. Failures are logged and retried on the
- * next change; the document stays dirty so submit can force a save. */
-export function useProjectAutosave(params: { companyId: string; creatorId: string; assignmentId: string } | null): void {
+ * outside of an active gesture. A failed save is tried again with a growing
+ * wait; leaving the screen or the app saves what is pending straight away. */
+export function useProjectAutosave(params: ProjectScope | null): void {
   const document = useStudioStore((s) => s.document);
   const dirty = useStudioStore((s) => s.dirty);
   const gestureBase = useStudioStore((s) => s.gestureBase);
-  const markSaved = useStudioStore((s) => s.markSaved);
   const ownerId = useStudioStore((s) => s.ownerId);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [failures, setFailures] = useState(0);
 
   useEffect(() => {
     if (!params || !document || !dirty || gestureBase) return;
     // Another screen's document (a different assignment) is never saved here.
     if (ownerId !== null && ownerId !== params.assignmentId) return;
-    if (timer.current) clearTimeout(timer.current);
-    const snapshot = document;
-    timer.current = setTimeout(() => {
-      saveProject({ ...params, document: snapshot })
-        .then(() => markSaved(snapshot))
-        .catch((e: unknown) => console.warn('project autosave failed', e));
-    }, AUTOSAVE_DELAY_MS);
+    const delay = Math.min(AUTOSAVE_RETRY_MAX_MS, AUTOSAVE_DELAY_MS * 2 ** failures);
+    let live = true;
+    const timer = setTimeout(() => {
+      void flushProjectSave(params).then((ok) => {
+        if (live) setFailures((n) => (ok ? 0 : n + 1));
+      });
+    }, delay);
     return () => {
-      if (timer.current) clearTimeout(timer.current);
+      live = false;
+      clearTimeout(timer);
     };
-  }, [params, document, dirty, gestureBase, markSaved, ownerId]);
+  }, [params, document, dirty, gestureBase, ownerId, failures]);
+
+  // The debounce must not eat the last edit: save on the way out and when the app leaves the foreground.
+  useEffect(() => {
+    if (!params) return;
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') void flushProjectSave(params);
+    });
+    return () => {
+      sub.remove();
+      void flushProjectSave(params);
+    };
+  }, [params]);
 }

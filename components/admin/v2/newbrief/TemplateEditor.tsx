@@ -1,94 +1,77 @@
-// The creator's reel editor mounted over the brief screen with the template
-// on its timeline (BRIEFS.md section 5). Loads the template into the studio
-// store once, keeps the teleprompter lines beside it, and on Save folds the
-// timeline back onto the clips through docToTemplate.
-import { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
+// Opens a template's clip in a plain per clip editor mounted over the brief
+// screen. A guided template is not timed, so a clip only needs its script
+// (the teleprompter) and what shows on screen: the text and where it sits,
+// and any screenshot or recording placed, moved and sized on the frame.
+// Slideshows open the slide editor. Done keeps the edits, Back drops them.
+import { useState } from 'react';
 
-import { blockRanges } from '../../../../lib/edit-document';
-import type { BriefType, GuidedState } from '../../../../lib/brief-library';
-import { appendPlaceholderClip, docToTemplate, templateToDoc } from '../../../../lib/brief-template-doc';
-import { onVideo, useStudioStore, useVideoDocument } from '../../../../lib/studio-store';
-import { color, motion } from '../../../../theme/v2';
-import { ReelEditor } from '../../../creator/briefs/reel/ReelEditor';
-import { useOverlayUi } from '../../../creator/studio/overlays/overlay-ui-store';
+import { clipLabel, clipOverlays, clipTexts, type BriefType, type ClipDoc, type GuidedState } from '../../../../lib/brief-library';
+import { slideOnScreen } from '../../../../lib/brief-template-slides';
+import { StoryEditor } from '../../../creator/v2/story/StoryEditor';
 import { SlideTemplateEditor } from './SlideTemplateEditor';
 
 export interface TemplateEditorProps {
   g: GuidedState;
   type: BriefType;
-  /** Open with the playhead on this clip. */
+  /** Open on this clip. */
   startClipId: string | null;
-  /** Marks the studio document as this template's. */
+  /** The brief being edited. */
   ownerId: string;
-  /** Brand library for the Image tool. */
+  /** Brand library for pictures. */
   companyId: string;
   onChange: (fn: (cur: GuidedState) => GuidedState) => void;
   onClose: () => void;
 }
 
-/** Slideshows open the slide editor (BRIEFS.md 4a); every other type the reel editor. */
 export function TemplateEditor(props: TemplateEditorProps) {
-  return props.type === 'Slideshow' ? <SlideTemplateEditor {...props} /> : <ReelTemplateEditor {...props} />;
+  return props.type === 'Slideshow' ? <SlideTemplateEditor {...props} /> : <ClipTemplateEditor {...props} />;
 }
 
-function ReelTemplateEditor({ g, type, startClipId, ownerId, companyId, onChange, onClose }: TemplateEditorProps) {
-  // The timeline is built once from the template as it was when the editor opened; edits live in the studio store.
-  const [init] = useState(() => ({ doc: templateToDoc(g, type), startClipId }));
-  const [scripts, setScripts] = useState<Record<string, string>>(() => Object.fromEntries(g.clips.map((c) => [c.id, c.text])));
-  const doc = useVideoDocument();
-  const owner = useStudioStore((s) => s.ownerId);
-  const key = `template:${ownerId}`;
+type Draft = { id: string; script: string; doc: ClipDoc };
 
-  useEffect(() => {
-    const store = useStudioStore.getState();
-    store.load(init.doc, key);
-    const at = init.startClipId ? blockRanges(init.doc).find((r) => r.block.id === init.startClipId) : null;
-    if (at) store.setPlayhead(at.startMs);
-    return () => {
-      useOverlayUi.getState().closeEditor();
-      useStudioStore.getState().setPlaying(false);
-    };
-  }, [init, key]);
+/** A real picture behind the creator, not a gradient placeholder. */
+const isPhoto = (src: string | undefined) => !!src && /^(https?:|file:|data:|content:|ph:)/.test(src);
+
+function ClipTemplateEditor({ g, type, startClipId, onChange, onClose }: TemplateEditorProps) {
+  const [drafts, setDrafts] = useState<Draft[]>(() =>
+    g.clips.map((c) => ({ id: c.id, script: c.text, doc: { texts: clipTexts(c).map((t) => ({ ...t, spans: t.spans.slice() })), overlays: clipOverlays(c).slice() } })),
+  );
+  const [idx, setIdx] = useState(() => Math.max(0, drafts.findIndex((d) => d.id === startClipId)));
+  const cur = drafts[idx];
+  if (!cur) return null;
+  const clip = g.clips.find((c) => c.id === cur.id);
+  const patch = (p: Partial<Draft>) => setDrafts((ds) => ds.map((d) => (d.id === cur.id ? { ...d, ...p } : d)));
 
   const save = () => {
-    const d = useStudioStore.getState().document;
-    if (d && d.format === 'video') onChange((cur) => ({ ...cur, clips: docToTemplate(d, cur, scripts) }));
+    onChange((s) => ({
+      ...s,
+      clips: s.clips.map((c) => {
+        const d = drafts.find((x) => x.id === c.id);
+        if (!d) return c;
+        const texts = d.doc.texts.filter((t) => t.text.trim().length > 0);
+        return { ...c, text: d.script, doc: { texts, overlays: d.doc.overlays }, onScreen: slideOnScreen({ texts, overlays: [] }) };
+      }),
+    }));
     onClose();
   };
 
-  const script = (blockId: string, text: string) => {
-    setScripts((s) => ({ ...s, [blockId]: text }));
-    onChange((cur) => (cur.clips.some((c) => c.id === blockId) ? { ...cur, clips: cur.clips.map((c) => (c.id === blockId ? { ...c, text } : c)) } : cur));
-  };
-
-  const addClip = () => useStudioStore.getState().commit(onVideo(appendPlaceholderClip));
+  const green = type === 'Greenscreen' && (g.fullGreen || !!clip?.green);
+  const bg = green ? clip?.gs || (g.fullGreen ? g.gs : null) : null;
 
   return (
-    <Animated.View entering={FadeIn.duration(motion.tabInShort)} style={[StyleSheet.absoluteFill, styles.root]}>
-      {doc && owner === key ? (
-        <ReelEditor
-          doc={doc}
-          items={[]}
-          companyId={companyId}
-          cuts={0}
-          place="any"
-          onBack={onClose}
-          onNext={save}
-          onAddClip={addClip}
-          onClose={onClose}
-          title={g.title.trim() || 'Template'}
-          scripts={type === 'Slideshow' ? undefined : scripts}
-          onScript={type === 'Slideshow' ? undefined : script}
-        />
-      ) : (
-        <View style={styles.root} />
-      )}
-    </Animated.View>
+    <StoryEditor
+      doc={cur.doc}
+      onChange={(doc) => patch({ doc })}
+      script={cur.script}
+      onScript={(script) => patch({ script })}
+      green={green}
+      photo={bg?.kind === 'image' && isPhoto(bg.src) ? bg.src : null}
+      title={clipLabel(idx, type)}
+      plain
+      onDone={save}
+      onBack={onClose}
+      onPrev={drafts.length > 1 ? (idx > 0 ? () => setIdx(idx - 1) : null) : undefined}
+      onNext={drafts.length > 1 ? (idx < drafts.length - 1 ? () => setIdx(idx + 1) : null) : undefined}
+    />
   );
 }
-
-const styles = StyleSheet.create({
-  root: { flex: 1, zIndex: 50, backgroundColor: color.ink },
-});

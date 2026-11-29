@@ -1,7 +1,7 @@
 // Analyzes one reference post for the caller's company. Campaign managers.
 // POST { url, force? }. Answers at once and never holds the request open:
 //   { status: 'pending', phase }   202, the analysis is running; call again to poll
-//   { status: 'done', analysis }   200, the stored ReferenceAnalysis
+//   { status: 'done', brief_type, analysis }   200, the stored ReferenceAnalysis and the kind of brief that rebuilds it
 //   { status: 'failed', reason }   200, with a reason the manager can act on
 // The first call for a link starts the analysis in the background (scrape,
 // transcript, frames and the vision call take one to three minutes). Calling
@@ -10,7 +10,7 @@
 
 import { adminClient, authenticate, handleCors, jsonResponse } from '../_shared/wp8.ts';
 import { socialHost } from '../_shared/scrapeSocial.ts';
-import { analyzeReference, getAnalysisState, markAnalysisPending, STALE_RUN_MS } from '../_shared/ai/reference.ts';
+import { analyzeReference, briefTypeOf, getAnalysisState, markAnalysisPending, REFERENCE_ANALYSIS_VERSION, STALE_RUN_MS } from '../_shared/ai/reference.ts';
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
@@ -31,7 +31,8 @@ Deno.serve(async (req) => {
 
   let state;
   try {
-    state = await getAnalysisState(admin, companyId, url);
+    // An analysis from before the kind of brief was read is run again here, where the manager is waiting on exactly that.
+    state = await getAnalysisState(admin, companyId, url, REFERENCE_ANALYSIS_VERSION);
   } catch (e) {
     console.error('reference-analyze read failed:', e instanceof Error ? e.message : e);
     return jsonResponse({ error: 'Could not load this reference. Try again.' }, 500);
@@ -41,7 +42,7 @@ Deno.serve(async (req) => {
     const startedAt = state.started_at ? Date.parse(state.started_at) : 0;
     if (Date.now() - startedAt < STALE_RUN_MS) return jsonResponse({ status: 'pending', phase: state.phase }, 202);
   } else if (!body.force) {
-    if (state.status === 'done') return jsonResponse({ status: 'done', analysis: state.analysis });
+    if (state.status === 'done') return jsonResponse({ status: 'done', brief_type: briefTypeOf(state.analysis), analysis: state.analysis });
     if (state.status === 'failed') return jsonResponse({ status: 'failed', reason: state.reason });
   }
 

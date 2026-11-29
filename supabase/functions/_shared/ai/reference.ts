@@ -23,10 +23,13 @@ import {
   transcribeTimed,
   withApifyToken,
 } from '../scrapeSocial.ts';
-import type { OnScreenText, ReferenceAnalysis, ReferenceBeat, TimedWord } from './contracts.ts';
+import type { BriefType, OnScreenText, ReferenceAnalysis, ReferenceBeat, TimedWord } from './contracts.ts';
+import { toBase64 } from './docText.ts';
 import { generate, type JsonSchema, LlmError, type LlmImage } from './llm.ts';
 
-export const REFERENCE_ANALYSIS_VERSION = 2;
+export const REFERENCE_ANALYSIS_VERSION = 3;
+/** Version 2 lacks only the kind of brief and the audio, which briefTypeOf works out; it is still good to write and edit from. */
+export const USABLE_ANALYSIS_VERSION = 2;
 
 export type AnalysisPhase = 'reading' | 'transcribing' | 'sampling_frames' | 'reading_slides' | 'analyzing';
 
@@ -39,13 +42,12 @@ export class ReferenceAnalysisError extends Error {
 }
 
 const REASON_UNREADABLE =
-  'We could not open this post. It may be private, deleted, or the link may be wrong. Check that it opens in a browser without logging in, then try again.';
-const REASON_SCRAPER_DOWN = 'The post reader did not respond. Try again in a few minutes.';
-const REASON_NOTHING_TO_ANALYZE =
-  'This video has no speech we could transcribe and we could not sample its frames, so there is nothing to analyze. Try a post with a voiceover.';
+  'That post could not be opened. It may be private or deleted, or the link may be wrong.';
+const REASON_SCRAPER_DOWN = 'TikTok and Instagram could not be read just now. Try again in a few minutes.';
+const REASON_NOTHING_TO_ANALYZE = 'This video has no speech and its picture could not be read. Try again in a minute.';
 const REASON_SLIDES_UNREADABLE =
-  'We could not read the text on this slideshow. Try again, or use a slideshow with text on its slides.';
-const REASON_MODEL = 'The analysis did not finish. Try again in a minute.';
+  'The text on that slideshow could not be read. Try one with text on its slides.';
+const REASON_MODEL = 'That post was not read all the way through. Try again.';
 
 // ---------------------------------------------------------------- pauses and pace
 
@@ -357,12 +359,18 @@ const POSITIONS = ['top', 'upper', 'center', 'lower', 'bottom'] as const;
 const TEXT_ROLES = ['hook', 'header', 'caption', 'label', 'cta', 'other'] as const;
 const CAPTION_STYLES = ['none', 'word_by_word', 'phrase', 'full_sentence', 'unknown'] as const;
 const CTA_KINDS = ['none', 'comment', 'link_in_bio', 'follow', 'save', 'search', 'other'] as const;
+export const REFERENCE_BRIEF_TYPES: BriefType[] = ['Talking Head', 'Greenscreen', 'Slideshow', 'Long Text'];
+const AUDIO_KINDS = ['speech', 'music', 'silent'] as const;
 
 /** The part of a ReferenceAnalysis the model writes. Everything else is measured or scraped. */
 export type ModelAnalysis = Pick<
   ReferenceAnalysis,
-  'format' | 'hook' | 'on_screen_text' | 'editing' | 'product_moment' | 'cta' | 'why_it_works' | 'transfer'
-> & { beats: Array<Omit<ReferenceBeat, 'index'>> };
+  'format' | 'brief_type' | 'audio' | 'hook' | 'on_screen_text' | 'editing' | 'product_moment' | 'cta' | 'why_it_works' | 'transfer'
+> & {
+  beats: Array<Omit<ReferenceBeat, 'index'>>;
+  /** Slideshows: the words on each slide, read off the pictures. Stands in where the separate read came back empty. */
+  slide_text?: string[];
+};
 
 function obj(properties: Record<string, unknown>): JsonSchema {
   return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
@@ -374,6 +382,8 @@ const strings = { type: 'array', items: str };
 
 export const MODEL_ANALYSIS_SCHEMA: JsonSchema = obj({
   format: str,
+  audio: { type: 'string', enum: [...AUDIO_KINDS] },
+  brief_type: { type: 'string', enum: [...REFERENCE_BRIEF_TYPES] },
   hook: obj({
     spoken: str,
     on_screen: nullable('string'),
@@ -413,6 +423,7 @@ export const MODEL_ANALYSIS_SCHEMA: JsonSchema = obj({
   cta: obj({ kind: { type: 'string', enum: [...CTA_KINDS] }, wording: nullable('string') }),
   why_it_works: strings,
   transfer: obj({ keep: strings, replace: strings }),
+  slide_text: strings,
 });
 
 export const ANALYSIS_SYSTEM = `You break down one short-form social post (a TikTok or an Instagram Reel or carousel) for a team that makes creator videos for apps and software products. A manager chose this post as a model. Your breakdown is handed to two other systems: a brief writer, which rebuilds the post's skeleton for a different product, and an edit planner, which cuts a creator's footage to the same rhythm. Neither of them will see the post. They can only be as faithful to it as your breakdown is accurate, so a precise, modest account is worth far more than a confident, embellished one.
@@ -427,17 +438,26 @@ Keep a hard line between what you can see or read in the evidence and what you a
 
 When frames were supplied, describe only what is in them. A contact sheet is a sample, not the whole video: you see one moment every second or two, so cuts, text cards and gestures between samples are invisible to you. Count a cut only where two neighbouring frames clearly show different shots, and say in the editing notes that the count comes from sampled frames and is a lower bound. Copy on-screen text exactly as written, including capitalisation and emoji; if a word is too small or blurred to read, leave that text out and do not guess it. Time an on-screen text from the first sampled frame that shows it to the last one that does.
 
-When no frames were supplied, you have not seen this video. Write each beat's visual as your best inference from the words (for example "probably talking to camera; a screen recording is likely here because she says 'watch this'"), keep it short, and leave on-screen text empty, the hook's on-screen text null, the cut count and average shot length null, and the caption style unknown. If only a cover image was supplied, it is a still the creator picked and may not be the opening frame: you may describe it in the hook's visual, starting with the words "Cover image:", and nothing else visual counts as seen.
+When no frames were supplied, you have not seen this video. Write each beat's visual as your best inference from the words (for example "probably talking to camera; a screen recording is likely here because she says 'watch this'"), keep it short, and leave on-screen text empty, the hook's on-screen text null, the cut count and average shot length null, and the caption style unknown. If only a cover image was supplied, it is a still the creator picked and may not be the opening frame: you may describe it in the hook's visual, starting with the words "Cover image:", and copy any text burned into it into on_screen_text (start and end 0) and the hook's on-screen text. Nothing else visual counts as seen.
 
 The fields
 
 format: the format in plain words, using the usual names where one fits: talking-head story or confession, "I found this app" discovery, problem-agitate-solution, green screen over a screenshot or article, reply to comment, POV or skit, listicle, screen-recording demo with voiceover, before/after, reaction or stitch, day in the life, text on screen with a trending sound, photo slideshow, street interview, controversial take, tutorial, founder story. Add the sub-variant if it matters ("listicle, three apps, product is item two").
 
+audio: what the sound is. "speech" when a person talks, to camera or as a voiceover. "music" when the only sound is a track and nobody talks. "silent" when there is no sound worth naming. The transcript is made by a machine from the audio, so on a video set to music it can hold the song's lyrics: words that have nothing to do with the picture, the caption or the text on screen, usually under a sound that is not original audio. That is music, not speech. When the audio is not speech, every spoken field is an empty string.
+
+brief_type: which of the four kinds of brief the team's creators would use to make a post like this one. The team never picks this by hand, so read it from the post itself.
+- "Long Text": one short clip, usually five to twelve seconds, of almost anything, with one block of text sitting on it for the whole clip and nobody talking. The text is a paragraph or a list, too long to read in one watch. The post is the text.
+- "Slideshow": a photo carousel, or a video that is only a run of still pictures or short silent shots with a line of text on each and nobody talking.
+- "Greenscreen": a person talks while standing in front of something the viewer needs to see: a screenshot, an article, a screen recording, a web page, a comment. Also a voiceover over a screen recording of a product.
+- "Talking Head": a person talks and the talking carries the post: to camera, in a skit, over b-roll, walking, in a car. Every other spoken video is this one.
+Decide on the audio first. A post where nobody speaks is Long Text or Slideshow, never the other two; a post where someone speaks is Talking Head or Greenscreen. When no frames were supplied and there is a transcript, answer Talking Head.
+
 hook: the opening, up to where the viewer has been given a reason to stay (usually within three seconds). A hook runs on three channels at once: what is said, what text is on screen, and what the picture shows. Report each separately. spoken is the opening line exactly as in the transcript. archetype names the mechanic in a few words, such as identity callout, bold claim, contrarian take, question, curiosity gap, confession, result first, "stop doing X", POV setup, social proof, or a list promise. ends_ms is when the hook hands over to the body.
 
 beats: the post in order, each a stretch that does one job. Most posts under a minute have four to nine. Give each a start and end in milliseconds; beats should cover the post without overlapping. spoken must be copied word for word from the transcript, a single continuous run of it; do not paraphrase, tidy, or join lines that are apart. It is checked against the transcript by a program afterwards, and a beat whose words are not in the transcript is thrown away. Use an empty string for a stretch with no speech. shot is what kind of picture it is. function is the job the beat does for retention in one line, for example "opens a loop: promises a number and withholds it", "re-hook: raises the stakes just as attention dips", "payoff: closes the loop from the hook". Use the pauses: a long pause usually marks a beat boundary or a cut.
 
-on_screen_text: every piece of text burned into the video that you can read, with when it appears and disappears, where it sits in the frame, and its role. Burned-in speech captions are described once in editing.captions and are not listed line by line here; list titles, hook text, labels, and CTA text.
+on_screen_text: every piece of text burned into the video that you can read, with when it appears and disappears, where it sits in the frame, and its role. Copy a long block whole, as one entry, keeping its line breaks and list marks exactly: on a Long Text post that block is the post. Burned-in speech captions are described once in editing.captions and are not listed line by line here; list titles, hook text, labels, and CTA text.
 
 editing: cut_count and avg_shot_ms from the frames when you have them. captions is the style of burned-in speech captions. notes holds anything else an editor would copy: punch-ins, b-roll or screen-recording inserts and where they fall, text style, pacing changes, whether the sound is the creator's voice or a track.
 
@@ -451,7 +471,7 @@ transfer: this is the part the brief writer leans on most. keep lists what would
 
 Slideshows
 
-For a photo slideshow you are given the slide images and the text read from each slide. Return one beat per slide, in order, with spoken as an empty string, visual describing the slide, and shot usually photo or text_only. Times are not meaningful for slides: use 0 for every start and end, and null for the hook's end. Leave on_screen_text empty; the slide text is already recorded.
+For a photo slideshow you are given the slide images and the text read from each slide. When no text could be read from a slide, read it off the image yourself and say in that beat's visual what words are on it, if any. brief_type is Slideshow and audio is music. Return one beat per slide, in order, with spoken as an empty string, visual describing the slide, and shot usually photo or text_only. Times are not meaningful for slides: use 0 for every start and end, and null for the hook's end. Leave on_screen_text empty. In slide_text, copy out the words on each slide yourself, one string per slide in order, exactly as written, with an empty string for a slide with no words. For a video, slide_text is an empty list.
 
 Write plainly and specifically. Short phrases are fine in list fields. Do not pad a field to seem thorough: an empty list or a null is the right answer when the evidence does not support more.`;
 
@@ -495,20 +515,70 @@ export function hashtagsOf(caption: string, fromMeta: string[] = []): string[] {
 }
 
 /**
+ * The kind of brief that rebuilds a post. The model reads it from the post;
+ * code holds the two things it can be sure of: a photo carousel is a
+ * Slideshow, and a post is spoken only when someone speaks in it.
+ */
+export function pickBriefType(args: {
+  slideshow: boolean;
+  speech: boolean;
+  textSeen: boolean;
+  model: unknown;
+  beats: number;
+  onScreenWords: number;
+  durationMs: number | null;
+}): BriefType {
+  if (args.slideshow) return 'Slideshow';
+  const model = REFERENCE_BRIEF_TYPES.includes(args.model as BriefType) ? (args.model as BriefType) : null;
+  if (args.speech) return model === 'Greenscreen' ? 'Greenscreen' : 'Talking Head';
+  if (model === 'Long Text' || model === 'Slideshow') return model;
+  // Nobody speaks and the model named a spoken kind: several cards of text are slides, one block is Long Text.
+  if (args.textSeen && args.beats >= 4 && (args.durationMs ?? 0) > 15_000 && args.onScreenWords < args.beats * 16) return 'Slideshow';
+  return 'Long Text';
+}
+
+/** The brief type of a stored analysis, worked out for one written before the field existed. */
+export function briefTypeOf(a: ReferenceAnalysis): BriefType {
+  if (REFERENCE_BRIEF_TYPES.includes(a.brief_type)) return a.brief_type;
+  if (a.media === 'slideshow') return 'Slideshow';
+  if (!a.transcript?.trim()) return 'Long Text';
+  const green = a.beats.filter((b) => b.shot === 'green_screen' || b.shot === 'screen_recording').length;
+  return green * 2 > a.beats.length ? 'Greenscreen' : 'Talking Head';
+}
+
+/**
  * Joins what was measured with what the model wrote, and enforces in code
  * the two promises the prompt makes: spoken text is a span of the
  * transcript, and nothing visual is stated as seen when no frames were.
  */
-export function buildAnalysis(source: ReferenceSource, model: ModelAnalysis): ReferenceAnalysis {
+export function buildAnalysis(source: ReferenceSource, raw: ModelAnalysis): ReferenceAnalysis {
   const slideshow = source.media === 'slideshow';
   const frames = slideshow ? source.slides.length > 0 : source.frameTimestamps.length > 0;
   const duration = source.durationMs;
-  const pauses = source.wordTimings ? detectPauses(source.words) : [];
-  const rate = source.wordTimings ? speakingRate(source.words, pauses) : null;
+  const hasTranscript = source.transcript.trim().length > 0;
+  // Nobody speaks on a slideshow or where nothing was transcribed; elsewhere the model heard whether the words are a person or a track.
+  const audio: ReferenceAnalysis['audio'] = slideshow
+    ? 'music'
+    : !hasTranscript
+      ? (raw.audio === 'silent' ? 'silent' : 'music')
+      : frames && (raw.audio === 'music' || raw.audio === 'silent') ? raw.audio : 'speech';
+  const speech = audio === 'speech';
+  // Lyrics are not the post's words: with no speech every spoken field is empty.
+  const model: ModelAnalysis = speech
+    ? raw
+    : { ...raw, hook: { ...raw.hook, spoken: '' }, beats: raw.beats.map((b) => ({ ...b, spoken: '' })) };
+  // The words on each slide: the separate read, or what the analysis itself read off the picture.
+  const slideTexts = slideshow ? source.slides.map((text, i) => text.trim() || String(raw.slide_text?.[i] ?? '').trim()) : [];
+  const words = speech ? source.words : [];
+  const timed = speech && source.wordTimings;
+  const pauses = timed ? detectPauses(words) : [];
+  const rate = timed ? speakingRate(words, pauses) : null;
+  /** Text burned into the picture was read: from sampled frames, or from the cover when that is all there was. */
+  const textSeen = frames || source.cover;
 
   let beats: ReferenceBeat[];
   if (slideshow) {
-    beats = source.slides.map((_, i) => {
+    beats = slideTexts.map((_, i) => {
       const b = model.beats[i];
       return {
         index: i,
@@ -526,12 +596,12 @@ export function buildAnalysis(source: ReferenceSource, model: ModelAnalysis): Re
     for (const raw of [...model.beats].sort((a, b) => a.start_ms - b.start_ms)) {
       let start = clampMs(raw.start_ms, duration);
       let end = Math.max(clampMs(raw.end_ms, duration), start);
-      const check = verifySpoken(raw.spoken ?? '', source.words, { start_ms: start, end_ms: end, timed: source.wordTimings });
+      const check = verifySpoken(raw.spoken ?? '', words, { start_ms: start, end_ms: end, timed });
       // Without frames a beat is only its words: one whose words are not in the transcript says nothing true.
-      if (check.status === 'dropped' && !frames) continue;
-      if (check.span && source.wordTimings) {
-        const spanStart = source.words[check.span[0]].s;
-        const spanEnd = source.words[check.span[1]].e;
+      if (check.status === 'dropped' && !frames && speech) continue;
+      if (check.span && timed) {
+        const spanStart = words[check.span[0]].s;
+        const spanEnd = words[check.span[1]].e;
         // The words are measured; the model's window is an estimate. Trust the words when the two disagree.
         if (!frames || spanEnd <= start || spanStart >= end) {
           start = spanStart;
@@ -554,14 +624,14 @@ export function buildAnalysis(source: ReferenceSource, model: ModelAnalysis): Re
   const hookEnds = slideshow || model.hook.ends_ms === null ? null : clampMs(model.hook.ends_ms, duration);
   const hookCheck = slideshow
     ? { spoken: '' }
-    : verifySpoken(model.hook.spoken ?? '', source.words, { start_ms: 0, end_ms: hookEnds ?? 3000, timed: source.wordTimings });
-  const hookSpoken = hookCheck.spoken || (slideshow ? '' : beats.find((b) => b.role === 'hook')?.spoken ?? beats[0]?.spoken ?? '');
+    : verifySpoken(model.hook.spoken ?? '', words, { start_ms: 0, end_ms: hookEnds ?? 3000, timed });
+  const hookSpoken = hookCheck.spoken || (slideshow || !speech ? '' : beats.find((b) => b.role === 'hook')?.spoken ?? beats[0]?.spoken ?? '');
 
   const onScreen: OnScreenText[] = slideshow
-    ? source.slides
+    ? slideTexts
         .map((text, i): OnScreenText => ({ text, start_ms: 0, end_ms: 0, position: 'center', role: i === 0 ? 'hook' : 'other' }))
         .filter((t) => t.text.trim())
-    : frames
+    : textSeen
       ? model.on_screen_text
           .filter((t) => t.text.trim())
           .map((t) => {
@@ -580,7 +650,9 @@ export function buildAnalysis(source: ReferenceSource, model: ModelAnalysis): Re
     }
   }
   if (!slideshow && frames) measured.push(`Cut count and shot length come from ${source.frameTimestamps.length} sampled frames, so cuts between samples are not counted.`);
+  if (!slideshow && !speech) measured.push(hasTranscript ? 'Nobody speaks: the sound is a music track, and the words the transcriber heard are its lyrics.' : 'Nobody speaks in this post.');
   const notes = [model.editing.notes.trim(), ...measured].filter(Boolean).join(' ');
+  const onScreenWords = onScreen.reduce((n, t) => n + t.text.split(/\s+/).filter(Boolean).length, 0);
 
   const meta = source.meta;
   return {
@@ -601,26 +673,28 @@ export function buildAnalysis(source: ReferenceSource, model: ModelAnalysis): Re
     },
     posted_at: meta?.posted_at ?? null,
     sound: { title: meta?.sound_title ?? null, original: meta?.sound_original ?? null },
-    transcript: source.transcript,
-    words: source.wordTimings ? source.words : [],
+    transcript: speech ? source.transcript : '',
+    words: timed ? words : [],
     observed: {
-      transcript: source.transcript.trim().length > 0,
-      word_timings: source.wordTimings,
+      transcript: speech && hasTranscript,
+      word_timings: timed,
       frames,
       cover: !frames && source.cover,
       frame_count: slideshow ? source.slides.length : source.frameTimestamps.length,
     },
     format: model.format.trim(),
+    brief_type: pickBriefType({ slideshow, speech, textSeen, model: raw.brief_type, beats: beats.length, onScreenWords, durationMs: duration }),
+    audio,
     hook: {
       spoken: hookSpoken,
-      on_screen: slideshow ? source.slides[0]?.trim() || null : frames ? model.hook.on_screen?.trim() || null : null,
+      on_screen: slideshow ? slideTexts[0] || null : textSeen ? model.hook.on_screen?.trim() || null : null,
       visual: frames ? model.hook.visual.trim() : markInferred(model.hook.visual),
       archetype: model.hook.archetype.trim(),
       ends_ms: hookEnds,
     },
     beats,
     on_screen_text: onScreen,
-    slides: slideshow ? source.slides : [],
+    slides: slideTexts,
     editing: {
       cut_count: frames && !slideshow ? model.editing.cut_count : null,
       avg_shot_ms: frames && !slideshow ? model.editing.avg_shot_ms : null,
@@ -703,7 +777,7 @@ export function analysisInput(source: ReferenceSource, sheets: SheetSpec[]): str
     if (!source.transcript.trim()) {
       lines.push('Transcript: none. No speech could be transcribed, so every beat has an empty spoken field.');
     } else if (source.wordTimings) {
-      lines.push('Transcript, timed from the audio word by word (times are exact):', renderTimedTranscript(source.words));
+      lines.push('Transcript, made by a machine from the audio and timed word by word (times are exact; on a video set to music these words can be the song\'s lyrics):', renderTimedTranscript(source.words));
     } else if (source.words.length && source.words[source.words.length - 1].e > 0) {
       lines.push('Transcript, timed from subtitle cues (times are approximate, to within a second or so):', renderTimedTranscript(source.words, []));
     } else {
@@ -754,17 +828,23 @@ export function renderReferenceForPrompt(analysis: ReferenceAnalysis): string {
   out.push(`REFERENCE POST (${head.join(', ')})`);
   out.push(`Numbers: ${numbers.length ? numbers.join(', ') : 'not available, so there is no proof this post performed'}`);
   out.push(`Format: ${a.format}`);
+  const kind = briefTypeOf(a);
+  const silent = !slideshow && a.audio !== undefined && a.audio !== 'speech';
+  out.push(`Kind of brief that rebuilds it: ${kind}`);
 
   const gaps: string[] = [];
   if (!slideshow) {
-    if (!a.observed.frames) {
+    if (!a.observed.frames && a.observed.cover && a.on_screen_text.length) {
+      gaps.push('The video was not seen, only its cover image. The on-screen text below was read from that cover; every other visual and shot is a guess, and cuts are unknown.');
+    } else if (!a.observed.frames) {
       gaps.push(
         a.observed.cover
           ? 'The video was not seen, only its cover image. Every visual and shot below is a guess from the words; on-screen text, cuts and caption style are unknown.'
           : 'The video was not seen. Every visual and shot below is a guess from the words; on-screen text, cuts and caption style are unknown.',
       );
     }
-    if (!a.observed.transcript) gaps.push('No speech was transcribed.');
+    if (silent) gaps.push('Nobody speaks in this post.');
+    else if (!a.observed.transcript) gaps.push('No speech was transcribed.');
     else if (!a.observed.word_timings) gaps.push('Speech times are approximate (no word-level timing).');
   }
   out.push(gaps.length ? `Not observed: ${gaps.join(' ')}` : `Observed: ${slideshow ? 'every slide' : `speech with word timing and ${a.observed.frame_count ?? 'sampled'} sampled frames`}.`);
@@ -786,9 +866,9 @@ export function renderReferenceForPrompt(analysis: ReferenceAnalysis): string {
 
   if (!slideshow) {
     out.push('', 'ON-SCREEN TEXT');
-    if (!a.observed.frames) out.push('Unknown: the video was not seen.');
+    if (!a.observed.frames && !a.on_screen_text.length) out.push('Unknown: the video was not seen.');
     else if (a.on_screen_text.length === 0) out.push('None seen in the sampled frames.');
-    else for (const t of a.on_screen_text) out.push(`${clock(t.start_ms)}-${clock(t.end_ms)} [${t.role}, ${t.position}] "${t.text}"`);
+    else for (const t of a.on_screen_text) out.push(`${clock(t.start_ms)}-${clock(t.end_ms)} [${t.role}, ${t.position}, ${t.text.split(/\s+/).filter(Boolean).length} words] "${t.text}"`);
 
     out.push('', 'EDITING');
     out.push(
@@ -836,8 +916,8 @@ export type AnalysisState =
   | { status: 'done'; analysis: ReferenceAnalysis }
   | { status: 'failed'; reason: string };
 
-function isCurrent(row: AnalysisRow | null): row is AnalysisRow & { analysis: ReferenceAnalysis } {
-  return Boolean(row?.analysis) && (row?.analysis_version ?? 0) >= REFERENCE_ANALYSIS_VERSION;
+function isCurrent(row: AnalysisRow | null, minVersion = USABLE_ANALYSIS_VERSION): row is AnalysisRow & { analysis: ReferenceAnalysis } {
+  return Boolean(row?.analysis) && (row?.analysis_version ?? 0) >= minVersion;
 }
 
 async function loadRow(admin: SupabaseClient, companyId: string, key: string): Promise<AnalysisRow | null> {
@@ -852,14 +932,14 @@ async function loadRow(admin: SupabaseClient, companyId: string, key: string): P
 }
 
 /** Where the analysis of this reference stands, for the endpoint's polling answer. */
-export async function getAnalysisState(admin: SupabaseClient, companyId: string, url: string): Promise<AnalysisState> {
+export async function getAnalysisState(admin: SupabaseClient, companyId: string, url: string, minVersion = USABLE_ANALYSIS_VERSION): Promise<AnalysisState> {
   const row = await loadRow(admin, companyId, normalizeReferenceUrl(url));
   if (!row) return { status: 'none' };
   if (row.analysis_status === 'pending') {
     return { status: 'pending', phase: row.analysis_phase ?? 'reading', started_at: row.analysis_started_at };
   }
   if (row.analysis_status === 'failed') return { status: 'failed', reason: row.analysis_error ?? REASON_MODEL };
-  if (isCurrent(row)) return { status: 'done', analysis: row.analysis };
+  if (isCurrent(row, minVersion)) return { status: 'done', analysis: row.analysis };
   return { status: 'none' };
 }
 
@@ -971,6 +1051,58 @@ async function sampleFrames(admin: SupabaseClient, videoUrl: string, sheets: She
   });
   const done = await Promise.all(jobs.map((job) => Promise.race([job, timeout])));
   return done.filter((s): s is StoredSheet => s !== null);
+}
+
+// ---------------------------------------------------------------- slides
+
+const MAX_SLIDES = 12;
+const MAX_SLIDE_BYTES = 4_500_000;
+
+function imageType(bytes: Uint8Array, header: string): 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp' | null {
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg';
+  if (bytes[0] === 0x89 && bytes[1] === 0x50) return 'image/png';
+  if (bytes[0] === 0x47 && bytes[1] === 0x49) return 'image/gif';
+  if (bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return 'image/webp';
+  const type = header.split(';')[0].trim().toLowerCase();
+  return type === 'image/jpeg' || type === 'image/png' || type === 'image/gif' || type === 'image/webp' ? type : null;
+}
+
+/** The slides as files, in order. Null when any one of them cannot be fetched from here: the order must hold. */
+async function fetchSlides(urls: string[]): Promise<LlmImage[] | null> {
+  try {
+    return await Promise.all(urls.slice(0, MAX_SLIDES).map(async (url): Promise<LlmImage> => {
+      const res = await fetch(withApifyToken(url), { signal: AbortSignal.timeout(20_000) });
+      if (!res.ok) throw new Error(`slide answered ${res.status}`);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      const mediaType = imageType(bytes, res.headers.get('content-type') ?? '');
+      if (!mediaType || bytes.length > MAX_SLIDE_BYTES) throw new Error(`slide not usable (${bytes.length} bytes)`);
+      return { base64: toBase64(bytes), mediaType };
+    }));
+  } catch (e) {
+    console.warn('reference slides not fetched:', e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
+/** The words on each slide, one string per slide in order. Null when the read fails; the analysis still sees the pictures. */
+async function readSlideText(images: LlmImage[], companyId: string): Promise<string[] | null> {
+  try {
+    const { data } = await generate<{ slides: string[] }>({
+      task: 'reference.slides',
+      tier: 'fast',
+      system: 'You copy out the text on the slides of a social media photo carousel. Reply with the structured result only.',
+      input: `There are ${images.length} slides, attached in order. Return one string per slide, in order: every word of overlay or design text on that slide, exactly as written, with its line breaks. Use an empty string for a slide with no text. Text inside a screenshot counts; a logo or a watermark does not.`,
+      images,
+      schema: obj({ slides: strings }),
+      maxTokens: 3000,
+      companyId,
+      timeoutMs: 45_000,
+    });
+    return Array.isArray(data.slides) ? data.slides.map((s) => String(s ?? '')) : null;
+  } catch (e) {
+    console.warn('reference slide text not read:', e instanceof Error ? e.message : e);
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------- the pipeline
@@ -1085,7 +1217,8 @@ export async function analyzeReference(admin: SupabaseClient, args: AnalyzeArgs)
       const read = await readVideo(admin, post, folder, setPhase);
       source = { url: key, ...read.source };
       sheets = read.sheets;
-      if (!source.transcript.trim() && sheets.length === 0) throw new ReferenceAnalysisError(REASON_NOTHING_TO_ANALYZE);
+      // A silent video is read from its picture: the sampled frames, or the cover when sampling failed.
+      if (!source.transcript.trim() && sheets.length === 0 && !source.cover) throw new ReferenceAnalysisError(REASON_NOTHING_TO_ANALYZE);
       images = sheets.length
         ? sheets.map((s) => ({ url: s.url }))
         : source.cover && post.meta?.cover_url
@@ -1093,8 +1226,13 @@ export async function analyzeReference(admin: SupabaseClient, args: AnalyzeArgs)
           : [];
     } else {
       await setPhase('reading_slides');
-      const slides = await ocrSlides(post.image_urls);
-      if (!slides || !slides.some((s) => s.trim())) throw new ReferenceAnalysisError(REASON_SLIDES_UNREADABLE);
+      if (!post.image_urls.length) throw new ReferenceAnalysisError(REASON_SLIDES_UNREADABLE);
+      // The platforms' picture links refuse other services, so the slides are fetched here and handed over as files.
+      const fetched = await fetchSlides(post.image_urls);
+      const shown = fetched ?? post.image_urls.slice(0, MAX_SLIDES).map((url): LlmImage => ({ url }));
+      // A carousel with no words on it is still a post to rebuild: the pictures themselves are read.
+      const read = fetched ? await readSlideText(fetched, companyId) : await ocrSlides(post.image_urls);
+      const slides = shown.map((_, i) => (read?.[i] ?? '').trim());
       source = {
         url: key,
         platform: post.platform,
@@ -1109,7 +1247,7 @@ export async function analyzeReference(admin: SupabaseClient, args: AnalyzeArgs)
         slides,
         durationMs: null,
       };
-      images = post.image_urls.slice(0, slides.length).map((url) => ({ url }));
+      images = shown;
     }
 
     await setPhase('analyzing');

@@ -29,6 +29,8 @@ export interface BriefListProps {
   onOpen: (b: Brief) => void;
   /** Posts made per brief id, for the Most used sort. */
   uses?: (b: Brief) => number;
+  /** Views on the posts made from a brief, shown on its card. */
+  views?: (b: Brief) => number;
   /** Pushed screen: 52px header with a back chevron instead of the root title, no tab bar inset. */
   back?: boolean;
   /** Empty copy when nothing matches and there is no query. */
@@ -40,7 +42,7 @@ export interface BriefListProps {
 }
 
 /** Pinned title, search, Guided / Outlines Seg and filter; only the cards scroll. */
-export function BriefList({ title, right, onOpen, uses, back = false, empty, loading = false, emptyAction }: BriefListProps) {
+export function BriefList({ title, right, onOpen, uses, views, back = false, empty, loading = false, emptyAction }: BriefListProps) {
   const briefs = useLibStore((s) => s.briefs);
   const justMadeRaw = useLibStore((s) => s.justMade);
   const clearJustMade = useLibStore((s) => s.clearJustMade);
@@ -208,7 +210,7 @@ export function BriefList({ title, right, onOpen, uses, back = false, empty, loa
         ) : (
           list.map((b, i) => {
             const fresh = !!jm && jm.ids.includes(b.id);
-            const card = <BriefCard b={b} onPress={() => onOpen(b)} words={free} />;
+            const card = <BriefCard b={b} onPress={() => onOpen(b)} words={free} used={usedCount(b)} views={views?.(b) ?? 0} />;
             return fresh ? (
               <PopIn key={b.id} delay={i * 90} style={{ borderRadius: 20, marginBottom: 12, boxShadow: `0 0 0 2px ${color.blue}` }}>
                 <View style={{ marginBottom: -12 }}>{card}</View>

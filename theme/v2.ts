@@ -74,6 +74,16 @@ export const editor = {
   /** Overlay lane tints: text overlays and image overlays. */
   laneText: '#1E88F5',
   laneImage: '#8A4DFF',
+  /** Sound lane on the timeline, and the ghost lane with no sound yet. */
+  laneAudio: '#1FA971',
+  laneGhost: 'rgba(255,255,255,0.1)',
+  /** A clip on the filmstrip before its frames load. */
+  clip: '#26262B',
+  /** Hairlines on the black editor: ruler ticks, dividers. */
+  w10: 'rgba(255,255,255,0.1)',
+  w35: 'rgba(255,255,255,0.35)',
+  /** A clip or picture this phone no longer has. */
+  warn: '#FFB020',
 } as const;
 
 /** Names for the stored overlay text colors (TextColorPicker). Keys are stored on posts as is. */

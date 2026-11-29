@@ -1,5 +1,5 @@
 /** Sample marketplace data for the dev-preview routes. Never imported by a real screen. */
-import { DEFAULT_TERMS, type CreatorCampaign, type CreatorResume, type FeedListing, type Listing, type MarketCreator, type ThreadMessage } from './marketplace';
+import { DEFAULT_TERMS, type CreatorCampaign, type CreatorResume, type FeedListing, type Listing, type MarketCreator, type ThreadMessage, type TopPost } from './marketplace';
 
 const CONTRACT = `1. The work. The Creator makes short videos and posts for the Company from the briefs in Noni and posts them on the Creator's own accounts. The target is 2 to 3 posts a day. The first post is due within 3 days of signing.
 
@@ -20,6 +20,19 @@ Only posts approved in Noni are paid. Drafts and unpublished posts are not paid.
 export const PREVIEW_OFFER_CONTRACT = `This Creator Agreement is made on November 26, 2026 between Inkbound AI ("the Company") and Maya Torres ("the Creator") for the campaign "Tattoo ideas in seconds". It starts the day the Creator signs.\n\n${CONTRACT}`;
 
 const day = (n: number) => new Date(Date.now() - n * 864e5).toISOString();
+
+/** A drawn stand-in for a company logo, so the previews show the logo tile without the network. Left unencoded: react-native-web encodes svg data URIs itself. */
+function logo(bg: string, fg: string, mark: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"><rect width="96" height="96" fill="${bg}"/>${mark.replace(/FG/g, fg)}</svg>`;
+  return `data:image/svg+xml;utf8,${svg}`;
+}
+const LOGOS = {
+  ink: logo('#6D4AE0', '#FFFFFF', '<path d="M48 18c12 16 20 27 20 38a20 20 0 0 1-40 0c0-11 8-22 20-38z" fill="FG"/>'),
+  fuel: logo('#FFF3E6', '#F97316', '<path d="M54 14 28 52h16l-4 30 28-40H52z" fill="FG"/>'),
+  north: logo('#1F2937', '#FBBF24', '<path d="M16 70 40 30l12 20 8-12 20 32z" fill="FG"/>'),
+  tandem: logo('#FFFFFF', '#0D9488', '<circle cx="36" cy="48" r="18" fill="none" stroke="FG" stroke-width="9"/><circle cx="60" cy="48" r="18" fill="none" stroke="FG" stroke-width="9"/>'),
+  halo: logo('#E11D48', '#FFFFFF', '<circle cx="48" cy="48" r="22" fill="none" stroke="FG" stroke-width="10"/>'),
+};
 
 function feed(over: Partial<FeedListing> & Pick<FeedListing, 'id' | 'company_name' | 'title'>): FeedListing {
   return {
@@ -69,6 +82,7 @@ export const PREVIEW_FEED: FeedListing[] = [
     niches: ['education', 'tech', 'lifestyle'],
     posts_per_week: 14,
     brand_color: '#6D4AE0',
+    logo_path: LOGOS.ink,
     spots: 25,
     spots_left: 9,
     creator_count: 16,
@@ -108,6 +122,7 @@ export const PREVIEW_FEED: FeedListing[] = [
     video_post_cents: 1500,
     static_post_cents: 750,
     brand_color: '#F97316',
+    logo_path: LOGOS.fuel,
     spots: 40,
     spots_left: 31,
     creator_count: 9,
@@ -129,6 +144,114 @@ export const PREVIEW_FEED: FeedListing[] = [
     min_views: 0,
     brand_color: '#0D9488',
     creator_count: 22,
+  }),
+  feed({
+    id: 'l5',
+    company_name: 'Northpeak Coffee',
+    title: 'Morning brew creators',
+    tagline: 'Single origin coffee, roasted the week it ships.',
+    about: 'Northpeak roasts in small batches in Denver and ships within five days. 12,000 subscribers.',
+    niches: ['food', 'lifestyle'],
+    video_post_cents: 2000,
+    cents_per_1k_views: 300,
+    view_pay_cap_cents: 100000,
+    brand_color: '#0F172A',
+    logo_path: LOGOS.north,
+    opened_at: day(0.2),
+    niche_overlap: 1,
+    creator_count: 12,
+  }),
+  feed({
+    id: 'l6',
+    company_name: 'Tandem',
+    title: 'Language learners',
+    tagline: 'Practise a language with a real person, ten minutes a day.',
+    niches: ['education', 'travel'],
+    posts_per_day_min: 1,
+    posts_per_day_max: 2,
+    brand_color: '#0D9488',
+    logo_path: LOGOS.tandem,
+    opened_at: day(1),
+    niche_overlap: 1,
+    spots: 30,
+    spots_left: 4,
+  }),
+  feed({
+    id: 'l7',
+    company_name: 'Orbit Fitness',
+    title: 'Home workout creators',
+    tagline: 'Twenty minute workouts with no equipment.',
+    niches: ['fitness', 'sports'],
+    video_post_cents: 1500,
+    brand_color: '#16A34A',
+    opened_at: day(12),
+    application_id: 'a7',
+    application_status: 'offered',
+    application_origin: 'applied',
+    contract_body: PREVIEW_OFFER_CONTRACT,
+  }),
+  feed({
+    id: 'l8',
+    company_name: 'Halo Sleep',
+    title: 'Night routine creators',
+    tagline: 'A sleep mask that plays your wind down playlist.',
+    niches: ['lifestyle', 'home_family'],
+    video_post_cents: 3000,
+    static_post_cents: 1500,
+    cents_per_1k_views: 250,
+    view_pay_cap_cents: 75000,
+    brand_color: '#E11D48',
+    logo_path: LOGOS.halo,
+    opened_at: day(3),
+    niche_overlap: 1,
+  }),
+  feed({
+    id: 'l9',
+    company_name: 'Sunny Side Pets',
+    title: 'Dog and cat creators',
+    tagline: 'Fresh pet food, portioned for your pet.',
+    niches: ['home_family', 'lifestyle'],
+    brand_color: '#FFD60A',
+    opened_at: day(9),
+    spots: 20,
+    spots_left: 0,
+  }),
+  feed({
+    id: 'l10',
+    company_name: 'Verse',
+    title: 'Music discovery creators',
+    tagline: 'One new song a day from an artist you have never heard.',
+    niches: ['music', 'entertainment'],
+    video_post_cents: 1000,
+    view_pay_cap_cents: 0,
+    brand_color: '#6D4AE0',
+    opened_at: day(20),
+  }),
+  feed({
+    id: 'l11',
+    company_name: 'Mosaic Maps',
+    title: 'City guide creators',
+    tagline: 'Save every place a friend recommends on one map.',
+    niches: ['travel', 'food', 'tech'],
+    video_post_cents: 1750,
+    cents_per_1k_views: 125,
+    view_pay_cap_cents: 40000,
+    brand_color: '#1BA6EE',
+    opened_at: day(5),
+  }),
+  feed({
+    id: 'l12',
+    company_name: 'Driftwood Surf Co',
+    title: 'Beach and surf creators',
+    tagline: 'Wetsuits made from recycled fishing nets.',
+    niches: ['sports', 'travel', 'fashion_beauty'],
+    video_post_cents: 4000,
+    static_post_cents: 2000,
+    cents_per_1k_views: 500,
+    view_pay_cap_cents: 250000,
+    brand_color: '#F97316',
+    opened_at: day(15),
+    niche_overlap: 1,
   }),
 ];
 
@@ -309,12 +432,15 @@ const CAMPAIGN_BASE: Omit<CreatorCampaign, 'kind' | 'company_id' | 'company_name
 
 /** My campaigns sample: three live companies, two applications, one past. */
 export const PREVIEW_CAMPAIGNS: CreatorCampaign[] = [
-  { ...CAMPAIGN_BASE, kind: 'active', company_id: 'c-ink', company_name: 'Inkbound AI', logo_path: null, title: 'Tattoo ideas in seconds', is_active: true, to_make: 2, unread: 1, in_review: 1, posted: 14, earned_month_cents: 18400 },
+  { ...CAMPAIGN_BASE, kind: 'active', company_id: 'c-ink', company_name: 'Inkbound AI', logo_path: LOGOS.ink, title: 'Tattoo ideas in seconds', is_active: true, to_make: 2, unread: 1, in_review: 1, posted: 14, earned_month_cents: 18400 },
   { ...CAMPAIGN_BASE, kind: 'active', company_id: 'c-fv', company_name: 'FieldVision', logo_path: null, title: 'Soccer film breakdowns', to_fix: 1, posted: 6, earned_month_cents: 7600 },
   { ...CAMPAIGN_BASE, kind: 'active', company_id: 'c-crumbs', company_name: 'socialcrumbs', logo_path: null, title: 'socialcrumbs', posted: 3, earned_month_cents: 3100 },
   { ...CAMPAIGN_BASE, kind: 'invited', company_id: 'c-glow', company_name: 'Glowday', logo_path: null, title: 'Morning skincare in 30 seconds', listing_id: 'l-glow', application_id: 'a-glow', application_status: 'invited', invite_message: 'Loved your GRWM videos. Want in?' },
-  { ...CAMPAIGN_BASE, kind: 'applied', company_id: 'c-lift', company_name: 'Liftly', logo_path: null, title: 'Gym form checks', listing_id: 'l-lift', application_status: 'applied' },
+  { ...CAMPAIGN_BASE, kind: 'offered', company_id: 'co-l7', company_name: 'Orbit Fitness', logo_path: null, title: 'Home workout creators', listing_id: 'l7', application_id: 'a7', application_status: 'offered' },
+  { ...CAMPAIGN_BASE, kind: 'applied', company_id: 'c-lift', company_name: 'Liftly', logo_path: LOGOS.fuel, title: 'Gym form checks', listing_id: 'l-lift', application_status: 'applied' },
   { ...CAMPAIGN_BASE, kind: 'past', company_id: 'c-old', company_name: 'Snackbox', logo_path: null, title: 'Snackbox', application_status: 'left', posted: 9, earned_total_cents: 12900 },
+  { ...CAMPAIGN_BASE, kind: 'past', company_id: 'co-l9', company_name: 'Sunny Side Pets', logo_path: null, title: 'Dog and cat creators', listing_id: 'l9', application_status: 'declined' },
+  { ...CAMPAIGN_BASE, kind: 'past', company_id: 'c-quill', company_name: 'Quill Notes', logo_path: LOGOS.tandem, title: 'Study with me', listing_id: 'l-quill', application_status: 'withdrawn' },
 ];
 
 const minutesAgo = (n: number) => new Date(Date.now() - n * 6e4).toISOString();
@@ -341,3 +467,33 @@ export function previewThread(side: 'company' | 'creator' = 'company', start: Th
     },
   };
 }
+
+/** Three live posts for the "Top posts" strip, and drawn stand-ins for their thumbnails. */
+export const PREVIEW_TOP_POSTS: TopPost[] = [
+  { views: 1_240_000, tiktok_url: 'https://www.tiktok.com/@mayamakes/video/7300000000000000001', instagram_url: null, posted_at: day(18) },
+  { views: 486_000, tiktok_url: 'https://www.tiktok.com/@devonfilms/video/7300000000000000002', instagram_url: 'https://www.instagram.com/reel/C0000000001/', posted_at: day(9) },
+  { views: 212_300, tiktok_url: null, instagram_url: 'https://www.instagram.com/reel/C0000000002/', posted_at: day(4) },
+];
+
+const FRAMES = [
+  ['#2B2D42', '#EF8354'],
+  ['#3D5A80', '#EE6C4D'],
+];
+
+/** Stands in for the public thumbnail lookup: the first two posts get a drawn frame, the third has none. */
+export async function previewTopPostThumb(post: TopPost): Promise<string | null> {
+  const i = PREVIEW_TOP_POSTS.findIndex((p) => p.views === post.views);
+  const frame = FRAMES[i];
+  if (!frame) return null;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="90" height="160" viewBox="0 0 90 160"><rect width="90" height="160" fill="${frame[0]}"/><circle cx="45" cy="70" r="22" fill="${frame[1]}"/><rect x="14" y="100" width="62" height="70" rx="26" fill="${frame[1]}"/></svg>`;
+  return `data:image/svg+xml;utf8,${svg}`;
+}
+
+/** What turns a feed row into one the creator signed and joined yesterday. */
+export const PREVIEW_MEMBER = {
+  application_id: 'a-in',
+  application_status: 'accepted',
+  is_member: true,
+  signed_at: day(1),
+  start_date: day(-2).slice(0, 10),
+} as const satisfies Partial<FeedListing>;

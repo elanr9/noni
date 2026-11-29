@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { forgetCompanyNiche } from './company-copy-api';
 import { VERIFICATION_BUCKET } from './creator-accounts-api';
+import { uploadFileToStorage } from './storage-upload';
 import type { Json } from './types';
 
 /**
@@ -98,18 +99,23 @@ export async function saveAccountTemplate(
   forgetCompanyNiche(companyId);
 }
 
+const TEMPLATE_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
 export async function uploadTemplateAsset(
   companyId: string,
   kind: 'example-screenshot',
   localUri: string,
+  mimeType?: string | null,
 ): Promise<string> {
-  const response = await fetch(localUri);
-  if (!response.ok) throw new Error('Could not read the image');
-  const blob = await response.blob();
+  // One fixed path, written over on every change. The stored type is the
+  // picture's own: a screenshot is usually a PNG.
   const path = `${companyId}/template/${kind}.jpg`;
-  const { error } = await supabase.storage
-    .from(VERIFICATION_BUCKET)
-    .upload(path, blob, { contentType: 'image/jpeg', upsert: true });
-  if (error) throw error;
+  await uploadFileToStorage({
+    bucket: VERIFICATION_BUCKET,
+    path,
+    localUri,
+    contentType: mimeType && TEMPLATE_IMAGE_TYPES.includes(mimeType) ? mimeType : 'image/jpeg',
+    upsert: true,
+  });
   return path;
 }

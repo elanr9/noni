@@ -18,8 +18,9 @@ export type { AppMode };
 export type AppDestination =
   | '/(auth)/login'
   | '/(auth)/invite-required'
+  | '/(auth)/get-started'
   | '/(onboarding)'
-  | '/(admin)/(tabs)'
+  | '/(admin)/(tabs)/analytics'
   | '/(admin)/(tabs)/setup'
   | '/(creator)/(tabs)'
   | '/(creator)/(tabs)/market'
@@ -84,19 +85,19 @@ export function destinationForProfile(
   mode?: AppMode | null,
 ): AppDestination {
   if (!hasSession) return '/(auth)/login';
-  // A session with no profile means the signup trigger found no invite for
-  // that email. Sign-in is invite only, so the account is blocked.
-  if (!profile) return '/(auth)/invite-required';
+  // A session with no profile is someone new: no invite was waiting for that
+  // email, so Noni asks their name and makes their creator account in the chat.
+  if (!profile) return '/(auth)/get-started';
   if (profileIsPlatformAdmin(profile)) {
     const active = mode ?? defaultMode(profile);
-    if (active === 'admin') return '/(admin)/(tabs)';
+    if (active === 'admin') return '/(admin)/(tabs)/analytics';
     if (active === 'creator') return '/(creator)/(tabs)';
     return '/platform-admin';
   }
-  // An approved creator no company has taken on yet (migration 154) lives in
-  // the Market until one does. Anyone else without a company is blocked.
+  // An approved creator no company has taken on yet (migration 154) lands on
+  // Home, which is the welcome and their setup list until they are set up. Anyone else without a company is blocked.
   if (!profile.active_company_id) {
-    return profile.role === 'creator' && profile.onboarded ? '/(creator)/(tabs)/market' : '/(auth)/invite-required';
+    return profile.role === 'creator' && profile.onboarded ? '/(creator)/(tabs)' : '/(auth)/invite-required';
   }
   if (!profile.onboarded) return '/(onboarding)';
   const active = mode ?? defaultMode(profile);
@@ -110,12 +111,12 @@ export function destinationForProfile(
   if (profileIsCampaignManager(profile)) {
     // Company admins already finished setup on the web. Fresh invited
     // managers land on the temporary Onboarding tab until the checklist is done.
-    if (profile.role === 'company_admin') return '/(admin)/(tabs)';
+    if (profile.role === 'company_admin') return '/(admin)/(tabs)/analytics';
     return isManagerSetupCompleteFlag(
       profile.onboarding_answers,
       profile.active_company_id,
     )
-      ? '/(admin)/(tabs)'
+      ? '/(admin)/(tabs)/analytics'
       : '/(admin)/(tabs)/setup';
   }
   return '/(creator)/(tabs)';

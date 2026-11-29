@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Text } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
@@ -8,17 +8,15 @@ import { loadInbox, type Inbox } from '../../../../lib/inbox-api';
 import { getOrCreateDm } from '../../../../lib/manager-messages-api';
 import { subscribePresence } from '../../../../lib/presence';
 import { creatorById, useV2Data } from '../../../../lib/v2-posts';
-import { color, radius, text } from '../../../../theme/v2';
-import { ContextRow } from '../../../shared/ContextRow';
+import { motion, text } from '../../../../theme/v2';
 import { InboxScreen, type InboxData } from '../../../shared/messages';
-import { Button, Card, Icon } from '../../../v2';
+import { Button } from '../../../v2';
 import { toast } from '../../../v2/Toast';
 import { InviteCreatorsSheet } from '../review/InviteCreatorsSheet';
 import { NewChannelSheet } from './ChannelSheets';
 import { NewMessageSheet, type NewMessagePerson } from './NewMessageSheet';
 
 const POLL_MS = 20_000;
-const FILTERS = ['All', 'Unread', 'Creators', 'Team', 'Channels'] as const;
 
 /** Campaign manager inbox: review card, creator threads and team DMs, channels. */
 export function AdminInbox() {
@@ -129,39 +127,30 @@ export function AdminInbox() {
     }
   };
 
+  // iOS shows one modal at a time: the next sheet opens once this one has finished closing.
+  const after = (open: () => void) => {
+    setNewOpen(false);
+    setTimeout(open, motion.sheet + 80);
+  };
+
   const noCreators = inbox !== null && inbox.approvedCreatorCount === 0 && inbox.dms.every((d) => d.kind === 'member');
 
   const firstRun = (
-    <Animated.View entering={FadeIn.duration(260)}>
-      <Card style={{ gap: 12, paddingVertical: 20 }}>
-        <View style={{ width: 52, height: 52, borderRadius: radius.pill, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="chat_bubble" size={26} color={color.blue} />
-        </View>
-        <Text style={text.card}>{noCreators ? 'Bring in your first creators' : 'No messages yet'}</Text>
-        <Text style={[text.body, { color: color.grey4 }]}>
-          {noCreators
-            ? 'Every creator you invite gets a thread here. Their posts, takes and your notes all land in it, so nothing gets lost.'
-            : 'Threads with creators open the moment a brief is assigned. Posts waiting on your review show up here first.'}
-        </Text>
-        <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
-          {noCreators ? <Button pill icon="add" label="Invite creators" onPress={() => setInviteOpen(true)} /> : null}
-          <Button pill variant="secondary" label="New message" onPress={() => setNewOpen(true)} />
-        </View>
-      </Card>
+    <Animated.View entering={FadeIn.duration(260)} style={{ alignItems: 'center', gap: 14, paddingTop: 8, paddingBottom: 20 }}>
+      <Text style={text.card}>{noCreators ? 'No creators yet' : 'No messages yet'}</Text>
+      {noCreators ? <Button pill icon="add" label="Invite creators" onPress={() => setInviteOpen(true)} /> : <Button pill icon="edit" label="New message" onPress={() => setNewOpen(true)} />}
     </Animated.View>
   );
 
   return (
     <>
       <InboxScreen
-        top={<ContextRow />}
         data={failed && !inbox ? null : data}
         error={failed && !inbox}
         onRetry={() => {
           setLoaded(null);
           void load(true);
         }}
-        filters={FILTERS}
         refreshing={refreshing}
         onRefresh={() => {
           setRefreshing(true);
@@ -171,7 +160,6 @@ export function AdminInbox() {
         onOpenDm={(d) => openDm(d.id)}
         onOpenChannel={(c) => router.push({ pathname: '/(admin)/messages/[chatId]', params: { chatId: c.id } })}
         onNew={() => setNewOpen(true)}
-        onNewChannel={() => setChannelOpen(true)}
         firstRun={firstRun}
       />
       <NewMessageSheet
@@ -179,10 +167,8 @@ export function AdminInbox() {
         onClose={() => setNewOpen(false)}
         people={people}
         onPick={(p) => void pickPerson(p)}
-        onInvite={() => {
-          setNewOpen(false);
-          setInviteOpen(true);
-        }}
+        onInvite={() => after(() => setInviteOpen(true))}
+        onNewChannel={() => after(() => setChannelOpen(true))}
       />
       {companyId && meId ? (
         <NewChannelSheet

@@ -188,13 +188,15 @@ async function scrapeInstagram(url: string): Promise<SourcePost | null> {
   })) as InstagramItem[];
   const i = items[0];
   if (!i) return null;
-  const isCarousel = i.type === 'Sidecar' && (i.images?.length ?? 0) > 0;
+  // A single photo is a one slide carousel: it has no video to read.
+  const single = i.type === 'Image' && !i.videoUrl && i.displayUrl ? [i.displayUrl] : null;
+  const isCarousel = !!single || (i.type === 'Sidecar' && (i.images?.length ?? 0) > 0);
   return {
     platform: 'instagram',
     caption: i.caption ?? '',
     media_url: isCarousel ? null : i.videoUrl ?? null,
     transcript_url: null,
-    image_urls: isCarousel ? (i.images ?? []) : [],
+    image_urls: isCarousel ? (single ?? i.images ?? []) : [],
     format: isCarousel ? 'photo_carousel' : 'video',
     meta: {
       author: i.ownerUsername || null,

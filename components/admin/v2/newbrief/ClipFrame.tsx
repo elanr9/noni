@@ -52,6 +52,27 @@ export function MediaFill({ src, style }: { src: string | null | undefined; styl
   return <Image source={{ uri: src }} resizeMode="cover" style={[{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }, style as StyleProp<ImageStyle>]} />;
 }
 
+/** Height over width: recordings are phone screens, pictures 4:5. */
+export function overlayAspect(o: StOverlay): number {
+  return o.kind === 'video' ? 16 / 9 : 1.25;
+}
+
+/** What a frame draws for an overlay: a recording's poster, never the video file. */
+export function overlaySrc(o: StOverlay): string {
+  return o.kind === 'video' ? o.poster || 'grad:app' : o.src;
+}
+
+/** A small play mark on a screen recording. */
+export function PlayBadge({ size }: { size: number }) {
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: size * 1.6, height: size * 1.6, borderRadius: 999, backgroundColor: editor.k45, alignItems: 'center', justifyContent: 'center' }}>
+        <Icon name="play_arrow" size={size} color={color.white} />
+      </View>
+    </View>
+  );
+}
+
 export interface ClipFrameProps {
   width: number;
   height: number;
@@ -84,10 +105,11 @@ export function ClipFrame({ width, height, texts, overlays = [], green, gs, cta,
       ) : null}
       {overlays.map((o) => {
         const w = (o.w / 100) * width;
-        const h = w * 1.25;
+        const h = w * overlayAspect(o);
         return (
           <View key={o.id} style={{ position: 'absolute', left: (o.x / 100) * width - w / 2, top: (o.y / 100) * height - h / 2, width: w, height: h, overflow: 'hidden' }}>
-            <MediaFill src={o.src} />
+            <MediaFill src={overlaySrc(o)} />
+            {o.kind === 'video' ? <PlayBadge size={Math.max(12, Math.min(28, w * 0.22))} /> : null}
           </View>
         );
       })}

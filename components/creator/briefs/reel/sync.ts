@@ -13,7 +13,9 @@ import {
   documentDurationMs,
   insertBlock,
   MIN_CLIP_MS,
+  moveBlock,
   removeOverlay,
+  rippleOverlays,
   singleBlock,
   updateCell,
   updateOverlay,
@@ -111,6 +113,26 @@ export function lockPlug(doc: VideoDocument, items: ReelPlanItem[], place: CtaPl
   }
   const blocks = [...rest.slice(0, at), ...mine, ...rest.slice(at)];
   return blocks.every((b, k) => b === doc.blocks[k]) ? doc : { ...doc, blocks };
+}
+
+/**
+ * A hold and drag reorder: the clip moves to `toIndex`, a locked plug goes
+ * back to its place (`snapped` says it did), and every overlay follows the
+ * clip it sat on. The same document comes back when nothing ends up moved.
+ */
+export function reorderBlocks(
+  doc: VideoDocument,
+  items: ReelPlanItem[],
+  place: CtaPlacement,
+  blockId: string,
+  toIndex: number,
+): { doc: VideoDocument; snapped: boolean } {
+  const moved = moveBlock(doc, blockId, toIndex);
+  const locked = lockPlug(moved, items, place);
+  const snapped = locked !== moved;
+  if (locked.blocks.every((b, k) => b === doc.blocks[k])) return { doc, snapped };
+  // Overlays are placed from the order the clips started in, not from the move the lock undid.
+  return { doc: snapped ? rippleOverlays(doc, { ...doc, blocks: locked.blocks }) : moved, snapped };
 }
 
 /** Output range covered by an item's blocks, or null when none are on the timeline. */

@@ -27,7 +27,7 @@ export type PostAudio = { track: AudioTrack; start: number; vol: number; voice: 
 export type BriefAudio = { mode: AudioMode; track: AudioTrack | null };
 
 /** Green screen media behind the creator. `dur` in seconds for video, 0 for an image. */
-export type GsMedia = { src: string; label?: string; kind: 'image' | 'video'; dur: number };
+export type GsMedia = { src: string; label?: string; kind: 'image' | 'video'; dur: number; /** A recording's still, for frames. */ poster?: string | null };
 
 export type StTextStyle = 'none' | 'outline' | 'inv-outline' | 'bg' | 'inv-bg';
 /** On-screen text positioned in percent of the 9:16 frame; size in px at a 300 wide frame. */
@@ -44,7 +44,18 @@ export type StText = {
   style: StTextStyle;
   spans: { start: number; end: number; color?: string; style?: StTextStyle }[];
 };
-export type StOverlay = { id: string; src: string; label: string; x: number; y: number; w: number };
+export type StOverlay = {
+  id: string;
+  src: string;
+  label: string;
+  x: number;
+  y: number;
+  w: number;
+  /** A screen recording plays; its poster stands in on frames. Absent means a picture. */
+  kind?: 'image' | 'video';
+  poster?: string | null;
+  dur?: number;
+};
 export type ClipDoc = { texts: StText[]; overlays: StOverlay[] };
 
 export type BriefClip = {
@@ -89,12 +100,22 @@ export type GuidedState = {
   clips: BriefClip[];
   audio: BriefAudio;
   filled?: boolean;
+  /** The one line its Outline twin carries, e.g. "Video on your 5 biggest tips for highlight videos". */
+  outlineNote?: string;
   /** One sentence from Fill in with AI: who it is for, the pain and the turn. */
   angle?: string;
   ai?: BriefAi | null;
 };
 
 export type LongTextState = { title: string; onScreen: string; notes: string; doc: ClipDoc | null; ai?: BriefAi | null };
+
+/**
+ * What may differ between two creators' versions of a guided post: the clips
+ * that may trade places and light rewordings per on-screen text, keyed
+ * `<clip id>/<text id>` (`<clip id>/_` for a clip with no text document).
+ * `for` is the fingerprint of the clips it was written from.
+ */
+export type ClipPool = { for: string; at?: string; pending?: boolean; movable: string[]; texts: Record<string, string[]> };
 
 export type Brief = {
   id: string;
@@ -115,6 +136,10 @@ export type Brief = {
   from: string | null;
   caption: string;
   tags: string[];
+  /** Long Text: the copies creators film under, and the text they were written from. Written by the server only. */
+  variants?: { for: string; texts: string[] } | null;
+  /** Guided clips: the order and wording pool creators' versions are drawn from. Written by the server only. */
+  clipVariants?: ClipPool | null;
   /** Posts made from it, when the backend counts them. */
   uses?: number;
 };
@@ -132,6 +157,14 @@ export function uid(): string {
   return `${Date.now().toString(36)}${seq.toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 }
 
+/** The Outline twin's notes: one plain line saying what video to make, never the script. */
+export function outlineLine(title: string, note?: string): string {
+  const n = (note ?? '').trim();
+  if (n) return n;
+  const t = title.trim();
+  return t ? `Video on ${t.charAt(0).toLowerCase()}${t.slice(1)}` : '';
+}
+
 export function newClip(text = '', o: Partial<BriefClip> = {}): BriefClip {
   return { id: uid(), text, cta: false, green: true, gs: null, onScreen: '', doc: null, ...o };
 }
@@ -146,7 +179,7 @@ export function emptyLongText(): LongTextState {
 
 /** Default on-screen text: TikTok classic, centred, 60% wide, 17% from the top. */
 export function stText(text: string, o: Partial<StText> = {}): StText {
-  return { id: uid(), text, x: 46, y: 17, w: 60, size: 26, font: 0, color: '#FFFFFF', align: 'center', style: 'outline', spans: [], ...o };
+  return { id: uid(), text, x: 50, y: 17, w: 60, size: 26, font: 0, color: '#FFFFFF', align: 'center', style: 'outline', spans: [], ...o };
 }
 
 /** On-screen label from a spoken line: first clause, at most six words, no trailing punctuation. */
@@ -158,7 +191,8 @@ export function shortLabel(t: string): string {
 
 /** The texts drawn on a clip tile: its doc, else one default text from onScreen or the script. */
 export function clipTexts(c: BriefClip): StText[] {
-  if (c.doc && c.doc.texts.length) return c.doc.texts;
+  // 46 was the old default, a little left of centre: default placed text is centred.
+  if (c.doc && c.doc.texts.length) return c.doc.texts.map((t) => (t.x === 46 && t.align === 'center' ? { ...t, x: 50 } : t));
   const label = c.onScreen || shortLabel(c.text);
   return label ? [stText(label, { id: `${c.id}-t` })] : [];
 }
@@ -167,9 +201,9 @@ export function clipOverlays(c: BriefClip): StOverlay[] {
   return c.doc ? c.doc.overlays : [];
 }
 
-/** Estimated seconds a clip runs: words / 2.6, at least 2; slideshows 3, long text 7. */
+/** Estimated seconds a clip runs: words / 2.6, at least 2; slideshows 3, long text 6. */
 export function clipSeconds(c: BriefClip, type: BriefType): number {
-  if (type === 'Long Text') return 7;
+  if (type === 'Long Text') return 6;
   if (type === 'Slideshow') return 3;
   const n = c.text.trim() ? c.text.trim().split(/\s+/).length : 0;
   return Math.max(2, Math.round(n / 2.6));

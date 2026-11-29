@@ -31,6 +31,7 @@ import {
   type ManagerAnswer,
   type QueuedQuestion,
   type Script,
+  managerOutline,
 } from './briefEngine.ts';
 import type { BrainContext, BriefPlan, PlanClip, ReferenceAnalysis } from './contracts.ts';
 import { PLAYBOOK_CORE, PLAYBOOK_REFERENCE, playbookForType } from './playbook.ts';
@@ -122,7 +123,9 @@ const angle = (over: Partial<Angle> = {}): Angle => ({
 });
 
 const reference = (over: Partial<ReferenceAnalysis> = {}): ReferenceAnalysis => ({
-  version: 2,
+  version: 3,
+  brief_type: 'Talking Head',
+  audio: 'speech',
   url: 'https://www.tiktok.com/@a/video/1',
   platform: 'tiktok',
   media: 'video',
@@ -177,6 +180,8 @@ function harness(replies: Record<string, Reply | unknown>, over: Partial<BriefEn
       legacyLoads += 1;
       return legacy;
     },
+    mediaLibrary: async () => [{ ref: 'm1', id: 'media-uuid-1', kind: 'recording', title: 'Watering schedule demo', description: 'Setting a weekly reminder', path: 'co/library/demo.mp4', thumbPath: 'co/library/demo.jpg', durationMs: 12000 }],
+    signMedia: async (_admin, m) => ({ src: `https://signed/${m.path}`, poster: m.thumbPath ? `https://signed/${m.thumbPath}` : null, kind: 'video', label: m.title, dur: 12 }),
     recentBriefs: async () => [{ title: 'Repotting in ten minutes', type: 'Talking Head', hook: 'I repotted this on my lunch break.', angle: '' }],
     now: () => 0,
     ...over,
@@ -365,13 +370,17 @@ describe('checkScript', () => {
     expect(found).not.toContain('hook_words');
   });
 
-  it('long text is one clip of 45 to 90 words in 2 or 3 paragraphs with spin groups', () => {
+  it('long text is one clip of 40 to 75 words, one finished text, in one of two shapes', () => {
     const body = (n: number) => Array(n).fill('word').join(' ');
-    const ok: Script = { ...goodScript(), clips: [clip({ say: '', onScreen: `{I thought|I assumed} ${body(20)}\n\n{Turns out|It turns out} ${body(20)}\n\n{That is it|That was all} ${body(5)}` })] };
-    expect(checkScript(ok, ctx({ type: 'Long Text' }))).toEqual([]);
-    const bad: Script = { ...goodScript(), clips: [clip({ say: '', onScreen: body(30) }), clip({ say: '', onScreen: 'second' })] };
+    const confession: Script = { ...goodScript(), clips: [clip({ say: '', onScreen: `i really thought ${body(20)},\n${body(20)}...\nfernly put it on a chart ${body(5)}` })] };
+    expect(checkScript(confession, ctx({ type: 'Long Text' }))).toEqual([]);
+    const list: Script = { ...goodScript(), clips: [clip({ say: '', onScreen: `How to keep a fern alive:\n\n${['Water it weekly not daily', 'Keep it out of direct sun', 'Fernly tells you when to water', 'Mist the leaves every morning', 'Repot it once a year', 'Never let the soil dry out', 'Cut the brown fronds off'].map((t) => `* ${t}`).join('\n')}` })] };
+    expect(checkScript(list, ctx({ type: 'Long Text' }))).toEqual([]);
+    const bad: Script = { ...goodScript(), clips: [clip({ say: '', onScreen: `{Nobody|No one} ${body(10)} - and fernly, then fernly again!` }), clip({ say: '', onScreen: 'second' })] };
     const found = codes(bad, ctx({ type: 'Long Text' }));
-    for (const code of ['clip_count', 'long_text_words', 'long_text_paragraphs', 'long_text_spins']) expect(found).toContain(code);
+    for (const code of ['clip_count', 'long_text_words', 'long_text_spins', 'dash', 'long_text_shape']) expect(found).toContain(code);
+    const edges: Script = { ...goodScript(), clips: [clip({ say: '', onScreen: `How to keep a fern alive:\n\n${['Fernly tells you when to water', 'Water it weekly not daily', 'Keep it out of direct sun', 'Mist the leaves every morning', 'Repot it once a year', 'Never let the soil dry out', 'Cut the brown fronds off'].map((t) => `* ${t}`).join('\n')}` })] };
+    expect(codes(edges, ctx({ type: 'Long Text' }))).toContain('long_text_shape');
   });
 });
 
@@ -439,8 +448,9 @@ describe('writeBrief', () => {
     expect(plan.kill_reason).toBeNull();
     expect(plan.clips).toHaveLength(4);
     expect(plan.clips[2]).toMatchObject({ demo_moment_id: 'd1', claim_ids: ['c1', 'c2'] });
-    expect(plan.hooks).toHaveLength(3);
-    expect(plan.hooks[0].say).toBe(plan.clips[0].say);
+    // The hook is the title: no hook options, the first clip shows the title.
+    expect(plan.hooks).toEqual([]);
+    expect(plan.clips[0].onScreen).toBe(plan.title);
     expect(plan.angle).toBe('For someone who waters everything on one day and keeps losing the fern.');
     expect(plan.warnings).toEqual([]);
     expect(plan.reference_note).toBeNull();
@@ -594,6 +604,34 @@ describe('writeBrief', () => {
     expect(h.calls[0].context.join('\n')).not.toContain('REFERENCE');
   });
 
+  it('takes the kind of brief from the reference when the type is auto, and lets the hook differ from the title', async () => {
+    const draft = { ...goodScript(), angle: 'x', hooks: [], questions: [] };
+    const h = harness({ 'brief.draft': draft }, {
+      getReferenceAnalysis: async () => reference({ brief_type: 'Greenscreen', observed: { transcript: true, word_timings: true, frames: true } }),
+    });
+    const plan = (await writeBrief(admin, { companyId: 'co-1', mode: 'guided', type: 'auto', link: 'tiktok.com/@a/video/1', linkNotes: 'Same thing but for plants' }, h.deps)) as BriefPlan;
+    expect(plan.type).toBe('Greenscreen');
+    expect(h.calls[0].input).toContain('Kind of brief: Greenscreen');
+    expect(h.calls[0].input).toContain('Same thing but for plants');
+    expect(h.calls[0].input).toContain("the reference's hook rebuilt");
+    // The first clip keeps its own on-screen text: the title is only the post's name.
+    expect(plan.clips[0].onScreen).toBe(draft.clips[0].onScreen);
+  });
+
+  it('refuses an auto brief when the reference cannot be read', async () => {
+    const h = harness({ 'brief.draft': goodScript() }, {
+      analyzeReference: async () => {
+        throw new Error('private video');
+      },
+    });
+    let message = '';
+    await writeBrief(admin, { companyId: 'co-1', mode: 'guided', type: 'auto', link: 'https://www.tiktok.com/@a/video/1' }, h.deps).catch((e: Error) => {
+      message = e.message;
+    });
+    expect(message).toContain('could not be read');
+    expect(h.calls.length).toBe(0);
+  });
+
   it('long text mode forces the type and returns one silent clip', async () => {
     const body = (n: number) => Array(n).fill('word').join(' ');
     const text = `{I thought|I assumed} ${body(20)}\n\n{Turns out|It turns out} ${body(20)}\n\n{That is it|That was all} ${body(5)}`;
@@ -664,6 +702,29 @@ describe('ask first, then one call', () => {
     expect((await askBrief(admin, { ...req, title: ' ' }, harness({ 'brief.ask': { questions: [] } }).deps)).questions).toEqual([]);
   });
 
+  it('turns shorthand into one clip per point, quickly, with library media placed', async () => {
+    const outlined = {
+      ...draft(),
+      title: 'Fern care',
+      clips: [
+        clip({ say: 'Fern care.', onScreen: 'Fern care' }),
+        clip({ say: 'Water it weekly, not daily. Soggy roots rot.', onScreen: '1. Water weekly' }),
+        clip({ say: 'Set it up in Fernly so you never forget.', onScreen: 'fernly.app', cta: true, media_id: 'm1' }),
+        clip({ say: 'Bright shade, never direct sun.', onScreen: '2. Bright shade', media_id: 'm9' }),
+      ],
+    };
+    const h = harness({ 'brief.draft': outlined });
+    const plan = (await writeBrief(admin, { ...req, thorough: true, title: 'Fern care: water weekly, use fernly, bright shade' }, h.deps)) as BriefPlan;
+    expect(h.calls.map((c) => c.task)).toEqual(['brief.draft']);
+    expect(h.calls[0].input).toContain('Point 2: use fernly');
+    expect(h.calls[0].context.join('\n')).toContain('[m1] Screen recording: Watering schedule demo');
+    expect(plan.clips).toHaveLength(4);
+    expect(plan.clips[2].media).toEqual({ src: 'https://signed/co/library/demo.mp4', poster: 'https://signed/co/library/demo.jpg', kind: 'video', label: 'Watering schedule demo', dur: 12 });
+    expect(plan.clips[2].media_id).toBe('media-uuid-1');
+    // An id the library does not have is dropped.
+    expect(plan.clips[3].media).toBeNull();
+  });
+
   it('writes in one call when the checks pass, with the answers in the request and stored in the brain', async () => {
     const answers = [{ question: 'Which mistakes go in?', answers: ['Watering on a schedule', 'Pot with no drainage'] }];
     const h = harness({ 'brief.draft': draft() });
@@ -707,5 +768,21 @@ describe('playbook', () => {
       expect(text).not.toMatch(/\p{Extended_Pictographic}/u);
       expect(text.toLowerCase()).not.toMatch(/soccer|recruit|highlight video|fieldvision/);
     }
+  });
+});
+
+describe('managerOutline', () => {
+  it('reads a head and its points from shorthand', () => {
+    const o = managerOutline('5 tips for perfect highlight video: best clips first, good intro outro, under 3 mins, use inkbound to make it, and have circles freezing good editing');
+    expect(o?.head).toBe('5 tips for perfect highlight video');
+    expect(o?.points).toEqual(['best clips first', 'good intro outro', 'under 3 mins', 'use inkbound to make it', 'and have circles freezing good editing']);
+  });
+  it('reads lines and numbered lists', () => {
+    expect(managerOutline('Why ferns die\n- too much water\n- no light')?.points).toEqual(['too much water', 'no light']);
+    expect(managerOutline('Fern care 1. water weekly 2. bright shade 3. mist')?.points).toEqual(['water weekly', 'bright shade', 'mist']);
+  });
+  it('leaves a plain title alone', () => {
+    expect(managerOutline('How to make the perfect highlight video')).toBeNull();
+    expect(managerOutline('Watering: the one rule')).toBeNull();
   });
 });

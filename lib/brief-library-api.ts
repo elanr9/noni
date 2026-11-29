@@ -7,7 +7,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 
-import { outlineTwinId, type Brief, type BriefKind } from './brief-library';
+import { outlineLine, outlineTwinId, type Brief, type BriefKind } from './brief-library';
+import { liveVariants, longTextMaster } from './long-text';
+import { clipsFingerprint, livePool, parseClipPool } from './post-variant';
 import { supabase } from './supabase';
 import type { Database, Json } from './types';
 
@@ -19,7 +21,7 @@ export const JUST_MADE_MS = 60_000;
 
 export type JustMade = { ids: string[]; at: number };
 
-export type SaveBriefInput = Partial<Brief> & { id: string; type: Brief['type']; kind: BriefKind; title: string; noTwin?: boolean };
+export type SaveBriefInput = Partial<Brief> & { id: string; type: Brief['type']; kind: BriefKind; title: string; noTwin?: boolean; /** The Outline twin's one line. */ outlineNotes?: string };
 
 type LibState = {
   companyId: string | null;
@@ -36,6 +38,8 @@ type LibState = {
   /** Saves or deletes made while the server was unreachable, waiting to be sent. */
   pending: string[];
   deleted: string[];
+  /** The copies the server wrote for a Long Text brief. Local only: the server already holds them. */
+  setVariants(id: string, variants: NonNullable<Brief['variants']>): void;
   setJustMade(ids: string[]): void;
   clearJustMade(): void;
   /** Dev preview: replace the list without touching storage. */
@@ -59,7 +63,15 @@ function rowToBrief(r: Row): Brief {
     from: r.from_id,
     caption: r.caption ?? '',
     tags: r.tags ?? [],
+    variants: variantsOf(r.variants),
+    clipVariants: parseClipPool(r.clip_variants),
   };
+}
+
+function variantsOf(v: Json | null | undefined): Brief['variants'] {
+  const p = v && typeof v === 'object' && !Array.isArray(v) ? (v as { for?: unknown; texts?: unknown }) : null;
+  if (!p || typeof p.for !== 'string' || !Array.isArray(p.texts)) return null;
+  return { for: p.for, texts: p.texts.filter((t): t is string => typeof t === 'string') };
 }
 
 function briefToRow(b: Brief, companyId: string, userId: string | null): Database['public']['Tables']['library_briefs']['Insert'] {
@@ -188,7 +200,7 @@ export const useLibStore = create<LibState>((set, get) => {
     const { companyId } = get();
     const now = Date.now();
     const prev = get().briefs.find((b) => b.id === input.id);
-    const { noTwin, ...rest } = input;
+    const { noTwin, outlineNotes, ...rest } = input;
     const brief: Brief = {
       notes: '',
       link: '',
@@ -207,13 +219,16 @@ export const useLibStore = create<LibState>((set, get) => {
     let list = upsert(get().briefs, brief);
     const rows: Brief[] = [brief];
     if (brief.kind === 'Guided' && !noTwin) {
+      const had = get().briefs.find((b) => b.id === outlineTwinId(brief.id));
+      // Notes the manager wrote on the outline stay; a script dump from before is replaced.
+      const kept = had && had.notes.trim() && !/^Search: /.test(had.notes) ? had.notes : null;
       const twin: Brief = {
-        ...(get().briefs.find((b) => b.id === outlineTwinId(brief.id)) ?? brief),
+        ...(had ?? brief),
         id: outlineTwinId(brief.id),
         type: brief.type,
         kind: 'Outline',
         title: brief.title,
-        notes: brief.notes,
+        notes: kept ?? outlineNotes ?? outlineLine(brief.title),
         link: brief.link,
         audio: null,
         clips: null,
@@ -232,6 +247,10 @@ export const useLibStore = create<LibState>((set, get) => {
     set({ briefs: list, pending: [...new Set([...get().pending, ...ids])], deleted: get().deleted.filter((d) => !ids.includes(d)) });
     save();
     const synced = companyId ? upsertRemote(rows, companyId, by.userId) : Promise.resolve('No company selected');
+    // A saved Long Text is the master: its copies for creators are written as soon as the server has it.
+    if (brief.type === 'Long Text' && brief.kind === 'Guided') void synced.then((err) => (err ? [] : ensureLongTextVariants(brief.id)));
+    // Any other guided post gets its pool of orders and rewordings the same way.
+    else if (brief.kind === 'Guided') void synced.then((err) => (err ? 'none' : ensureClipVariants(brief.id)));
     return { brief, synced };
   },
 
@@ -245,6 +264,10 @@ export const useLibStore = create<LibState>((set, get) => {
     return { synced: companyId ? deleteRemote(ids, companyId) : Promise.resolve('No company selected') };
   },
 
+  setVariants(id, variants) {
+    set({ briefs: get().briefs.map((b) => (b.id === id ? { ...b, variants } : b)) });
+    save();
+  },
   setJustMade(ids) {
     set({ justMade: { ids, at: Date.now() } });
   },
@@ -265,4 +288,89 @@ export function libFind(id: string | undefined | null): Brief | undefined {
 /** The just-made highlight while it is fresh. */
 export function freshJustMade(jm: JustMade | null): JustMade | null {
   return jm && Date.now() - jm.at < JUST_MADE_MS ? jm : null;
+}
+
+const variantRuns = new Map<string, Promise<string[]>>();
+
+/**
+ * Makes sure a saved Long Text brief has copies for its current text, and
+ * puts them on the brief in the store. The manager's save asks; a creator's
+ * app asks again when it opens a brief that has none yet. One request per
+ * brief and text at a time. Never throws: with no copies the master is used.
+ */
+export function ensureLongTextVariants(briefId: string): Promise<string[]> {
+  const brief = useLibStore.getState().briefs.find((b) => b.id === briefId);
+  if (!brief || brief.type !== 'Long Text' || brief.kind !== 'Guided') return Promise.resolve([]);
+  const have = liveVariants(brief);
+  if (have.length) return Promise.resolve(have);
+  const master = longTextMaster(brief);
+  if (!master) return Promise.resolve([]);
+  const key = `${briefId}|${master}`;
+  const hit = variantRuns.get(key);
+  if (hit) return hit;
+  const run = supabase.functions
+    .invoke<{ for?: string; texts?: string[]; error?: string }>('long-text-variants', { body: { brief_id: briefId }, timeout: 150_000 })
+    .then(({ data, error }) => {
+      const texts = !error && data && data.for === master && Array.isArray(data.texts) ? data.texts.filter((t) => typeof t === 'string' && /\S/.test(t)) : [];
+      if (texts.length) useLibStore.getState().setVariants(briefId, { for: master, texts });
+      return texts;
+    })
+    .catch(() => [] as string[])
+    .finally(() => variantRuns.delete(key));
+  variantRuns.set(key, run);
+  return run;
+}
+
+/**
+ * Reads one brief again and puts it in the store, so a pool the server just
+ * wrote is there to use. A save this device has not sent yet stays as it is.
+ * Never throws; resolves to the brief the store holds afterwards.
+ */
+export async function refreshBrief(briefId: string): Promise<Brief | undefined> {
+  try {
+    const { data } = await supabase.from('library_briefs').select('*').eq('id', briefId).maybeSingle();
+    const st = useLibStore.getState();
+    if (data && data.company_id === st.companyId && !st.pending.includes(briefId) && !st.deleted.includes(briefId)) {
+      const fresh = rowToBrief(data);
+      useLibStore.setState({ briefs: st.briefs.map((b) => (b.id === briefId ? { ...fresh, by: b.by } : b)) });
+    }
+  } catch {
+    // Offline: the store keeps what it has.
+  }
+  return libFind(briefId);
+}
+
+/** 'ready': a live pool is on the brief in the store. 'pending': another run is writing it. 'none': nothing to vary, or the request failed. */
+export type ClipPoolState = 'ready' | 'pending' | 'none';
+
+const clipRuns = new Map<string, Promise<ClipPoolState>>();
+
+/**
+ * Makes sure a guided post has a pool for its current clips: which clips may
+ * trade places and a few rewordings per on-screen text (lib/post-variant.ts
+ * turns it into one version per creator). The manager's save asks; a
+ * creator's app asks again when it opens a brief that has none yet. One
+ * request per brief and clips at a time. Never throws. Without a pool, a
+ * numbered list still trades places.
+ */
+export function ensureClipVariants(briefId: string): Promise<ClipPoolState> {
+  const brief = libFind(briefId);
+  if (!brief || brief.kind !== 'Guided' || brief.type === 'Long Text' || (brief.clips?.length ?? 0) < 2) return Promise.resolve<ClipPoolState>('none');
+  if (livePool(brief)) return Promise.resolve<ClipPoolState>('ready');
+  const key = `${briefId}|${clipsFingerprint(brief.clips ?? [])}`;
+  const hit = clipRuns.get(key);
+  if (hit) return hit;
+  const run = supabase.functions
+    .invoke<{ ok?: boolean; ready?: boolean; pending?: boolean; error?: string }>('clip-variants', { body: { brief_id: briefId }, timeout: 150_000 })
+    .then(async ({ data, error }): Promise<ClipPoolState> => {
+      if (error || !data) return 'none';
+      if (data.pending) return 'pending';
+      if (!data.ready) return 'none';
+      const fresh = await refreshBrief(briefId);
+      return fresh && livePool(fresh) ? 'ready' : 'pending';
+    })
+    .catch((): ClipPoolState => 'none')
+    .finally(() => clipRuns.delete(key));
+  clipRuns.set(key, run);
+  return run;
 }

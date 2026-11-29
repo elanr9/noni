@@ -63,7 +63,6 @@ export function NameSheet({ open, onClose, current, save }: { open: boolean; onC
         editable={!busy}
         onSubmitEditing={() => (trimmed && !busy ? void run() : undefined)}
       />
-      <SheetBody>Your campaign managers see this name on your posts and messages.</SheetBody>
       {error ? (
         <Animated.View entering={FadeIn.duration(180)} style={{ marginTop: space[2] }}>
           <SheetBody tone="error">{error}</SheetBody>
@@ -73,7 +72,7 @@ export function NameSheet({ open, onClose, current, save }: { open: boolean; onC
   );
 }
 
-export function SignOutSheet({ open, onClose, company, signOut }: { open: boolean; onClose: () => void; company: string; signOut: () => Promise<void> }) {
+export function SignOutSheet({ open, onClose, signOut }: { open: boolean; onClose: () => void; signOut: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const run = async () => {
     setBusy(true);
@@ -96,7 +95,7 @@ export function SignOutSheet({ open, onClose, company, signOut }: { open: boolea
         </>
       }
     >
-      <SheetBody>{`Your posts and earnings stay with ${company}. Sign back in anytime with the same email.`}</SheetBody>
+      <SheetBody>Your posts and earnings stay. Sign back in anytime with the same email.</SheetBody>
     </Sheet>
   );
 }

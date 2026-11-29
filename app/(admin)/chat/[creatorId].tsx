@@ -44,7 +44,7 @@ export default function AdminCreatorChat() {
       allowPostAttach
       initialPost={initialPost}
       placeholder={`Message ${(c?.name ?? 'creator').split(' ')[0]}`}
-      emptyText={`No messages with ${(c?.name ?? 'this creator').split(' ')[0]} yet. Posts you share and their takes show up here too.`}
+      emptyText="No messages yet"
     />
   );
 }

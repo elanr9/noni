@@ -72,7 +72,7 @@ export default function CreatorQueueScreen() {
         ) : status === 'error' && n === 0 ? (
           <ErrorCard message={error} onRetry={() => companyId && void load(companyId)} />
         ) : n === 0 ? (
-          <StateCard icon="check_circle" tone="green" title={`All caught up with ${short}.`} body="New posts from them land here and in Review the moment they submit.">
+          <StateCard icon="check_circle" title="All caught up">
             <View style={{ flexDirection: 'row' }}>
               <Button label="Return to review" variant="secondary" onPress={() => router.back()} />
             </View>

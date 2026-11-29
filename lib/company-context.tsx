@@ -28,6 +28,7 @@ import {
 import { modeForDeepLink, parseDeepLink, routeForDeepLink } from './deep-link';
 import { attachForegroundPushRefresh, attachNotificationRouting } from './notifications';
 import { supabase } from './supabase';
+import { useV2Data } from './v2-posts';
 
 export type SwitchToastState = {
   companyId: string;
@@ -39,6 +40,13 @@ export type SwitchToastState = {
 
 type CompanyState = {
   companies: CompanyMembership[];
+  /** Companies the person creates for. The creator side shows all of them at once. */
+  creatorCompanies: CompanyMembership[];
+  /** Creator side filter: 'all' or one company id. */
+  creatorFilter: string;
+  setCreatorFilter: (filter: string) => void;
+  /** Points the app at a company before opening one of its items. Silent on the creator side. */
+  enterCompany: (companyId: string) => Promise<void>;
   active: CompanyMembership | null;
   /** The side of the app the user is on right now. */
   activeSide: CompanySide;
@@ -101,6 +109,7 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<SwitchToastState | null>(null);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [creatorFilter, setCreatorFilter] = useState('all');
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const userId = profile?.id ?? null;
   const activeCompanyId = profile?.active_company_id ?? null;
@@ -244,7 +253,9 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
         const target =
           companies.find((c) => c.companyId === companyId) ??
           summaryRows.find((s) => s.companyId === companyId);
-        if (target) {
+        // The creator side shows every company at once, so moving between them is not a switch.
+        const silent = activeSide === 'creator' && side !== 'admin';
+        if (target && !silent) {
           showToast({ companyId, name: target.name, logoPath: target.logoPath });
         }
         return mode;
@@ -262,8 +273,37 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
       companies,
       summaryRows,
       showToast,
+      activeSide,
     ],
   );
+
+  const enterCompany = useCallback(
+    async (companyId: string) => {
+      if (companyId === activeCompanyId) return;
+      await switchTo(companyId, activeSide);
+    },
+    [activeCompanyId, activeSide, switchTo],
+  );
+
+  const creatorCompanies = useMemo(
+    () => companies.filter((c) => c.role === 'creator' || c.canCreate),
+    [companies],
+  );
+
+  // The shared post store merges every creator company on the creator side and holds one company on the manager side.
+  useEffect(() => {
+    useV2Data
+      .getState()
+      .setScope(
+        activeSide === 'creator' && creatorCompanies.length > 0
+          ? creatorCompanies.map((c) => ({ id: c.companyId, name: c.name, logoPath: c.logoPath }))
+          : null,
+      );
+  }, [activeSide, creatorCompanies]);
+
+  // A filter on a company the person left reads as all.
+  const shownFilter =
+    creatorFilter !== 'all' && !creatorCompanies.some((c) => c.companyId === creatorFilter) ? 'all' : creatorFilter;
 
   const switchToSide = useCallback(
     async (companyId: string, side: CompanySide) => {
@@ -417,6 +457,10 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
   const value = useMemo<CompanyState>(
     () => ({
       companies,
+      creatorCompanies,
+      creatorFilter: shownFilter,
+      setCreatorFilter,
+      enterCompany,
       active: activeCompany,
       activeSide,
       summary,
@@ -445,6 +489,9 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
     }),
     [
       companies,
+      creatorCompanies,
+      shownFilter,
+      enterCompany,
       activeCompany,
       activeSide,
       summary,

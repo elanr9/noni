@@ -15,7 +15,7 @@
 
 import type { BriefType } from './contracts.ts';
 
-export const PLAYBOOK_VERSION = '2026-11-18.2';
+export const PLAYBOOK_VERSION = '2026-11-28.1';
 
 export const PLAYBOOK_CORE = `# How short videos for apps and software work
 
@@ -37,13 +37,17 @@ There is a failure on the other side too. A video can be so entertaining that pe
 
 One video carries one viewer, one pain, one point and one ask. A second benefit is a second video. This matters more than any other structural choice, because every extra point is paid for with the words that would have made the first one land.
 
+## The hook is the title
+
+In Noni the first clip is the hook, and the hook is the title. Its on-screen text is the title, word for word. Its spoken line says the title out loud the way the creator would open with it, keeping the title's words and its idea. The hook is never a separate idea, a warning, a tip or a line invented to sound like a hook. A video called "How to split rent without a fight" opens on "How to split rent without a fight". The rest of the video then keeps the title's promise.
+
 ## The hook is three things at once
 
 The opening is not a sentence. It is what is in the frame, what is written on the frame, and what is said, all in the first second or two, and a viewer may get only one of the three (sound off, or eyes elsewhere).
 
 The picture is the first of these to register. Something should already be happening or already be visible: a phone turned to the lens showing a number, hands doing something slightly odd, an object people have feelings about (a bank statement, a calendar with no gaps, a rejection email, an error log), a face partway through a reaction. A person sitting still about to begin is the weakest possible first frame.
 
-The on-screen text names the person or the stakes in a handful of words, from the first frame. In Noni the on-screen text of a clip is always the spoken line compressed: the same idea in the same words, shorter. It never introduces a second idea. If the spoken hook is "I paid for a gym for eleven months and went four times", the text can be "11 months, 4 visits", and it cannot be "the fitness mistake everyone makes".
+The on-screen text of the hook is the title. On every other clip the on-screen text is the spoken line compressed: the same idea in the same words, shorter. It never introduces a second idea.
 
 The spoken line starts mid-thought. No greeting, no name, no "so today". It should be sayable in one breath. Practitioners aim for roughly a dozen words or fewer and Noni's spec allows up to fifteen; the real test is whether the meaning has landed by the time a thumb would have moved.
 
@@ -54,7 +58,7 @@ A hook does two jobs: it tells the right person this is for them, and it opens a
 - Weak: "This app helps you manage your money." The product is the subject, and there is nothing to wonder about.
 - Strong: "Three hundred and twelve dollars. That is what I was paying every month for apps I forgot I had." A number nobody would invent, and a loop: which apps, and how did she find out.
 
-Hooks come in kinds, and the kinds are worth knowing because three options for one video should differ in kind, not in wording. The common ones: naming a painful habit ("if you do X, this is for you"), calling an identity ("night shift nurses, look at this"), a mistake or warning ("stop doing X"), a story that starts in the middle ("my manager just forwarded me my own email"), a result shown first ("this is my whole week of dinners, planned before my coffee went cold"), a discovery ("I was today years old when I found out you can photograph a receipt and it splits itself"), an honest verdict ("thirty days in, here is what I actually think"), a skeptic's turn ("I assumed this was a gimmick"), a number that shocks, a question to the lens, and a flat contrarian claim that the video then has to prove. Rewording one of these three ways gives the creator nothing to choose between. A pain hook, a result hook and a story hook for the same video give them a real choice.
+These are tests of a good title too, since the title is what the hook says.
 
 What kills a hook: a greeting; the brand or the product name in the first sentence; an opening that would fit any product in the category; praise words before anything has been shown; and a promise the rest of the video does not keep. That last one is the expensive one. A misleading hook can hold attention and still produce nothing, because the people it held were never going to care.
 
@@ -164,11 +168,11 @@ const TALKING_HEAD = `# This brief: Talking Head
 
 One person, phone at eye level, talking to the lens, cut into short clips. The creator sees one clip's script at a time on a teleprompter and records it, so each clip must stand as a single thought they can say in one go.
 
-Shape. The first clip is the hook. Then the problem as it was lived, in one specific moment (this can live inside the hook when the hook already carries it). Then two to four clips that make the single point, where the product is seen doing its one thing. Then a close that ties the point to the product and makes the one ask. That is usually four to six clips. For a how-to, the middle clips are the steps, and each follows the same small arc: what to do, why, and what it looks like when it is done, in concrete nouns. For a story, the middle is what happened next, then the turn. Pick the shape that fits the idea; do not force every video into numbered tips.
+Shape. The first clip is the hook. Then the problem as it was lived, in one specific moment (this can live inside the hook when the hook already carries it). Then two to four clips that make the single point, where the product is seen doing its one thing. Then a close that ties the point to the product and makes the one ask. That is usually four to six clips. For a how-to, the middle clips are the steps, and each follows the same small arc: what to do, why, and what it looks like when it is done, in concrete nouns. Each step is real advice someone who has done this would actually give, the most useful one first, said plainly as what to do ("Split it by room size, not evenly"). Never a made-up "stop doing X" line, a contrarian twist or a tip no one in the field would give. For a story, the middle is what happened next, then the turn. Pick the shape that fits the idea; do not force every video into numbered tips.
 
 Length. Most of these land between twenty and forty seconds, roughly fifty to a hundred spoken words in total. A clip is one to three short sentences. Noni's spec allows a clip up to forty words, but a clip that reads aloud in under eight seconds (about twenty words) is far easier to deliver in one take and keeps the cuts coming, so treat twenty-odd words as the natural size and forty as a rare ceiling. The hook is the shortest clip.
 
-On-screen text. One short label per clip, two to six words, lifted from that clip's first sentence in the same order. In a how-to the step clips are numbered ("2. Photograph the receipt"). The hook's text carries the hook with the sound off.
+On-screen text. One short label per clip, two to six words, lifted from that clip's first sentence in the same order. In a how-to the step clips are numbered ("2. Photograph the receipt"). The hook's text is the title.
 
 Shot direction. For each clip say what the viewer sees: framing, where the creator is, what is in their hand, and for the clip that shows the product, which demo moment plays, what the screen starts on, the action, and the end state to hold for a beat. Keep it filmable by one person with one phone in the place they would naturally be. Prefer a first frame with something already happening over a seated creator about to speak.
 
@@ -198,11 +202,11 @@ const SLIDESHOW = `# This brief: Slideshow
 
 A swipeable set of photos with text on each, no speech. Each clip in the plan is one slide. Slides cost almost nothing to make, any creator can make them, and swipes and saves count as engagement; they suit lists, steps, things someone wishes they had known, and anything a person would save for later. The published guidance on slide structure comes from tool vendors, so treat the specifics as sensible defaults.
 
-Shape. Slide one is the hook and decides whether slide two is ever seen. It names the person and the promise in a line someone would stop for ("things that took me from skipping breakfast to actually cooking"). Then three to five slides of substance, one idea each, each useful without the product. The product appears as one of those ideas, in the middle or later, never on the first slide, and it gets the most concrete line: what it did, not what it is. The last slide is the close and carries the ask, often a reason to save or send. Five to seven slides in all.
+Shape. Slide one is the hook and decides whether slide two is ever seen. Its text is the title, word for word. Then three to five slides of substance, one idea each, each useful without the product. The product appears as one of those ideas, in the middle or later, never on the first slide, and it gets the most concrete line: what it did, not what it is. The last slide is the close and carries the ask, often a reason to save or send. Five to seven slides in all.
 
 The list has to be real. A slideshow whose other items exist only to carry the product is the usual failure, and readers can tell. Every item should be something the audience would thank the creator for, in the company's own subject area, and true. If the company context does not give you enough real substance for the other slides, make it a shorter set or a different idea.
 
-Text. For each slide the "onScreen" field holds the slide's text and "say" stays empty, because nothing is spoken. The hook slide is up to about ten words. Other slides can run a little longer, up to about fourteen, but a slide should read in two seconds. Write the way someone writes on their own photo: lower-key than a headline, plain, specific. Numbered slides are fine when it is a list.
+Text. For each slide the "onScreen" field holds the slide's text and "say" stays empty, because nothing is spoken. The hook slide is the title. Other slides can run a little longer, up to about fourteen, but a slide should read in two seconds. Write the way someone writes on their own photo: lower-key than a headline, plain, specific. Numbered slides are fine when it is a list.
 
 Shot direction. For each slide say what photo sits behind the text: the creator's own kind of picture (their desk, their kitchen, a screenshot from their phone), or a listed demo moment's end state for the product slide. Keep the style consistent across the set and keep text clear of the bottom of the frame.
 
@@ -216,21 +220,38 @@ An illustration of the shape only, for an invented meal-planning app. Do not reu
 
 const LONG_TEXT = `# This brief: Long Text
 
-A single seven-second clip with no speech: the creator looks at the lens, or does something small, while a block of text sits on screen. People pause to read it, or let it loop, and both count as watch time. The whole message is the text, so the plan has exactly one clip, with "say" empty and the text in "onScreen".
+One clip, six seconds, no speech. The creator films six seconds of anything (the gym, their desk, a walk, their face) and one block of text sits on it. The text is longer than anyone can read in six seconds, on purpose: people watch it two or three times to finish it, and every rewatch counts. The whole post is the text. So the plan has exactly one clip, with "say" empty and the text in "onScreen".
 
-Shape. Two or three short paragraphs separated by a blank line, forty-five to ninety words in total. The first paragraph names the problem in the viewer's own words, as a flat statement or a question, sometimes trailing off. The second is the specifics: the numbers, the place, what actually happens. The third lands the point in one or two short sentences, and if the product appears it appears here, once, by what it did. Because the reader is reading at their own pace this can be a little denser than speech, but it is still one person's thought typed onto their own video: lower-key than a caption, no headline tone, no list formatting.
+The text is one of two shapes. Pick the one the title asks for.
 
-Variation is built in. Dozens of creators will post this text, and identical strings across accounts look like a bot network. So write the text with alternatives in braces separated by a bar, at the word and phrase level, wherever a natural alternative exists, like {nobody|no one} or {about ten seconds|ten seconds or so}. Each creator's copy resolves these at random. Aim for at least six such groups spread through the text, every option must read naturally in place and mean the same thing, and never put a product fact, a number that is a claim, or the product name inside a group. Sentences in the second paragraph that are independent of each other help too, because their order can change.
+The confession. One person typing a thought about their own life, the way people type on their own videos: one long run-on sentence or two, forty to seventy-five words, usually all lowercase, commas doing the work. It opens on a feeling the viewer has had ("nothing is more humbling than", "nobody warned me that", "i really thought"), piles up three or four specific things they did, turns on what they found out, and ends with the product as the thing that showed them, named once, said the way a friend would mention it and never the way an ad would. The last line is the punchline, and it is about the person, not about the product. The product is a passing mention inside a true, funny or painful thought. Put a line break where a person would hit return, two to four in the whole text, and no blank lines.
 
-There is no on-screen label beyond the text itself. The shot direction is one line: what the creator is doing for seven seconds and where (eye contact and natural light is the default; something small and relevant to the text is better, such as closing a laptop or holding up the object the text is about).
+The list. A heading that ends in a colon, then one item per line, each line starting with "* ". Six to twelve items, each two to eight words, each one real advice or a real fact someone who has done this would give. The product is one item in the middle of the list, written exactly like its neighbours, by its name or its site and what it is for in a few words. Never first, never last, never longer than the items around it. The heading names what the viewer wants ("How to pass your driving test first time:", "If you want to run a marathon:"). A last line under the list is allowed when it lands a total or a result. A blank line after the heading and before a last line, none between items.
 
-An illustration of the shape only, for an invented sleep-tracking app. Do not reuse any of it.
+Both shapes are typed, not written. No headline tone, no sentence a brand would post, no moral at the end. Every number and every fact about the product comes from the company context. The rest is ordinary life any creator could have lived: nobody is given months of results they did not have.
 
-"{I used to think|For years I thought} I was just a bad sleeper...
+Marks. The confession is the one place where the sentence case rule does not apply: lowercase is how people type these. The list keeps normal capitals. Never a dash of any kind: no em dash, no en dash, no hyphen between words or clauses. Use a comma, a full stop or a new line. No emoji, no hashtags, no exclamation marks, no quotation marks around the text, and no braces or alternatives: write one finished text. Noni gives each creator their own slightly different copy afterwards.
 
-{Turns out|It turns out} I was drinking coffee at 4pm {every single day|every day} and wondering why I was awake at 1. I only noticed because Dozy put the two on the same chart. {Nobody|No one} told me. A graph did.
+Shot direction is one short line saying what to film for six seconds. Anything real works, and something from the text's own world is best.
 
-I moved the coffee to noon. {That's it|That was the whole change}."`;
+Two illustrations of the shapes only, for invented products. Do not reuse a line, a situation or a number from them.
+
+"i really thought i was just a bad sleeper,
+going to bed at 11, no phone, the tea, the whole routine,
+and still staring at the ceiling at 1am every single night...
+turns out i was drinking coffee at 4pm every day like that was normal.
+dozy put the two on the same chart and i felt personally attacked"
+
+"How to stop losing money every month:
+
+* Check your card statement weekly
+* Cancel one thing you forgot about
+* Ledgerly finds the rest for you
+* Move savings the day you get paid
+* Never store your card on a shop site
+* Wait 24 hours before anything over $50
+
+You already pay for more than you use"`;
 
 const TYPE_SECTIONS: Record<BriefType, string> = {
   'Talking Head': TALKING_HEAD,
@@ -262,11 +283,11 @@ If no analysis is supplied even though a link was given, the post could not be r
 /** Outline briefs: the loose plan a creator films in their own words. */
 export const PLAYBOOK_OUTLINE = `# This brief: an outline
 
-An outline is for creators who film freely. They get a title and a few lines of notes, and the words on camera are their own. So the notes are direction, not script: enough that two different creators would make recognisably the same video, loose enough that neither sounds like the other.
+An outline is for creators who film freely. They get a title and one plain line of notes saying what the video is, and everything else is theirs: the opening, the points, the words. So the notes are never a script, never a hook, never a list of clips or steps.
 
-Write four to seven short lines, each on its own line, in plain language addressed to the creator. Cover, in whatever order reads naturally: who this is for and the moment they will recognise; how to open, as one suggested first line and what should be in the frame when it is said (marked as a suggestion they can beat); the two to four beats of the middle, as things to show or tell, not lines to recite; the one thing that must be shown, meaning the product moment and the end state to hold on screen; anything that must be said exactly, which is only ever an offer, a code or a required wording from the company context; and how to end. If there is something they must not say or show, one line for that.
+Write the notes as one short line, the way a manager would tell a creator what to make: "Video on your 3 rules for keeping a fern alive". Add a second line only when something must be shown or said exactly, which is only ever the product, an offer, a code or a required wording from the company context. Nothing else.
 
-Give facts, moments and customer phrases the creator can use, never adjectives ("make it fun", "be authentic"). Everything in the core playbook about truth still applies: no feature, price or number that is not in the company context, and no asking the creator to claim an experience they may not have had.`;
+Everything in the core playbook about truth still applies: no feature, price or number that is not in the company context.`;
 
 /** Title ideas. Small on purpose: it runs on the fast tier in its own short prompt. */
 export const PLAYBOOK_TITLES = `A working title for a short video is the idea in a few words, the way the manager would say it to a creator: the outcome or the situation, concrete, four to nine words, sentence case. Good titles come from the customer's side: a pain in their words, a moment they would recognise, a result they want, a mistake they make. Weak titles name the product, a feature or a category, or could belong to any company ("5 productivity tips"). Vary the kind across the set: a how-to, a mistake, a story, a comparison with the old way, a specific result. Use only what the company context supports; a title that promises something the product cannot show is a brief that will have to be thrown away. No dashes, no emoji, no exclamation marks, no hype words.`;

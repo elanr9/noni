@@ -17,17 +17,17 @@
 // The document is the company's own direction, so its statements about the
 // product count as approved claims (ids `doc:N`) for the posts made from it.
 
-import type { ApprovedClaim, BriefPlan, BriefType, HookOption, PlanClip } from './contracts.ts';
+import type { ApprovedClaim, BrainQuery, BriefPlan, BriefType, HookOption, PlanClip } from './contracts.ts';
 import {
   type AdminClient,
   type BriefEngineDeps,
-  budgetFor,
   buildContext,
   checkContext,
   checkScript,
   defaultDeps,
   ENGINE_SYSTEM,
   enforceScript,
+  titleHook,
   gather,
   issueLines,
   type JsonSchema,
@@ -35,10 +35,10 @@ import {
   sanitizeCopy,
   type Script,
   shapeNote,
-  tidyHooks,
   WRITER_EFFORT,
 } from './briefEngine.ts';
 import type { ReadDoc } from './docText.ts';
+import { assembleBrainContext } from './brain.ts';
 import { generate, type LlmDocument, type LlmImage } from './llm.ts';
 import { PLAYBOOK_CORE } from './playbook.ts';
 
@@ -60,6 +60,8 @@ export type ImportPost = {
   source: string;
   /** How to film it and anything specific the document asks of this post. */
   direction: string;
+  /** The example video the document points to for this post, as a web address. Empty when it gives none. */
+  link: string;
 };
 
 export type ImportRules = {
@@ -112,7 +114,12 @@ Before the documents you receive a playbook of craft knowledge and what Noni alr
 
 Read every document to the end before deciding anything. The document is the company's own direction, so stay faithful to it: its ideas, its wording, its claims and its rules.
 
+These documents were written for some other way of working: a group chat, an editor, a shared folder. In Noni the creator makes the whole finished post alone in the app and posts it from there. Nobody edits it after them and nothing is sent to anyone. So how the old team ran is not part of any post: who to send things to and where (Slack, email, a drive), deadlines and weekly quotas, signing off on a list, handing over raw footage, what a manager or editor adds later. Leave all of that out. When a document splits one post between people (creators send bullets, the manager lays them out), it is still one post and the creator makes all of it. A note addressed to one named person is kept only when it is useful to any creator, and then without the name.
+
 The reply is only the structured result.`;
+
+/** An old brief often calls the product something else; every post of an import has to call it the same thing. */
+const NAME_RULE = 'The one exception is what the product is called. Documents like these often use an older name, a nickname or initials for it. Wherever they name the product, write the name the company material above uses, the same way in every post.';
 
 const str = { type: 'string' };
 function obj(properties: Record<string, unknown>): JsonSchema {
@@ -132,6 +139,7 @@ export const LIST_SCHEMA = obj({
       angle: str,
       source: str,
       direction: str,
+      link: str,
     }),
   },
 });
@@ -143,6 +151,7 @@ export const RULES_SCHEMA = obj({
 });
 
 const HOOK_SCHEMA = obj({ say: str, onScreen: str, visual: str, archetype: str });
+// The clip fields match the brief engine's, so an imported post saves exactly as a Fill in with AI post does.
 export const IMPORT_SCRIPT_SCHEMA = obj({
   title: str,
   phrase: str,
@@ -156,11 +165,16 @@ export const IMPORT_SCRIPT_SCHEMA = obj({
       shot: str,
       demo_moment_id: { type: ['string', 'null'] },
       claim_ids: { type: 'array', items: str },
+      media_id: { type: ['string', 'null'] },
+      green: { type: 'boolean' },
     }),
   },
   hooks: { type: 'array', items: HOOK_SCHEMA },
   caption: str,
   tags: { type: 'array', items: str },
+  outline_note: str,
+  // Somewhere for what the writer wishes it knew, so it never lands in a field a creator reads.
+  questions: { type: 'array', items: str },
 });
 
 type RawList = { readable: boolean; unreadable_reason: string; posts: Partial<ImportPost>[] };
@@ -215,11 +229,14 @@ For every post, in this order:
 "hook": the opening line as it would be said, or the opening text for a format with no speech. Use the document's own line when it gives one.
 "angle": one sentence: who it is for, their pain, and the turn.
 "source": for a post from the document, what the document calls it, copied exactly (its heading, its number, its row), so it can be found again. Empty for a new post.
-"direction": how it should be filmed and anything else the document asks of this post in particular. For a new post, what it should show. One or two sentences.
+"direction": how it should be filmed and anything else the document asks of this post in particular: the points to touch, the other ways it offers to open, what to show. For a new post, what it should show. One to three sentences, written to the creator who will make it.
+"link": the web address of the example video the document points to for this post (its inspo, format reference or example), copied whole and exactly, joined back together when the page breaks it across lines. Empty when it gives none.
+
+The documents may call the product by an older name, a nickname or initials. In everything you write here, call it what the company material above calls it.
 
 A new post follows the document's rules and audience and uses only what the documents and the company material say about the product. Make each new one a different kind of idea from the others and from the already-made list.
 
-If nothing in what you were given can be read as a brief or content direction (an empty scan, an unrelated file), set readable to false, say why in one plain sentence in unreadable_reason, and return no posts.`;
+Set readable to false only when there is nothing to make posts from at all: an empty scan, a blank page, a file with no content ideas or direction in it (an invoice, a contract). Then say why in one plain sentence in unreadable_reason and return no posts. Anything that describes videos or posts to make is a brief, whatever it is about. When the documents are about a subject, a campaign or a product the company material does not mention, they are still the direction the manager chose: list their posts as they stand, and leave the company's product out of posts the documents do not put it in.`;
 }
 
 export function rulesInput(docs: ReadDoc[]): string {
@@ -230,8 +247,24 @@ export function rulesInput(docs: ReadDoc[]): string {
 Every post made from these documents has to follow them. Pull out what applies to all of them.
 
 "product": what the documents say the product is, who it is for and what it does, in plain sentences. Empty when they do not say.
-"guidance": every rule the documents set for all posts, as short lines: tone of voice, things to always say or show, things never to say, the call to action and any code or link, disclosure, required hashtags, length, deliverables. Use the document's wording. Empty when they set none.
+"guidance": every rule the documents set for all posts, as short lines: tone of voice, things to always say or show, things never to say, the call to action and any code or link, disclosure, required hashtags, length, deliverables. Use the document's wording. Only rules about what a post says, shows or looks like belong here; leave out how the old team worked. Empty when they set none.
 "claims": each distinct statement the documents make about what the product does or delivers that a creator could repeat, one per item in the document's wording, with any condition it attaches in "qualifier" (empty when none).`;
+}
+
+/** The outline line alone: one line, with nothing the writer added after it. */
+export function tidyOutlineNote(value: unknown): string {
+  return clean(value, 600).split('\n')[0].split(/\s*\bquestions? for\b/i)[0].trim().slice(0, 200);
+}
+
+/** A web address the document gave, or nothing. */
+export function tidyLink(value: unknown): string {
+  const raw = clean(value, 800).replace(/\s+/g, '');
+  if (!/^https?:\/\/[^.\/]+\.[^\/]+/i.test(raw)) return '';
+  try {
+    return new URL(raw).href;
+  } catch {
+    return '';
+  }
 }
 
 export function tidyPost(p: Partial<ImportPost> | null | undefined): ImportPost | null {
@@ -245,6 +278,7 @@ export function tidyPost(p: Partial<ImportPost> | null | undefined): ImportPost 
     hook: clean(p?.hook, 300),
     source: clean(p?.source, 200),
     direction: clean(p?.direction, 1200),
+    link: tidyLink(p?.link),
   };
 }
 
@@ -327,6 +361,15 @@ function attachments(docs: ReadDoc[]): { documents: LlmDocument[]; images: LlmIm
 /** A reason the manager can read: the documents held nothing to build posts from. */
 export class ImportUnreadableError extends Error {}
 
+/**
+ * The company brain without the embedder: its records are found on words
+ * alone. Every post of an import is written at the same time on one worker,
+ * and an embedding per post is more CPU than the edge runtime allows a worker;
+ * it ends every request on it. The documents carry the topic here anyway.
+ */
+const brainOnWords = (admin: AdminClient, query: BrainQuery) =>
+  assembleBrainContext(admin, query, { embed: () => Promise.reject(new Error('not embedded')) });
+
 // ---------------------------------------------------------------- step 1: list the posts, lift the rules
 
 /**
@@ -338,7 +381,7 @@ export async function listPosts(
   args: { companyId: string; docs: ReadDoc[]; notes?: string; onPost?: (post: ImportPost, index: number) => void },
   injected: ImportDeps = {},
 ): Promise<ImportPost[]> {
-  const deps: BriefEngineDeps = { ...defaultDeps(), ...injected };
+  const deps: BriefEngineDeps = { ...defaultDeps(), assembleBrainContext: brainOnWords, ...injected };
   const run: ImportGenerate = injected.generateWithFiles ?? ((a) => generate(a));
   const g = await gather(admin, deps, { companyId: args.companyId }, 'Talking Head', false);
   const [, , company, material] = buildContext({ type: 'Talking Head', ...g });
@@ -410,6 +453,7 @@ export function documentBlock(rules: ImportRules, docs: ReadDoc[]): string {
   return [
     renderDocs(docs),
     "These documents are the company's own direction for the post you are about to write. Follow them, and where they disagree with the company material above, the documents win.",
+    NAME_RULE,
     rules.product ? `## What the documents say about the product\n${rules.product}` : null,
     rules.guidance ? `## Rules the documents set for every post\n${rules.guidance}` : null,
   ].filter(Boolean).join('\n\n');
@@ -419,18 +463,22 @@ export function writeInput(post: ImportPost, type: BriefType): string {
   return `# The manager's request
 Kind of brief: ${type}
 Working title: ${post.title}
-${post.angle ? `Angle: ${post.angle}\n` : ''}${post.hook ? `Opening: ${post.hook}\n` : ''}${post.direction ? `Direction: ${post.direction}\n` : ''}
+${post.angle ? `Angle: ${post.angle}\n` : ''}${post.hook ? `Opening: ${post.hook}\n` : ''}${post.direction ? `Direction: ${post.direction}\n` : ''}${post.link ? `Example the documents point to: ${post.link}. You have not seen this video. Do not describe it or say the post follows it; write from what the documents say about it.\n` : ''}
 ${post.origin === 'document'
     ? `This post is described in the manager's documents${post.source ? `, where it is called: ${post.source}` : ''}. Find it there and build the brief from everything the documents give for it: the script or talking points, the hook, the on-screen text, the caption, the hashtags and the call to action. Keep its idea, its order and its lines. Change a line only where it has to change to be sayable in one breath, to fit the limits of this kind of brief, or to follow the copy rules; do not swap in an idea of your own. Where the documents give this post only as an idea, write it out in their voice.`
     : 'This post is not written out in the documents. It was planned from their direction, so write it from the angle above, the rules the documents set and the company material.'}
 
+The documents decide what this post is about. When they do not put the company's product in this post, do not add it: no mention, no product clip, and the close is whatever the documents ask for (or the creator's own sign off when they ask for none). Every other instruction about naming the product applies only when the documents bring it into this post.
+
 # This step: write the brief
 
-You are the writer. ${shapeNote(type)}
+You are the writer. ${shapeNote(type)} When a clip shows something the media library holds, put that item's id in media_id; otherwise null. An id never appears in "shot" or any other text.
+
+The creator makes this whole post alone in the app, start to finish. "shot" tells them what to film or which photo to use, and nothing else: no editor, no manager adding things later, no sending footage, no raw takes for someone else to cut. When the documents give more than one opening for this post (a hook A and a hook B, alternative hooks), open with the first and add the others to the end of the first clip's "shot", each as: Other opening: "the line". Where the documents leave a blank for the creator's own detail (their school, a number, a word to comment), keep it as a blank in square brackets, like [your school].
 
 On every clip that says something about what the product does, put the ids of the approved claims it rests on in claim_ids (statements taken from the manager's documents have ids that start with "doc:"), and when a clip shows a listed demo moment put its id in demo_moment_id. A clip that only tells the creator's story cites nothing. If a line needs a claim you cannot cite, cut the line.
 
-"angle" is one sentence a manager reads at a glance: who it is for, the pain and the turn. "phrase" is what this viewer would type into search, lowercase, three to six words. Give three hooks that differ in kind, each with the spoken line, the on-screen text drawn from it, what is in the frame and the kind of hook it is; the first is the one the script opens with.${budgetFor(type).spoken ? '' : ' Nothing is spoken in this kind of brief, so leave each hook\'s spoken line empty.'} The caption is one or two plain sentences as the creator would type them, with the search phrase in the first, and it follows any caption rule the documents set. Give three to five tags, each starting with #, using the documents' required tags first.
+"angle" is one sentence a manager reads at a glance: who it is for, the pain and the turn. "phrase" is what this viewer would type into search, lowercase, three to six words. Leave "hooks" empty. The caption is one or two plain sentences as the creator would type them, with the search phrase in the first, and it follows any caption rule the documents set. Give three to five tags, each starting with #, using the documents' required tags first. "outline_note" is the outline version of this post: one plain line telling a creator what video to make in their own words, like "Video on your 3 rules for keeping a fern alive". No hook, no steps, no script. Anything you would have liked to know goes in "questions", one short question each, and nowhere else; leave the list empty when nothing is missing.
 
 Before you answer, read the script through as the creator would say it, out loud, to one friend. Anything you would not say across a table, say differently.`;
 }
@@ -450,7 +498,7 @@ ${problems}
 
 # This step: revise the brief
 
-Return the whole brief again with only those problems fixed. Keep every line that was not named. ${shapeNote(type)} Return the angle and the three hooks again, the first hook matching the opening clip.`;
+Return the whole brief again with only those problems fixed. Keep every line that was not named. ${shapeNote(type)} Return the angle and "outline_note" again as they were and leave "hooks" and "questions" empty.`;
 }
 
 /** Writes one listed post as a guided brief. Throws when the model fails or returns nothing. */
@@ -459,7 +507,7 @@ export async function writeImport(
   args: { companyId: string; rules: ImportRules; post: ImportPost; docs: ReadDoc[] },
   injected: ImportDeps = {},
 ): Promise<BriefPlan> {
-  const deps: BriefEngineDeps = { ...defaultDeps(), ...injected };
+  const deps: BriefEngineDeps = { ...defaultDeps(), assembleBrainContext: brainOnWords, ...injected };
   const run: ImportGenerate = injected.generateWithFiles ?? (injected.generate ? (a) => injected.generate!(a) : (a) => generate(a));
   const post = args.post;
   const type = post.type;
@@ -493,7 +541,7 @@ export async function writeImport(
     });
 
   const { data: draft } = await call('brief.import.write', writeInput(post, type), WRITE_TIMEOUT_MS);
-  let raw: RawScript = { ...draft, clips: Array.isArray(draft.clips) ? draft.clips : [], tags: Array.isArray(draft.tags) ? draft.tags : [] };
+  let raw: RawScript = { ...draft, outline_note: tidyOutlineNote(draft.outline_note), clips: Array.isArray(draft.clips) ? draft.clips : [], tags: Array.isArray(draft.tags) ? draft.tags : [] };
   if (!raw.clips.some((c: PlanClip) => c?.say?.trim() || c?.onScreen?.trim())) throw new Error('empty plan');
 
   // One revision when code is certain something is off and there is time for it.
@@ -502,27 +550,33 @@ export async function writeImport(
     try {
       const { data: revised } = await call('brief.import.revise', reviseInput(post, type, raw, issueLines(issues)), REVISE_TIMEOUT_MS);
       if (Array.isArray(revised.clips) && revised.clips.some((c: PlanClip) => c?.say?.trim() || c?.onScreen?.trim())) {
-        raw = { ...revised, tags: Array.isArray(revised.tags) ? revised.tags : [] };
+        // The one line for the outline was right the first time; a revision only touches what was named.
+        raw = { ...revised, outline_note: raw.outline_note, tags: Array.isArray(revised.tags) ? revised.tags : [] };
       }
     } catch (e) {
       console.error('brief import: revision failed, keeping the draft', e);
     }
   }
 
-  const final = enforceScript(raw, ctx);
+  const enforced = enforceScript(raw, ctx);
+  const title = enforced.title || post.title;
+  const final = titleHook(enforced, title, type);
   if (!final.clips.length) throw new Error('empty plan');
-  const hooks = tidyHooks(raw.hooks, budgetFor(type).spoken);
-  if (hooks.length && type !== 'Long Text') {
-    hooks[0] = { ...hooks[0], say: final.clips[0].say, onScreen: final.clips[0].onScreen, visual: final.clips[0].shot || hooks[0].visual };
-  }
+  // The library items the clips cite, signed for the app, as Fill in with AI hands them over.
+  const clips = await Promise.all(final.clips.map(async (c: PlanClip) => {
+    const m = c.media_id ? gathered.media.find((x) => x.ref === c.media_id) : null;
+    const media = m ? await deps.signMedia(admin, m).catch(() => null) : null;
+    return { ...c, media_id: m?.id ?? null, media };
+  }));
   return {
-    title: final.title || post.title,
+    title,
     phrase: final.phrase,
     angle: sanitizeCopy(clean(raw.angle, 400)) || post.angle,
-    clips: final.clips,
-    hooks,
+    clips,
+    hooks: [],
     caption: final.caption,
     tags: final.tags,
+    outline_note: final.outline_note || '',
     notes: '',
     kill_reason: null,
     questions: [],

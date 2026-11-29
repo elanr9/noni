@@ -14,6 +14,7 @@ import type {
   Listing,
   MarketCreator,
   ThreadMessage,
+  TopPost,
 } from './marketplace';
 import { messageBody, unreadByApplication } from './marketplace';
 import { supabase } from './supabase';
@@ -134,7 +135,7 @@ export async function loadOrMakeListing(companyId: string): Promise<Listing> {
 }
 
 /** posts_per_week is derived on the server from posts a day; it is never sent. */
-export type ListingPatch = Partial<Omit<Listing, 'id' | 'company_id' | 'contract_version' | 'opened_at' | 'posts_per_week'>>;
+export type ListingPatch = Partial<Omit<Listing, 'id' | 'company_id' | 'contract_body' | 'contract_version' | 'opened_at' | 'posts_per_week'>>;
 
 /** Creates the listing when id is null; the server writes the starting agreement. */
 export async function saveListing(id: string | null, patch: ListingPatch): Promise<Listing> {
@@ -273,4 +274,28 @@ export async function signAvatars(paths: (string | null)[]): Promise<Map<string,
     if (entry.path && entry.signedUrl) out.set(entry.path, entry.signedUrl);
   }
   return out;
+}
+
+/** One creator as this company's campaign sees them, with the campaign's posts a day. Null resume when they have none. */
+export async function loadCreatorForCompany(companyId: string, creatorId: string, name: string | null): Promise<{ resume: MarketCreator | null; postsPerDay: number | null }> {
+  const listing = pickListing(await loadMyListings(companyId));
+  if (!listing) return { resume: null, postsPerDay: null };
+  const { rows } = await loadCreators({ listingId: listing.id, scope: 'all', search: name ?? undefined, limit: 50 });
+  return { resume: rows.find((r) => r.creator_id === creatorId) ?? null, postsPerDay: listing.posts_per_day_min ?? null };
+}
+
+/**
+ * The company's three most viewed live posts (migration 185). Resolves empty
+ * when the function is not there yet or fails: the strip is simply not shown.
+ */
+export async function loadTopPosts(listingId: string): Promise<TopPost[]> {
+  try {
+    const { data, error } = await db.rpc('listing_top_posts', { p_listing_id: listingId });
+    if (error) return [];
+    return ((data ?? []) as TopPost[])
+      .map((p) => ({ views: Number(p.views) || 0, tiktok_url: p.tiktok_url ?? null, instagram_url: p.instagram_url ?? null, posted_at: p.posted_at ?? null }))
+      .filter((p) => p.views > 0 && (p.tiktok_url || p.instagram_url));
+  } catch {
+    return [];
+  }
 }

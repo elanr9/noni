@@ -32,9 +32,6 @@ export type InboxData = {
   review: InboxReview | null;
 };
 
-export const INBOX_FILTERS = ['All', 'Unread', 'Creators', 'Team', 'Channels'] as const;
-export type InboxFilter = (typeof INBOX_FILTERS)[number];
-
 /** "12m", "3h", "2d", "3w": the inbox row time. */
 export function inboxAt(iso: string | null, now = Date.now()): string {
   if (!iso) return '';
@@ -61,6 +58,25 @@ export function bubbleAt(iso: string, now = new Date()): string {
   const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 864e5);
   if (days < 7) return `${DAYS[d.getDay()]} ${time}`;
   return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+}
+
+/** Centred time break in a thread: "Today 9:12 AM", "Yesterday 9:12 AM", "Tue 9:12 AM", "Oct 21, 9:12 AM". */
+export function stampAt(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 864e5);
+  if (days <= 0) return `Today ${time}`;
+  if (days === 1) return `Yesterday ${time}`;
+  if (days < 7) return `${DAYS[d.getDay()]} ${time}`;
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${time}`;
+}
+
+/** A thread gets a time break on a new day or after an hour of quiet. */
+export function needsStamp(prevIso: string | undefined, iso: string): boolean {
+  if (!prevIso) return true;
+  const a = new Date(prevIso);
+  const b = new Date(iso);
+  return a.toDateString() !== b.toDateString() || b.getTime() - a.getTime() > 60 * 60_000;
 }
 
 export function unreadTotal(data: InboxData | null): number {

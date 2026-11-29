@@ -1,19 +1,20 @@
-// TikTok style reel editor over the studio engine: preview with the text
-// overlays, play and time, undo and swap, the scrubbable timeline (text
-// track above the clip track, trim handles, hold to reorder), the captions bar,
-// clip tools when a clip is selected and the Text, Image, Captions, AI
-// toolbar. A plug the manager locked (after the hook, at the end) snaps back
-// when a reorder moves it out of place; one the creator places moves freely.
-// From RLEditor.jsx ReelEditor.
+// The reel editor over the studio engine, laid out like Instagram's Edits: a
+// black canvas, close or back on the left of the top bar and the primary
+// pill on the right, the preview centred above one slim transport row (time,
+// play, undo and redo), then the timeline under a fixed centre playhead and
+// one row of tools. Selecting a clip or an overlay swaps that row for its
+// own tools behind a back chevron. A plug the manager locked (after the
+// hook, at the end) snaps back when a reorder moves it out of place.
 //
 // With `onClose` the same editor edits a campaign manager's template over
-// the brief screen (V2Editor.jsx EditorScreen): close and the title in the
-// header, a Save pill, and with `scripts` a first Script tool that opens the
-// teleprompter sheet for the clip under the playhead.
-import { useEffect, useRef, useState, type JSX } from 'react';
-import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+// the brief screen: close and the title in the top bar, a Save pill, and with
+// `scripts` a first Script tool that opens the teleprompter sheet for the
+// clip under the playhead.
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
+import { AppState, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, { Easing, FadeIn, SlideInDown } from 'react-native-reanimated';
+import Animated, { Easing, FadeIn, FadeInDown, FadeOut, SlideInDown } from 'react-native-reanimated';
+import { useFocusEffect } from 'expo-router';
 
 import {
   addAsset,
@@ -22,46 +23,46 @@ import {
   blockRanges,
   defaultOverlayWindow,
   documentDurationMs,
+  MAX_BLOCKS,
   MAX_OVERLAYS,
-  moveBlock,
+  MIN_CLIP_MS,
   newId,
   splitBlockAt,
   swapCells,
-  trimCell,
   type ImageOverlay,
   type MediaAsset,
   type TextOverlay,
   type VideoDocument,
 } from '../../../../lib/edit-document';
 import type { CtaPlacement } from '../../../../lib/briefs-api';
+import { useKeyboardHeight } from '../../../../lib/keyboard';
 import { DEFAULT_SHOT_PLACEMENT } from '../../../../lib/media-library-api';
 import { CLASSIC_TEXT_COLOR } from '../../../../lib/overlay-boxes';
 import { onVideo, useStudioStore } from '../../../../lib/studio-store';
 import { color, editor } from '../../../../theme/v2';
 import { Icon, type IconName } from '../../../v2/Icon';
 import { Press } from '../../../v2/Press';
-import { tap } from '../../../v2/haptics';
-import { OverlayLane, OverlayLayer } from '../../studio/overlays';
-import { beginGesture, selectOverlay, updateGesture } from '../../studio/overlays/overlay-actions';
+import { rigid, thud } from '../../studio/haptics';
+import { OverlayLayer } from '../../studio/overlays';
+import { beginGesture, deleteOverlay, selectOverlay, updateGesture } from '../../studio/overlays/overlay-actions';
 import { useOverlayUi } from '../../studio/overlays/overlay-ui-store';
 import { PicturePickerSheet, type PicturePick } from '../../studio/overlays/PicturePickerSheet';
+import { TIMELINE_H } from '../../studio/timeline/layout';
 import { TimelineStrip } from '../../studio/timeline/TimelineStrip';
-import { VideoStage } from '../../studio/timeline/VideoStage';
-import { AudioChip } from '../../../admin/v2/audio/AudioChip';
+import { togglePlayback, VideoStage } from '../../studio/timeline/VideoStage';
 import { AudioSheet } from '../../../admin/v2/audio/AudioSheet';
 import { CaptionPreview } from '../raw/CaptionPreview';
 import type { ReelPlanItem } from './plan';
-import { deleteItemBlocks, lockPlug } from './sync';
+import { deleteItemBlocks, reorderBlocks } from './sync';
 
 const TEXT_DEFAULTS = { size: 0.05, x: 0.5, y: 0.3 } as const;
-const TRIM_STEP_MS = 1000;
 const HINT_MS = 2600;
 
-/** Why the plug clip cannot move, or how to move it. */
-function plugHint(place: CtaPlacement): string {
-  if (place === 'after_hook') return 'Your plug stays right after the hook. The brief keeps it there.';
-  if (place === 'end') return 'Your plug stays at the very end. The brief keeps it there.';
-  return 'Hold the plug clip and drag it where it fits.';
+/** Where a locked plug stays; nothing to say when the creator places it. */
+function plugHint(place: CtaPlacement): string | null {
+  if (place === 'after_hook') return 'Plug stays after the hook';
+  if (place === 'end') return 'Plug stays last';
+  return null;
 }
 
 export type ReelEditorProps = {
@@ -75,48 +76,44 @@ export type ReelEditorProps = {
   /** Next in the creator flow; Save when `onClose` is given. */
   onNext: () => void;
   onAddClip: () => void;
-  /** Re record a clip; without it the clip tools have no Redo clip. */
+  /** Re record a clip; without it the clip tools have no Retake. */
   onRedoClip?: (item: ReelPlanItem) => void;
   /** The AI tool; without it the toolbar has no AI. */
   onAi?: () => void;
-  /** Header line in place of the auto cut count. */
+  /** Top bar label in place of the auto cut count. */
   status?: string;
   /** Label under the sparkles tool; AI by default. */
   aiLabel?: string;
   /** Preview captions from the words Edit my video heard. */
   captions?: boolean;
-  /** Template editing: close disc and `title` in the header, a Save pill in place of Next. */
+  /** Template editing: close and `title` in the top bar, a Save pill in place of Next. */
   onClose?: () => void;
   title?: string;
   /** Teleprompter text per block id. Present: the toolbar leads with Script and its sheet. */
   scripts?: Record<string, string>;
   onScript?: (blockId: string, text: string) => void;
-  /** The brief's sound rule: 'none' hides the Sound tool. */
+  /** The brief's sound rule: 'none' hides the Sound tool and lane. */
   soundMode?: 'none' | 'pick' | 'creator' | null;
   /** Talking head posts start a new sound at 25. */
   talkingHead?: boolean;
+  /** Assets this phone can neither play nor upload; their clips are marked on the timeline. */
+  missing?: readonly string[];
 };
 
+/** 0:07, 1:23. */
 function fmt(ms: number): string {
-  const s = Math.max(0, Math.round(ms / 1000));
-  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-function ToolButton({ icon, label, on = false, dim = false, onPress }: { icon: IconName; label: string; on?: boolean; dim?: boolean; onPress: () => void }): JSX.Element {
-  const fg = on ? color.blue : dim ? editor.w28 : editor.white;
+function Tool({ icon, label, on = false, dim = false, onPress }: { icon: IconName; label: string; on?: boolean; dim?: boolean; onPress: () => void }): JSX.Element {
+  const fg = on ? color.blue : editor.white;
   return (
-    <Press accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: dim, selected: on }} disabled={dim} onPress={onPress} style={styles.tool}>
+    <Press accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: dim, selected: on }} disabled={dim} onPress={onPress} scaleTo={0.92} style={[styles.tool, dim ? styles.off : null]}>
       <Icon name={icon} size={24} color={fg} />
-      <Text style={[styles.toolText, { color: fg }]}>{label}</Text>
-    </Press>
-  );
-}
-
-function ClipTool({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }): JSX.Element {
-  return (
-    <Press accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={styles.clipTool}>
-      <Icon name={icon} size={23} color={editor.white} />
-      <Text style={styles.clipToolText}>{label}</Text>
+      <Text numberOfLines={1} style={[styles.toolText, { color: fg }]}>
+        {label}
+      </Text>
     </Press>
   );
 }
@@ -131,34 +128,31 @@ export function MeasuredOverlayLayer({ doc, captions = false }: { doc: VideoDocu
   );
 }
 
-/** Time, play and pause: the only part of the editor that follows the playhead. */
-function Transport({ total, canSwap, onSwap }: { total: number; canSwap: boolean; onSwap: () => void }): JSX.Element {
+/** Time, play and pause, undo and redo. The only part of the chrome that follows the playhead. */
+function Transport({ total }: { total: number }): JSX.Element {
   const playheadMs = useStudioStore((s) => s.playheadMs);
   const playing = useStudioStore((s) => s.playing);
-  const canUndo = useStudioStore((s) => s.past.length > 0);
-  const togglePlay = () => {
-    if (total === 0) return;
-    const store = useStudioStore.getState();
-    if (!playing && store.playheadMs >= total) store.setPlayhead(0);
-    store.setPlaying(!playing);
-  };
+  const canUndo = useStudioStore((s) => s.past.length > 0 && s.gestureBase === null);
+  const canRedo = useStudioStore((s) => s.future.length > 0 && s.gestureBase === null);
   return (
     <View style={styles.transport}>
-      <Text style={styles.time}>
-        {fmt(playheadMs)}
-        <Text style={styles.timeTotal}>/{fmt(total)}</Text>
-      </Text>
-      <View style={styles.flexCenter}>
-        <Press accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} disabled={total === 0} onPress={togglePlay} style={[styles.playBtn, total === 0 ? styles.off : null]}>
-          <Icon name={playing ? 'pause' : 'play_arrow'} size={28} color={editor.white} />
+      <View style={styles.transportSide}>
+        <Text style={styles.time}>
+          {fmt(playheadMs)}
+          <Text style={styles.timeTotal}> / {fmt(total)}</Text>
+        </Text>
+      </View>
+      <Press accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} accessibilityState={{ disabled: total === 0 }} disabled={total === 0} onPress={togglePlayback} scaleTo={0.9} style={[styles.playBtn, total === 0 ? styles.off : null]}>
+        <Icon name={playing ? 'pause' : 'play_arrow'} size={30} color={editor.white} />
+      </Press>
+      <View style={[styles.transportSide, styles.transportEnd]}>
+        <Press accessibilityRole="button" accessibilityLabel="Undo" accessibilityState={{ disabled: !canUndo }} disabled={!canUndo} onPress={() => useStudioStore.getState().undo()} style={styles.miniBtn}>
+          <Icon name="undo" size={22} color={canUndo ? editor.white : editor.w28} />
+        </Press>
+        <Press accessibilityRole="button" accessibilityLabel="Redo" accessibilityState={{ disabled: !canRedo }} disabled={!canRedo} onPress={() => useStudioStore.getState().redo()} style={styles.miniBtn}>
+          <Icon name="redo" size={22} color={canRedo ? editor.white : editor.w28} />
         </Press>
       </View>
-      <Press accessibilityRole="button" accessibilityLabel="Undo" disabled={!canUndo} onPress={() => useStudioStore.getState().undo()} style={styles.miniBtn}>
-        <Icon name="undo" size={22} color={canUndo ? editor.white : editor.w45} />
-      </Press>
-      <Press accessibilityRole="button" accessibilityLabel="Swap" disabled={!canSwap} onPress={onSwap} style={styles.miniBtn}>
-        <Icon name="swap_horiz" size={22} color={canSwap ? editor.white : editor.w45} />
-      </Press>
     </View>
   );
 }
@@ -167,70 +161,70 @@ function Transport({ total, canSwap, onSwap }: { total: number; canSwap: boolean
 function ScriptTool({ doc, scripts, onPress }: { doc: VideoDocument; scripts: Record<string, string>; onPress: () => void }): JSX.Element {
   const blockId = useStudioStore((s) => blockAt(doc, s.playheadMs)?.block.id ?? null);
   const on = !!(blockId && scripts[blockId]?.trim());
-  return <ToolButton icon="subtitles" label="Script" on={on} dim={!blockId} onPress={onPress} />;
+  return <Tool icon="notes" label="Script" on={on} dim={!blockId} onPress={onPress} />;
 }
 
-/** Dark bottom sheet: "Script for clip n", Teleprompter, a five line field, Done. The clip is the one under the playhead when it opened. */
+/** Dark bottom sheet with the script for one clip: the clip under the playhead when it opened. */
 function ScriptSheet({ doc, scripts, onScript, onClose }: { doc: VideoDocument; scripts: Record<string, string>; onScript: (blockId: string, text: string) => void; onClose: () => void }): JSX.Element {
   const insets = useSafeAreaInsets();
+  const keyboard = useKeyboardHeight();
   const [blockId] = useState(() => blockAt(doc, useStudioStore.getState().playheadMs)?.block.id ?? null);
   const n = doc.blocks.findIndex((b) => b.id === blockId) + 1;
   const value = blockId ? (scripts[blockId] ?? '') : '';
-  const done = () => {
-    tap();
-    onClose();
-  };
   return (
     <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.sheetWrap}>
+      <View style={[styles.sheetWrap, { paddingBottom: keyboard }]}>
         <Animated.View entering={FadeIn.duration(200)} style={StyleSheet.absoluteFill}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={done} style={[StyleSheet.absoluteFill, styles.sheetScrim]} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={onClose} style={[StyleSheet.absoluteFill, styles.sheetScrim]} />
         </Animated.View>
-        <Animated.View entering={SlideInDown.duration(240).easing(Easing.bezier(0.2, 0.8, 0.2, 1))} style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 20) + 14 }]}>
-          <View style={styles.grabber} />
+        <Animated.View entering={SlideInDown.duration(240).easing(Easing.bezier(0.2, 0.8, 0.2, 1))} style={[styles.sheet, { paddingBottom: keyboard > 0 ? 12 : Math.max(insets.bottom, 20) }]}>
           <View style={styles.sheetHead}>
-            <Text style={styles.sheetTitle}>Script for clip {n}</Text>
-            <Text style={styles.sheetMeta}>Teleprompter</Text>
+            <Text style={styles.sheetTitle}>{n > 0 ? `Clip ${n} script` : 'Script'}</Text>
+            <Press accessibilityRole="button" accessibilityLabel="Done" onPress={onClose} style={styles.sheetDone}>
+              <Text style={styles.sheetDoneText}>Done</Text>
+            </Press>
           </View>
           <TextInput
             autoFocus
             multiline
             value={value}
             onChangeText={(t) => blockId && onScript(blockId, t)}
-            placeholder="What the creator reads, word for word"
+            placeholder="Script"
             placeholderTextColor={editor.w45}
+            keyboardAppearance="dark"
+            selectionColor={editor.white}
             textAlignVertical="top"
             style={styles.scriptInput}
           />
-          <Press accessibilityRole="button" onPress={onClose} style={styles.sheetDone}>
-            <Text style={styles.sheetDoneText}>Done</Text>
-          </Press>
         </Animated.View>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }
 
-/** Split shows only when the playhead sits inside a clip; mounted only while a clip is selected. */
-function SplitTool({ doc }: { doc: VideoDocument }): JSX.Element | null {
-  const canSplit = useStudioStore((s) => splitBlockAt(doc, s.playheadMs) !== doc);
-  if (!canSplit) return null;
+/** Split cuts the selected clip at the playhead; dim when the playhead is outside it or too near an edge. */
+function SplitTool({ doc, blockId }: { doc: VideoDocument; blockId: string }): JSX.Element {
+  const canSplit = useStudioStore((s) => {
+    if (doc.blocks.length >= MAX_BLOCKS) return false;
+    const range = blockRanges(doc).find((r) => r.block.id === blockId);
+    return !!range && s.playheadMs - range.startMs >= MIN_CLIP_MS && range.endMs - s.playheadMs >= MIN_CLIP_MS;
+  });
   const split = () => {
     const store = useStudioStore.getState();
+    store.setPlaying(false);
     store.commit(onVideo((d) => splitBlockAt(d, store.playheadMs)));
-    store.select(null);
+    thud();
   };
-  return <ClipTool icon="content_cut" label="Split" onPress={split} />;
+  return <Tool icon="content_cut" label="Split" dim={!canSplit} onPress={split} />;
 }
 
 export function ReelEditor(props: ReelEditorProps): JSX.Element {
-  const { doc, items, companyId, cuts, place, onBack, onNext, onAddClip, onRedoClip, onAi, status, aiLabel = 'AI', captions = false, onClose, title = '', scripts, onScript, soundMode = null, talkingHead = false } = props;
+  const { doc, items, companyId, cuts, place, onBack, onNext, onAddClip, onRedoClip, onAi, status, aiLabel = 'AI', captions = false, onClose, title = '', scripts, onScript, soundMode = null, talkingHead = false, missing } = props;
   const [soundOpen, setSoundOpen] = useState(false);
   const insets = useSafeAreaInsets();
   const selection = useStudioStore((s) => s.selection);
   const stageRef = useRef<React.ElementRef<typeof VideoStage>>(null);
   const [picking, setPicking] = useState(false);
-  const [trim, setTrim] = useState(false);
   const [scriptOpen, setScriptOpen] = useState(false);
   const template = !!onClose;
   const [snapHint, setSnapHint] = useState(false);
@@ -239,26 +233,39 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
     const t = setTimeout(() => setSnapHint(false), HINT_MS);
     return () => clearTimeout(t);
   }, [snapHint]);
+
+  // Nothing keeps playing under another screen, a sheet of the app switcher, or after the editor is gone.
+  const pause = useCallback(() => useStudioStore.getState().setPlaying(false), []);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') pause();
+    });
+    return () => {
+      sub.remove();
+      pause();
+    };
+  }, [pause]);
+  useFocusEffect(useCallback(() => pause, [pause]));
+
   const total = documentDurationMs(doc);
   /** No clips yet: Next has nothing to send, so it waits for the first clip. */
   const empty = !template && doc.blocks.length === 0;
-  const store = useStudioStore.getState();
+  const commit = useStudioStore.getState().commit;
 
   const block = selection?.kind === 'block' ? (doc.blocks.find((b) => b.id === selection.blockId) ?? null) : null;
-  const cellIndex = selection?.kind === 'block' ? selection.cellIndex : 0;
+  const overlay = selection?.kind === 'overlay' ? (doc.overlays.find((o) => o.id === selection.overlayId) ?? null) : null;
   const selectedItem = block ? (items.find((p) => p.blockIds.includes(block.id)) ?? null) : null;
-  const canSwap = block !== null && block.cells.length === 2;
   const plugSelected = selectedItem?.role === 'cta';
+  const hint = snapHint || plugSelected ? plugHint(place) : null;
 
   /** Hold to reorder: a locked plug snaps back to its place, with a short why. */
   const reorder = (blockId: string, to: number) => {
     let snapped = false;
-    store.commit(
+    commit(
       onVideo((d) => {
-        const moved = moveBlock(d, blockId, to);
-        const locked = lockPlug(moved, items, place);
-        snapped = locked !== moved;
-        return locked.blocks.every((b, k) => b === d.blocks[k]) ? d : locked;
+        const next = reorderBlocks(d, items, place, blockId, to);
+        snapped = next.snapped;
+        return next.doc;
       }),
     );
     if (snapped) setSnapHint(true);
@@ -267,25 +274,28 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
 
   const addText = () => {
     if (!canAdd) return;
+    const store = useStudioStore.getState();
     store.setPlaying(false);
-    const overlay: TextOverlay = {
+    const made: TextOverlay = {
       kind: 'text',
       id: newId('o'),
       text: '',
       color: CLASSIC_TEXT_COLOR,
       bg: false,
       ...TEXT_DEFAULTS,
-      ...defaultOverlayWindow(doc, useStudioStore.getState().playheadMs),
+      ...defaultOverlayWindow(doc, store.playheadMs),
     };
+    // Added inside a gesture the edit sheet finishes, so cancelling leaves no trace.
     beginGesture();
-    updateGesture((d) => addOverlay(d, overlay));
-    store.setPlayhead(overlay.startMs);
-    selectOverlay(overlay.id);
-    useOverlayUi.getState().openEditor(overlay.id);
+    updateGesture((d) => addOverlay(d, made));
+    if (store.playheadMs < made.startMs || store.playheadMs >= made.endMs) store.setPlayhead(made.startMs);
+    selectOverlay(made.id);
+    useOverlayUi.getState().openEditor(made.id);
   };
 
   const addPicture = (pick: PicturePick) => {
     setPicking(false);
+    const store = useStudioStore.getState();
     const asset: MediaAsset = {
       id: newId('a'),
       kind: 'image',
@@ -295,165 +305,166 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
       width: pick.width,
       height: pick.height,
     };
-    const overlay: ImageOverlay = {
+    const made: ImageOverlay = {
       kind: 'image',
       id: newId('o'),
       assetId: asset.id,
       x: DEFAULT_SHOT_PLACEMENT.x,
       y: DEFAULT_SHOT_PLACEMENT.y,
       width: DEFAULT_SHOT_PLACEMENT.w,
-      ...defaultOverlayWindow(doc, useStudioStore.getState().playheadMs),
+      ...defaultOverlayWindow(doc, store.playheadMs),
     };
-    store.commit(onVideo((d) => (d.overlays.length >= MAX_OVERLAYS ? d : addOverlay(addAsset(d, asset), overlay))));
-    store.setPlayhead(overlay.startMs);
-    selectOverlay(overlay.id);
+    commit(onVideo((d) => (d.overlays.length >= MAX_OVERLAYS ? d : addOverlay(addAsset(d, asset), made))));
+    if (store.playheadMs < made.startMs || store.playheadMs >= made.endMs) store.setPlayhead(made.startMs);
+    selectOverlay(made.id);
   };
 
   const toggleCaptions = () => {
-    store.commit(onVideo((d) => ({ ...d, subtitles: { ...d.subtitles, enabled: !d.subtitles.enabled } })));
+    commit(onVideo((d) => ({ ...d, subtitles: { ...d.subtitles, enabled: !d.subtitles.enabled } })));
   };
 
-  const confirmDelete = () => {
+  const deleteClip = () => {
     if (!block) return;
-    Alert.alert('Delete this clip?', undefined, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => {
-          // Plan ids stay; the plan drops dead blocks when it reads them, so undo restores the clip with its text.
-          store.commit(onVideo((d) => deleteItemBlocks(d, items, [block.id])));
-          store.select(null);
-        },
-      },
-    ]);
+    pause();
+    // Plan ids stay; the plan drops dead blocks when it reads them, so undo restores the clip with its text.
+    commit(onVideo((d) => deleteItemBlocks(d, items, [block.id])));
+    rigid();
   };
-  const trimBy = (delta: number) => {
-    if (!block) return;
-    store.commit(onVideo((d) => trimCell(d, block.id, cellIndex, 'out', delta)));
+  const deleteSelectedOverlay = () => {
+    if (!overlay) return;
+    deleteOverlay(overlay.id);
+    rigid();
   };
-  const range = block ? (blockRanges(doc).find((r) => r.block.id === block.id) ?? null) : null;
-  const selectedMs = range ? Math.round((range.endMs - range.startMs) / 1000) : 0;
+  const openSound = () => {
+    pause();
+    setSoundOpen(true);
+  };
+  const leave = (go: () => void) => () => {
+    pause();
+    go();
+  };
 
   const titleSize = title.length > 40 ? 12 : title.length > 28 ? 13 : 15;
+  const label = status ?? (cuts ? `${cuts} pause${cuts === 1 ? '' : 's'} cut` : '');
+  const showSound = soundMode !== 'none';
+  const context = block ? 'clip' : overlay ? 'overlay' : 'main';
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
-      {template ? (
-        <View style={styles.header}>
-          <Press accessibilityRole="button" accessibilityLabel="Close" onPress={() => onClose?.()} style={styles.headerBtn}>
-            <Icon name="close" size={24} color={editor.white} />
+      <View style={styles.header}>
+        {template ? (
+          <Press accessibilityRole="button" accessibilityLabel="Close" onPress={leave(() => onClose?.())} style={styles.headerBtn}>
+            <Icon name="close" size={26} color={editor.white} />
           </Press>
-          <Text numberOfLines={2} style={[styles.titleText, { fontSize: titleSize }]}>
+        ) : (
+          <Press accessibilityRole="button" accessibilityLabel="Back" onPress={leave(onBack)} style={styles.headerBtn}>
+            <Icon name="chevron_left" size={30} color={editor.white} />
+          </Press>
+        )}
+        {template ? (
+          <Text numberOfLines={2} style={[styles.headerText, { fontSize: titleSize }]}>
             {title}
           </Text>
-          <Press accessibilityRole="button" accessibilityLabel="Save" onPress={onNext} style={styles.savePill}>
-            <Text style={styles.saveText}>Save</Text>
+        ) : (
+          <Text numberOfLines={1} style={styles.headerText}>
+            {label}
+          </Text>
+        )}
+        {template ? (
+          <Press accessibilityRole="button" accessibilityLabel="Save" onPress={leave(onNext)} style={styles.pill}>
+            <Text style={styles.pillText}>Save</Text>
           </Press>
-        </View>
-      ) : (
-        <View style={styles.header}>
-          <Press accessibilityRole="button" accessibilityLabel="Back" onPress={onBack} style={styles.headerBtn}>
-            <Icon name="chevron_left" size={28} color={editor.white} />
+        ) : (
+          <Press accessibilityRole="button" accessibilityLabel="Next" accessibilityState={{ disabled: empty }} disabled={empty} onPress={leave(onNext)} style={[styles.pill, empty ? styles.off : null]}>
+            <Text style={styles.pillText}>Next</Text>
           </Press>
-          <Text style={styles.headerText}>{status ?? (cuts ? `Auto cut \u00b7 ${cuts} pause${cuts === 1 ? '' : 's'} removed` : 'Auto cut on')}</Text>
-          <Press
-            accessibilityRole="button"
-            accessibilityLabel={empty ? 'Next, record a clip first' : 'Next'}
-            accessibilityState={{ disabled: empty }}
-            disabled={empty}
-            onPress={onNext}
-            style={[styles.headerBtn, styles.headerNext, empty ? styles.off : null]}
-          >
-            <Icon name="arrow_forward" size={24} color={editor.white} />
-          </Press>
-        </View>
-      )}
+        )}
+      </View>
 
       <VideoStage ref={stageRef} doc={doc}>
         <MeasuredOverlayLayer doc={doc} captions={captions} />
-        {doc.audio ? <AudioChip audio={doc.audio} onPress={() => { store.setPlaying(false); setSoundOpen(true); }} style={{ position: 'absolute', left: 12, bottom: 12 }} /> : null}
       </VideoStage>
 
-      <Transport total={total} canSwap={canSwap} onSwap={() => block && store.commit(onVideo((d) => swapCells(d, block.id)))} />
+      <Transport total={total} />
 
       <View style={styles.timeline}>
         {doc.blocks.length === 0 ? (
-          <View style={styles.emptyWrap}>
-            <Press accessibilityRole="button" accessibilityLabel={template ? 'Add clip' : 'Record a clip'} onPress={onAddClip} style={styles.emptyClip}>
-              <Icon name={template ? 'add' : 'videocam'} size={20} color={editor.white} />
-              <Text style={styles.emptyClipText}>{template ? 'Add clip' : 'Record'}</Text>
-            </Press>
-            <Text style={styles.emptyText}>{template ? 'No clips yet. Add one to start the template.' : 'No clips yet. Record one to build your post.'}</Text>
-          </View>
+          <Press accessibilityRole="button" accessibilityLabel={template ? 'Add clip' : 'Record'} onPress={leave(onAddClip)} style={styles.emptyClip}>
+            <Icon name={template ? 'add' : 'videocam'} size={22} color={editor.white} />
+            <Text style={styles.emptyClipText}>{template ? 'Add clip' : 'Record'}</Text>
+          </Press>
         ) : (
-          <>
-            <View style={styles.textLane}>
-              <OverlayLane doc={doc} />
-            </View>
-            <TimelineStrip doc={doc} onReorder={reorder} />
-          </>
+          <TimelineStrip
+            doc={doc}
+            onReorder={reorder}
+            onAddClip={leave(onAddClip)}
+            addLabel={template ? 'Add clip' : 'Record another clip'}
+            sound={showSound ? { title: doc.audio?.track.title ?? null } : undefined}
+            onSound={openSound}
+            missing={missing}
+          />
         )}
-        <View style={styles.captionsBar}>
-          <Icon name="closed_caption" size={15} color={doc.subtitles.enabled ? editor.white : editor.w45} />
-          <Text style={[styles.captionsText, { color: doc.subtitles.enabled ? editor.white : editor.w45 }]}>
-            {doc.subtitles.enabled ? 'Captions \u00b7 auto from your audio' : 'Captions off'}
-          </Text>
-        </View>
+        {hint ? (
+          <Animated.View entering={FadeIn.duration(140)} exiting={FadeOut.duration(140)} style={styles.hint} pointerEvents="none">
+            <Icon name="lock" size={13} color={editor.white} />
+            <Text style={styles.hintText}>{hint}</Text>
+          </Animated.View>
+        ) : null}
       </View>
 
-      {snapHint || plugSelected ? (
-        <View style={styles.hint} pointerEvents="none">
-          <Icon name="bolt" size={15} color={color.blue} />
-          <Text style={styles.hintText}>{plugHint(place)}</Text>
-        </View>
-      ) : null}
-
-      {trim && block ? (
-        <View style={styles.trimBar}>
-          <Text style={styles.trimLabel}>Clip length</Text>
-          <Press accessibilityRole="button" accessibilityLabel="Shorter" onPress={() => trimBy(-TRIM_STEP_MS)} style={styles.trimBtn}>
-            <Text style={styles.trimSign}>-</Text>
-          </Press>
-          <Text style={styles.trimValue}>{selectedMs}s</Text>
-          <Press accessibilityRole="button" accessibilityLabel="Longer" onPress={() => trimBy(TRIM_STEP_MS)} style={styles.trimBtn}>
-            <Text style={styles.trimSign}>+</Text>
-          </Press>
-          <Press accessibilityRole="button" onPress={() => setTrim(false)} style={styles.trimDone}>
-            <Text style={styles.trimDoneText}>Done</Text>
-          </Press>
-        </View>
-      ) : null}
-
-      {block ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.clipTools, { paddingBottom: insets.bottom + 10 }]} style={styles.clipToolsScroll}>
-          <Press accessibilityRole="button" accessibilityLabel="Done" onPress={() => { store.select(null); setTrim(false); }} style={styles.clipDone}>
-            <Icon name="keyboard_arrow_down" size={26} color={editor.white} />
-          </Press>
-          <SplitTool doc={doc} />
-          <ClipTool icon="schedule" label="Trim" onPress={() => setTrim(true)} />
-          {selectedItem && onRedoClip ? <ClipTool icon="videocam" label="Redo clip" onPress={() => onRedoClip(selectedItem)} /> : null}
-          {template && doc.blocks.length < 2 ? null : <ClipTool icon="delete" label="Delete" onPress={confirmDelete} />}
-        </ScrollView>
-      ) : (
-        <View style={[styles.toolbar, { paddingBottom: insets.bottom + 8 }]}>
-          {scripts && onScript ? (
-            <ScriptTool
-              doc={doc}
-              scripts={scripts}
-              onPress={() => {
-                store.setPlaying(false);
-                setScriptOpen(true);
-              }}
-            />
-          ) : null}
-          <ToolButton icon="text_fields" label="Text" dim={!canAdd} onPress={addText} />
-          <ToolButton icon="add_photo_alternate" label="Image" dim={!canAdd} onPress={() => { store.setPlaying(false); setPicking(true); }} />
-          {soundMode !== 'none' ? <ToolButton icon="music_note" label="Sound" on={!!doc.audio} dim={total === 0} onPress={() => { store.setPlaying(false); setSoundOpen(true); }} /> : null}
-          <ToolButton icon="closed_caption" label="Captions" on={doc.subtitles.enabled} dim={total === 0} onPress={toggleCaptions} />
-          {onAi ? <ToolButton icon="auto_awesome" label={aiLabel} dim={total === 0} onPress={onAi} /> : null}
-        </View>
-      )}
+      <View style={[styles.toolbar, { paddingBottom: Math.max(insets.bottom, 8) }]}>
+        {context === 'main' ? (
+          <Animated.View key="main" entering={FadeIn.duration(140)} style={styles.toolRow}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tools}>
+              {scripts && onScript ? (
+                <ScriptTool
+                  doc={doc}
+                  scripts={scripts}
+                  onPress={() => {
+                    pause();
+                    setScriptOpen(true);
+                  }}
+                />
+              ) : null}
+              <Tool icon="title" label="Text" dim={!canAdd} onPress={addText} />
+              <Tool
+                icon="add_photo_alternate"
+                label="Image"
+                dim={!canAdd}
+                onPress={() => {
+                  pause();
+                  setPicking(true);
+                }}
+              />
+              {showSound ? <Tool icon="music_note" label="Sound" on={!!doc.audio} dim={total === 0} onPress={openSound} /> : null}
+              <Tool icon="closed_caption" label="Captions" on={doc.subtitles.enabled} dim={total === 0} onPress={toggleCaptions} />
+              {onAi ? <Tool icon="auto_awesome" label={aiLabel} dim={total === 0} onPress={leave(onAi)} /> : null}
+            </ScrollView>
+          </Animated.View>
+        ) : (
+          <Animated.View key={context} entering={FadeInDown.duration(160)} style={styles.toolRow}>
+            <Press accessibilityRole="button" accessibilityLabel="Done" onPress={() => useStudioStore.getState().select(null)} style={styles.toolBack}>
+              <Icon name="chevron_left" size={28} color={editor.white} />
+            </Press>
+            <View style={styles.toolRule} />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tools}>
+              {block ? (
+                <>
+                  <SplitTool doc={doc} blockId={block.id} />
+                  {block.cells.length === 2 ? <Tool icon="swap_horiz" label="Swap" onPress={() => commit(onVideo((d) => swapCells(d, block.id)))} /> : null}
+                  {selectedItem && onRedoClip ? <Tool icon="videocam" label="Retake" onPress={leave(() => onRedoClip(selectedItem))} /> : null}
+                  {template && doc.blocks.length < 2 ? null : <Tool icon="delete" label="Delete" onPress={deleteClip} />}
+                </>
+              ) : overlay ? (
+                <>
+                  {overlay.kind === 'text' ? <Tool icon="edit" label="Edit" onPress={() => useOverlayUi.getState().openEditor(overlay.id)} /> : null}
+                  <Tool icon="delete" label="Delete" onPress={deleteSelectedOverlay} />
+                </>
+              ) : null}
+            </ScrollView>
+          </Animated.View>
+        )}
+      </View>
 
       {picking ? <PicturePickerSheet companyId={companyId} onPick={addPicture} onClose={() => setPicking(false)} /> : null}
       <AudioSheet
@@ -462,63 +473,49 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
         len={Math.max(1, Math.round(total / 1000))}
         value={doc.audio ?? null}
         defaultVol={talkingHead ? 25 : 100}
-        onChange={(v) => store.commit(onVideo((d) => ({ ...d, audio: v })))}
-        onRemove={() => store.commit(onVideo((d) => ({ ...d, audio: null })))}
+        onChange={(v) => commit(onVideo((d) => ({ ...d, audio: v })))}
+        onRemove={() => commit(onVideo((d) => ({ ...d, audio: null })))}
       />
       {scriptOpen && scripts && onScript ? <ScriptSheet doc={doc} scripts={scripts} onScript={onScript} onClose={() => setScriptOpen(false)} /> : null}
     </View>
   );
 }
 
+const TOOL_H = 60;
+
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: editor.black },
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingTop: 6 },
-  headerBtn: { width: 44, height: 44, borderRadius: 999, backgroundColor: editor.w16, alignItems: 'center', justifyContent: 'center' },
-  headerNext: { backgroundColor: color.blue },
-  headerText: { flex: 1, textAlign: 'center', fontSize: 13, fontWeight: '700', color: editor.w60 },
-  titleText: { flex: 1, minWidth: 0, marginHorizontal: 8, fontWeight: '600', lineHeight: 18, color: editor.white },
-  savePill: { height: 36, paddingHorizontal: 16, borderRadius: 999, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center' },
-  saveText: { fontSize: 14, fontWeight: '700', color: editor.white },
+  header: { height: 48, flexDirection: 'row', alignItems: 'center', paddingLeft: 6, paddingRight: 14, gap: 6 },
+  headerBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  headerText: { flex: 1, minWidth: 0, textAlign: 'center', fontSize: 15, lineHeight: 18, fontWeight: '600', color: editor.white },
+  pill: { height: 34, minWidth: 64, paddingHorizontal: 16, borderRadius: 999, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center' },
+  pillText: { fontSize: 14, lineHeight: 18, fontWeight: '700', color: editor.white },
+  off: { opacity: 0.35 },
+  transport: { height: 44, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12 },
+  transportSide: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingLeft: 4 },
+  transportEnd: { justifyContent: 'flex-end', paddingLeft: 0 },
+  time: { fontSize: 12, lineHeight: 16, fontWeight: '600', color: editor.white, fontVariant: ['tabular-nums'] },
+  timeTotal: { color: editor.w45 },
+  playBtn: { width: 48, height: 44, alignItems: 'center', justifyContent: 'center' },
+  miniBtn: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
+  timeline: { height: TIMELINE_H, justifyContent: 'center' },
+  emptyClip: { alignSelf: 'center', width: 132, height: 56, borderRadius: 10, backgroundColor: editor.w14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  emptyClipText: { fontSize: 14, lineHeight: 18, fontWeight: '600', color: editor.white },
+  hint: { position: 'absolute', top: 0, alignSelf: 'center', height: 28, paddingHorizontal: 12, borderRadius: 999, backgroundColor: editor.field, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  hintText: { fontSize: 12, lineHeight: 16, fontWeight: '600', color: editor.white },
+  toolbar: { paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: editor.w10, marginTop: 8 },
+  toolRow: { height: TOOL_H, flexDirection: 'row', alignItems: 'center' },
+  tools: { flexGrow: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-evenly', paddingHorizontal: 4 },
+  tool: { minWidth: 64, height: TOOL_H, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center', gap: 6 },
+  toolText: { fontSize: 11, lineHeight: 13, fontWeight: '500' },
+  toolBack: { width: 52, height: TOOL_H, alignItems: 'center', justifyContent: 'center' },
+  toolRule: { width: StyleSheet.hairlineWidth, height: 28, backgroundColor: editor.w20 },
   sheetWrap: { flex: 1, justifyContent: 'flex-end' },
   sheetScrim: { backgroundColor: editor.k60 },
-  sheet: { backgroundColor: editor.sheet, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingHorizontal: 16, paddingTop: 10 },
-  grabber: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: editor.w28, marginBottom: 10 },
+  sheet: { backgroundColor: editor.sheet, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingHorizontal: 16, paddingTop: 12 },
   sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
   sheetTitle: { fontSize: 15, lineHeight: 20, fontWeight: '700', color: editor.white },
-  sheetMeta: { fontSize: 12, lineHeight: 16, fontWeight: '500', color: editor.w60 },
-  scriptInput: { height: 144, borderRadius: 14, backgroundColor: editor.w16, color: editor.white, paddingHorizontal: 14, paddingVertical: 12, fontSize: 17, lineHeight: 24, fontWeight: '600' },
-  sheetDone: { marginTop: 12, height: 48, borderRadius: 999, backgroundColor: editor.white, alignItems: 'center', justifyContent: 'center' },
-  sheetDoneText: { fontSize: 15, fontWeight: '700', color: color.ink },
-  transport: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 2 },
-  time: { fontSize: 13, fontWeight: '600', color: editor.white, fontVariant: ['tabular-nums'] },
-  timeTotal: { color: editor.w45 },
-  flexCenter: { flex: 1, alignItems: 'center' },
-  playBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  miniBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  timeline: { flex: 1, minHeight: 0, justifyContent: 'flex-start' },
-  textLane: { minHeight: 26, marginBottom: 4, overflow: 'hidden' },
-  emptyWrap: { alignItems: 'center', marginTop: 28, gap: 10, paddingHorizontal: 24 },
-  emptyText: { fontSize: 13, lineHeight: 18, fontWeight: '500', color: editor.w60, textAlign: 'center' },
-  off: { opacity: 0.4 },
-  emptyClip: { width: 120, height: 56, borderRadius: 8, borderWidth: 1.5, borderStyle: 'dashed', borderColor: editor.w45, backgroundColor: editor.w16, alignItems: 'center', justifyContent: 'center', gap: 2 },
-  emptyClipText: { fontSize: 12, fontWeight: '700', color: editor.white },
-  captionsBar: { marginHorizontal: 16, marginTop: 6, height: 30, paddingHorizontal: 10, borderRadius: 6, backgroundColor: editor.w16, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  captionsText: { fontSize: 11.5, fontWeight: '700' },
-  hint: { marginHorizontal: 16, marginBottom: 8, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 12, backgroundColor: editor.sheet },
-  hintText: { flex: 1, fontSize: 12.5, fontWeight: '600', color: editor.w75 },
-  trimBar: { marginHorizontal: 12, marginBottom: 8, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 14, backgroundColor: editor.sheet },
-  trimLabel: { flex: 1, fontSize: 13, fontWeight: '700', color: editor.white },
-  trimBtn: { width: 44, height: 44, borderRadius: 999, borderWidth: 1, borderColor: editor.w28, alignItems: 'center', justifyContent: 'center' },
-  trimSign: { fontSize: 20, fontWeight: '600', color: editor.white },
-  trimValue: { minWidth: 36, textAlign: 'center', fontSize: 18, fontWeight: '800', color: editor.white },
-  trimDone: { height: 44, paddingHorizontal: 14, borderRadius: 999, backgroundColor: editor.white, justifyContent: 'center' },
-  trimDoneText: { fontSize: 13, fontWeight: '700', color: color.ink },
-  clipToolsScroll: { flexGrow: 0 },
-  clipTools: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingTop: 8 },
-  clipDone: { width: 52, height: 68, borderRadius: 14, backgroundColor: editor.w16, alignItems: 'center', justifyContent: 'center' },
-  clipTool: { width: 68, height: 68, borderRadius: 14, backgroundColor: editor.w16, alignItems: 'center', justifyContent: 'center', gap: 6 },
-  clipToolText: { fontSize: 11.5, fontWeight: '600', color: editor.white },
-  toolbar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingTop: 4 },
-  tool: { flex: 1, alignItems: 'center', gap: 5, paddingVertical: 8, minHeight: 44 },
-  toolText: { fontSize: 11, fontWeight: '600' },
+  sheetDone: { height: 36, paddingHorizontal: 16, borderRadius: 999, backgroundColor: editor.white, alignItems: 'center', justifyContent: 'center' },
+  sheetDoneText: { fontSize: 14, fontWeight: '700', color: color.ink },
+  scriptInput: { height: 132, borderRadius: 14, backgroundColor: editor.field, color: editor.white, paddingHorizontal: 14, paddingVertical: 12, fontSize: 17, lineHeight: 24, fontWeight: '600' },
 });

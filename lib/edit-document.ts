@@ -157,6 +157,8 @@ export const MAX_BLOCKS = 60;
 export const MIN_OVERLAY_MS = 200;
 export const DEFAULT_IMAGE_CLIP_MS = 3000;
 export const DEFAULT_OVERLAY_MS = 3000;
+/** A new overlay with less room than this before the end starts earlier instead. */
+export const MIN_NEW_OVERLAY_MS = 1000;
 export const DEFAULT_SUBTITLE_Y = 0.78;
 export const DEFAULT_GAIN = 2;
 
@@ -214,6 +216,7 @@ export function blockRanges(doc: VideoDocument): BlockRange[] {
 export function blockAt(doc: VideoDocument, positionMs: number): BlockRange | null {
   const ranges = blockRanges(doc);
   if (ranges.length === 0) return null;
+  if (positionMs < 0) return ranges[0];
   const hit = ranges.find((r) => positionMs >= r.startMs && positionMs < r.endMs);
   return hit ?? ranges[ranges.length - 1];
 }
@@ -308,7 +311,7 @@ export function insertBlock(doc: VideoDocument, block: Block, index: number): Vi
 export function deleteBlock(doc: VideoDocument, blockId: string): VideoDocument {
   const blocks = doc.blocks.filter((b) => b.id !== blockId);
   if (blocks.length === doc.blocks.length) return doc;
-  return pruneAssets(shiftOverlaysAfterBlockChange({ ...doc, blocks }));
+  return pruneAssets(rippleOverlays(doc, { ...doc, blocks }));
 }
 
 export function moveBlock(doc: VideoDocument, blockId: string, toIndex: number): VideoDocument {
@@ -319,7 +322,7 @@ export function moveBlock(doc: VideoDocument, blockId: string, toIndex: number):
   const blocks = [...doc.blocks];
   const [block] = blocks.splice(from, 1);
   blocks.splice(to, 0, block);
-  return { ...doc, blocks };
+  return rippleOverlays(doc, { ...doc, blocks });
 }
 
 export function duplicateBlock(doc: VideoDocument, blockId: string): VideoDocument {
@@ -353,8 +356,11 @@ export function updateCell(
 }
 
 export function clampClip(clip: Clip, asset: MediaAsset | null): Clip {
-  const sourceMax = asset?.kind === 'video' ? (asset.durationMs ?? clip.outMs) : Number.POSITIVE_INFINITY;
   const minSpan = MIN_CLIP_MS * clip.speed;
+  // A video whose length is unknown (null, or a probe that answered 0) keeps
+  // the range it has; it is never clamped down to nothing.
+  const known = asset?.kind === 'video' && asset.durationMs !== null && asset.durationMs > 0 ? asset.durationMs : null;
+  const sourceMax = asset?.kind === 'video' ? (known ?? Math.max(clip.outMs, clip.inMs + minSpan)) : Number.POSITIVE_INFINITY;
   let inMs = Math.max(0, Math.min(clip.inMs, sourceMax - minSpan));
   let outMs = Math.min(sourceMax, Math.max(clip.outMs, inMs + minSpan));
   if (outMs - inMs < minSpan) {
@@ -425,7 +431,7 @@ export function replaceCellAsset(
  * of either edge. */
 export function splitBlockAt(doc: VideoDocument, positionMs: number): VideoDocument {
   const hit = blockAt(doc, positionMs);
-  if (!hit) return doc;
+  if (!hit || doc.blocks.length >= MAX_BLOCKS) return doc;
   const offset = positionMs - hit.startMs;
   const duration = blockDurationMs(hit.block);
   if (offset < MIN_CLIP_MS || duration - offset < MIN_CLIP_MS) return doc;
@@ -451,10 +457,11 @@ export function splitBlockAt(doc: VideoDocument, positionMs: number): VideoDocum
 }
 
 export function setCellSpeed(doc: VideoDocument, blockId: string, cellIndex: number, speed: EditSpeed): VideoDocument {
-  return shiftOverlaysAfterBlockChange(updateCell(doc, blockId, cellIndex, { speed }));
+  return rippleOverlays(doc, updateCell(doc, blockId, cellIndex, { speed }));
 }
 
-/** Trim a cell's in or out point by an output-time delta. */
+/** Trim a cell's in or out point by an output-time delta. A picture has no
+ * source range to cut into, so either edge changes how long it stays up. */
 export function trimCell(
   doc: VideoDocument,
   blockId: string,
@@ -466,17 +473,77 @@ export function trimCell(
   const cell = block?.cells[cellIndex];
   if (!block || !cell) return doc;
   const sourceDelta = Math.round(deltaMs * cell.speed);
-  const patch = edge === 'in' ? { inMs: cell.inMs + sourceDelta } : { outMs: cell.outMs + sourceDelta };
-  return shiftOverlaysAfterBlockChange(updateCell(doc, blockId, cellIndex, patch));
+  if (sourceDelta === 0) return doc;
+  const picture = assetById(doc, cell.assetId)?.kind === 'image';
+  const patch =
+    edge === 'out'
+      ? { outMs: cell.outMs + sourceDelta }
+      : picture
+        ? { inMs: 0, outMs: cell.outMs - cell.inMs - sourceDelta }
+        : { inMs: cell.inMs + sourceDelta };
+  const next = updateCell(doc, blockId, cellIndex, patch);
+  const now = next.blocks.find((b) => b.id === blockId)?.cells[cellIndex];
+  if (now && now.inMs === cell.inMs && now.outMs === cell.outMs) return doc;
+  return rippleOverlays(doc, next);
 }
 
-/** Overlays past the end of a shortened timeline are pulled back so none
- * of them fall off the video. */
-function shiftOverlaysAfterBlockChange(doc: VideoDocument): VideoDocument {
-  const total = documentDurationMs(doc);
-  if (total === 0) return { ...doc, overlays: [] };
-  const overlays = doc.overlays.map((o) => clampOverlayTimes(o, total));
-  return { ...doc, overlays };
+/**
+ * Overlays after the clips under them changed (a trim, a delete, a reorder,
+ * a speed change): each end of an overlay stays on the frame it sat on, so
+ * text follows its clip, everything after a cut closes up with the clips,
+ * and an overlay whose clip is gone goes with it. Blocks are matched by id.
+ */
+export function rippleOverlays(before: VideoDocument, after: VideoDocument): VideoDocument {
+  if (before.overlays.length === 0 && after.overlays.length === 0) return after;
+  const total = documentDurationMs(after);
+  if (total === 0) return after.overlays.length === 0 ? after : { ...after, overlays: [] };
+  const was = blockRanges(before);
+  const now = new Map(blockRanges(after).map((r) => [r.block.id, r]));
+
+  /** Where an old output time lands now. An end is the last instant of its block, not the first of the next. */
+  const retime = (t: number, end: boolean): number => {
+    const index = was.findIndex((r) => (end ? t > r.startMs && t <= r.endMs : t >= r.startMs && t < r.endMs));
+    if (index < 0) return t <= 0 ? 0 : total;
+    const old = was[index];
+    const live = now.get(old.block.id);
+    if (!live) {
+      // The clip is gone: its place is where the next clip that survived starts.
+      for (let k = index + 1; k < was.length; k++) {
+        const next = now.get(was[k].block.id);
+        if (next) return next.startMs;
+      }
+      return total;
+    }
+    const from = old.block.cells[0];
+    const to = live.block.cells[0];
+    if (!from || !to) return live.startMs;
+    const source = from.inMs + (t - old.startMs) * from.speed;
+    const offset = Math.round((source - to.inMs) / to.speed);
+    return live.startMs + Math.max(0, Math.min(live.endMs - live.startMs, offset));
+  };
+
+  let changed = false;
+  const overlays: Overlay[] = [];
+  for (const o of after.overlays) {
+    let startMs = retime(o.startMs, false);
+    let endMs = retime(o.endMs, true);
+    // A reorder can put the end's clip before the start's: keep the length from the start.
+    if (endMs < startMs) endMs = Math.min(total, startMs + (o.endMs - o.startMs));
+    if (endMs - startMs < MIN_OVERLAY_MS) {
+      // Nothing of its clip is left under it.
+      if (endMs - startMs <= 0 || o.endMs - o.startMs >= MIN_OVERLAY_MS) {
+        changed = true;
+        continue;
+      }
+      ({ startMs, endMs } = clampOverlayTimes({ ...o, startMs, endMs }, total));
+    }
+    if (startMs === o.startMs && endMs === o.endMs) overlays.push(o);
+    else {
+      changed = true;
+      overlays.push({ ...o, startMs, endMs });
+    }
+  }
+  return changed ? pruneAssets({ ...after, overlays }) : after;
 }
 
 // ---------------------------------------------------------------------------
@@ -519,10 +586,15 @@ export function overlaysAt(doc: VideoDocument, positionMs: number): Overlay[] {
   return doc.overlays.filter((o) => positionMs >= o.startMs && positionMs < o.endMs);
 }
 
+/** A new overlay's window: from the playhead for the default length. Near
+ * the end of the video it is pulled back so it never opens as a flash. */
 export function defaultOverlayWindow(doc: VideoDocument, positionMs: number): { startMs: number; endMs: number } {
   const total = documentDurationMs(doc);
-  const startMs = Math.max(0, Math.min(positionMs, total - MIN_OVERLAY_MS));
-  return { startMs, endMs: Math.min(total, startMs + DEFAULT_OVERLAY_MS) };
+  const length = Math.min(DEFAULT_OVERLAY_MS, total);
+  const at = Math.max(0, Math.min(Math.round(positionMs), total));
+  const room = total - at;
+  const startMs = room >= Math.min(MIN_NEW_OVERLAY_MS, length) ? at : Math.max(0, total - length);
+  return { startMs, endMs: Math.min(total, startMs + length) };
 }
 
 // ---------------------------------------------------------------------------

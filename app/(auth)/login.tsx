@@ -1,61 +1,34 @@
 import { useEffect, useRef, useState } from 'react';
-import * as AppleAuthentication from 'expo-apple-authentication';
 import {
   ActivityIndicator,
   Alert,
   Animated,
   Dimensions,
   Easing,
+  Linking,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
+import * as AppleAuthentication from 'expo-apple-authentication';
+import { router } from 'expo-router';
 
 import { Screen } from '../../components/layout/Screen';
+import { GoogleMark } from '../../components/ui/GoogleMark';
 import { PressableScale } from '../../components/ui/PressableScale';
 import { BubbleMark } from '../../components/ui/Wordmark';
-import {
-  appleSignInAvailable,
-  routeAfterSignIn,
-  signInWithApple,
-  signInWithGoogle,
-} from '../../lib/auth-session';
+import { appleSignInAvailable, routeAfterSignIn, signInWithApple, signInWithGoogle } from '../../lib/auth-session';
+import { PRIVACY_URL, TERMS_URL } from '../../lib/admin-settings-api';
 import { color, radius, space, type } from '../../theme/tokens';
 
 const { width: WIN_W, height: WIN_H } = Dimensions.get('window');
 const ROCKET_SIZE = 150;
 const INTRO_ROCKET = 116;
 
-/** Official multicolor Google G. Brand mark, not a token colour. */
-function GoogleMark({ size }: { size: number }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 48 48">
-      <Path
-        fill="#EA4335"
-        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-      />
-      <Path
-        fill="#4285F4"
-        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-      />
-      <Path
-        fill="#FBBC05"
-        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-      />
-      <Path
-        fill="#34A853"
-        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-      />
-    </Svg>
-  );
-}
-
 export default function LoginScreen() {
   const [busy, setBusy] = useState(false);
-  const [appleBusy, setAppleBusy] = useState(false);
-  const [appleAvailable, setAppleAvailable] = useState(false);
   const [introDone, setIntroDone] = useState(false);
+  const [appleAvailable, setAppleAvailable] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -140,10 +113,10 @@ export default function LoginScreen() {
   }
 
   async function handleApple() {
-    if (busy || appleBusy) return;
-    setAppleBusy(true);
+    if (busy) return;
+    setBusy(true);
     try {
-      // False means the user closed the Apple sheet: no message.
+      // False means the Apple sheet was closed: no message.
       const signedIn = await signInWithApple();
       if (signedIn) await routeAfterSignIn();
     } catch (e) {
@@ -152,11 +125,9 @@ export default function LoginScreen() {
         e instanceof Error ? e.message : 'Could not sign in with Apple',
       );
     } finally {
-      setAppleBusy(false);
+      setBusy(false);
     }
   }
-
-  const anyBusy = busy || appleBusy;
 
   return (
     <View style={styles.root}>
@@ -177,38 +148,36 @@ export default function LoginScreen() {
             <BubbleMark size={ROCKET_SIZE} />
             <Text style={styles.welcome}>Welcome to Noni!</Text>
             <Text style={styles.headline}>UGC Made Easy</Text>
-            <Text style={styles.body}>
-              Sign in with the email address your invite was sent to.
-            </Text>
           </View>
 
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel="Get Started"
+            disabled={busy}
+            onPress={() => router.push('/(auth)/get-started')}
+            style={[styles.startBtn, busy && styles.btnDisabled]}
+          >
+            <Text style={styles.startLabel}>Get Started</Text>
+          </PressableScale>
+
           {appleAvailable ? (
-            <View
-              style={[styles.appleWrap, anyBusy && styles.btnDisabled]}
-              pointerEvents={anyBusy ? 'none' : 'auto'}
-            >
-              {appleBusy ? (
-                <View style={styles.appleBusy}>
-                  <ActivityIndicator color={color.white} />
-                </View>
-              ) : (
-                <AppleAuthentication.AppleAuthenticationButton
-                  buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
-                  buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
-                  cornerRadius={26}
-                  style={styles.appleBtn}
-                  onPress={() => void handleApple()}
-                />
-              )}
+            <View style={[styles.appleWrap, busy && styles.btnDisabled]} pointerEvents={busy ? 'none' : 'auto'}>
+              <AppleAuthentication.AppleAuthenticationButton
+                buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
+                buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+                cornerRadius={26}
+                style={styles.appleBtn}
+                onPress={() => void handleApple()}
+              />
             </View>
           ) : null}
 
           <PressableScale
             accessibilityRole="button"
             accessibilityLabel="Continue with Google"
-            disabled={anyBusy}
+            disabled={busy}
             onPress={() => void handleGoogle()}
-            style={[styles.googleBtn, anyBusy && styles.btnDisabled]}
+            style={[styles.googleBtn, busy && styles.btnDisabled]}
           >
             {busy ? (
               <ActivityIndicator color={color.ink} />
@@ -219,6 +188,15 @@ export default function LoginScreen() {
               </>
             )}
           </PressableScale>
+
+          <View style={styles.links}>
+            <Text accessibilityRole="link" onPress={() => void Linking.openURL(TERMS_URL).catch(() => undefined)} style={styles.link}>
+              Terms
+            </Text>
+            <Text accessibilityRole="link" onPress={() => void Linking.openURL(PRIVACY_URL).catch(() => undefined)} style={styles.link}>
+              Privacy
+            </Text>
+          </View>
         </Screen>
       </Animated.View>
 
@@ -301,13 +279,19 @@ const styles = StyleSheet.create({
     color: color.ink,
     textAlign: 'center',
   },
-  body: {
-    marginTop: space[4],
-    maxWidth: 280,
-    fontSize: type.size.bodySm,
-    lineHeight: type.size.bodySm * type.leading.body,
-    color: color.slate500,
-    textAlign: 'center',
+  startBtn: {
+    height: 52,
+    marginBottom: space[3],
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: color.blue500,
+  },
+  startLabel: {
+    color: color.white,
+    fontSize: type.size.body,
+    fontWeight: type.weight.bold,
+    letterSpacing: -0.1,
   },
   appleWrap: {
     marginBottom: space[3],
@@ -315,13 +299,6 @@ const styles = StyleSheet.create({
   appleBtn: {
     width: '100%',
     height: 52,
-  },
-  appleBusy: {
-    height: 52,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#000000',
   },
   googleBtn: {
     height: 52,
@@ -333,6 +310,18 @@ const styles = StyleSheet.create({
     backgroundColor: color.white,
     borderWidth: 1.5,
     borderColor: color.borderStrong,
+  },
+  links: {
+    marginTop: space[4],
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: space[5],
+  },
+  link: {
+    paddingVertical: space[2],
+    fontSize: type.size.bodySm,
+    fontWeight: type.weight.semibold,
+    color: color.slate500,
   },
   btnDisabled: {
     opacity: 0.55,

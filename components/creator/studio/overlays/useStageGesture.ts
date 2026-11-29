@@ -16,6 +16,7 @@ import {
 import type { ViewStyle } from 'react-native';
 
 import { clampCenter, clampValue, snapCenterX, snapRatio } from './geometry';
+import { useStudioStore } from '../../../../lib/studio-store';
 import { beginGesture, endGesture } from './overlay-actions';
 
 const TAP_SLOP_PX = 4;
@@ -67,15 +68,23 @@ export function useStageGesture(params: StageGestureParams): StageGesture {
     scale.value = 1;
   }, [x, y, size, stageWidth, stageHeight, liveX, liveY, scale, activeCount]);
 
-  const begin = useCallback(() => beginGesture(), []);
-  const move = useCallback((nx: number, ny: number) => {
-    const p = latest.current;
-    if (nx === p.x && ny === p.y) endGesture();
-    else p.onMove(nx, ny);
+  // Drag and pinch can run together. They share one open gesture in the
+  // store: the first to start opens it, the last to end writes both results.
+  const live = useRef(0);
+  const begin = useCallback(() => {
+    if (live.current === 0) {
+      useStudioStore.getState().setPlaying(false);
+      beginGesture();
+    }
+    live.current += 1;
   }, []);
-  const resize = useCallback((ratio: number, nx: number, ny: number) => {
-    if (ratio === 1) endGesture();
-    else latest.current.onScale(ratio, nx, ny);
+  const finish = useCallback((nx: number, ny: number, ratio: number) => {
+    live.current = Math.max(0, live.current - 1);
+    if (live.current > 0) return;
+    const p = latest.current;
+    if (ratio !== 1) p.onScale(ratio, nx, ny);
+    else if (nx !== p.x || ny !== p.y) p.onMove(nx, ny);
+    else endGesture();
   }, []);
   const tap = useCallback(() => latest.current.onTap(), []);
   const hold = useCallback(() => latest.current.onLongPress(), []);
@@ -102,7 +111,7 @@ export function useStageGesture(params: StageGestureParams): StageGesture {
     .onEnd(() => {
       activeCount.value -= 1;
       guide.value = 0;
-      runOnJS(move)(liveX.value, liveY.value);
+      runOnJS(finish)(liveX.value, liveY.value, scale.value);
     });
 
   const pinch = Gesture.Pinch()
@@ -116,7 +125,7 @@ export function useStageGesture(params: StageGestureParams): StageGesture {
     })
     .onEnd(() => {
       activeCount.value -= 1;
-      runOnJS(resize)(scale.value, liveX.value, liveY.value);
+      runOnJS(finish)(liveX.value, liveY.value, scale.value);
     });
 
   const tapGesture = Gesture.Tap()

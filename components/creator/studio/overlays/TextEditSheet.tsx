@@ -3,9 +3,7 @@
 // one open gesture so Done records a single undo step and Cancel reverts.
 import { useEffect, useRef, useState, type JSX } from 'react';
 import {
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -21,6 +19,7 @@ import {
   overlayBoxFill,
   overlayTextContrast,
 } from '../../../../lib/overlay-boxes';
+import { useKeyboardHeight } from '../../../../lib/keyboard';
 import { useStudioStore } from '../../../../lib/studio-store';
 import { beginGesture, endGesture, selectOverlay, updateGesture } from './overlay-actions';
 import { useOverlayUi } from './overlay-ui-store';
@@ -52,16 +51,19 @@ function Swatch(props: { pick: { color: string; bg: boolean }; selected: boolean
 export function TextEditSheet(props: { overlay: TextOverlay }): JSX.Element {
   const { overlay } = props;
   const insets = useSafeAreaInsets();
+  const keyboard = useKeyboardHeight();
   const [text, setText] = useState(overlay.text);
   const [pick, setPick] = useState({ color: overlay.color, bg: overlay.bg });
-  const base = useRef(useStudioStore.getState().gestureBase ?? useStudioStore.getState().document);
   const startedEmpty = useRef(overlay.text.trim().length === 0);
+  const closed = useRef(false);
 
   useEffect(() => {
+    useStudioStore.getState().setPlaying(false);
     beginGesture();
   }, []);
 
   function close() {
+    closed.current = true;
     useOverlayUi.getState().closeEditor();
   }
 
@@ -75,7 +77,9 @@ export function TextEditSheet(props: { overlay: TextOverlay }): JSX.Element {
     updateGesture((doc) => updateOverlay(doc, overlay.id, next));
   }
 
+  /** Done, a tap outside and the back button all keep what was typed. */
   function save() {
+    if (closed.current) return;
     const trimmed = text.trim();
     if (trimmed.length === 0) {
       remove();
@@ -86,13 +90,14 @@ export function TextEditSheet(props: { overlay: TextOverlay }): JSX.Element {
     close();
   }
 
+  /** The close button: back to how it was when the sheet opened. */
   function cancel() {
-    const original = base.current;
+    if (closed.current) return;
+    // The store's own copy of the starting document: it carries uploads that landed while the sheet was open.
+    const original = useStudioStore.getState().gestureBase;
     if (original) {
       useStudioStore.getState().gestureUpdate(() =>
-        startedEmpty.current && original.format === 'video'
-          ? removeOverlay(original, overlay.id)
-          : original,
+        startedEmpty.current && original.format === 'video' ? removeOverlay(original, overlay.id) : original,
       );
     }
     endGesture();
@@ -101,6 +106,7 @@ export function TextEditSheet(props: { overlay: TextOverlay }): JSX.Element {
   }
 
   function remove() {
+    if (closed.current) return;
     updateGesture((doc) => removeOverlay(doc, overlay.id));
     endGesture();
     selectOverlay(null);
@@ -110,30 +116,28 @@ export function TextEditSheet(props: { overlay: TextOverlay }): JSX.Element {
   const canSave = text.trim().length > 0;
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={cancel}>
-      <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <Pressable accessibilityLabel="Close" style={styles.scrim} onPress={cancel} />
-        <View style={[styles.panel, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+    <Modal visible transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={save}>
+      <View style={[styles.root, { paddingBottom: keyboard }]}>
+        <Pressable accessibilityLabel="Done" style={styles.scrim} onPress={save} />
+        <View style={[styles.panel, { paddingBottom: keyboard > 0 ? 10 : Math.max(insets.bottom, 12) }]}>
           <View style={styles.header}>
-            <Press
-              accessibilityRole="button"
-              accessibilityLabel="Cancel"
-              onPress={cancel}
-              hitSlop={10}
-              style={styles.headerBtn}
-            >
+            <Press accessibilityRole="button" accessibilityLabel="Cancel" onPress={cancel} hitSlop={10} style={styles.headerBtn}>
               <Icon name="close" size={20} color={color.white} />
             </Press>
-            <Text style={styles.title}>Text</Text>
+            <Press accessibilityRole="button" accessibilityLabel="Delete text" onPress={remove} hitSlop={8} style={styles.headerBtn}>
+              <Icon name="delete" size={19} color={color.white} />
+            </Press>
+            <View style={styles.footerSpacer} />
             <Press
               accessibilityRole="button"
               accessibilityLabel="Done"
+              accessibilityState={{ disabled: !canSave }}
               onPress={save}
               disabled={!canSave}
               hitSlop={10}
-              style={[styles.headerBtn, !canSave && styles.headerBtnOff]}
+              style={[styles.done, !canSave && styles.headerBtnOff]}
             >
-              <Icon name="check" size={20} color={color.white} />
+              <Text style={styles.doneText}>Done</Text>
             </Press>
           </View>
           <TextInput
@@ -142,7 +146,7 @@ export function TextEditSheet(props: { overlay: TextOverlay }): JSX.Element {
             multiline
             autoFocus
             maxLength={MAX_CHARS}
-            placeholder="Type your text"
+            placeholder="Text"
             placeholderTextColor={editor.w45}
             selectionColor={color.white}
             keyboardAppearance="dark"
@@ -153,8 +157,17 @@ export function TextEditSheet(props: { overlay: TextOverlay }): JSX.Element {
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.swatchRow}
-            keyboardShouldPersistTaps="handled"
+            keyboardShouldPersistTaps="always"
           >
+            <Press
+              accessibilityRole="switch"
+              accessibilityLabel="Background"
+              accessibilityState={{ checked: pick.bg }}
+              onPress={() => changePick({ color: pick.color, bg: !pick.bg })}
+              style={[styles.pill, pick.bg && styles.pillOn]}
+            >
+              <Icon name="format_color_fill" size={18} color={pick.bg ? color.ink : color.white} />
+            </Press>
             {CREATOR_TEXT_PALETTE.map((p) => (
               <Swatch
                 key={`${p.color}-${p.bg ? 'bubble' : 'classic'}`}
@@ -164,30 +177,8 @@ export function TextEditSheet(props: { overlay: TextOverlay }): JSX.Element {
               />
             ))}
           </ScrollView>
-          <View style={styles.footer}>
-            <Press
-              accessibilityRole="switch"
-              accessibilityLabel="Background"
-              accessibilityState={{ checked: pick.bg }}
-              onPress={() => changePick({ color: pick.color, bg: !pick.bg })}
-              style={[styles.pill, pick.bg && styles.pillOn]}
-            >
-              <Text style={[styles.pillText, pick.bg && styles.pillTextOn]}>Background</Text>
-            </Press>
-            <View style={styles.footerSpacer} />
-            <Press
-              accessibilityRole="button"
-              accessibilityLabel="Delete text"
-              onPress={remove}
-              hitSlop={8}
-              style={styles.deleteBtn}
-            >
-              <Icon name="delete" size={18} color={color.white} />
-            </Press>
-            <Text style={styles.counter}>{`${text.length}/${MAX_CHARS}`}</Text>
-          </View>
         </View>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }
@@ -199,10 +190,10 @@ const styles = StyleSheet.create({
   },
   scrim: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: editor.k20,
+    backgroundColor: editor.k30,
   },
   panel: {
-    backgroundColor: color.ink,
+    backgroundColor: editor.sheet,
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     paddingHorizontal: 12,
@@ -212,8 +203,21 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 8,
     height: 40,
+  },
+  done: {
+    height: 36,
+    paddingHorizontal: 16,
+    borderRadius: radius.pill,
+    backgroundColor: color.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  doneText: {
+    color: color.ink,
+    fontSize: editorType.size.meta,
+    fontWeight: '700',
   },
   headerBtn: {
     width: 36,
@@ -226,16 +230,11 @@ const styles = StyleSheet.create({
   headerBtnOff: {
     opacity: 0.4,
   },
-  title: {
-    color: color.white,
-    fontSize: editorType.size.bodySm,
-    fontWeight: '700',
-  },
   input: {
-    minHeight: 84,
-    maxHeight: 160,
+    minHeight: 64,
+    maxHeight: 132,
     color: color.white,
-    fontSize: editorType.size.bodySm,
+    fontSize: editorType.size.body,
     lineHeight: 22,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -271,17 +270,12 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     lineHeight: 17,
   },
-  footer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
   footerSpacer: {
     flex: 1,
   },
   pill: {
-    height: 32,
-    paddingHorizontal: 14,
+    width: 38,
+    height: 38,
     borderRadius: radius.pill,
     backgroundColor: editor.w16,
     alignItems: 'center',
@@ -289,26 +283,5 @@ const styles = StyleSheet.create({
   },
   pillOn: {
     backgroundColor: color.white,
-  },
-  pillText: {
-    color: color.white,
-    fontSize: editorType.size.chip,
-    fontWeight: '600',
-  },
-  pillTextOn: {
-    color: color.ink,
-  },
-  deleteBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: color.pink,
-  },
-  counter: {
-    color: editor.w60,
-    fontSize: editorType.size.label,
-    fontVariant: ['tabular-nums'],
   },
 });

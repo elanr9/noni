@@ -30,6 +30,7 @@ import type {
   EntityType,
   HookOption,
   PlanClip,
+  PlanMedia,
   ReferenceAnalysis,
 } from './contracts.ts';
 import {
@@ -40,14 +41,15 @@ import {
   playbookForType,
 } from './playbook.ts';
 import { generate } from './llm.ts';
-import { awaitReferenceAnalysis, getReferenceAnalysis, renderReferenceForPrompt } from './reference.ts';
+import { awaitReferenceAnalysis, briefTypeOf, getReferenceAnalysis, renderReferenceForPrompt } from './reference.ts';
 
 // ---------------------------------------------------------------- types
 
 export type WriteBriefRequest = {
   companyId: string;
   mode?: BriefMode;
-  type?: BriefType;
+  /** 'auto' takes the kind of brief from the reference post: the manager pasted a link and was asked nothing. */
+  type?: BriefType | 'auto';
   title?: string;
   link?: string;
   linkNotes?: string;
@@ -119,8 +121,15 @@ export type BriefEngineDeps = {
   recordAnswers: (admin: AdminClient, input: { companyId: string; userId: string | null; topic: string; answers: ManagerAnswer[] }) => Promise<void>;
   loadLegacyBrand: (admin: AdminClient, companyId: string) => Promise<LegacyBrand | null>;
   recentBriefs: (admin: AdminClient, companyId: string) => Promise<RecentBrief[]>;
+  /** The company's media library: screenshots and screen recordings a clip can show. */
+  mediaLibrary: (admin: AdminClient, companyId: string) => Promise<MediaRef[]>;
+  /** A media library file as the app places it on a clip. */
+  signMedia: (admin: AdminClient, m: MediaRef) => Promise<PlanMedia | null>;
   now: () => number;
 };
+
+/** One media library item, with the short id ("m1") the model cites. */
+export type MediaRef = { ref: string; id: string; kind: 'screenshot' | 'recording'; title: string; description: string; path: string; thumbPath: string | null; durationMs: number | null };
 
 // ---------------------------------------------------------------- settings
 
@@ -141,7 +150,10 @@ export const WORDS_PER_SECOND = 2.6;
 // The function has to answer inside the edge runtime's request limit (150 s).
 const TOTAL_BUDGET_MS = 132_000;
 const REFERENCE_WAIT_MS = 35_000;
-const STEP_MS = { draft: 60_000, strategist: 45_000, writer: 55_000, critic: 28_000, revision: 45_000, outline: 60_000, titles: 20_000 };
+/** With the kind of brief taken from the reference there is nothing to write until it is read, so the wait is longer. */
+const AUTO_REFERENCE_WAIT_MS = 60_000;
+// A draft on a long reference (eight to ten beats) writes for over a minute.
+const STEP_MS = { draft: 95_000, strategist: 45_000, writer: 55_000, critic: 28_000, revision: 45_000, outline: 60_000, titles: 20_000 };
 // The least time worth starting a step with.
 const MIN_STEP_MS = 15_000;
 /** How long a brief waits for the manager's answers to be stored in the brain. */
@@ -203,6 +215,8 @@ const CLIP_SCHEMA = obj({
   shot: str,
   demo_moment_id: { type: ['string', 'null'] },
   claim_ids: strList,
+  media_id: { type: ['string', 'null'] },
+  green: { type: 'boolean' },
 });
 
 export const ANGLE_SCHEMA = obj({
@@ -232,6 +246,7 @@ export const SCRIPT_SCHEMA = obj({
   clips: { type: 'array', items: CLIP_SCHEMA },
   caption: str,
   tags: strList,
+  outline_note: str,
 });
 
 export const CRITIC_SCHEMA = obj({
@@ -278,7 +293,7 @@ export type Angle = {
   reference_use: string;
   questions: { question: string; why: string; entity_type: string }[];
 };
-export type Script = { title: string; phrase: string; clips: PlanClip[]; caption: string; tags: string[] };
+export type Script = { title: string; phrase: string; clips: PlanClip[]; caption: string; tags: string[]; outline_note?: string };
 export type Critique = {
   verdict: 'ship' | 'revise';
   heard_aloud: string;
@@ -368,10 +383,12 @@ export type Budget = {
  */
 export function budgetFor(type: BriefType, reference?: ReferenceAnalysis | null): Budget {
   if (type === 'Long Text') {
-    return { spoken: false, minClips: 1, maxClips: 1, maxClipWords: 0, maxHookWords: 0, maxTotalWords: 0, maxScreenWords: 90 };
+    return { spoken: false, minClips: 1, maxClips: 1, maxClipWords: 0, maxHookWords: 0, maxTotalWords: 0, maxScreenWords: 85 };
   }
   if (type === 'Slideshow') {
-    return { spoken: false, minClips: 4, maxClips: 8, maxClipWords: 0, maxHookWords: 0, maxTotalWords: 0, maxScreenWords: 14 };
+    // A reference slideshow sets the count: as many slides as it has, within what a template holds.
+    const slides = reference?.media === 'slideshow' ? reference.slides?.length ?? 0 : 0;
+    return { spoken: false, minClips: slides >= 2 ? Math.min(4, slides) : 4, maxClips: Math.max(8, Math.min(9, slides)), maxClipWords: 0, maxHookWords: 0, maxTotalWords: 0, maxScreenWords: 14 };
   }
   let maxTotalWords = 130;
   let maxClips = 7;
@@ -401,7 +418,7 @@ export type Issue = {
     | 'hype'
     | 'product_in_hook'
     | 'long_text_words'
-    | 'long_text_paragraphs'
+    | 'long_text_shape'
     | 'long_text_spins';
   /** 0-based clip index, or -1 for the caption, title or the plan as a whole. */
   clip: number;
@@ -415,6 +432,10 @@ export type CheckContext = {
   banned: string[];
   productName: string;
   reference?: ReferenceAnalysis | null;
+  /** Media library refs a clip may cite. */
+  mediaRefs?: Set<string>;
+  /** The manager listed the points: their count of clips stands. */
+  outlined?: boolean;
 };
 
 /** Everything code can know for certain about a draft. Nothing here judges taste. */
@@ -424,7 +445,7 @@ export function checkScript(script: Script, ctx: CheckContext): Issue[] {
   const clips = script.clips ?? [];
   const label = (i: number) => (ctx.type === 'Slideshow' ? `Slide ${i + 1}` : i === 0 ? 'The hook' : `Clip ${i}`);
 
-  if (clips.length < budget.minClips || clips.length > budget.maxClips) {
+  if (!ctx.outlined && (clips.length < budget.minClips || clips.length > budget.maxClips)) {
     issues.push({
       code: 'clip_count',
       clip: -1,
@@ -464,7 +485,8 @@ export function checkScript(script: Script, ctx: CheckContext): Issue[] {
       if (i === 0 && words > budget.maxHookWords) {
         issues.push({ code: 'hook_words', clip: 0, message: `The hook is ${words} words; it should be sayable in one breath, ${budget.maxHookWords} at most.` });
       }
-      if (countWords(screen) > budget.maxScreenWords) {
+      // The hook's text is the title, whatever its length.
+      if (i > 0 && countWords(screen) > budget.maxScreenWords) {
         issues.push({ code: 'screen_words', clip: i, message: `${label(i)} has ${countWords(screen)} words on screen; ${budget.maxScreenWords} is the most a viewer reads.` });
       }
     } else {
@@ -501,11 +523,30 @@ export function checkScript(script: Script, ctx: CheckContext): Issue[] {
 
   if (ctx.type === 'Long Text' && clips[0]) {
     const text = clips[0].onScreen ?? '';
-    const words = countWords(resolveSpins(text));
-    const paragraphs = text.split(/\n\s*\n/).filter((p) => p.trim()).length;
-    if (words < 45 || words > 90) issues.push({ code: 'long_text_words', clip: 0, message: `The text is ${words} words; it stays up for 7 seconds, so 45 to 90.` });
-    if (paragraphs < 2 || paragraphs > 3) issues.push({ code: 'long_text_paragraphs', clip: 0, message: `The text has ${paragraphs} paragraphs; it should be 2 or 3, separated by a blank line.` });
-    if (spinGroups(text) < 3) issues.push({ code: 'long_text_spins', clip: 0, message: `The text has ${spinGroups(text)} {a|b} groups; without more, creators post the same string.` });
+    const words = countWords(text);
+    const rows = text.split('\n').filter((l) => l.trim());
+    const items = rows.filter((l) => /^\s*[*•]\s+/.test(l));
+    const list = items.length >= 3;
+    if (words < 35 || words > 85) issues.push({ code: 'long_text_words', clip: 0, message: `The text is ${words} words; it has to take two or three watches of a 6 second clip to read, so 40 to 75.` });
+    if (/[{}|]/.test(text)) issues.push({ code: 'long_text_spins', clip: 0, message: 'The text has braces or alternatives; write one finished text with none.' });
+    if (/(^|\s)-{1,2}(\s|$)/m.test(text)) issues.push({ code: 'dash', clip: 0, message: 'The text uses a hyphen as punctuation or as a list mark; use a comma, a full stop, a new line, or "* " for list items.' });
+    if (text.includes('!')) issues.push({ code: 'long_text_shape', clip: 0, message: 'The text has an exclamation mark.' });
+    if (list) {
+      if (items.length < 5 || items.length > 13) issues.push({ code: 'long_text_shape', clip: 0, message: `The list has ${items.length} items; it runs 6 to 12.` });
+      const long = items.filter((l) => countWords(l) > 11).length;
+      if (long) issues.push({ code: 'long_text_shape', clip: 0, message: `${long} list items run past ten words; an item is two to eight.` });
+    } else if (rows.length > 7) {
+      issues.push({ code: 'long_text_shape', clip: 0, message: `The text has ${rows.length} lines; a confession breaks two to four times, a list marks every item with "* ".` });
+    }
+    const name = ctx.productName.trim();
+    if (name.length > 2 && name.toLowerCase() !== 'the product') {
+      const lower = text.toLowerCase();
+      const first = lower.indexOf(name.toLowerCase());
+      if (first >= 0 && lower.indexOf(name.toLowerCase(), first + name.length) >= 0) issues.push({ code: 'long_text_shape', clip: 0, message: `The text names ${name} more than once; it is one passing mention.` });
+      if (list && items.length && (items[0].toLowerCase().includes(name.toLowerCase()) || items[items.length - 1].toLowerCase().includes(name.toLowerCase()))) {
+        issues.push({ code: 'long_text_shape', clip: 0, message: `${name} is the first or the last item; it sits in the middle of the list.` });
+      }
+    }
   }
 
   for (const [name, text] of [['The caption', script.caption], ['The title', script.title]] as const) {
@@ -534,11 +575,13 @@ export function enforceScript(script: Script, ctx: CheckContext): Script {
       shot: clean(c?.shot, 500),
       demo_moment_id: c?.demo_moment_id && ctx.demoIds.has(c.demo_moment_id) ? c.demo_moment_id : null,
       claim_ids: (Array.isArray(c?.claim_ids) ? c.claim_ids : []).filter((id) => ctx.claimIds.has(id)),
+      media_id: c?.media_id && ctx.mediaRefs?.has(c.media_id) ? c.media_id : null,
+      green: ctx.type === 'Greenscreen' && !!c?.green,
     }))
     .filter((c) => c.say || c.onScreen)
     .slice(0, 9);
   if (ctx.type === 'Long Text') {
-    clips = clips.slice(0, 1).map((c) => ({ ...c, cta: false }));
+    clips = clips.slice(0, 1).map((c) => ({ ...c, cta: false, onScreen: resolveSpins(c.onScreen) }));
   } else if (clips.length) {
     const flagged = clips.map((c, i) => (c.cta ? i : -1)).filter((i) => i >= 0);
     const keep = flagged.length ? flagged[flagged.length - 1] : clips.length - 1;
@@ -555,7 +598,15 @@ export function enforceScript(script: Script, ctx: CheckContext): Script {
     clips,
     caption: clean(script.caption, 400),
     tags: [...new Set(tags)],
+    outline_note: clean(script.outline_note, 200),
   };
+}
+
+/** The hook is the title: the first clip shows the title word for word. Long Text has no hook clip. */
+export function titleHook(script: Script, title: string, type: BriefType): Script {
+  const t = title.trim();
+  if (!t || type === 'Long Text' || !script.clips.length) return script;
+  return { ...script, title: t, clips: script.clips.map((c, i) => (i === 0 ? { ...c, onScreen: t } : c)) };
 }
 
 // ---------------------------------------------------------------- context assembly
@@ -616,6 +667,7 @@ export type ContextInput = {
   legacy: LegacyBrand | null;
   reference: ReferenceState;
   recent: RecentBrief[];
+  media?: MediaRef[];
 };
 
 /**
@@ -655,6 +707,13 @@ export function buildContext(input: ContextInput): string[] {
       demos.length ? demos.map(demoLine).join('\n') : 'None recorded. Do not describe a product screen in detail; say what the creator should show in general terms and ask the company for the moment.'
     }`,
   );
+  if (input.media?.length) {
+    request.push(
+      `## The company's media library (put an item's id in media_id on the one clip that shows it)\n${input.media
+        .map((m) => `- [${m.ref}] ${m.kind === 'recording' ? 'Screen recording' : 'Screenshot'}: ${m.title || 'untitled'}${m.description ? `. ${m.description.slice(0, 240)}` : ''}`)
+        .join('\n')}`,
+    );
+  }
   if (brain.retrieved?.trim()) request.push(`## Records retrieved for this topic\n${brain.retrieved.trim()}`);
   if (brain.conflicts?.length) request.push(`## In dispute, so leave these out\n${brain.conflicts.map((c) => `- ${c}`).join('\n')}`);
   if (brain.missing?.length) request.push(`## Known gaps in the company brain\n${brain.missing.map((m) => `- ${m}`).join('\n')}`);
@@ -670,19 +729,76 @@ export function buildContext(input: ContextInput): string[] {
 
 // ---------------------------------------------------------------- step inputs
 
+/**
+ * The manager's shorthand: a head and the points, e.g. "5 tips for a perfect
+ * highlight video: best clips first, good intro outro, under 3 mins". A colon
+ * followed by two or more points, or three or more lines, or a numbered list.
+ */
+export function managerOutline(raw: string | undefined): { head: string; points: string[] } | null {
+  const text = (raw ?? '').trim();
+  if (!text) return null;
+  const split = (rest: string) =>
+    rest
+      .split(/\n|;|,(?![^(]*\))|\s(?=\d+[.)]\s)/)
+      .map((p) => p.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim())
+      .filter(Boolean);
+  const colon = text.indexOf(':');
+  if (colon > 0 && colon < 160) {
+    const points = split(text.slice(colon + 1));
+    if (points.length >= 2) return { head: text.slice(0, colon).trim(), points: points.slice(0, 12) };
+  }
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (lines.length >= 3) return { head: lines[0].replace(/:$/, ''), points: split(lines.slice(1).join('\n')).slice(0, 12) };
+  const numbered = text.split(/\s(?=\d+[.)]\s)/);
+  if (numbered.length >= 3) return { head: numbered[0].trim(), points: split(numbered.slice(1).join(' ')).slice(0, 12) };
+  return null;
+}
+
+function outlineBlock(raw: string, o: { head: string; points: string[] }, type: BriefType): string {
+  const spoken = type !== 'Slideshow' && type !== 'Long Text';
+  return [
+    '# The manager wrote the post in shorthand',
+    raw.slice(0, 1200),
+    '',
+    `Head: ${o.head}`,
+    ...o.points.map((p, i) => `Point ${i + 1}: ${p}`),
+    '',
+    'The manager has decided this post. Do the work of turning the shorthand into it, and add nothing of your own.',
+    `- "title" is the head written out cleanly in the manager's words: fix spelling and fill in the small words a person would ("5 tips for perfect highlight video" becomes "5 tips for the perfect highlight video"). Any capitals the manager typed for emphasis stay, even where that breaks sentence case.`,
+    `- The first clip is the hook and is the title.`,
+    `- Then exactly one clip per point, in the manager's order: ${o.points.length} point clips, so ${o.points.length + 1} clips in all. Do not add, drop, merge or reorder points.`,
+    `- A point clip's "onScreen" is that point as a short label in the manager's own words, numbered when the head promises a count ("1. Put your best clips first"). Their capitals stay ("UNDER 3 MINUTES").`,
+    spoken
+      ? `- A point clip's "say" is one or two short sentences the creator says to land that point: the point itself, then why it matters, as real advice from experience. Nothing beyond the point.`
+      : `- Leave "say" empty on every clip.`,
+    `- A point that names the company or its product shows the product's name or web address from the company material on screen, and that clip has cta true. When no point does, the last clip has cta true.`,
+    `- When a point mentions a screenshot, a recording, the product in use, or something the media library holds, put that item's id in media_id on that clip. Leave media_id null everywhere else.`,
+    `- "shot" says in a few words what the creator shows in that clip.`,
+  ].join('\n');
+}
+
 function requestBlock(req: WriteBriefRequest, type: BriefType, reference: ReferenceState): string {
   const title = (req.title ?? '').trim();
+  const outline = type === 'Long Text' ? null : managerOutline(title);
   const lines = [
     '# The manager\'s request',
     `Kind of brief: ${type}`,
-    title ? `Working title or topic: ${title}` : 'No title was given. Choose the strongest idea the company material supports that is not in the already-made list.',
+    outline
+      ? outlineBlock(title, outline, type)
+      : title
+        ? `Working title or topic: ${title}`
+        : reference.state === 'ready'
+          ? 'No title was given: the manager pasted the reference and wants that post, made for this company. The reference decides the format and the skeleton. Choose the idea from the company material that fits that skeleton best and is not in the already-made list.'
+          : 'No title was given. Choose the strongest idea the company material supports that is not in the already-made list.',
     (req.notes ?? '').trim() ? `Manager's notes: ${(req.notes ?? '').trim().slice(0, 1500)}` : null,
     reference.state === 'ready'
       ? 'A reference post was given and its analysis is in the material above.'
       : reference.state === 'unreadable'
         ? 'A reference link was given but could not be read.'
         : null,
-    reference.state !== 'none' && (req.linkNotes ?? '').trim() ? `What the manager wants changed from the reference: ${(req.linkNotes ?? '').trim().slice(0, 800)}` : null,
+    reference.state !== 'none' && (req.linkNotes ?? '').trim()
+      ? `What the manager said about the reference, in their own words: "${(req.linkNotes ?? '').trim().slice(0, 800)}". This is the brief for the rebuild and it wins over everything else about the reference. It may say what to change, or how the reference's world maps onto this company's ("same thing but for college recruiting instead of job search"): then carry every part across that way.`
+      : null,
     answersBlock(req.answers),
   ];
   return lines.filter(Boolean).join('\n');
@@ -722,7 +838,7 @@ You are the strategist. Nothing is written for the creator in this step. Decide 
 
 Work it out in this order. Who is this for: one person in one situation, described the way the playbook's audience section asks. What is the pain, in words that person would use; take them from the company's customer quotes when there are any. What is the turn: the moment things change. What makes it believable: the demo moment the viewer will see and the approved claims the script will rest on, by id, or, when there are none, the creator's own experience and what they show of the product on their screen. When should the product appear, early or after the problem, and why, given what this product looks like and what the company is trying to achieve. What is the one ask, using only a mechanism the company material confirms. Then lay out the beats for this kind of brief, each with its job and rough seconds${reference.state === 'ready' ? ', keeping the reference\'s beat order and proportions and saying in reference_use what you kept, what you replaced and anything that would not transfer' : ''}.
 
-Give three hooks that differ in kind, not in wording: three different ways into the same video, each with the spoken line, the on-screen text drawn from that line, what is in the frame, and the kind of hook it is. Put the one you would use first. None of them names the product.${type === 'Slideshow' || type === 'Long Text' ? ' Nothing is spoken in this kind of brief, so leave each hook\'s spoken line empty and put the opening text in its on-screen field.' : ''}
+${ledByReference(req, reference) ? 'The video opens the way the reference opens, rebuilt for this company.' : 'The video opens on the title: the hook is the title, said and shown.'} Leave "hooks" empty.
 
 Write "angle" as one sentence a manager could read at a glance: who it is for, the pain, and the turn. "title" is the working title (keep the manager's if they gave one and it is sound). "phrase" is what this viewer would type into search, lowercase, three to six words.
 
@@ -750,16 +866,36 @@ function angleForPrompt(angle: Angle): string {
   );
 }
 
-export function shapeNote(type: BriefType): string {
+/** The hook is the title (playbook "The hook is the title"). */
+const HOOK_IS_TITLE = 'The first clip is the hook, and the hook is the title: its "onScreen" is the title word for word, and its "say" is the title said out loud the way the creator would open, the same words and the same idea. It is never a separate idea, a warning or a tip. When the title promises tips or steps, each one is real advice someone who has done this would actually give, the most useful first; never a made-up "stop doing X" line.';
+
+/** Green screen posts: the writer decides which clips stand in front of something, and what. */
+const GREEN_NOTE = 'Set green true only on a clip where the creator stands in front of something the viewer needs to see: the product on screen, a page, a screenshot, a recording. Every other clip is face to camera with green false, the hook included. Most posts mix the two; a tips post can be face to camera all the way and go green only on the clip that names the product. When a green clip shows something the media library holds, put that item\'s id in media_id and it becomes the background behind the creator; pick the item whose title or description matches what the clip says, such as a screen recording of the feature the line names. "shot" on a green clip names what is behind the creator.';
+
+/** True when a reference that was read, and no title from the manager, decides the post. */
+export function ledByReference(req: WriteBriefRequest, reference: ReferenceState): boolean {
+  return reference.state === 'ready' && !(req.title ?? '').trim();
+}
+
+/** Led by a reference: the hook is the reference's hook rebuilt, and the title is only the post's name in the library. */
+const HOOK_FROM_REFERENCE = 'The first clip is the hook, and it is the reference\'s hook rebuilt for this company: the same mechanic and sentence shape on each channel the reference used (what is said, what is on screen, what the picture shows), with new words about this company\'s viewer. "title" is what the manager will call this post in their library: the idea in four to nine plain words, sentence case. It is not shown on screen and does not have to be the hook.';
+
+/** How the plan is laid out for a kind of brief. `led` when a reference post, not a title, decides the post. */
+export function shapeNote(type: BriefType, led = false): string {
+  const hook = led ? HOOK_FROM_REFERENCE : HOOK_IS_TITLE;
+  if (type === 'Long Text' && led) {
+    return 'The plan has exactly one clip. Leave "say" empty and put the whole finished text in "onScreen", with real line breaks and no braces. Use the shape the reference\'s own text has, the confession or the list as the Long Text section gives them, with close to the same number of lines or items and the product where the reference put its own. Set cta false. "shot" is one short line saying what to film for six seconds, the same kind of footage the reference sits on. "title" is what the manager will call this post in their library: the idea in four to nine plain words, sentence case. It is not shown on screen.';
+  }
   if (type === 'Long Text') {
-    return 'The plan has exactly one clip. Leave "say" empty, put the whole text in "onScreen" with a blank line between paragraphs and the {a|b} variation the Long Text section asks for, set cta false, and give one line of shot direction.';
+    return 'The plan has exactly one clip. Leave "say" empty and put the whole finished text in "onScreen", in one of the two shapes the Long Text section gives, with real line breaks and no braces. Set cta false. "shot" is one short line saying what to film for six seconds. The title stays the manager\'s; it is the name of the post in their library and is not shown on screen.';
   }
   if (type === 'Slideshow') {
-    return 'Each clip is one slide. Leave "say" empty and put the slide\'s text in "onScreen". The last slide is the close and is the only one with cta true. "shot" says what photo sits behind the text.';
+    return 'Each clip is one slide. Leave "say" empty and put the slide\'s text in "onScreen". ' + hook + ' The last slide is the close and is the only one with cta true. "shot" says what photo sits behind the text.';
   }
   return 'Each clip is one thing the creator says in one go. Write "say" first, word for word as it will be spoken. Then take "onScreen" from that line: a few of its own words, in the same order, never a different idea. "shot" says what the viewer sees' +
     (type === 'Greenscreen' ? ', including exactly what is behind the creator in that clip' : '') +
-    '. The last clip is the close and is the only one with cta true.';
+    '. ' + hook + ' The last clip is the close and is the only one with cta true.' +
+    (type === 'Greenscreen' ? ' ' + GREEN_NOTE : ' Set green false on every clip.');
 }
 
 export function writerInput(req: WriteBriefRequest, type: BriefType, reference: ReferenceState, angle: Angle): string {
@@ -773,11 +909,11 @@ ${angleForPrompt(angle)}
 
 You are the writer. The angle above is settled; your job is to turn it into the brief a creator will film. Do not change who it is for, the point, or the proof.
 
-${shapeNote(type)} Open with the first hook in the angle. You may sharpen its wording, and you may not swap it for a different idea.
+${shapeNote(type, ledByReference(req, reference))} When a clip shows something the media library holds, put that item's id in media_id; otherwise null.
 
 On every clip that says something about what the product does, put the ids of the approved claims it rests on in claim_ids, and when a clip shows a demo moment put its id in demo_moment_id and describe in "shot" where the screen starts, the action, and the end state to hold. A clip that tells the creator's story or gives their own advice on the topic cites nothing. A line that states a number, price, result or specific feature with nothing to cite is rewritten without it, so the brief stays whole.
 ${reference.state === 'ready' ? '\nKeep the reference\'s structure as the angle lays it out: the same number of beats, each close to the reference\'s length, the turn and the product moment where the reference put them. Replace its subject entirely. No sentence, on-screen text or personal detail of the reference appears in your script.\n' : ''}
-The caption is one or two plain sentences as the creator would type them, with the search phrase in the first. Give three to five tags, each starting with #.
+The caption is one or two plain sentences as the creator would type them, with the search phrase in the first. Give three to five tags, each starting with #. "outline_note" is the outline version of this post: one plain line telling a creator what video to make in their own words, like "Video on your 3 rules for keeping a fern alive". No hook, no steps, no script.
 
 Before you answer, read the script through as the creator would say it, out loud, to one friend. Anything you would not say across a table, say differently.`;
 }
@@ -794,7 +930,7 @@ export function renderDraft(script: Script, type: BriefType): string {
     lines.push('', head);
     if (c.say) lines.push(`  Say: ${c.say}`);
     lines.push(
-      `  On screen${type === 'Long Text' ? ` (${countWords(resolveSpins(c.onScreen))} words once the {a|b} groups resolve)` : ''}: ${c.onScreen}`,
+      `  On screen${type === 'Long Text' ? ` (${countWords(c.onScreen)} words)` : ''}: ${c.onScreen}`,
       `  Shot: ${c.shot}`,
       `  Cites: ${[...c.claim_ids.map((id) => `claim ${id}`), c.demo_moment_id ? `demo ${c.demo_moment_id}` : ''].filter(Boolean).join(', ') || 'nothing'}`,
     );
@@ -875,7 +1011,7 @@ ${issues.length ? issueLines(issues) : 'Nothing.'}
 
 # This step: revise once
 
-You are the writer again. Make the changes above and return the whole brief in the same shape. ${shapeNote(type)} Change what the notes and checks name and whatever must move with it so the script still flows; leave the rest as it is. Where the editor gave a replacement line you may improve on it, as long as the problem is solved. This is the only revision, so read the result through once more as speech before you answer.`;
+You are the writer again. Make the changes above and return the whole brief in the same shape. ${shapeNote(type, ledByReference(req, reference))} Change what the notes and checks name and whatever must move with it so the script still flows; leave the rest as it is. Where the editor gave a replacement line you may improve on it, as long as the problem is solved. This is the only revision, so read the result through once more as speech before you answer.`;
 }
 
 /** One pass to fix what the code checks found in a one call draft. */
@@ -902,7 +1038,7 @@ ${PLAYBOOK_OUTLINE}
 
 # This step: write the outline
 
-Decide the angle the way a strategist would (who it is for, the pain in their words, the turn, what makes it believable) and then write the outline's notes for a creator who will film a ${type} in their own words${reference.state === 'ready' ? ', keeping the reference\'s structure and replacing its subject' : ''}. "notes" is the four to seven lines, separated by line breaks. "angle" is one sentence for the manager. "title" keeps the manager's title if they gave a sound one. "phrase" is what this viewer would type into search, lowercase. Give three hooks that differ in kind, as suggestions the creator can choose from.
+Decide the angle the way a strategist would (who it is for, the pain in their words, the turn, what makes it believable) and then write the outline's notes for a creator who will film a ${type} in their own words${reference.state === 'ready' ? ', keeping the reference\'s structure and replacing its subject' : ''}. "notes" is that one line, or two at most. "angle" is one sentence for the manager. "title" keeps the manager's title if they gave a sound one. "phrase" is what this viewer would type into search, lowercase. Leave "hooks" empty.
 
 Always set decision to "write" and leave kill_reason empty: every idea gets an outline, built on the creator's own experience when the company material is thin. List in "questions" what you would have liked to know; they go to Noni's team, never to the manager.`;
 }
@@ -950,7 +1086,7 @@ export async function askBrief(
   injected?: Partial<BriefEngineDeps>,
 ): Promise<{ questions: AskQuestion[] }> {
   const deps: BriefEngineDeps = { ...defaultDeps(), ...(injected ?? {}) };
-  const type: BriefType = req.mode === 'long_text' ? 'Long Text' : req.type ?? 'Talking Head';
+  const type: BriefType = req.mode === 'long_text' ? 'Long Text' : req.type && req.type !== 'auto' ? req.type : 'Talking Head';
   const title = (req.title ?? '').trim();
   if (!title) return { questions: [] };
   try {
@@ -986,6 +1122,7 @@ export const DRAFT_SCHEMA = obj({
   clips: { type: 'array', items: CLIP_SCHEMA },
   caption: str,
   tags: strList,
+  outline_note: str,
   questions: { type: 'array', items: QUESTION_SCHEMA },
 });
 
@@ -999,18 +1136,53 @@ export function draftInput(req: WriteBriefRequest, type: BriefType, reference: R
 
 First settle the plan in your head, the way a strategist would: one viewer in one situation, the pain in words that person would use, the turn, what makes it believable, where the product appears and why, and the one ask${reference.state === 'ready' ? ', keeping the reference\'s beat order and proportions' : ''}. Then write the brief a creator will film.
 
-The test for every line: could a competitor's creator, or anyone who has never used this product or worked in this field, have said it? If so it is filler, and filler is what makes a video sound machine written. Replace it with something particular: a named situation, a real step, the exact thing that happens on the screen, a detail from the company material or from what the manager decided. Teach one real thing. No warm up, no restating the title, no summary at the end, no line that announces what the video is about to do.
+The test for every line: could a competitor's creator, or anyone who has never used this product or worked in this field, have said it? If so it is filler, and filler is what makes a video sound machine written. Replace it with something particular: a named situation, a real step, the exact thing that happens on the screen, a detail from the company material or from what the manager decided. Teach one real thing. No warm up after the hook, no summary at the end, no line that announces what the video is about to do.
 
-${shapeNote(type)} Open on the strongest of three hooks that differ in kind, not in wording; return all three in "hooks", the one you used first, each with the spoken line, the on-screen text drawn from that line, what is in the frame, and the kind of hook it is. None of them names the product.${type === 'Slideshow' || type === 'Long Text' ? ' Nothing is spoken in this kind of brief, so leave each hook\'s spoken line empty and put the opening text in its on-screen field.' : ''}
+${shapeNote(type, ledByReference(req, reference))} Leave "hooks" empty. When a clip shows something the media library holds, put that item's id in media_id; otherwise null.
 
 On every clip that says something about what the product does, put the ids of the approved claims it rests on in claim_ids, and when a clip shows a demo moment put its id in demo_moment_id and describe in "shot" where the screen starts, the action, and the end state to hold. A clip that tells the creator's story, gives their own advice, or says something the manager decided cites nothing. A line that states a number, price, result or specific feature with nothing behind it is rewritten without it, so the brief stays whole.
 ${reference.state === 'ready' ? '\nKeep the reference\'s structure: the same number of beats, each close to the reference\'s length, the turn and the product moment where the reference put them. Replace its subject entirely. No sentence, on-screen text or personal detail of the reference appears in your script.\n' : ''}
-"angle" is one sentence a manager could read at a glance: who it is for, the pain, and the turn. "title" keeps the manager's title if they gave a sound one. "phrase" is what this viewer would type into search, lowercase, three to six words. The caption is one or two plain sentences as the creator would type them, with the search phrase in the first. Give three to five tags, each starting with #.
+"angle" is one sentence a manager could read at a glance: who it is for, the pain, and the turn. "title" keeps the manager's title if they gave a sound one. "phrase" is what this viewer would type into search, lowercase, three to six words. The caption is one or two plain sentences as the creator would type them, with the search phrase in the first. Give three to five tags, each starting with #. "outline_note" is the outline version of this post: one plain line telling a creator what video to make in their own words, like "Video on your 3 rules for keeping a fern alive". No hook, no steps, no script.
 
 List in "questions" what you would still have liked to know, each answerable in a sentence, with why it matters. They go to Noni's team, never to the manager. If nothing is missing, leave the list empty.`;
 }
 
 // ---------------------------------------------------------------- default dependencies
+
+const MEDIA_BUCKET = 'brief-assets';
+/** Template media stays openable for as long as the app's own picks do. */
+const MEDIA_TTL_S = 60 * 60 * 24 * 365 * 5;
+
+async function fetchMediaLibrary(admin: AdminClient, companyId: string): Promise<MediaRef[]> {
+  const { data, error } = await admin
+    .from('media_library')
+    .select('id, kind, title, description, path, thumb_path, duration_ms')
+    .eq('company_id', companyId)
+    .order('created_at', { ascending: false })
+    .limit(40);
+  if (error) throw error;
+  return ((data ?? []) as Array<Record<string, unknown>>).map((r, i) => ({
+    ref: `m${i + 1}`,
+    id: String(r.id),
+    kind: r.kind === 'recording' ? 'recording' : 'screenshot',
+    title: String(r.title ?? '').trim(),
+    description: String(r.description ?? '').trim(),
+    path: String(r.path ?? ''),
+    thumbPath: r.thumb_path ? String(r.thumb_path) : null,
+    durationMs: typeof r.duration_ms === 'number' ? r.duration_ms : null,
+  }));
+}
+
+async function signMedia(admin: AdminClient, m: MediaRef): Promise<PlanMedia | null> {
+  const sign = async (path: string) => {
+    const { data, error } = await admin.storage.from(MEDIA_BUCKET).createSignedUrl(path, MEDIA_TTL_S);
+    if (error) throw error;
+    return data.signedUrl as string;
+  };
+  const video = m.kind === 'recording';
+  const [src, poster] = await Promise.all([sign(m.path), video && m.thumbPath ? sign(m.thumbPath) : Promise.resolve(null)]);
+  return { src, poster, kind: video ? 'video' : 'image', label: m.title || (video ? 'Screen recording' : 'Screenshot'), dur: video ? Math.round((m.durationMs ?? 0) / 1000) : 0 };
+}
 
 async function fetchRecentBriefs(admin: AdminClient, companyId: string): Promise<RecentBrief[]> {
   const { data } = await admin
@@ -1091,6 +1263,8 @@ export function defaultDeps(): BriefEngineDeps {
     recordAnswers: storeAnswers,
     loadLegacyBrand: loadBrandContext,
     recentBriefs: fetchRecentBriefs,
+    mediaLibrary: fetchMediaLibrary,
+    signMedia,
     now: () => Date.now(),
   };
 }
@@ -1146,17 +1320,26 @@ export function referenceNote(reference: ReferenceState): string | null {
   return null;
 }
 
-export type Gathered = { brain: BrainContext; legacy: LegacyBrand | null; reference: ReferenceState; recent: RecentBrief[] };
+export type Gathered = { brain: BrainContext; legacy: LegacyBrand | null; reference: ReferenceState; recent: RecentBrief[]; media: MediaRef[] };
 
-export async function gather(admin: AdminClient, deps: BriefEngineDeps, req: WriteBriefRequest, type: BriefType, withReference: boolean): Promise<Gathered> {
+export async function gather(
+  admin: AdminClient,
+  deps: BriefEngineDeps,
+  req: WriteBriefRequest,
+  type: BriefType,
+  withReference: boolean,
+  /** The reference, when it was already read to decide the kind of brief. */
+  loaded?: ReferenceState,
+): Promise<Gathered> {
   const topic = [req.title, req.typed, req.notes, req.linkNotes].map((s) => (s ?? '').trim()).filter(Boolean).join('. ');
-  const [brain, reference, recent] = await Promise.all([
+  const [brain, reference, recent, media] = await Promise.all([
     deps.assembleBrainContext(admin, { companyId: req.companyId, topic: topic || undefined, format: type }).catch((e) => {
       console.error('brief engine: brain failed', e);
       return emptyBrain(req.companyId);
     }),
-    withReference ? loadReference(admin, deps, req.companyId, req.link) : Promise.resolve<ReferenceState>({ state: 'none' }),
+    loaded ? Promise.resolve(loaded) : withReference ? loadReference(admin, deps, req.companyId, req.link) : Promise.resolve<ReferenceState>({ state: 'none' }),
     deps.recentBriefs(admin, req.companyId).catch(() => [] as RecentBrief[]),
+    deps.mediaLibrary(admin, req.companyId).catch(() => [] as MediaRef[]),
   ]);
   let legacy: LegacyBrand | null = null;
   if ((brain.coverage ?? 0) < LOW_COVERAGE) {
@@ -1165,7 +1348,7 @@ export async function gather(admin: AdminClient, deps: BriefEngineDeps, req: Wri
       return null;
     });
   }
-  return { brain, legacy, reference, recent };
+  return { brain, legacy, reference, recent, media };
 }
 
 function hasLegacyText(legacy: LegacyBrand | null): boolean {
@@ -1192,6 +1375,7 @@ export function checkContext(type: BriefType, g: Gathered): CheckContext {
     banned: [...new Set([...(g.brain.bannedPhrases ?? []), ...(g.legacy?.bannedPhrases ?? [])].map((p) => p.trim()).filter(Boolean))],
     productName: g.brain.productName || g.legacy?.productName || '',
     reference: g.reference.state === 'ready' ? g.reference.analysis : null,
+    mediaRefs: new Set(g.media.map((m) => m.ref)),
   };
 }
 
@@ -1262,18 +1446,36 @@ export async function writeBrief(
 ): Promise<BriefPlan | { titles: string[] }> {
   const deps: BriefEngineDeps = { ...defaultDeps(), ...(injected ?? {}) };
   const mode: BriefMode = req.mode ?? 'guided';
-  const type: BriefType = mode === 'long_text' ? 'Long Text' : req.type ?? 'Talking Head';
   const deadline = deps.now() + TOTAL_BUDGET_MS;
   const left = () => deadline - deps.now();
+  // 'auto': the reference is read first and says what kind of brief it is.
+  const auto = req.type === 'auto' && mode !== 'long_text' && mode !== 'titles';
+  const loaded = auto ? await loadReference(admin, deps, req.companyId, req.link, AUTO_REFERENCE_WAIT_MS) : undefined;
+  // The post is the whole request here: with nothing read there is nothing honest to write.
+  if (auto && loaded?.state !== 'ready') throw new Error('That post could not be read. Check the link opens without logging in, then try again.');
+  const type: BriefType = mode === 'long_text'
+    ? 'Long Text'
+    : loaded?.state === 'ready'
+      ? briefTypeOf(loaded.analysis)
+      : req.type && req.type !== 'auto' ? req.type : 'Talking Head';
 
   if (mode === 'titles') return await writeTitles(admin, deps, req, type);
 
-  const g = await gather(admin, deps, req, type, true);
+  const g = await gather(admin, deps, req, type, true, loaded);
+  const led = ledByReference(req, g.reference);
   // Nothing known yet: the brief is still written, from the idea alone, and
   // Noni's team is asked for the basics. The manager is never turned away.
   if (knowsNothing(g)) await queueAll(admin, deps, tidyQuestions(req.companyId, NOTHING_KNOWN_QUESTIONS));
   const context = buildContext({ type, ...g });
-  const ctx = checkContext(type, g);
+  const outlined = mode === 'guided' && type !== 'Long Text' && !!managerOutline(req.title);
+  const ctx = { ...checkContext(type, g), outlined };
+  /** The library items the clips cite, signed for the app. */
+  const withMedia = async (clips: PlanClip[]): Promise<PlanClip[]> =>
+    await Promise.all(clips.map(async (c) => {
+      const m = c.media_id ? g.media.find((x) => x.ref === c.media_id) : null;
+      const media = m ? await deps.signMedia(admin, m).catch(() => null) : null;
+      return { ...c, media_id: m?.id ?? null, media };
+    }));
   const call = <T>(task: string, input: string, schema: JsonSchema, maxTokens: number, capMs: number) =>
     deps.generate<T>({
       task,
@@ -1303,9 +1505,10 @@ export async function writeBrief(
       notes: clean(data.notes, 1500),
       kill_reason: null,
       // Queued for Noni's team above. The manager is never asked.
-    questions: [],
+      questions: [],
       reference_note: referenceNote(g.reference),
       warnings: [],
+      type,
     };
   }
 
@@ -1324,7 +1527,8 @@ export async function writeBrief(
 
   // Guided and long text, the quick way: plan and write in one call, check it
   // in code, and revise once only when a check fails.
-  if (!req.thorough) {
+  // A manager's own outline is already decided: the quick way, always.
+  if (!req.thorough || outlined) {
     const { data: raw } = await call<Draft>('brief.draft', draftInput(req, type, g.reference), DRAFT_SCHEMA, 7000, STEP_MS.draft);
     const more = tidyQuestions(req.companyId, raw.questions);
     await queueAll(admin, deps, more);
@@ -1335,34 +1539,34 @@ export async function writeBrief(
       try {
         const { data: revised } = await call<Script>('brief.revise', quickRevisionInput(req, type, g.reference, script, found), SCRIPT_SCHEMA, 7000, STEP_MS.revision);
         if (Array.isArray(revised.clips) && revised.clips.some((c) => c?.say?.trim() || c?.onScreen?.trim())) {
-          script = { ...revised, tags: Array.isArray(revised.tags) ? revised.tags : [] };
+          // A revision only touches what the checks named; the outline line stays the draft's.
+          script = { ...revised, outline_note: clean(raw.outline_note, 200), tags: Array.isArray(revised.tags) ? revised.tags : [] };
         }
       } catch (e) {
         console.error('brief engine: revision failed, keeping the draft', e);
       }
     }
-    const done = enforceScript(script, ctx);
+    const title = enforceScript(script, ctx).title || (req.title ?? '').trim();
+    // Led by a reference, the hook is the reference's rebuilt, not the title.
+    const done = led ? enforceScript(script, ctx) : titleHook(enforceScript(script, ctx), title, type);
     if (!done.clips.length) throw new Error('empty plan');
-    const spokenNow = budgetFor(type).spoken;
-    const options = tidyHooks(raw.hooks, spokenNow);
-    if (options.length && type !== 'Long Text') {
-      options[0] = { ...options[0], say: done.clips[0].say, onScreen: done.clips[0].onScreen, visual: done.clips[0].shot || options[0].visual };
-    }
     await learned;
     return {
-      title: done.title || (req.title ?? '').trim(),
+      title,
       phrase: done.phrase || clean(raw.phrase, 80).toLowerCase(),
       angle: clean(raw.angle, 400),
-      clips: done.clips,
-      hooks: options,
+      clips: await withMedia(done.clips),
+      hooks: [],
       caption: done.caption,
       tags: done.tags,
+      outline_note: done.outline_note || clean(raw.outline_note, 200),
       notes: '',
       kill_reason: null,
       // Queued for Noni's team above. The manager is never asked.
       questions: [],
       reference_note: referenceNote(g.reference),
       warnings: [...new Set(checkScript(done, ctx).map((i) => i.message))].slice(0, 8),
+      type,
     };
   }
 
@@ -1406,7 +1610,7 @@ export async function writeBrief(
         STEP_MS.revision,
       );
       if (Array.isArray(revised.clips) && revised.clips.some((c) => c?.say?.trim() || c?.onScreen?.trim())) {
-        script = { ...revised, tags: Array.isArray(revised.tags) ? revised.tags : [] };
+        script = { ...revised, outline_note: script.outline_note, tags: Array.isArray(revised.tags) ? revised.tags : [] };
         issues = checkScript(script, ctx);
       }
     } catch (e) {
@@ -1414,23 +1618,20 @@ export async function writeBrief(
     }
   }
 
-  const final = enforceScript(script, ctx);
+  const enforced = enforceScript(script, ctx);
+  const title = enforced.title || clean(angle.title, 100) || (req.title ?? '').trim();
+  const final = led ? enforced : titleHook(enforced, title, type);
   if (!final.clips.length) throw new Error('empty plan');
   await learned;
-  const spoken = budgetFor(type).spoken;
-  const hooks = tidyHooks(angle.hooks, spoken);
-  // The first hook is the one in use, so it reads as clip 1 does after revision.
-  if (hooks.length && type !== 'Long Text') {
-    hooks[0] = { ...hooks[0], say: final.clips[0].say, onScreen: final.clips[0].onScreen, visual: final.clips[0].shot || hooks[0].visual };
-  }
   return {
-    title: final.title || clean(angle.title, 100) || (req.title ?? '').trim(),
+    title,
     phrase: final.phrase || clean(angle.phrase, 80).toLowerCase(),
     angle: clean(angle.angle, 400),
-    clips: final.clips,
-    hooks,
+    clips: await withMedia(final.clips),
+    hooks: [],
     caption: final.caption,
     tags: final.tags,
+    outline_note: final.outline_note || '',
     notes: '',
     kill_reason: null,
     // Queued for Noni's team above. The manager is never asked.
@@ -1438,6 +1639,7 @@ export async function writeBrief(
     reference_note: referenceNote(g.reference),
     // What still fails after the repairs with one right answer.
     warnings: [...new Set(checkScript(final, ctx).map((i) => i.message))].slice(0, 8),
+    type,
   };
 }
 

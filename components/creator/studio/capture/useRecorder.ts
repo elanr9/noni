@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Alert } from 'react-native';
 import type { CameraView } from 'expo-camera';
 import * as Brightness from 'expo-brightness';
@@ -59,6 +59,10 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
   const stopDelayRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const watchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onAssetRef = useRef(onAsset);
+  /** False once the screen is gone: state is left alone, but a take still on its way is kept. */
+  const mountedRef = useRef(true);
+  /** The session the stop watchdog gave up on; its take is still kept if it turns up. */
+  const stalledRef = useRef(0);
 
   useEffect(() => {
     onAssetRef.current = onAsset;
@@ -66,7 +70,7 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
 
   const setPhase = useCallback((next: RecorderPhase) => {
     phaseRef.current = next;
-    setPhaseState(next);
+    if (mountedRef.current) setPhaseState(next);
   }, []);
 
   const clearTimers = useCallback(() => {
@@ -87,9 +91,20 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
     }
   }, []);
 
+  // Leaving mid take: stop the camera while it is still mounted so the file
+  // is finished, and let the result through. A take is never dropped because
+  // the screen closed.
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      // Read at cleanup on purpose: it is the camera that is mounted right now, about to go.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      if (phaseRef.current === 'recording') cameraRef.current?.stopRecording();
+    };
+  }, [cameraRef]);
   useEffect(
     () => () => {
-      sessionRef.current += 1;
       clearTimers();
       void restoreBrightness();
     },
@@ -120,30 +135,35 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
         setPhase('idle');
         return;
       }
+      if (!mountedRef.current) return;
       const begunAt = Date.now();
       recordStartAtRef.current = begunAt;
       setStartedAt(begunAt);
       setPhase('recording');
       try {
         const result = await cam.recordAsync({ codec: 'avc1', maxDuration: MAX_CLIP_MS / 1000 });
-        if (sessionRef.current !== session) return;
-        clearTimers();
-        setStartedAt(null);
+        // A result for a session that was replaced is only kept when the watchdog gave up on it too early.
+        const current = sessionRef.current === session;
+        const late = stalledRef.current === session;
+        if (!current && !late) return;
+        if (current) {
+          clearTimers();
+          if (mountedRef.current) setStartedAt(null);
+        }
         if (result?.uri) {
-          setPhase('saving');
+          if (current) setPhase('saving');
           const asset = await videoAsset(await keepTake(result.uri), Math.max(MIN_TAKE_MS, Date.now() - begunAt));
-          if (sessionRef.current !== session) return;
           onAssetRef.current(asset);
-        } else {
-          Alert.alert('Clip not saved', 'That take did not save. Record it again.');
+        } else if (current && mountedRef.current) {
+          Alert.alert('Clip not saved', 'Record it again.');
         }
       } catch (e) {
-        if (sessionRef.current !== session) return;
+        if (sessionRef.current !== session || !mountedRef.current) return;
         Alert.alert('Recording failed', e instanceof Error ? e.message : 'Try again.');
       } finally {
         if (sessionRef.current === session) {
           clearTimers();
-          setStartedAt(null);
+          if (mountedRef.current) setStartedAt(null);
           setPhase('idle');
           void restoreBrightness();
         }
@@ -166,12 +186,13 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
     }, stopIn);
     watchdogRef.current = setTimeout(() => {
       if (phaseRef.current !== 'recording') return;
+      stalledRef.current = sessionRef.current;
       sessionRef.current += 1;
       clearTimers();
       setStartedAt(null);
       setPhase('idle');
       void restoreBrightness();
-      Alert.alert('Camera stalled', 'That clip could not be saved. Record it again.');
+      Alert.alert('Camera stalled', 'Record it again.');
     }, STOP_WATCHDOG_MS + stopIn);
   }, [cameraRef, clearTimers, restoreBrightness, setPhase]);
 

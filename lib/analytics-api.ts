@@ -11,6 +11,9 @@ import { supabase } from './supabase';
 
 export type ViewSnapshot = { t: number; views: number };
 
+/** What one post did on one local day: views gained (all platforms, and the Instagram part) and sales credited. */
+export type PostDay = { views: number; instagramViews: number; salesCents: number };
+
 export type PlatformStats = { views: number; likes: number; saves: number; comments: number; shares: number };
 
 /**
@@ -43,6 +46,8 @@ export type AnalyticsPost = {
   postUrl: string | null;
   /** Cumulative view snapshots per platform row, for range bucketing. */
   series: ViewSnapshot[][];
+  /** Day by day, keyed YYYY-MM-DD: a post from last month that takes off today shows up today. */
+  daily?: Record<string, PostDay>;
 };
 
 export type AnalyticsDay = {
@@ -52,6 +57,8 @@ export type AnalyticsDay = {
   /** Every sign-up and sale on the company's Stripe that day. */
   signups: number;
   salesCents: number;
+  /** The part of `views` gained on Instagram; the rest is TikTok. Absent on feeds built before the split. */
+  instagramViews?: number;
   /** The part that came in on a creator's code. */
   codedSignups: number;
   codedSalesCents: number;
@@ -352,6 +359,10 @@ export function creditPosts(
     live.forEach((post, i) => {
       post.signups += (row.new_accounts * weights[i]) / total;
       post.salesCents += (row.sales_cents * weights[i]) / total;
+      if (post.daily && weights[i] > 0 && row.sales_cents > 0) {
+        const on = (post.daily[row.day] ??= { views: 0, instagramViews: 0, salesCents: 0 });
+        on.salesCents += (row.sales_cents * weights[i]) / total;
+      }
     });
   }
 }
@@ -467,6 +478,8 @@ export async function fetchCompanyAnalytics(
   }
 
   const posts: AnalyticsPost[] = [];
+  /** Every Instagram row's snapshots, for the per platform day feed. */
+  const instagramSeries: ViewSnapshot[][] = [];
   for (const group of groups.values()) {
     const first = group.rows[0];
     const title =
@@ -488,6 +501,7 @@ export async function fetchCompanyAnalytics(
     const tiktok = empty();
     const instagram = empty();
     let earned = 0;
+    const daily: Record<string, PostDay> = {};
 
     for (const row of group.rows) {
       const rowDay = localDayKey(new Date(row.posted_at ?? ''));
@@ -500,12 +514,17 @@ export async function fetchCompanyAnalytics(
         .sort(
           (a, b) => new Date(a.fetched_at).getTime() - new Date(b.fetched_at).getTime(),
         );
-      series.push(
-        snaps.map((s) => ({
-          t: new Date(s.fetched_at ?? '').getTime(),
-          views: s.views ?? 0,
-        })),
-      );
+      const snapshots = snaps.map((s) => ({
+        t: new Date(s.fetched_at ?? '').getTime(),
+        views: s.views ?? 0,
+      }));
+      series.push(snapshots);
+      if (row.platform === 'instagram') instagramSeries.push(snapshots);
+      for (const [key, gained] of viewsGainedByDay([{ series: [snapshots] }])) {
+        const on = (daily[key] ??= { views: 0, instagramViews: 0, salesCents: 0 });
+        on.views += gained;
+        if (row.platform === 'instagram') on.instagramViews += gained;
+      }
 
       const last = snaps[snaps.length - 1];
       const target = row.platform === 'instagram' ? instagram : tiktok;
@@ -535,6 +554,7 @@ export async function fetchCompanyAnalytics(
       instagram,
       postUrl,
       series,
+      daily,
     });
   }
 
@@ -570,6 +590,7 @@ export async function fetchCompanyAnalytics(
   // WINDOW_DAYS back) to today, so Month and All time add up over the whole
   // history rather than a fixed window.
   const gained = viewsGainedByDay(posts);
+  const gainedInstagram = viewsGainedByDay([{ series: instagramSeries }]);
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
   const windowStart = new Date(todayStart);
@@ -587,6 +608,7 @@ export async function fetchCompanyAnalytics(
     days.push({
       day: key,
       views: gained.get(key) ?? 0,
+      instagramViews: gainedInstagram.get(key) ?? 0,
       signups: conversion?.new_accounts ?? 0,
       salesCents: conversion?.sales_cents ?? 0,
       codedSignups: codedByDay.get(key)?.signups ?? 0,

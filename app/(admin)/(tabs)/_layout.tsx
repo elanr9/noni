@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Tabs, useFocusEffect, useRouter } from 'expo-router';
 
 import { TabBar, type TabBarEntry } from '../../../components/v2';
@@ -7,21 +7,25 @@ import { reviewTotal, useReviewQueue } from '../../../lib/admin-review-queue';
 import { useAuth } from '../../../lib/auth';
 import { useCompany } from '../../../lib/company-context';
 import { unreadDmCount } from '../../../lib/inbox-api';
+import { useSetupGate, useShowManagerSetup } from '../../../lib/setup';
 import { color, screenTransition } from '../../../theme/v2';
 
-// v2 shell: Review, Briefs, Market, the Create button, Messages, Analytics.
-// Always the same six. The onboarding checklist (setup) stays in the folder,
-// hidden from the bar; Review's first-run card links to it until it is done.
+// v2 shell: Analytics, Briefs, the Create button, Review, Messages. Always the
+// same five, except Review: it is Setup until the manager's setup list is
+// done. Market stays in the folder, hidden from the bar.
 const POLL_MS = 45_000;
 
 const ADMIN_ENTRIES: TabBarEntry[] = [
-  { kind: 'route', name: 'index', icon: 'inbox', label: 'Review' },
-  { kind: 'route', name: 'briefs', icon: 'list_alt', label: 'Briefs' },
-  { kind: 'route', name: 'market', icon: 'storefront', label: 'Market' },
-  { kind: 'create', label: 'Create' },
-  { kind: 'route', name: 'messages', icon: 'chat_bubble', label: 'Messages' },
   { kind: 'route', name: 'analytics', icon: 'bar_chart', label: 'Analytics' },
+  { kind: 'route', name: 'briefs', icon: 'list_alt', label: 'Briefs' },
+  { kind: 'create', label: 'Create Post' },
+  { kind: 'route', name: 'index', icon: 'inbox', label: 'Review' },
+  { kind: 'route', name: 'messages', icon: 'chat_bubble', label: 'Messages' },
 ];
+
+const SETUP_ENTRIES: TabBarEntry[] = ADMIN_ENTRIES.map((entry) =>
+  entry.kind === 'route' && entry.name === 'index' ? { kind: 'route', name: 'index', icon: 'rocket_launch', label: 'Onboarding' } : entry,
+);
 
 export default function AdminTabsLayout() {
   const { profile } = useAuth();
@@ -53,6 +57,12 @@ export default function AdminTabsLayout() {
     }, [companyId, meId]),
   );
 
+  // Setup takes Review's place until it is done. Posts already waiting keep Review in reach.
+  useEffect(() => {
+    useSetupGate.setState({ waiting: waitingCount > 0 });
+  }, [waitingCount]);
+  const setup = useShowManagerSetup(profile);
+
   const onCreate = () => router.push({ pathname: '/(admin)/new-brief', params: { slot: 'new' } });
 
   return (
@@ -60,11 +70,11 @@ export default function AdminTabsLayout() {
       tabBar={(props) => (
         <TabBar
           {...props}
-          entries={ADMIN_ENTRIES}
+          entries={setup ? SETUP_ENTRIES : ADMIN_ENTRIES}
           onCreate={onCreate}
-          counts={{ index: waitingCount || undefined, messages: unreadCount || undefined }}
+          counts={{ index: setup ? undefined : waitingCount || undefined, messages: unreadCount || undefined }}
           // Red dot: a creator is waiting on you in another company (or on the other side).
-          dots={{ index: elsewhereTotal > 0 }}
+          dots={{ index: !setup && elsewhereTotal > 0 }}
         />
       )}
       screenOptions={{
@@ -75,7 +85,7 @@ export default function AdminTabsLayout() {
     >
       <Tabs.Screen name="index" options={{ title: 'Review' }} />
       <Tabs.Screen name="briefs" options={{ title: 'Briefs' }} />
-      <Tabs.Screen name="market" options={{ title: 'Market' }} />
+      <Tabs.Screen name="market" options={{ title: 'Market', href: null }} />
       <Tabs.Screen name="messages" options={{ title: 'Messages' }} />
       <Tabs.Screen name="analytics" options={{ title: 'Analytics' }} />
       <Tabs.Screen name="setup" options={{ title: 'Onboarding', href: null }} />

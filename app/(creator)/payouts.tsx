@@ -4,6 +4,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { PayoutsScreen } from '../../components/creator/v2/PayoutsScreen';
 import { toast } from '../../components/v2/Toast';
 import { useAuth } from '../../lib/auth';
+import { loadLegalStatus } from '../../lib/legal';
 import { loadPayoutSummary, type PayoutSummary } from '../../lib/payouts-api';
 import { listLedger, type WalletLedgerRow } from '../../lib/wallet-api';
 
@@ -16,6 +17,7 @@ export default function CreatorPayouts() {
   const [ledger, setLedger] = useState<WalletLedgerRow[]>([]);
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [legalReady, setLegalReady] = useState(true);
   const seq = useRef(0);
   const shown = useRef(false);
 
@@ -45,6 +47,9 @@ export default function CreatorPayouts() {
   useFocusEffect(
     useCallback(() => {
       void load(false);
+      void loadLegalStatus()
+        .then((s) => setLegalReady(s.ready))
+        .catch(() => undefined);
       return () => {
         seq.current += 1;
       };
@@ -62,6 +67,8 @@ export default function CreatorPayouts() {
         if (failed) setFailed(false);
         void load(true);
       }}
+      legalReady={legalReady}
+      onLegal={() => router.push('/(creator)/legal')}
       onBack={() => router.back()}
     />
   );

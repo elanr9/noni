@@ -16,7 +16,6 @@ export default function AnalyticsTab() {
       onRefresh={onRefresh}
       onRetry={retry}
       onSettings={() => router.push('/(admin)/settings')}
-      onCreators={() => router.push('/(admin)/creators')}
       onCreator={(id) => router.push({ pathname: '/(admin)/creator/[id]', params: { id } })}
       onPost={(id) => router.push({ pathname: '/(admin)/brief-post/[id]', params: { id } })}
     />
