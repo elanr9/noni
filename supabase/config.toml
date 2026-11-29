@@ -509,5 +509,9 @@ verify_jwt = false
 [functions.email-sign-in]
 verify_jwt = false
 
+# Called by the database with x-cron-secret when an agreement is signed.
+[functions.agreement-signed]
+verify_jwt = false
+
 [functions.scout]
 verify_jwt = false
