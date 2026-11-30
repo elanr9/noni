@@ -3,7 +3,9 @@
 //
 //   add      the link, and a line saying what to change (optional)
 //   making   the post is watched, the kind of post it is shows the moment it
-//            is known, then the new post is written
+//            is known, then the new post is written. All of it runs on the
+//            server: the manager can close this, or the app, and a push says
+//            when the post is ready. The Briefs tab opens it again.
 //   review   the template it will be saved as, with the same view and editor
 //            as a post made in Create
 //
@@ -19,25 +21,27 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { guidedOf, importSaveInput, type WrittenPost } from '../../../../lib/brief-import';
 import { useLibStore } from '../../../../lib/brief-library-api';
 import { outlineTwinId, uid, type GuidedState } from '../../../../lib/brief-library';
-import { compactCount, linkLabel, readReference, socialLink, writeReference, type ReadPhase, type ReferenceRead } from '../../../../lib/reference-brief';
+import { registerPushToken, setWatchedPost } from '../../../../lib/notifications';
+import { compactCount, dismissPost, followPost, linkLabel, socialLink, startPost, writeReference, type ReadPhase, type ReferenceRead } from '../../../../lib/reference-brief';
 import { color, radius, shadow, space, text } from '../../../../theme/v2';
-import { Button, Footer, Icon, InstagramMark, Press, PushHeader, Sheet, TikTokMark } from '../../../v2';
+import { Button, Footer, Icon, InstagramFill, InstagramMark, Press, PushHeader, Sheet, TikTokMark } from '../../../v2';
 import { toast } from '../../../v2/Toast';
 import { TypeTile } from '../briefs/TypeTile';
 import { AiNote } from '../newbrief/AiNote';
 import { LongTextView, TemplateView } from '../newbrief/BriefViews';
 import { Celebration } from '../newbrief/Celebration';
-import { Shimmer, ShimmerLine } from '../newbrief/ClipFrame';
 import { TemplateEditor } from '../newbrief/TemplateEditor';
 
 /** The server calls, swappable so the dev preview can run the flow without a session. */
-export type ReferenceApi = { read: typeof readReference; write: typeof writeReference };
-const REAL_API: ReferenceApi = { read: readReference, write: writeReference };
+export type ReferenceApi = { start: typeof startPost; follow: typeof followPost; write: typeof writeReference; dismiss: typeof dismissPost };
+const REAL_API: ReferenceApi = { start: startPost, follow: followPost, write: writeReference, dismiss: dismissPost };
 
 export interface ReferenceBriefScreenProps {
   companyId: string;
   userId: string | null;
   briefsHref: string;
+  /** A run started earlier (from its push, or its row on the Briefs tab): the screen opens on it. */
+  jobId?: string | null;
   api?: ReferenceApi;
 }
 
@@ -66,13 +70,13 @@ function readMeta(read: ReferenceRead): string {
     .join(', ');
 }
 
-export function ReferenceBriefScreen({ companyId, userId, briefsHref, api = REAL_API }: ReferenceBriefScreenProps) {
+export function ReferenceBriefScreen({ companyId, userId, briefsHref, jobId = null, api = REAL_API }: ReferenceBriefScreenProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const saveBrief = useLibStore((s) => s.saveBrief);
   const setJustMade = useLibStore((s) => s.setJustMade);
 
-  const [stage, setStage] = useState<Stage>('add');
+  const [stage, setStage] = useState<Stage>(jobId ? 'making' : 'add');
   const [link, setLink] = useState('');
   const [note, setNote] = useState('');
   const [linkError, setLinkError] = useState(false);
@@ -92,11 +96,22 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, api = REAL
   const run = useRef(0);
   const stop = useRef<AbortController | null>(null);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  // The run on the server. Leaving this screen stops the looking, never the run.
+  const job = useRef<string | null>(null);
+  const watch = (id: string | null) => {
+    job.current = id;
+    setWatchedPost(id);
+  };
+  const forget = () => {
+    if (job.current) void api.dismiss(job.current);
+    watch(null);
+  };
   useEffect(
     () => () => {
       run.current += 1;
       stop.current?.abort();
       timers.current.forEach(clearTimeout);
+      setWatchedPost(null);
     },
     [],
   );
@@ -124,46 +139,71 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, api = REAL
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
   };
 
-  const start = async () => {
-    if (!url) {
-      setLinkError(true);
-      return;
+  /** Looks in on a run until its post is written, then shows it. */
+  const follow = async (id: number, started: Promise<string>, changes: string | null) => {
+    let said = changes ?? '';
+    try {
+      const jobId = await started;
+      if (run.current !== id) return;
+      watch(jobId);
+      const post = await api.follow(jobId, {
+        signal: stop.current?.signal,
+        onPhase: (p) => run.current === id && setPhase(p),
+        onRead: (seen) => {
+          if (run.current !== id) return;
+          setRead(seen);
+          Haptics.selectionAsync().catch(() => {});
+        },
+        onLink: (address, noted) => {
+          if (run.current !== id || changes !== null) return;
+          said = noted;
+          setLink(address);
+          setNote(noted);
+        },
+      });
+      if (run.current !== id) return;
+      land(post, said);
+    } catch (e) {
+      if (run.current !== id) return;
+      run.current += 1;
+      forget();
+      setProblem(e instanceof Error && e.message && e.message !== 'stopped' ? e.message : "Couldn't read that post. Try again.");
+      setStage('add');
     }
+  };
+
+  const begin = () => {
     run.current += 1;
-    const id = run.current;
     stop.current?.abort();
     stop.current = new AbortController();
-    const changes = note.trim();
     setProblem(null);
     setPhase('reading');
     setRead(null);
     setWritten(null);
     setG(null);
     setStage('making');
-    try {
-      const seen = await api.read(url, { signal: stop.current.signal, onPhase: (p) => run.current === id && setPhase(p) });
-      if (run.current !== id) return;
-      setRead(seen);
-      Haptics.selectionAsync().catch(() => {});
-      let post: WrittenPost | null = null;
-      // A write that drops is tried once more before the manager is asked to.
-      for (let attempt = 0; attempt < 2 && !post; attempt += 1) {
-        try {
-          post = await api.write(url, changes);
-        } catch (e) {
-          if (run.current !== id) return;
-          if (attempt === 1) throw new Error(e instanceof Error && /could not be read|log/i.test(e.message) ? e.message : WRITE_FAILED);
-        }
-      }
-      if (run.current !== id || !post) return;
-      land(post, changes);
-    } catch (e) {
-      if (run.current !== id) return;
-      run.current += 1;
-      setProblem(e instanceof Error && e.message && e.message !== 'stopped' ? e.message : "Couldn't read that post. Try again.");
-      setStage('add');
-    }
+    return run.current;
   };
+
+  const start = () => {
+    if (!url) {
+      setLinkError(true);
+      return;
+    }
+    const changes = note.trim();
+    // The push that says the post is ready needs a token; this asks once.
+    if (userId) void registerPushToken(userId);
+    void follow(begin(), api.start(url, changes), changes);
+  };
+
+  // Opened on a run that is already going (or done).
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!jobId || opened.current) return;
+    opened.current = true;
+    void follow(begin(), Promise.resolve(jobId), null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobId]);
 
   /** Another take on the same post: the reading is kept, only the writing runs again. */
   const rewrite = async () => {
@@ -189,6 +229,7 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, api = REAL
     const error = await out.synced;
     setSaving(false);
     run.current += 1;
+    forget();
     setJustMade([input.id, ...(input.noTwin ? [] : [outlineTwinId(input.id)])]);
     if (error) toast.error("Couldn't save to your team yet. It's kept on this phone.");
     setParty(true);
@@ -205,7 +246,8 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, api = REAL
   };
 
   const close = () => {
-    if (stage === 'add') router.back();
+    // A post still being made goes on without this screen.
+    if (stage !== 'review') router.back();
     else setLeave(true);
   };
 
@@ -217,7 +259,14 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, api = REAL
         title="Leave without saving?"
         footer={
           <>
-            <Button variant="quiet" label="Leave" onPress={() => router.back()} />
+            <Button
+              variant="quiet"
+              label="Leave"
+              onPress={() => {
+                forget();
+                router.back();
+              }}
+            />
             <Button label="Stay" onPress={() => setLeave(false)} />
           </>
         }
@@ -274,21 +323,27 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, api = REAL
         </View>
         <View style={{ paddingHorizontal: space.screen, paddingTop: 18 }}>
           <View style={ROW}>
-            <View style={{ width: 46, height: 62, borderRadius: radius.thumb, backgroundColor: color.grey1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-              {url && /instagram\./.test(url) ? <InstagramMark size={24} color={color.ink} /> : <TikTokMark size={24} brand />}
-              {read ? null : <Shimmer light />}
-            </View>
+            {/instagram\./.test(url ?? '') ? (
+              <InstagramFill radius={TILE_RADIUS} style={TILE}>
+                {/* In a View so the mark sits over the fill on the web too. */}
+                <View>
+                  <InstagramMark size={24} />
+                </View>
+              </InstagramFill>
+            ) : (
+              <View style={[TILE, { borderRadius: TILE_RADIUS, backgroundColor: color.grey1 }]}>
+                <TikTokMark size={24} brand />
+              </View>
+            )}
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text numberOfLines={1} style={ROW_TITLE}>
                 {url ? linkLabel(url) : ''}
               </Text>
-              {read ? (
+              {read && readMeta(read) ? (
                 <Animated.Text entering={FadeIn.duration(220)} numberOfLines={1} style={[text.meta, { marginTop: 3 }]}>
                   {readMeta(read)}
                 </Animated.Text>
-              ) : (
-                <ShimmerLine width="45%" />
-              )}
+              ) : null}
             </View>
             {read ? (
               <Animated.View entering={FadeIn.duration(220)} style={{ width: 44, alignItems: 'center' }}>
@@ -298,16 +353,12 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, api = REAL
           </View>
           {read ? (
             <Animated.View entering={FadeIn.duration(260)} style={ROW}>
-              <View style={{ borderRadius: radius.thumb, overflow: 'hidden' }}>
-                <TypeTile type={read.type} size={46} />
-                <Shimmer light />
+              <View style={{ borderRadius: TILE_RADIUS, overflow: 'hidden' }}>
+                <TypeTile type={read.type} size={44} />
               </View>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={1} style={ROW_TITLE}>
-                  {read.type}
-                </Text>
-                <ShimmerLine width="55%" />
-              </View>
+              <Text numberOfLines={1} style={[ROW_TITLE, { flex: 1 }]}>
+                {read.type}
+              </Text>
             </Animated.View>
           ) : null}
         </View>
@@ -373,14 +424,16 @@ export function ReferenceBriefScreen({ companyId, userId, briefsHref, api = REAL
         </View>
       </View>
       <Footer>
-        <Button label="Make post" icon="auto_awesome" disabled={!link.trim()} onPress={() => void start()} />
+        <Button label="Make post" icon="auto_awesome" disabled={!link.trim()} onPress={start} />
       </Footer>
       {overlays}
     </KeyboardAvoidingView>
   );
 }
 
-const ROW = { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 82, paddingVertical: 10, paddingLeft: 12, paddingRight: 6, marginBottom: 12, borderRadius: radius.card, backgroundColor: color.card, ...shadow.card } as const;
+const TILE_RADIUS = 12;
+const TILE = { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' } as const;
+const ROW = { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 68, paddingVertical: 12, paddingLeft: 12, paddingRight: 6, marginBottom: 12, borderRadius: radius.card, backgroundColor: color.card, ...shadow.card } as const;
 const ROW_TITLE = { fontSize: 16, lineHeight: 20, fontWeight: '600', color: color.ink } as const;
 
 /** The kind of post, in the header of the review: read from the link, never asked. */

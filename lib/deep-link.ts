@@ -12,7 +12,7 @@ import type { AppMode } from './active-mode';
  *                 | posts/<id> | channel/<id> | briefs[/<id>] | market[/<listing id>]
  *        manager: home | settings | analytics | briefs | market | review/<id>
  *                 | chat/<id> | messages/<id> | account-approval/<id>
- *                 | creator/<id> | music/<id>
+ *                 | creator/<id> | music/<id> | link-post/<id>
  */
 export type DeepLinkRole = 'creator' | 'manager';
 
@@ -69,6 +69,8 @@ export function routeForDeepLink(link: DeepLink): string {
   if (screen === 'analytics' || screen === 'briefs' || screen === 'market') return `${MANAGER_ROOT}/(tabs)/${screen}`;
   // Week links predate the Briefs library; they land on the tab.
   if (screen === 'week') return `${MANAGER_ROOT}/(tabs)/briefs`;
+  // An Add link post that finished writing: opens on the written post.
+  if (screen === 'link-post') return id ? `${MANAGER_ROOT}/reference-brief?job=${id}` : `${MANAGER_ROOT}/(tabs)/briefs`;
   if (
     id &&
     (screen === 'review' ||

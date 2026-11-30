@@ -9,14 +9,27 @@ import { modeForDeepLink, parseDeepLink, routeForDeepLink } from './deep-link';
 import { routeNotificationTap } from './notification-routing';
 import { supabase } from './supabase';
 
+/**
+ * The Add link run the manager is watching on screen right now. Its "ready"
+ * push is not shown over the screen that is already showing the post.
+ */
+let watchedPost: string | null = null;
+export function setWatchedPost(id: string | null): void {
+  watchedPost = id;
+}
+
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-    }),
+    handleNotification: async (notification) => {
+      const data = notification.request.content.data;
+      const quiet = watchedPost !== null && typeof data?.reference_post_id === 'string' && data.reference_post_id === watchedPost;
+      return {
+        shouldShowBanner: !quiet,
+        shouldShowList: !quiet,
+        shouldPlaySound: !quiet,
+        shouldSetBadge: false,
+      };
+    },
   });
 }
 

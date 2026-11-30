@@ -515,3 +515,7 @@ verify_jwt = false
 
 [functions.scout]
 verify_jwt = false
+
+# Authenticates itself (user token, or the cron secret when it calls itself for the write step).
+[functions.reference-post]
+verify_jwt = false

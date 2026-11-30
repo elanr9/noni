@@ -1,3 +1,5 @@
+import { useLocalSearchParams } from 'expo-router';
+
 import { ReferenceBriefScreen, type ReferenceApi } from '../../components/admin/v2/referencebrief/ReferenceBriefScreen';
 import { newClip, type BriefType } from '../../lib/brief-library';
 import type { ReadPhase } from '../../lib/reference-brief';
@@ -15,8 +17,18 @@ function kindOf(link: string): BriefType {
 const LONG = 'nothing is more humbling than emailing 60 college coaches\nand hearing back from 2,\nthen finding out the 2 who replied\nwere the only ones who could open my highlight video\nbecause i sent the rest a link that needed a login';
 
 /** Dev only: the Add link flow with canned answers, no session and no model. */
+const runs = new Map<string, string>();
+
 const api: ReferenceApi = {
-  read: async (link, handlers = {}) => {
+  start: async (link) => {
+    const id = `run-${runs.size + 1}`;
+    runs.set(id, link);
+    return id;
+  },
+  dismiss: async () => {},
+  follow: async (id, handlers = {}) => {
+    const link = runs.get(id) ?? 'https://www.instagram.com/reel/DUi9pWUETRm';
+    handlers.onLink?.(link, '');
     if (/private/.test(link)) {
       await wait(1200);
       throw new Error('That post could not be opened. It may be private or deleted, or the link may be wrong.');
@@ -27,7 +39,8 @@ const api: ReferenceApi = {
       handlers.onPhase?.(step);
       await wait(1500);
     }
-    return { type, platform: /instagram/.test(link) ? 'instagram' : 'tiktok', media: type === 'Slideshow' ? 'slideshow' : 'video', author: 'applyfast', seconds: type === 'Long Text' ? 6 : 24, slides: type === 'Slideshow' ? 6 : 0, views: 1_240_000 };
+    handlers.onRead?.({ type, platform: /instagram/.test(link) ? 'instagram' : 'tiktok', media: type === 'Slideshow' ? 'slideshow' : 'video', author: 'applyfast', seconds: type === 'Long Text' ? 6 : 24, slides: type === 'Slideshow' ? 6 : 0, views: 1_240_000 });
+    return api.write(link, '');
   },
   write: async (link) => {
     await wait(3200);
@@ -52,5 +65,6 @@ const api: ReferenceApi = {
 };
 
 export default function ReferenceBriefPreview() {
-  return <ReferenceBriefScreen companyId="preview" userId={null} briefsHref="/dev-preview/(tabs)/briefs" api={api} />;
+  const { job } = useLocalSearchParams<{ job?: string }>();
+  return <ReferenceBriefScreen companyId="preview" userId={null} briefsHref="/dev-preview/(tabs)/briefs" jobId={typeof job === 'string' && job ? job : null} api={api} />;
 }

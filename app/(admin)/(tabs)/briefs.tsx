@@ -5,6 +5,7 @@ import { View } from 'react-native';
 
 import { BriefList } from '../../../components/admin/v2/briefs/BriefList';
 import { BriefSources } from '../../../components/admin/v2/importbrief/UploadBriefButton';
+import { LinkPosts } from '../../../components/admin/v2/referencebrief/LinkPosts';
 import { useAuth } from '../../../lib/auth';
 import { useLibStore } from '../../../lib/brief-library-api';
 import { postsForBrief, useV2Data } from '../../../lib/v2-posts';
@@ -32,6 +33,7 @@ export default function BriefsScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
       <BriefSources onLink={() => router.push('/(admin)/reference-brief')} onUpload={() => router.push('/(admin)/import-brief')} />
+      <LinkPosts onOpen={(p) => router.push({ pathname: '/(admin)/reference-brief', params: { job: p.id } })} />
       <BriefList
         loading={!loaded}
         empty="No posts yet. Tap + to make your first one and your creators will see it in their Briefs."
