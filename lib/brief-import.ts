@@ -236,6 +236,115 @@ export async function writeImportPost(importId: string, post: PlannedPost): Prom
   return { index: post.index, type: post.type, plan: { ...plan, title: plan.title || post.title }, link: post.link || '' };
 }
 
+// ---------------------------------------------------------------- a run on the server
+//
+// The app does not drive the upload itself: brief-import lists the posts,
+// writes each one and sends a push when they are ready, with or without the
+// app open. The app starts a run and looks in on it.
+
+/** What looking in on a run reports. Every handler is called once per change. */
+export type FollowImportHandlers = {
+  onSources?: (skipped: Skipped[]) => void;
+  /** A post was found. They arrive in order. */
+  onPost?: (post: PlannedPost) => void;
+  /** A post is waiting or being written (again, after a retry). */
+  onWriting?: (index: number) => void;
+  onWritten?: (written: WrittenPost) => void;
+  onFailed?: (index: number) => void;
+  /** Every post the brief holds has been found. */
+  onListed?: () => void;
+  signal?: AbortSignal;
+};
+
+/** A run as the Briefs tab lists it. */
+export type ImportRun = { id: string; name: string; status: 'making' | 'ready' | 'failed'; count: number };
+
+type RunStatus = {
+  status?: 'reading' | 'listed' | 'ready' | 'failed';
+  /** Why the brief could not be read. */
+  reason?: string | null;
+  error?: string;
+  skipped?: Skipped[];
+  posts?: (Record<string, unknown> & { status?: string; result?: FillResponse | null })[];
+};
+
+const FOLLOW_MS = 2500;
+const FOLLOW_MAX_MS = 20 * 60_000;
+const READ_FAILED = "Couldn't read that brief. Try again.";
+
+/** Uploads the files and starts a run. Answers its id; the run goes on without the app. */
+export async function beginImport(companyId: string, sources: ImportSource[]): Promise<string> {
+  const files = await Promise.all(sources.filter((s): s is Extract<ImportSource, { kind: 'file' }> => s.kind === 'file').map((s) => uploadFile(companyId, s)));
+  const links = sources.flatMap((s) => (s.kind === 'link' ? [s.url] : []));
+  const res = await callAi<{ import_id?: string; error?: string }>('brief-import', { action: 'plan', background: true, files, links }, 60_000);
+  if (!res.import_id) throw new Error(READ_FAILED);
+  return res.import_id;
+}
+
+/**
+ * Looks in on a run until every post is written or failed. Stopping (the
+ * signal) leaves the run going. Throws with a sentence the manager can act on
+ * when the brief could not be read.
+ */
+export async function followImport(importId: string, handlers: FollowImportHandlers = {}): Promise<void> {
+  const until = Date.now() + FOLLOW_MAX_MS;
+  const last = new Map<number, string>();
+  let misses = 0;
+  let listed = false;
+  let sourced = false;
+  while (Date.now() < until) {
+    if (handlers.signal?.aborted) throw new Error('stopped');
+    const res = await callAi<RunStatus>('brief-import', { action: 'status', import_id: importId }, 30_000).catch(() => null);
+    if (handlers.signal?.aborted) throw new Error('stopped');
+    if (!res?.status) {
+      misses += 1;
+      if (misses >= 8) throw new Error(READ_FAILED);
+    } else {
+      misses = 0;
+      if (!sourced && (res.status !== 'reading' || res.skipped?.length)) {
+        sourced = true;
+        handlers.onSources?.(Array.isArray(res.skipped) ? res.skipped : []);
+      }
+      let pending = 0;
+      for (const raw of Array.isArray(res.posts) ? res.posts : []) {
+        const post = postOf(raw);
+        if (!post) continue;
+        const was = last.get(post.index);
+        const now = text(raw.status) || 'queued';
+        if (was === undefined) handlers.onPost?.(post);
+        if (now === 'queued' || now === 'writing') pending += 1;
+        if (was === now) continue;
+        last.set(post.index, now);
+        if (now === 'done' && raw.result) {
+          const plan = guidedPlanOf(raw.result, emptyGuided(), post.type);
+          if (plan.clips.length) handlers.onWritten?.({ index: post.index, type: post.type, plan: { ...plan, title: plan.title || post.title }, link: post.link || '' });
+          else handlers.onFailed?.(post.index);
+        } else if (now === 'failed') handlers.onFailed?.(post.index);
+        else if (was !== undefined) handlers.onWriting?.(post.index);
+      }
+      if (res.status === 'failed') throw new Error(res.reason?.trim() || READ_FAILED);
+      if (res.status !== 'reading' && !listed) {
+        listed = true;
+        handlers.onListed?.();
+      }
+      if (res.status !== 'reading' && !pending) return;
+    }
+    await new Promise((r) => setTimeout(r, FOLLOW_MS));
+  }
+  throw new Error('That took too long. Try again.');
+}
+
+/** Has one post of a run written again. */
+export async function retryImportPost(importId: string, index: number): Promise<void> {
+  await callAi<{ ok?: boolean; error?: string }>('brief-import', { action: 'rewrite', import_id: importId, index }, 30_000);
+}
+
+/** The manager's runs for the company they have open: being made, ready to look at, or failed. */
+export async function importRuns(): Promise<ImportRun[]> {
+  const res = await callAi<{ imports?: ImportRun[]; error?: string }>('brief-import', { action: 'list' }, 30_000).catch(() => null);
+  return Array.isArray(res?.imports) ? res.imports : [];
+}
+
 /** The manager saved or left: the uploaded files are removed. Never throws. */
 export function finishImport(importId: string): void {
   void callAi<{ ok?: boolean; error?: string }>('brief-import', { action: 'done', import_id: importId }, 20_000).catch(() => undefined);

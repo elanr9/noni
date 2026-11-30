@@ -114,6 +114,8 @@ Before the documents you receive a playbook of craft knowledge and what Noni alr
 
 Read every document to the end before deciding anything. The document is the company's own direction, so stay faithful to it: its ideas, its wording, its claims and its rules.
 
+Noni makes one kind of post: UGC that sells the product. A creator from the product's audience, a real problem that audience has, and the product seen or named as the way through it. Old briefs often mix in posts that are only there for reach and never get to the product (things only this kind of person owns or does, gear hauls, challenges and games, a day in the life). Those are not made here, whatever the document says about them.
+
 These documents were written for some other way of working: a group chat, an editor, a shared folder. In Noni the creator makes the whole finished post alone in the app and posts it from there. Nobody edits it after them and nothing is sent to anyone. So how the old team ran is not part of any post: who to send things to and where (Slack, email, a drive), deadlines and weekly quotas, signing off on a list, handing over raw footage, what a manager or editor adds later. Leave all of that out. When a document splits one post between people (creators send bullets, the manager lays them out), it is still one post and the creator makes all of it. A note addressed to one named person is kept only when it is useful to any creator, and then without the name.
 
 The reply is only the structured result.`;
@@ -217,10 +219,16 @@ Name every separate post these documents call for. Nobody has picked a number: t
 Briefs hide posts in many shapes: numbered concepts, a table with a row per video, example scripts, a list of angles, a week-by-week calendar, a slide per idea. Each distinct video or slideshow a creator could make is one post. Variations the document itself separates (an A and a B version, three full scripts for one idea) are separate posts when they would be filmed separately; alternative opening lines for one script are one post.
 
 How many to return:
-- The documents describe posts themselves: return exactly those, in the order they appear, each with origin "document". Do not merge two, drop one, or add any of your own.
+- The documents describe posts themselves: return those that pass the test below, in the order they appear, each with origin "document". Do not merge two or add any of your own.
 - The documents ask for more posts than they describe (they say ten videos and write out four): return the ones described, then add new ones with origin "new" until you reach the number they ask for.
 - The documents give direction but no individual posts (brand guidelines, messaging, a strategy): plan one post with origin "new" for each distinct angle, pillar, pain or product moment they support. That is usually four to eight. A short list of honest posts is better than a padded one.
 Never return more than ${MAX_POSTS}.
+
+The test every post has to pass: it is UGC for the product.
+- The idea brings the product in (it shows it, names it, or asks the creator to mention it, even in one bullet or the closing line): it is a post. Keep it.
+- The idea is about the problem the product solves but never names the product: it is a post, and the product comes into it. Say where in "direction" (the turn or the close), the way the documents' other posts bring it in.
+- The idea is only there for reach and has nothing to do with what the product solves: it is not a post. Leave it out entirely. Typical ones: things only this kind of person owns, wears or does, what is in my bag, free gear and hauls, a challenge or a game with a friend, a day in the life, a ranking or a list with no link to the problem. Do not list it and do not bend it toward the product.
+When leaving those out leaves nothing, plan new posts as for documents that give direction but no posts.
 
 For every post, in this order:
 "title": a working title in four to nine words, sentence case, the way a manager would say the idea to a creator.
@@ -236,7 +244,7 @@ The documents may call the product by an older name, a nickname or initials. In 
 
 A new post follows the document's rules and audience and uses only what the documents and the company material say about the product. Make each new one a different kind of idea from the others and from the already-made list.
 
-Set readable to false only when there is nothing to make posts from at all: an empty scan, a blank page, a file with no content ideas or direction in it (an invoice, a contract). Then say why in one plain sentence in unreadable_reason and return no posts. Anything that describes videos or posts to make is a brief, whatever it is about. When the documents are about a subject, a campaign or a product the company material does not mention, they are still the direction the manager chose: list their posts as they stand, and leave the company's product out of posts the documents do not put it in.`;
+Set readable to false only when there is nothing to make posts from at all: an empty scan, a blank page, a file with no content ideas or direction in it (an invoice, a contract). Then say why in one plain sentence in unreadable_reason and return no posts. Anything that describes videos or posts to make is a brief, whatever it is about. When the documents are about a product the company material does not mention, they are still the direction the manager chose: the product is the one the documents are about, and the same test applies with it.`;
 }
 
 export function rulesInput(docs: ReadDoc[]): string {
@@ -468,7 +476,7 @@ ${post.origin === 'document'
     ? `This post is described in the manager's documents${post.source ? `, where it is called: ${post.source}` : ''}. Find it there and build the brief from everything the documents give for it: the script or talking points, the hook, the on-screen text, the caption, the hashtags and the call to action. Keep its idea, its order and its lines. Change a line only where it has to change to be sayable in one breath, to fit the limits of this kind of brief, or to follow the copy rules; do not swap in an idea of your own. Where the documents give this post only as an idea, write it out in their voice.`
     : 'This post is not written out in the documents. It was planned from their direction, so write it from the angle above, the rules the documents set and the company material.'}
 
-The documents decide what this post is about. When they do not put the company's product in this post, do not add it: no mention, no product clip, and the close is whatever the documents ask for (or the creator's own sign off when they ask for none). Every other instruction about naming the product applies only when the documents bring it into this post.
+This post is UGC for the product. The documents decide its idea, its order and its lines, and the product has to be in it, seen or named, as the way through the problem the post is about. Where the documents bring the product into this post, do it their way. Where they leave it out, bring it in once where it earns its place (the turn or the close), in the creator's own words, with only what the documents and the company material say it does. The post never ends as general content about the audience's life with no product in it.
 
 # This step: write the brief
 

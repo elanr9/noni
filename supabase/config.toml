@@ -519,3 +519,7 @@ verify_jwt = false
 # Authenticates itself (user token, or the cron secret when it calls itself for the write step).
 [functions.reference-post]
 verify_jwt = false
+
+# Authenticates itself (user token, or the cron secret when it calls itself to write a post).
+[functions.brief-import]
+verify_jwt = false

@@ -3,7 +3,10 @@
 //
 //   add      what to read: files and links, each shown as it is added
 //   posts    every post the brief holds, listed the moment it is found and
-//            written at the same time; a tick keeps it, a tap opens it
+//            written at the same time; a tick keeps it, a tap opens it. The
+//            reading and the writing run on the server: the manager can close
+//            this, or the app, and a push says when the posts are ready. The
+//            Briefs tab opens them again.
 //   review   one post at a time as the template it will be saved as, with the
 //            same template view and editor as a post made in Create
 //
@@ -18,22 +21,22 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   MAX_SOURCES,
-  WARM_MS,
-  WRITE_PARALLEL,
+  beginImport,
   fileSizeLabel,
   finishImport,
+  followImport,
   guidedOf,
   importSaveInput,
   linkSource,
   pickImportFiles,
-  planImport,
-  writeImportPost,
+  retryImportPost,
   type ImportSource,
   type PlannedPost,
   type Skipped,
   type WrittenPost,
 } from '../../../../lib/brief-import';
 import { useLibStore } from '../../../../lib/brief-library-api';
+import { registerPushToken, setWatchedPost } from '../../../../lib/notifications';
 import { clipTexts, outlineTwinId, uid, type GuidedState, type LongTextState } from '../../../../lib/brief-library';
 import { color, motion, radius, shadow, space, text } from '../../../../theme/v2';
 import { Button, Footer, Icon, Press, PushHeader, Sheet, type IconName } from '../../../v2';
@@ -48,16 +51,19 @@ import { TemplateEditor } from '../newbrief/TemplateEditor';
 /** The server calls, swappable so the dev preview can run the flow without a session. */
 export type ImportApi = {
   pick: typeof pickImportFiles;
-  plan: typeof planImport;
-  write: typeof writeImportPost;
+  begin: typeof beginImport;
+  follow: typeof followImport;
+  retry: typeof retryImportPost;
   finish: typeof finishImport;
 };
-const REAL_API: ImportApi = { pick: pickImportFiles, plan: planImport, write: writeImportPost, finish: finishImport };
+const REAL_API: ImportApi = { pick: pickImportFiles, begin: beginImport, follow: followImport, retry: retryImportPost, finish: finishImport };
 
 export interface ImportBriefScreenProps {
   companyId: string;
   userId: string | null;
   briefsHref: string;
+  /** A run started earlier (from its push, or its row on the Briefs tab): the screen opens on it. */
+  jobId?: string | null;
   api?: ImportApi;
 }
 
@@ -70,13 +76,13 @@ const sourceIcon = (s: ImportSource): IconName => (s.kind === 'link' ? 'link' : 
 const sourceMeta = (s: ImportSource) => (s.kind === 'file' ? fileSizeLabel(s.size) : s.url.replace(/^https?:\/\/(www\.)?/, ''));
 const posts = (n: number) => (n === 1 ? '1 post' : `${n} posts`);
 
-export function ImportBriefScreen({ companyId, userId, briefsHref, api = REAL_API }: ImportBriefScreenProps) {
+export function ImportBriefScreen({ companyId, userId, briefsHref, jobId = null, api = REAL_API }: ImportBriefScreenProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const saveBrief = useLibStore((s) => s.saveBrief);
   const setJustMade = useLibStore((s) => s.setJustMade);
 
-  const [stage, setStage] = useState<Stage>('add');
+  const [stage, setStage] = useState<Stage>(jobId ? 'posts' : 'add');
   const [sources, setSources] = useState<ImportSource[]>([]);
   const [link, setLink] = useState('');
   const [linkError, setLinkError] = useState(false);
@@ -85,7 +91,7 @@ export function ImportBriefScreen({ companyId, userId, briefsHref, api = REAL_AP
 
   const [found, setFound] = useState<PlannedPost[]>([]);
   const [rows, setRows] = useState<Record<number, RowState>>({});
-  const [planning, setPlanning] = useState(false);
+  const [planning, setPlanning] = useState(!!jobId);
   const [skipped, setSkipped] = useState<Skipped[]>([]);
   const [review, setReview] = useState<number | null>(null);
   const [editor, setEditor] = useState<{ index: number; clip: string | null } | null>(null);
@@ -95,10 +101,9 @@ export function ImportBriefScreen({ companyId, userId, briefsHref, api = REAL_AP
 
   // One upload at a time: a run that was left behind must not write into a newer one.
   const run = useRef(0);
+  // The run on the server. Leaving this screen stops the looking, never the run.
   const importId = useRef<string | null>(null);
-  const queue = useRef<PlannedPost[]>([]);
-  const active = useRef(0);
-  const warm = useRef<'cold' | 'warming' | 'warm'>('cold');
+  const following = useRef(false);
   const stop = useRef<AbortController | null>(null);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   useEffect(
@@ -106,10 +111,16 @@ export function ImportBriefScreen({ companyId, userId, briefsHref, api = REAL_AP
       run.current += 1;
       stop.current?.abort();
       timers.current.forEach(clearTimeout);
-      if (importId.current) api.finish(importId.current);
+      setWatchedPost(null);
     },
-    [api],
+    [],
   );
+  /** The posts were saved, or the manager left them: the run is done with. */
+  const forget = () => {
+    if (importId.current) api.finish(importId.current);
+    importId.current = null;
+    setWatchedPost(null);
+  };
 
   const full = sources.length >= MAX_SOURCES;
   const add = (more: ImportSource[]) => {
@@ -155,51 +166,61 @@ export function ImportBriefScreen({ companyId, userId, briefsHref, api = REAL_AP
 
   const patch = (index: number, next: Partial<RowState>) => setRows((cur) => ({ ...cur, [index]: { ...(cur[index] ?? QUEUED), ...next } }));
 
-  const writeOne = async (id: number, post: PlannedPost) => {
-    const to = importId.current;
-    if (run.current !== id || !to) return;
-    patch(post.index, { status: 'writing' });
-    // A write that drops is tried once more before the manager is asked to.
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        const written = await api.write(to, post);
-        if (run.current === id) patch(post.index, { status: 'done', written, g: guidedOf(written), picked: true });
-        return;
-      } catch {
-        if (run.current !== id) return;
+  /** Looks in on the run until every post is written, showing each as it lands. */
+  const track = async (id: number, started: Promise<string>) => {
+    let seen = 0;
+    following.current = true;
+    try {
+      const to = await started;
+      if (run.current !== id) return;
+      importId.current = to;
+      setWatchedPost(to);
+      await api.follow(to, {
+        signal: stop.current?.signal,
+        onSources: (s) => run.current === id && setSkipped(s),
+        onPost: (post) => {
+          if (run.current !== id) return;
+          seen += 1;
+          setFound((cur) => (cur.some((p) => p.index === post.index) ? cur : [...cur, post]));
+        },
+        onListed: () => run.current === id && setPlanning(false),
+        onWriting: (index) => run.current === id && patch(index, { status: 'writing' }),
+        onWritten: (written) => run.current === id && patch(written.index, { status: 'done', written, g: guidedOf(written), picked: true }),
+        onFailed: (index) => run.current === id && patch(index, { status: 'failed', picked: false }),
+      });
+    } catch (e) {
+      if (run.current !== id) return;
+      // Posts that were already found are kept; with none, back to the start with the reason.
+      if (!seen) {
+        run.current += 1;
+        forget();
+        setProblem(e instanceof Error && e.message && e.message !== 'stopped' ? e.message : "Couldn't read that brief. Try again.");
+        setStage('add');
+      }
+    } finally {
+      if (run.current === id) {
+        following.current = false;
+        setPlanning(false);
       }
     }
-    patch(post.index, { status: 'failed', picked: false });
   };
 
-  /** Starts as many queued posts as there is room for. The first goes alone for a moment so the rest read what it cached. */
-  const pump = (id: number) => {
-    if (run.current !== id || !importId.current) return;
-    const begin = (post: PlannedPost) => {
-      active.current += 1;
-      void writeOne(id, post).finally(() => {
-        active.current -= 1;
-        pump(id);
-      });
-    };
-    if (warm.current === 'cold') {
-      const first = queue.current.shift();
-      if (!first) return;
-      warm.current = 'warming';
-      timers.current.push(
-        setTimeout(() => {
-          warm.current = 'warm';
-          pump(id);
-        }, WARM_MS),
-      );
-      begin(first);
-      return;
-    }
-    if (warm.current === 'warming') return;
-    while (active.current < WRITE_PARALLEL && queue.current.length) begin(queue.current.shift()!);
+  const begin = () => {
+    run.current += 1;
+    importId.current = null;
+    stop.current?.abort();
+    stop.current = new AbortController();
+    setProblem(null);
+    setFound([]);
+    setRows({});
+    setSkipped([]);
+    setReview(null);
+    setPlanning(true);
+    setStage('posts');
+    return run.current;
   };
 
-  const start = async () => {
+  const start = () => {
     // A link still in the field counts.
     const typed = link.trim() ? linkSource(link) : null;
     if (link.trim() && !typed) {
@@ -212,55 +233,30 @@ export function ImportBriefScreen({ companyId, userId, briefsHref, api = REAL_AP
       setSources(all);
       setLink('');
     }
-    run.current += 1;
-    const id = run.current;
-    importId.current = null;
-    queue.current = [];
-    active.current = 0;
-    warm.current = 'cold';
-    stop.current = new AbortController();
-    setProblem(null);
-    setFound([]);
-    setRows({});
-    setSkipped([]);
-    setReview(null);
-    setPlanning(true);
-    setStage('posts');
-    let seen = 0;
-    try {
-      await api.plan(companyId, all, {
-        signal: stop.current.signal,
-        onSources: (s) => run.current === id && setSkipped(s),
-        onPost: (post) => {
-          if (run.current !== id) return;
-          seen += 1;
-          setFound((cur) => (cur.some((p) => p.index === post.index) ? cur : [...cur, post]));
-          queue.current.push(post);
-          pump(id);
-        },
-        onReady: (to) => {
-          if (run.current !== id) return;
-          importId.current = to;
-          pump(id);
-        },
-      });
-    } catch (e) {
-      if (run.current !== id) return;
-      // Posts that were already found and can be written are kept; with none, back to the start with the reason.
-      if (!seen || !importId.current) {
-        run.current += 1;
-        setProblem(e instanceof Error && e.message ? e.message : "Couldn't read that brief. Try again.");
-        setStage('add');
-      }
-    } finally {
-      if (run.current === id) setPlanning(false);
-    }
+    // The push that says the posts are ready needs a token; this asks once.
+    if (userId) void registerPushToken(userId);
+    void track(begin(), api.begin(companyId, all));
   };
 
+  // Opened on a run that is already going (or done).
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!jobId || opened.current) return;
+    opened.current = true;
+    void track(begin(), Promise.resolve(jobId));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobId]);
+
   const retry = (post: PlannedPost) => {
+    const to = importId.current;
+    if (!to) return;
     patch(post.index, { status: 'queued' });
-    queue.current.push(post);
-    pump(run.current);
+    void api
+      .retry(to, post.index)
+      .then(() => {
+        if (!following.current && importId.current === to) void track(run.current, Promise.resolve(to));
+      })
+      .catch(() => patch(post.index, { status: 'failed', picked: false }));
   };
 
   const states = found.map((p) => rows[p.index] ?? QUEUED);
@@ -293,6 +289,7 @@ export function ImportBriefScreen({ companyId, userId, briefsHref, api = REAL_AP
     const errors = (await Promise.all(synced)).filter(Boolean);
     setSaving(false);
     run.current += 1;
+    forget();
     setJustMade(ids);
     if (errors.length) toast.error("Couldn't save to your team yet. They're kept on this phone.");
     setParty(chosen.length);
@@ -309,7 +306,8 @@ export function ImportBriefScreen({ companyId, userId, briefsHref, api = REAL_AP
   };
 
   const close = () => {
-    if (stage === 'posts') setLeave(true);
+    // Posts still being made go on without this screen; written ones are asked about.
+    if (stage === 'posts' && !working) setLeave(true);
     else router.back();
   };
 
@@ -323,7 +321,14 @@ export function ImportBriefScreen({ companyId, userId, briefsHref, api = REAL_AP
         title="Leave without saving?"
         footer={
           <>
-            <Button variant="quiet" label="Leave" onPress={() => router.back()} />
+            <Button
+              variant="quiet"
+              label="Leave"
+              onPress={() => {
+                forget();
+                router.back();
+              }}
+            />
             <Button label="Stay" onPress={() => setLeave(false)} />
           </>
         }

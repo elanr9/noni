@@ -10,8 +10,8 @@ import { routeNotificationTap } from './notification-routing';
 import { supabase } from './supabase';
 
 /**
- * The Add link run the manager is watching on screen right now. Its "ready"
- * push is not shown over the screen that is already showing the post.
+ * The Add link or Upload brief run the manager is watching on screen right
+ * now. Its "ready" push is not shown over the screen already showing it.
  */
 let watchedPost: string | null = null;
 export function setWatchedPost(id: string | null): void {
@@ -22,7 +22,8 @@ if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
     handleNotification: async (notification) => {
       const data = notification.request.content.data;
-      const quiet = watchedPost !== null && typeof data?.reference_post_id === 'string' && data.reference_post_id === watchedPost;
+      const about = data?.reference_post_id ?? data?.import_id;
+      const quiet = watchedPost !== null && about === watchedPost;
       return {
         shouldShowBanner: !quiet,
         shouldShowList: !quiet,

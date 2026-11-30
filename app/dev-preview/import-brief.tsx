@@ -1,6 +1,8 @@
+import { useLocalSearchParams } from 'expo-router';
+
 import { ImportBriefScreen, type ImportApi } from '../../components/admin/v2/importbrief/ImportBriefScreen';
 import { newClip, uid, type BriefType } from '../../lib/brief-library';
-import type { PlannedPost } from '../../lib/brief-import';
+import type { PlannedPost, WrittenPost } from '../../lib/brief-import';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -18,24 +20,34 @@ let failedOnce = false;
 /** Dev only: the Upload brief flow with canned answers, no session and no model. */
 const api: ImportApi = {
   pick: async () => ({ sources: [{ id: uid(), kind: 'file', name: 'Plantly UGC brief Q4.pdf', uri: 'preview://brief.pdf', mime: 'application/pdf', size: 1_840_000 }], tooLarge: [] }),
-  plan: async (_company, _sources, handlers = {}) => {
+  begin: async () => 'preview',
+  retry: async () => undefined,
+  follow: async (_id, handlers = {}) => {
     await wait(900);
     handlers.onSources?.([]);
     await wait(1400);
     const found: PlannedPost[] = SAMPLE.map(([title, type, origin, hook], index) => ({ index, title, type, origin, angle: '', hook }));
+    const writes: Promise<void>[] = [];
     for (const post of found) {
       handlers.onPost?.(post);
-      if (post.index === 1) handlers.onReady?.('preview');
+      handlers.onWriting?.(post.index);
+      writes.push(
+        wait(1800 + Math.random() * 3200).then(() => {
+          if (post.index === 4 && !failedOnce) {
+            failedOnce = true;
+            handlers.onFailed?.(post.index);
+          } else handlers.onWritten?.(writtenOf(post));
+        }),
+      );
       await wait(450);
     }
-    return { importId: 'preview', count: found.length, skipped: [] };
+    handlers.onListed?.();
+    await Promise.all(writes);
   },
-  write: async (_id, post) => {
-    await wait(1800 + Math.random() * 3200);
-    if (post.index === 4 && !failedOnce) {
-      failedOnce = true;
-      throw new Error('preview failure');
-    }
+  finish: () => undefined,
+};
+
+function writtenOf(post: PlannedPost): WrittenPost {
     const spoken = post.type === 'Talking Head' || post.type === 'Greenscreen';
     const clips = [
       newClip(spoken ? post.hook : '', { onScreen: spoken ? 'I killed six ferns' : post.hook }),
@@ -48,10 +60,9 @@ const api: ImportApi = {
       type: post.type,
       plan: { title: post.title, phrase: 'how to keep ferns alive', clips, caption: 'How to keep ferns alive when you have killed every one so far.', tags: ['#planttok', '#ferns', '#plantcare'], angle: '', outlineNote: 'Video on keeping ferns alive', ai: { hooks: [], warnings: [], referenceNote: null, questions: [], draft: null }, declined: null },
     };
-  },
-  finish: () => undefined,
-};
+}
 
 export default function ImportBriefPreview() {
-  return <ImportBriefScreen companyId="preview" userId={null} briefsHref="/dev-preview/(tabs)/briefs" api={api} />;
+  const { job } = useLocalSearchParams<{ job?: string }>();
+  return <ImportBriefScreen companyId="preview" userId={null} briefsHref="/dev-preview/(tabs)/briefs" jobId={typeof job === 'string' && job ? job : null} api={api} />;
 }

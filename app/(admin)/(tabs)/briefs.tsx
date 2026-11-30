@@ -33,7 +33,7 @@ export default function BriefsScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
       <BriefSources onLink={() => router.push('/(admin)/reference-brief')} onUpload={() => router.push('/(admin)/import-brief')} />
-      <LinkPosts onOpen={(p) => router.push({ pathname: '/(admin)/reference-brief', params: { job: p.id } })} />
+      <LinkPosts onOpen={(p) => router.push({ pathname: p.kind === 'brief' ? '/(admin)/import-brief' : '/(admin)/reference-brief', params: { job: p.id } })} />
       <BriefList
         loading={!loaded}
         empty="No posts yet. Tap + to make your first one and your creators will see it in their Briefs."

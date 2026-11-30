@@ -8,6 +8,7 @@
  *                  | week/<campaign_id> | chat/<creator_id> | messages/<chat_id>
  *                  | account-approval/<account_id> | creator/<profile_id>
  *                  | music/<assignment_id> | link-post/<reference_post_id>
+ *                  | brief-import/<import_id>
  *
  * The client (lib/deep-link.ts) parses the same grammar and maps it to routes.
  */
@@ -33,7 +34,8 @@ export type ManagerScreen =
   | 'account-approval'
   | 'creator'
   | 'music'
-  | 'link-post';
+  | 'link-post'
+  | 'brief-import';
 
 export function creatorLink(
   companyId: string,
