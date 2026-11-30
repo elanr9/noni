@@ -25,6 +25,10 @@ const COMPANY_RUNS_PER_MONTH = 20;
 // Scout in the last 30 days, so its board keeps growing without anyone asking.
 const AUTO_EVERY_MS = 24 * 3_600_000;
 const AUTO_ACTIVE_DAYS = 30;
+// A board with this many matches nobody has acted on does not need more: the
+// automatic search waits until the company works through them. Each one is
+// about $2 of Apify, so a full board costs nothing.
+const AUTO_BELOW_MATCHES = 24;
 
 /** Starts the day's automatic search for every company that is due one. */
 async function startAutoRuns(admin: ReturnType<typeof adminClient>): Promise<void> {
@@ -45,6 +49,9 @@ async function startAutoRuns(admin: ReturnType<typeof adminClient>): Promise<voi
     if (Date.now() - Date.parse(list[0].created_at) < AUTO_EVERY_MS) continue;
     // The last automatic one failed (Apify out of credit, say): wait for a search someone starts to work again.
     if (list[0].auto && list[0].status === 'failed') continue;
+    const { count, error: countError } = await admin.from('scout_creators').select('id', { count: 'exact', head: true })
+      .eq('company_id', companyId).eq('status', 'match');
+    if (countError || (count ?? 0) >= AUTO_BELOW_MATCHES) continue;
     const { error } = await admin.from('scout_runs').insert({
       company_id: companyId, brief: manual.brief, plan: {}, status: 'planning', auto: true,
     });
