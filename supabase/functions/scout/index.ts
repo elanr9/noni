@@ -7,8 +7,7 @@
 //   `want` (words) and `filters` (values) say who the search must reach.
 // POST { action: 'tick', run_id? }
 //   Advances a run one step in the background. Cron (x-cron-secret) with no
-//   run_id advances every active run and starts the day's automatic
-//   searches. 202 { ok }
+//   run_id advances every active run. 202 { ok }
 // POST { action: 'write', creator_id }
 //   Writes the first message for one creator, the moment the company opens
 //   them. 200 { dm, email_subject, email_body }
@@ -19,46 +18,6 @@ import { cleanHandle, makePlan, tick, writeOne, type Platform, type PoolFilters 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
 const ACTIVE = ['planning', 'searching', 'enriching', 'vetting'];
-// Runs a company can start itself in 30 days (each one costs real money).
-const COMPANY_RUNS_PER_MONTH = 20;
-// The automatic search: one small one a day for each company that has used
-// Scout in the last 30 days, so its board keeps growing without anyone asking.
-const AUTO_EVERY_MS = 24 * 3_600_000;
-const AUTO_ACTIVE_DAYS = 30;
-// A board with this many matches nobody has acted on does not need more: the
-// automatic search waits until the company works through them. Each one is
-// about $2 of Apify, so a full board costs nothing.
-const AUTO_BELOW_MATCHES = 24;
-
-/** Starts the day's automatic search for every company that is due one. */
-async function startAutoRuns(admin: ReturnType<typeof adminClient>): Promise<void> {
-  const since = new Date(Date.now() - AUTO_ACTIVE_DAYS * 86_400_000).toISOString();
-  const { data: runs } = await admin.from('scout_runs').select('company_id, brief, auto, status, created_at')
-    .gte('created_at', since).order('created_at', { ascending: false }).limit(2000);
-  const byCompany = new Map<string, { brief: string; auto: boolean; status: string; created_at: string }[]>();
-  for (const r of runs ?? []) {
-    const list = byCompany.get(r.company_id as string) ?? [];
-    list.push(r as { brief: string; auto: boolean; status: string; created_at: string });
-    byCompany.set(r.company_id as string, list);
-  }
-  for (const [companyId, list] of byCompany) {
-    const manual = list.find((r) => !r.auto);
-    // Only for companies that searched themselves lately, never while one is running, once a day.
-    if (!manual) continue;
-    if (list.some((r) => ACTIVE.includes(r.status))) continue;
-    if (Date.now() - Date.parse(list[0].created_at) < AUTO_EVERY_MS) continue;
-    // The last automatic one failed (Apify out of credit, say): wait for a search someone starts to work again.
-    if (list[0].auto && list[0].status === 'failed') continue;
-    const { count, error: countError } = await admin.from('scout_creators').select('id', { count: 'exact', head: true })
-      .eq('company_id', companyId).eq('status', 'match');
-    if (countError || (count ?? 0) >= AUTO_BELOW_MATCHES) continue;
-    const { error } = await admin.from('scout_runs').insert({
-      company_id: companyId, brief: manual.brief, plan: {}, status: 'planning', auto: true,
-    });
-    if (error) console.error('scout auto run', error.message);
-  }
-}
-
 type Body = {
   action?: string;
   company_id?: string;
@@ -96,7 +55,6 @@ Deno.serve(async (req) => {
       ids = [run.id];
     } else {
       if (caller.kind !== 'cron') return jsonResponse({ error: 'run_id is required' }, 400);
-      await startAutoRuns(admin).catch((e) => console.error('scout auto runs', e instanceof Error ? e.message : e));
       const { data } = await admin.from('scout_runs').select('id').in('status', ACTIVE).limit(20);
       ids = (data ?? []).map((r) => r.id as string);
     }
@@ -133,13 +91,12 @@ Deno.serve(async (req) => {
     .order('created_at', { ascending: false }).limit(1).maybeSingle();
   if (active) return jsonResponse({ run: active, started: false });
 
+  // One search per company: it runs once, from what the company told Noni,
+  // and the company works through who it found. Only Noni runs another.
   if (!caller.platformAdmin) {
-    const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
     const { count } = await admin.from('scout_runs').select('id', { count: 'exact', head: true })
-      .eq('company_id', companyId).gte('created_at', since);
-    if ((count ?? 0) >= COMPANY_RUNS_PER_MONTH) {
-      return jsonResponse({ error: 'You have used this month\'s searches. Noni can run more for you.' }, 429);
-    }
+      .eq('company_id', companyId).eq('status', 'done');
+    if ((count ?? 0) > 0) return jsonResponse({ error: 'Your search is done.' }, 429);
   }
 
   const platforms = (body.platforms ?? ['tiktok', 'instagram']).filter((p): p is Platform => p === 'tiktok' || p === 'instagram');
