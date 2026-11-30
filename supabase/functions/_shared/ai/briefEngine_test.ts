@@ -123,7 +123,7 @@ const angle = (over: Partial<Angle> = {}): Angle => ({
 });
 
 const reference = (over: Partial<ReferenceAnalysis> = {}): ReferenceAnalysis => ({
-  version: 3,
+  version: 4,
   brief_type: 'Talking Head',
   audio: 'speech',
   url: 'https://www.tiktok.com/@a/video/1',

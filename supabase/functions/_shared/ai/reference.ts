@@ -20,14 +20,15 @@ import {
   scrapeSocialPost,
   type SourcePost,
   type SubtitleCue,
-  transcribeTimed,
+  transcribeMedia,
   withApifyToken,
 } from '../scrapeSocial.ts';
 import type { BriefType, OnScreenText, ReferenceAnalysis, ReferenceBeat, TimedWord } from './contracts.ts';
 import { toBase64 } from './docText.ts';
 import { generate, type JsonSchema, LlmError, type LlmImage } from './llm.ts';
 
-export const REFERENCE_ANALYSIS_VERSION = 3;
+/** 4: a video is never a Slideshow, and a missing transcript no longer means nobody speaks. */
+export const REFERENCE_ANALYSIS_VERSION = 4;
 /** Version 2 lacks only the kind of brief and the audio, which briefTypeOf works out; it is still good to write and edit from. */
 export const USABLE_ANALYSIS_VERSION = 2;
 
@@ -444,14 +445,16 @@ The fields
 
 format: the format in plain words, using the usual names where one fits: talking-head story or confession, "I found this app" discovery, problem-agitate-solution, green screen over a screenshot or article, reply to comment, POV or skit, listicle, screen-recording demo with voiceover, before/after, reaction or stitch, day in the life, text on screen with a trending sound, photo slideshow, street interview, controversial take, tutorial, founder story. Add the sub-variant if it matters ("listicle, three apps, product is item two").
 
-audio: what the sound is. "speech" when a person talks, to camera or as a voiceover. "music" when the only sound is a track and nobody talks. "silent" when there is no sound worth naming. The transcript is made by a machine from the audio, so on a video set to music it can hold the song's lyrics: words that have nothing to do with the picture, the caption or the text on screen, usually under a sound that is not original audio. That is music, not speech. When the audio is not speech, every spoken field is an empty string.
+audio: what the sound is. "speech" when a person talks, to camera or as a voiceover. "music" when the only sound is a track and nobody talks, to camera or over the picture. "silent" when there is no sound worth naming. The transcript is made by a machine from the audio, so on a video set to music it can hold the song's lyrics: words that have nothing to do with the picture, the caption or the text on screen, usually under a sound that is not original audio. That is music, not speech. When the audio is not speech, every spoken field is an empty string.
 
 brief_type: which of the four kinds of brief the team's creators would use to make a post like this one. The team never picks this by hand, so read it from the post itself.
 - "Long Text": one short clip, usually five to twelve seconds, of almost anything, with one block of text sitting on it for the whole clip and nobody talking. The text is a paragraph or a list, too long to read in one watch. The post is the text.
-- "Slideshow": a photo carousel, or a video that is only a run of still pictures or short silent shots with a line of text on each and nobody talking.
+- "Slideshow": a photo carousel, and nothing else. A video is never a Slideshow, whatever it shows.
 - "Greenscreen": a person talks while standing in front of something the viewer needs to see: a screenshot, an article, a screen recording, a web page, a comment. Also a voiceover over a screen recording of a product.
 - "Talking Head": a person talks and the talking carries the post: to camera, in a skit, over b-roll, walking, in a car. Every other spoken video is this one.
-Decide on the audio first. A post where nobody speaks is Long Text or Slideshow, never the other two; a post where someone speaks is Talking Head or Greenscreen. When no frames were supplied and there is a transcript, answer Talking Head.
+Decide on the audio first. A video where someone speaks is Talking Head or Greenscreen. A video where nobody speaks is Long Text. When no frames were supplied and there is a transcript, answer Talking Head.
+
+A missing transcript is not proof that nobody speaks: the transcriber can fail, and the request says when it did. With no transcript, decide from the frames. A person facing the camera whose mouth changes shape from frame to frame, speech captions burned in a few words at a time and changing between frames, or a selfie or interview framing held for the length of the video all mean a person is talking: audio is "speech" and brief_type is Talking Head or Greenscreen. Then every spoken field is still an empty string, because the words were not heard, and the speech captions you can read go into on_screen_text with role "caption", in order, so the writer has some of what was said.
 
 hook: the opening, up to where the viewer has been given a reason to stay (usually within three seconds). A hook runs on three channels at once: what is said, what text is on screen, and what the picture shows. Report each separately. spoken is the opening line exactly as in the transcript. archetype names the mechanic in a few words, such as identity callout, bold claim, contrarian take, question, curiosity gap, confession, result first, "stop doing X", POV setup, social proof, or a list promise. ends_ms is when the hook hands over to the body.
 
@@ -493,6 +496,8 @@ export type ReferenceSource = {
   cover: boolean;
   slides: string[];
   durationMs: number | null;
+  /** True when the transcriber failed, as opposed to hearing no words. */
+  transcriptFailed?: boolean;
 };
 
 function clampMs(value: unknown, max: number | null): number {
@@ -514,34 +519,53 @@ export function hashtagsOf(caption: string, fromMeta: string[] = []): string[] {
     .filter((tag) => tag && !seen.has(tag) && Boolean(seen.add(tag)));
 }
 
+const SPEECH_CAPTIONS: ReadonlyArray<ReferenceAnalysis['editing']['captions']> = ['word_by_word', 'phrase', 'full_sentence'];
+/** A Long Text post is a few seconds long. A video this long with a person in it is someone talking. */
+const LONG_FOR_SILENT_MS = 20_000;
+
+/**
+ * Whether a person talks in a video nothing was transcribed from, judged from
+ * the frames the model saw. No transcript is not proof of silence: the
+ * transcriber fails, and a talking video must never be rebuilt as a silent post.
+ */
+export function speechSeen(args: {
+  frames: boolean;
+  transcriptFailed: boolean;
+  model: Pick<ModelAnalysis, 'audio' | 'brief_type' | 'editing' | 'beats'>;
+  durationMs: number | null;
+}): boolean {
+  if (!args.frames) return false;
+  const m = args.model;
+  if (m.audio === 'speech') return true;
+  if (SPEECH_CAPTIONS.includes(m.editing?.captions)) return true;
+  const spokenKind = m.brief_type === 'Talking Head' || m.brief_type === 'Greenscreen';
+  const talkingShots = (m.beats ?? []).filter((b) => b.shot === 'talking_head' || b.shot === 'green_screen').length;
+  const mostlyTalking = talkingShots > 0 && talkingShots * 2 >= (m.beats ?? []).length;
+  const long = (args.durationMs ?? 0) > LONG_FOR_SILENT_MS;
+  // The transcriber heard nothing on purpose: only a long video the model also reads as spoken overrides it.
+  if (!args.transcriptFailed) return spokenKind && mostlyTalking && long;
+  return spokenKind || (mostlyTalking && long);
+}
+
 /**
  * The kind of brief that rebuilds a post. The model reads it from the post;
- * code holds the two things it can be sure of: a photo carousel is a
- * Slideshow, and a post is spoken only when someone speaks in it.
+ * code holds what it can be sure of: only a photo carousel is a Slideshow, a
+ * video is always rebuilt as a video, and a post where someone speaks is a
+ * spoken kind.
  */
-export function pickBriefType(args: {
-  slideshow: boolean;
-  speech: boolean;
-  textSeen: boolean;
-  model: unknown;
-  beats: number;
-  onScreenWords: number;
-  durationMs: number | null;
-}): BriefType {
+export function pickBriefType(args: { slideshow: boolean; speech: boolean; model: unknown }): BriefType {
   if (args.slideshow) return 'Slideshow';
-  const model = REFERENCE_BRIEF_TYPES.includes(args.model as BriefType) ? (args.model as BriefType) : null;
-  if (args.speech) return model === 'Greenscreen' ? 'Greenscreen' : 'Talking Head';
-  if (model === 'Long Text' || model === 'Slideshow') return model;
-  // Nobody speaks and the model named a spoken kind: several cards of text are slides, one block is Long Text.
-  if (args.textSeen && args.beats >= 4 && (args.durationMs ?? 0) > 15_000 && args.onScreenWords < args.beats * 16) return 'Slideshow';
+  if (args.speech) return args.model === 'Greenscreen' ? 'Greenscreen' : 'Talking Head';
   return 'Long Text';
 }
 
 /** The brief type of a stored analysis, worked out for one written before the field existed. */
 export function briefTypeOf(a: ReferenceAnalysis): BriefType {
-  if (REFERENCE_BRIEF_TYPES.includes(a.brief_type)) return a.brief_type;
   if (a.media === 'slideshow') return 'Slideshow';
-  if (!a.transcript?.trim()) return 'Long Text';
+  if (REFERENCE_BRIEF_TYPES.includes(a.brief_type) && a.brief_type !== 'Slideshow') return a.brief_type;
+  // A video stored as a Slideshow by an older read, or with no kind at all.
+  const spoken = Boolean(a.transcript?.trim()) || a.audio === 'speech' || SPEECH_CAPTIONS.includes(a.editing?.captions);
+  if (!spoken) return 'Long Text';
   const green = a.beats.filter((b) => b.shot === 'green_screen' || b.shot === 'screen_recording').length;
   return green * 2 > a.beats.length ? 'Greenscreen' : 'Talking Head';
 }
@@ -556,11 +580,13 @@ export function buildAnalysis(source: ReferenceSource, raw: ModelAnalysis): Refe
   const frames = slideshow ? source.slides.length > 0 : source.frameTimestamps.length > 0;
   const duration = source.durationMs;
   const hasTranscript = source.transcript.trim().length > 0;
-  // Nobody speaks on a slideshow or where nothing was transcribed; elsewhere the model heard whether the words are a person or a track.
+  // Nobody speaks on a slideshow. With a transcript the model heard whether the words are a person or a track;
+  // with none, the frames say whether a person is talking, because the transcriber can fail.
+  const seen = !slideshow && !hasTranscript && speechSeen({ frames, transcriptFailed: source.transcriptFailed === true, model: raw, durationMs: duration });
   const audio: ReferenceAnalysis['audio'] = slideshow
     ? 'music'
     : !hasTranscript
-      ? (raw.audio === 'silent' ? 'silent' : 'music')
+      ? (seen ? 'speech' : raw.audio === 'silent' ? 'silent' : 'music')
       : frames && (raw.audio === 'music' || raw.audio === 'silent') ? raw.audio : 'speech';
   const speech = audio === 'speech';
   // Lyrics are not the post's words: with no speech every spoken field is empty.
@@ -650,9 +676,9 @@ export function buildAnalysis(source: ReferenceSource, raw: ModelAnalysis): Refe
     }
   }
   if (!slideshow && frames) measured.push(`Cut count and shot length come from ${source.frameTimestamps.length} sampled frames, so cuts between samples are not counted.`);
+  if (seen) measured.push('A person speaks in this post, but the speech was not transcribed, so the words are not known.');
   if (!slideshow && !speech) measured.push(hasTranscript ? 'Nobody speaks: the sound is a music track, and the words the transcriber heard are its lyrics.' : 'Nobody speaks in this post.');
   const notes = [model.editing.notes.trim(), ...measured].filter(Boolean).join(' ');
-  const onScreenWords = onScreen.reduce((n, t) => n + t.text.split(/\s+/).filter(Boolean).length, 0);
 
   const meta = source.meta;
   return {
@@ -683,7 +709,7 @@ export function buildAnalysis(source: ReferenceSource, raw: ModelAnalysis): Refe
       frame_count: slideshow ? source.slides.length : source.frameTimestamps.length,
     },
     format: model.format.trim(),
-    brief_type: pickBriefType({ slideshow, speech, textSeen, model: raw.brief_type, beats: beats.length, onScreenWords, durationMs: duration }),
+    brief_type: pickBriefType({ slideshow, speech, model: raw.brief_type }),
     audio,
     hook: {
       spoken: hookSpoken,
@@ -775,7 +801,11 @@ export function analysisInput(source: ReferenceSource, sheets: SheetSpec[]): str
     }
     lines.push('');
     if (!source.transcript.trim()) {
-      lines.push('Transcript: none. No speech could be transcribed, so every beat has an empty spoken field.');
+      lines.push(
+        source.transcriptFailed
+          ? 'Transcript: none. The transcriber failed on this video, so nothing is known about its sound. Decide from the frames whether a person is talking. Every beat has an empty spoken field.'
+          : 'Transcript: none. The transcriber heard no words. That usually means nobody speaks, but it misses speech sometimes: if the frames clearly show a person talking, say so. Every beat has an empty spoken field.',
+      );
     } else if (source.wordTimings) {
       lines.push('Transcript, made by a machine from the audio and timed word by word (times are exact; on a video set to music these words can be the song\'s lyrics):', renderTimedTranscript(source.words));
     } else if (source.words.length && source.words[source.words.length - 1].e > 0) {
@@ -844,7 +874,7 @@ export function renderReferenceForPrompt(analysis: ReferenceAnalysis): string {
       );
     }
     if (silent) gaps.push('Nobody speaks in this post.');
-    else if (!a.observed.transcript) gaps.push('No speech was transcribed.');
+    else if (!a.observed.transcript) gaps.push('A person speaks in this post, but the speech was not transcribed. The words are unknown: build the spoken lines from the beat sheet, the caption and any speech captions listed under on-screen text.');
     else if (!a.observed.word_timings) gaps.push('Speech times are approximate (no word-level timing).');
   }
   out.push(gaps.length ? `Not observed: ${gaps.join(' ')}` : `Observed: ${slideshow ? 'every slide' : `speech with word timing and ${a.observed.frame_count ?? 'sampled'} sampled frames`}.`);
@@ -1127,7 +1157,10 @@ async function readVideo(
 
   try {
     // Speech first: the frame plan puts frames at the pauses it finds.
-    const timed = fetchable ? await transcribeTimed(fetchable) : null;
+    let heard = fetchable ? await transcribeMedia(fetchable) : null;
+    // The copy in storage failed to transcribe: the platform's own link is a second source.
+    if (heard?.failed && hosted && post.media_url) heard = await transcribeMedia(withApifyToken(post.media_url));
+    const timed = heard?.heard ?? null;
     let transcript = timed?.transcript ?? '';
     let words: TimedWord[] = timed?.words ?? [];
     let wordTimings = words.length > 0;
@@ -1144,7 +1177,7 @@ async function readVideo(
       words = transcript.split(/\s+/).filter(Boolean).map((w) => ({ w, s: 0, e: 0 }));
     }
 
-    const durationMs = meta?.duration_ms ?? timed?.duration_ms ?? null;
+    const durationMs = meta?.duration_ms ?? heard?.duration_ms ?? null;
     let sheets: StoredSheet[] = [];
     if (fetchable) {
       await setPhase('sampling_frames');
@@ -1164,6 +1197,7 @@ async function readVideo(
         cover: sheets.length === 0 && Boolean(meta?.cover_url),
         slides: [],
         durationMs,
+        transcriptFailed: !transcript.trim() && heard?.failed !== false,
       },
       sheets,
     };

@@ -6,6 +6,7 @@ import {
   type AnalysisState,
   analysisInput,
   awaitReferenceAnalysis,
+  briefTypeOf,
   buildAnalysis,
   chooseFrameTimestamps,
   contactSheetCommand,
@@ -214,7 +215,7 @@ Deno.test('verifySpoken without timing keeps the longest real run or drops the c
 
 Deno.test('buildAnalysis keeps spoken text verbatim and clamps times', () => {
   const a = buildAnalysis(source(), model());
-  assertEquals(a.version, 3);
+  assertEquals(a.version, 4);
   assertEquals(a.brief_type, 'Talking Head');
   assertEquals(a.audio, 'speech');
   assertEquals(a.observed, { transcript: true, word_timings: true, frames: true, cover: false, frame_count: 10 });
@@ -397,13 +398,59 @@ Deno.test('buildAnalysis keeps text read from the cover when no frames were samp
 });
 
 Deno.test('pickBriefType holds what code can be sure of', () => {
-  const base = { slideshow: false, speech: true, textSeen: true, beats: 5, onScreenWords: 20, durationMs: 30_000 };
-  assertEquals(pickBriefType({ ...base, slideshow: true, model: 'Talking Head' }), 'Slideshow');
-  assertEquals(pickBriefType({ ...base, model: 'Greenscreen' }), 'Greenscreen');
-  assertEquals(pickBriefType({ ...base, model: 'Long Text' }), 'Talking Head');
-  assertEquals(pickBriefType({ ...base, speech: false, model: 'Slideshow' }), 'Slideshow');
-  assertEquals(pickBriefType({ ...base, speech: false, model: 'Talking Head' }), 'Slideshow');
-  assertEquals(pickBriefType({ ...base, speech: false, model: 'Talking Head', durationMs: 6000, beats: 1 }), 'Long Text');
+  assertEquals(pickBriefType({ slideshow: true, speech: false, model: 'Talking Head' }), 'Slideshow');
+  assertEquals(pickBriefType({ slideshow: false, speech: true, model: 'Greenscreen' }), 'Greenscreen');
+  assertEquals(pickBriefType({ slideshow: false, speech: true, model: 'Long Text' }), 'Talking Head');
+  assertEquals(pickBriefType({ slideshow: false, speech: true, model: 'Slideshow' }), 'Talking Head');
+  // A video is never a Slideshow, whatever the model answered.
+  assertEquals(pickBriefType({ slideshow: false, speech: false, model: 'Slideshow' }), 'Long Text');
+  assertEquals(pickBriefType({ slideshow: false, speech: false, model: 'Talking Head' }), 'Long Text');
+});
+
+// The reel that came out as a Slideshow: 71 seconds of a person talking in a car, and the transcriber returned nothing.
+const UNHEARD = { transcript: '', words: [], wordTimings: false, durationMs: 71_400 };
+const CAR_BEATS = [0, 1, 2, 3, 4, 5].map((i) => ({
+  start_ms: i * 11_000, end_ms: (i + 1) * 11_000, role: i === 0 ? 'hook' as const : 'point' as const, spoken: '', visual: 'Selfie in the car', shot: 'talking_head' as const, function: 'tip',
+}));
+
+Deno.test('buildAnalysis reads a talking video as Talking Head when the transcriber fails', () => {
+  for (const answer of ['Talking Head', 'Slideshow', 'Long Text'] as const) {
+    const a = buildAnalysis(
+      source({ ...UNHEARD, transcriptFailed: true }),
+      model({ audio: 'music', brief_type: answer, beats: CAR_BEATS, editing: { cut_count: 0, avg_shot_ms: null, captions: 'phrase', notes: '' } }),
+    );
+    assertEquals(a.brief_type, 'Talking Head');
+    assertEquals(a.audio, 'speech');
+    assertEquals(a.transcript, '');
+    assertEquals(a.beats.length, 6);
+    assert(renderReferenceForPrompt(a).includes('the speech was not transcribed'));
+  }
+  // No speech captions either: the talking shots over a long video still decide it.
+  const bare = buildAnalysis(
+    source({ ...UNHEARD, transcriptFailed: true }),
+    model({ audio: 'music', brief_type: 'Slideshow', beats: CAR_BEATS, editing: { cut_count: 0, avg_shot_ms: null, captions: 'none', notes: '' } }),
+  );
+  assertEquals(bare.brief_type, 'Talking Head');
+});
+
+Deno.test('buildAnalysis never makes a video a Slideshow', () => {
+  const cards = CAR_BEATS.map((b) => ({ ...b, shot: 'b_roll' as const }));
+  for (const failed of [true, false]) {
+    const a = buildAnalysis(
+      source({ ...UNHEARD, durationMs: 30_000, transcriptFailed: failed }),
+      model({ audio: 'music', brief_type: 'Slideshow', beats: cards, editing: { cut_count: 5, avg_shot_ms: 5000, captions: 'none', notes: '' } }),
+    );
+    assertEquals(a.brief_type, 'Long Text');
+    assertEquals(a.audio, 'music');
+  }
+});
+
+Deno.test('briefTypeOf rebuilds a video stored as a Slideshow as a video', () => {
+  const a = buildAnalysis(source(), model());
+  assertEquals(briefTypeOf({ ...a, brief_type: 'Slideshow' }), 'Talking Head');
+  assertEquals(briefTypeOf({ ...a, brief_type: 'Slideshow', transcript: '', audio: 'music', editing: { ...a.editing, captions: 'phrase' } }), 'Talking Head');
+  assertEquals(briefTypeOf({ ...a, brief_type: 'Slideshow', transcript: '', audio: 'music', editing: { ...a.editing, captions: 'none' } }), 'Long Text');
+  assertEquals(briefTypeOf({ ...a, media: 'slideshow', brief_type: 'Talking Head' }), 'Slideshow');
 });
 
 Deno.test('buildAnalysis fills a slide the separate read left blank from what the analysis read', () => {

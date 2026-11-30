@@ -174,7 +174,7 @@ export type ReferenceBeat = {
 };
 
 export type ReferenceAnalysis = {
-  version: 3;
+  version: 4;
   url: string;
   platform: ReferencePlatform;
   media: 'video' | 'slideshow';

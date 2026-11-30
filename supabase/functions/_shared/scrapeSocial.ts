@@ -344,52 +344,77 @@ export type TimedTranscript = {
   duration_ms: number | null;
 };
 
+/** What the transcriber said: the words, or that it heard none, or that it never answered. */
+export type TranscribeOutcome = {
+  heard: TimedTranscript | null;
+  /** True when the transcriber failed. Then the missing words say nothing about whether anyone speaks. */
+  failed: boolean;
+  /** Length of the audio it listened to, when it answered. */
+  duration_ms: number | null;
+};
+
+async function deepgramOnce(mediaUrl: string, key: string): Promise<TranscribeOutcome> {
+  const res = await fetch(
+    'https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Token ${key}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ url: mediaUrl }),
+      signal: AbortSignal.timeout(90000),
+    },
+  );
+  if (!res.ok) throw new Error(`Deepgram ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const data = (await res.json()) as {
+    metadata?: { duration?: number };
+    results?: {
+      channels?: Array<{
+        alternatives?: Array<{
+          transcript?: string;
+          words?: Array<{ word?: string; punctuated_word?: string; start?: number; end?: number }>;
+        }>;
+      }>;
+    };
+  };
+  const duration = data.metadata?.duration;
+  const duration_ms = typeof duration === 'number' && duration > 0 ? Math.round(duration * 1000) : null;
+  const alt = data.results?.channels?.[0]?.alternatives?.[0];
+  if (!alt?.transcript) return { heard: null, failed: false, duration_ms };
+  const words: TimedTranscript['words'] = [];
+  for (const item of alt.words ?? []) {
+    const w = item.punctuated_word ?? item.word;
+    if (!w || typeof item.start !== 'number' || typeof item.end !== 'number') continue;
+    words.push({ w, s: Math.round(item.start * 1000), e: Math.round(item.end * 1000) });
+  }
+  return { heard: { transcript: alt.transcript, words, duration_ms }, failed: false, duration_ms };
+}
+
+/**
+ * Deepgram on a remote media URL, keeping the word timestamps, tried twice.
+ * Tells a transcriber that heard nothing apart from one that failed: only the
+ * first is evidence that nobody speaks.
+ */
+export async function transcribeMedia(mediaUrl: string): Promise<TranscribeOutcome> {
+  const key = Deno.env.get('DEEPGRAM_API_KEY');
+  if (!key) {
+    console.warn('transcribe: DEEPGRAM_API_KEY not set');
+    return { heard: null, failed: true, duration_ms: null };
+  }
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      return await deepgramOnce(mediaUrl, key);
+    } catch (e) {
+      console.warn(`transcribe attempt ${attempt} failed:`, e instanceof Error ? e.message : e);
+    }
+  }
+  return { heard: null, failed: true, duration_ms: null };
+}
+
 /** Deepgram on a remote media URL, keeping the word timestamps. Null when it cannot be transcribed. */
 export async function transcribeTimed(mediaUrl: string): Promise<TimedTranscript | null> {
-  const key = Deno.env.get('DEEPGRAM_API_KEY');
-  if (!key) return null;
-  try {
-    const res = await fetch(
-      'https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true',
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Token ${key}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ url: mediaUrl }),
-        signal: AbortSignal.timeout(90000),
-      },
-    );
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      metadata?: { duration?: number };
-      results?: {
-        channels?: Array<{
-          alternatives?: Array<{
-            transcript?: string;
-            words?: Array<{ word?: string; punctuated_word?: string; start?: number; end?: number }>;
-          }>;
-        }>;
-      };
-    };
-    const alt = data.results?.channels?.[0]?.alternatives?.[0];
-    if (!alt?.transcript) return null;
-    const words: TimedTranscript['words'] = [];
-    for (const item of alt.words ?? []) {
-      const w = item.punctuated_word ?? item.word;
-      if (!w || typeof item.start !== 'number' || typeof item.end !== 'number') continue;
-      words.push({ w, s: Math.round(item.start * 1000), e: Math.round(item.end * 1000) });
-    }
-    const duration = data.metadata?.duration;
-    return {
-      transcript: alt.transcript,
-      words,
-      duration_ms: typeof duration === 'number' && duration > 0 ? Math.round(duration * 1000) : null,
-    };
-  } catch {
-    return null;
-  }
+  return (await transcribeMedia(mediaUrl)).heard;
 }
 
 async function transcribe(mediaUrl: string): Promise<string | null> {
