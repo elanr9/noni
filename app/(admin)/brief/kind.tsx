@@ -1,7 +1,7 @@
 // Pick a kind for an empty slot (SSManager.jsx KindScreen): Handheld, Story
 // or Freestyle, then the post type for that format. Freestyle saves at once.
 import { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -28,6 +28,7 @@ import {
 } from '../../../lib/brief-copy';
 import { useCompany } from '../../../lib/company-context';
 import { briefTone, color, radius, shadow, space, type as typeToken } from '../../../theme/tokens';
+import { dialog } from '../../../components/v2/Dialog';
 
 const REEL_ICONS: IconName[] = ['mic', 'layout-list', 'layout-grid', 'sparkles', 'message-circle', 'images', 'pencil'];
 const SLIDESHOW_ICONS: IconName[] = ['layout-list', 'layout-grid', 'zap', 'circle-alert'];
@@ -66,7 +67,7 @@ export default function KindScreen() {
       });
       router.dismissTo(BRIEFS_TAB_HREF);
     } catch (e) {
-      Alert.alert('Could not save', e instanceof Error ? e.message : 'Try again.');
+      dialog.alert('Could not save', e instanceof Error ? e.message : 'Try again.');
     } finally {
       setSaving(false);
     }

@@ -3,7 +3,7 @@
 // the preview playhead and the open tool; the record screen owns the clips,
 // timeline persistence, re-records and the final export.
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
-import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { BriefSegment, TextOverlay } from '../../../lib/briefs-api';
@@ -78,6 +78,7 @@ import { useEvent } from './useEvent';
 import { useSegmentPersistence, type SegmentWriter } from './useSegmentPersistence';
 import { color, editor, editorType } from '../../../theme/v2';
 import { Icon, Press } from '../../v2';
+import { dialog } from '../../v2/Dialog';
 
 export type EditorSlot = {
   slotIndex: number;
@@ -868,7 +869,7 @@ export function PostEditor(props: PostEditorProps): JSX.Element {
       case 'replace':
         if (!selected) return;
         pause();
-        Alert.alert(
+        dialog.alert(
           'Record this clip again?',
           'The camera opens for this part only. Cuts you made on it are cleared, everything else stays.',
           [

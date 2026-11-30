@@ -1,11 +1,12 @@
 // Document writes for overlays, all through the studio store so undo and
 // autosave see them. Gesture edits open with beginGesture() and close with
 // applyGesture(); discrete edits use commitVideo().
-import { Alert } from 'react-native';
+
 
 import { removeOverlay, type VideoDocument } from '../../../../lib/edit-document';
 import { onVideo, useStudioStore } from '../../../../lib/studio-store';
 import { useOverlayUi } from './overlay-ui-store';
+import { dialog } from '../../../v2/Dialog';
 
 type VideoUpdate = (doc: VideoDocument) => VideoDocument;
 
@@ -49,7 +50,7 @@ export function deleteOverlay(overlayId: string): void {
 }
 
 export function confirmDeleteOverlay(overlayId: string, label: string): void {
-  Alert.alert(`Delete ${label}?`, undefined, [
+  dialog.alert(`Delete ${label}?`, undefined, [
     { text: 'Cancel', style: 'cancel' },
     { text: 'Delete', style: 'destructive', onPress: () => deleteOverlay(overlayId) },
   ]);

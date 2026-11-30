@@ -6,7 +6,13 @@
 // dismisses a card and teaches the AI what this team does not want. Kept per
 // campaign on the device, card states included.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
   type ScrollViewInstance,
 } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -56,6 +62,7 @@ import {
 import { isMakeRunning, loadIdeaChat, runIdeaMake, saveIdeaChat, subscribeIdeaChat, undoIdeaMake } from '../../../lib/idea-chat-store';
 import { useKeyboardPadding } from '../../../lib/keyboard';
 import { borderWidth, color, radius, shadow, space, type as typeToken } from '../../../theme/tokens';
+import { dialog } from '../../../components/v2/Dialog';
 
 type Params = { campaignId: string; briefId?: string; format?: string; week?: string };
 
@@ -194,7 +201,7 @@ export default function IdeasScreen() {
   }, [waiting, messages, ask]);
 
   const newChat = useCallback(() => {
-    Alert.alert('Start a new chat?', 'This conversation is cleared. Posts already in slots stay.', [
+    dialog.alert('Start a new chat?', 'This conversation is cleared. Posts already in slots stay.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'New chat',

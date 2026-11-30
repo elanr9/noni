@@ -4,7 +4,7 @@
 // post itself on the canvas. Opened without a campaignId (a Library post that
 // belongs to no week) it saves back to the same brief and goes back.
 import { useCallback, useMemo, useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -30,6 +30,7 @@ import { useCompany } from '../../../lib/company-context';
 import { parseIdeaParams } from '../../../lib/idea-chat';
 import { listLibraryFeatures, type LibraryFeature } from '../../../lib/library-api';
 import { color, space } from '../../../theme/tokens';
+import { dialog } from '../../../components/v2/Dialog';
 
 export default function BriefEditorScreen() {
   const params = useLocalSearchParams<EditorParams & { id: string }>();
@@ -89,7 +90,7 @@ export default function BriefEditorScreen() {
       await addBriefToWeek(briefId, input);
       leave(format);
     } catch (e) {
-      Alert.alert('Could not save', e instanceof Error ? e.message : 'Try again.');
+      dialog.alert('Could not save', e instanceof Error ? e.message : 'Try again.');
     } finally {
       setSaving(false);
     }

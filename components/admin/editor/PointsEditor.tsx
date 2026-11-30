@@ -5,7 +5,6 @@
 // opens OverlayEditor.
 import { useEffect, useRef, useState, type JSX, type RefObject } from 'react';
 import {
-  Alert,
   Animated,
   ScrollView,
   StyleSheet,
@@ -25,6 +24,7 @@ import { Icon } from '../../ui/Icon';
 import { MediaThumb } from '../../ui/MediaThumb';
 import { PressableScale } from '../../ui/PressableScale';
 import { type OverlayEditorMode } from './OverlayEditor';
+import { dialog } from '../../v2/Dialog';
 
 /** Matches styles.section gap so drag swap distances line up. */
 const CARD_GAP = 10;
@@ -126,7 +126,7 @@ export function PointsEditor(props: {
   }
 
   function confirmDelete(id: string) {
-    Alert.alert(slideshow ? 'Delete this slide?' : 'Delete this point?', undefined, [
+    dialog.alert(slideshow ? 'Delete this slide?' : 'Delete this point?', undefined, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',

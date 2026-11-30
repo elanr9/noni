@@ -6,7 +6,6 @@
 // to the system picker when photo access is denied.
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   Image,
   ScrollView,
   StyleSheet,
@@ -33,6 +32,7 @@ import { Button } from '../../ui/Button';
 import { Icon } from '../../ui/Icon';
 import { PressableScale } from '../../ui/PressableScale';
 import { Sheet, SkeletonCard } from '../shared';
+import { dialog } from '../../v2/Dialog';
 
 const PAGE_SIZE = 60;
 const TILE_GAP = 8;
@@ -215,7 +215,7 @@ export function CameraRollSheet({
       const media = await localFromRollTile(tile);
       onPick({ source: 'local', media, saveToLibrary, library: libraryDetails });
     } catch (e) {
-      Alert.alert(`Could not read the ${noun}`, e instanceof Error ? e.message : 'Try again');
+      dialog.alert(`Could not read the ${noun}`, e instanceof Error ? e.message : 'Try again');
     } finally {
       setConfirming(false);
     }
@@ -259,7 +259,7 @@ export function CameraRollSheet({
       setLibraryTitle('');
       setLibraryDescription('');
     } catch (e) {
-      Alert.alert('Could not add to the library', e instanceof Error ? e.message : 'Try again');
+      dialog.alert('Could not add to the library', e instanceof Error ? e.message : 'Try again');
     } finally {
       setAdding(false);
     }
@@ -293,7 +293,7 @@ export function CameraRollSheet({
   );
 
   function confirmRemove(item: MediaLibraryItem) {
-    Alert.alert(
+    dialog.alert(
       `Remove this ${noun}?`,
       'It leaves the shared library for everyone. Posts already using it keep their copy.',
       [
@@ -306,7 +306,7 @@ export function CameraRollSheet({
             void removeFromMediaLibrary(item)
               .then(() => onLibraryChange(library.filter((i) => i.id !== item.id)))
               .catch((e: unknown) =>
-                Alert.alert('Could not remove', e instanceof Error ? e.message : 'Try again'),
+                dialog.alert('Could not remove', e instanceof Error ? e.message : 'Try again'),
               )
               .finally(() => setRemovingId(null));
           },

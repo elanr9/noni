@@ -6,10 +6,10 @@
  * user's own rows in user_blocks (migration 179); screens hide what comes
  * from a blocked person or company.
  */
-import { ActionSheetIOS, Alert, Platform } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { create } from 'zustand';
 
+import { dialog } from '../components/v2/Dialog';
 import { toast } from '../components/v2/Toast';
 import { supabase } from './supabase';
 
@@ -88,22 +88,6 @@ export async function unblock(id: string): Promise<void> {
   state.set(state.blocks.filter((b) => b.id !== id));
 }
 
-/** Native list of choices; works above any open sheet. */
-function choose(title: string | undefined, options: { label: string; danger?: boolean; onPress: () => void }[]): void {
-  if (Platform.OS === 'ios') {
-    const danger = options.findIndex((o) => o.danger);
-    ActionSheetIOS.showActionSheetWithOptions(
-      { title, options: [...options.map((o) => o.label), 'Cancel'], cancelButtonIndex: options.length, destructiveButtonIndex: danger >= 0 ? danger : undefined },
-      (i) => options[i]?.onPress(),
-    );
-    return;
-  }
-  Alert.alert(title ?? 'Report', undefined, [
-    ...options.map((o) => ({ text: o.label, style: o.danger ? ('destructive' as const) : ('default' as const), onPress: o.onPress })),
-    { text: 'Cancel', style: 'cancel' as const },
-  ]);
-}
-
 function done(message: string): void {
   void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
   toast.success(message);
@@ -119,7 +103,7 @@ export type ReportTarget = {
 };
 
 function askReason(t: ReportTarget): void {
-  choose(
+  dialog.choose(
     'Report',
     REPORT_REASONS.map((r) => ({
       label: r.label,
@@ -152,8 +136,9 @@ export function openReport(t: ReportTarget): void {
     askReason(t);
     return;
   }
-  choose(undefined, [
-    { label: 'Report', onPress: () => askReason(t) },
-    { label: `Block ${t.block?.label || 'them'}`, danger: true, onPress: () => runBlock(t) },
+  const name = t.block?.label?.trim();
+  dialog.choose(name || undefined, [
+    { label: 'Report', icon: 'flag', tone: 'amber', onPress: () => askReason(t) },
+    { label: name ? 'Block' : 'Block them', icon: 'block', danger: true, onPress: () => runBlock(t) },
   ]);
 }

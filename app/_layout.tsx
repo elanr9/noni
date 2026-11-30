@@ -12,6 +12,7 @@ import { ConfigErrorScreen } from '../components/Screen';
 import { ICON_FONT_FILES } from '../components/v2/Icon';
 import { CompanyOverlays } from '../components/shared';
 import { SupportSheet } from '../components/shared/SupportSheet';
+import { DialogHost } from '../components/v2/Dialog';
 import { ToastHost } from '../components/v2/Toast';
 import { AuthProvider } from '../lib/auth';
 import { CompanyProvider } from '../lib/company-context';
@@ -92,6 +93,7 @@ function App() {
             <CompanyOverlays />
             <SupportSheet />
             <ToastHost />
+            <DialogHost />
           </CompanyProvider>
         </AuthProvider>
       </ShareIntentProvider>

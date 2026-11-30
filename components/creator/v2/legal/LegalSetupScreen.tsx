@@ -3,7 +3,7 @@
 // per page. Coming back later opens on the review page, where any line can be
 // changed. Data comes in as props; the route loads and saves.
 import { useMemo, useState } from 'react';
-import { FlatList, KeyboardAvoidingView, Linking, Platform, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, KeyboardAvoidingView, Linking, Platform, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -166,22 +166,32 @@ export function LegalSetupScreen({ initial, completed, identityStatus, identityR
             </Press>
           ) : null}
         </View>
-        <View style={{ height: 4, marginHorizontal: 20, borderRadius: radius.pill, backgroundColor: color.grey1 }}>
-          <View style={{ width: `${Math.round(share * 100)}%`, height: 4, borderRadius: radius.pill, backgroundColor: color.blue }} />
-        </View>
+        {step !== 'done' ? (
+          <View style={{ height: 4, marginHorizontal: 20, borderRadius: radius.pill, backgroundColor: color.grey1 }}>
+            <View style={{ width: `${Math.round(share * 100)}%`, height: 4, borderRadius: radius.pill, backgroundColor: color.blue }} />
+          </View>
+        ) : null}
       </View>
 
       <Animated.View key={step} entering={FadeIn.duration(180)} style={{ flex: 1, paddingHorizontal: 20, paddingTop: 24 }}>
         {step === 'done' ? (
-          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-            <Animated.View entering={FadeIn.duration(180)} style={{ width: 72, height: 72, borderRadius: radius.pill, backgroundColor: color.greenTint, alignItems: 'center', justifyContent: 'center', marginBottom: 20 }}>
-              <Icon name="check" size={38} weight={700} color={color.green} />
-            </Animated.View>
-            <Text style={[text.title, { fontSize: 28, lineHeight: 34 }]}>{TITLE.done}</Text>
+          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 24 }}>
+            <View style={{ width: 132, height: 132, borderRadius: 40, backgroundColor: color.greenTint, alignItems: 'center', justifyContent: 'center', marginBottom: 28 }}>
+              <Icon name={idState === 'verified' ? 'verified' : 'check'} size={64} weight={700} color={color.green} />
+            </View>
+            <Text style={{ fontSize: 30, lineHeight: 36, fontWeight: '800', letterSpacing: -0.7, color: color.ink, textAlign: 'center' }}>{idState === 'verified' ? "You're verified" : TITLE.done}</Text>
+            <View style={{ alignSelf: 'stretch', marginTop: 28, paddingHorizontal: 16, borderRadius: radius.card, backgroundColor: color.grey1 }}>
+              {[`${d.firstName.trim()} ${d.lastName.trim()}`.trim(), addressLine(d), idState === 'verified' ? 'Photo ID and selfie' : ''].filter(Boolean).map((line, i) => (
+                <Animated.View key={line} entering={FadeIn.duration(260).delay(160 + i * 140)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, borderTopWidth: i ? 1 : 0, borderTopColor: color.grey2 }}>
+                  <Icon name="check_circle" size={22} color={color.green} />
+                  <Text numberOfLines={1} style={[text.row, { flex: 1 }]}>{line}</Text>
+                </Animated.View>
+              ))}
+            </View>
           </View>
         ) : (
           <>
-            <Text style={[text.title, { fontSize: 28, lineHeight: 34, marginBottom: 20 }]}>{TITLE[step]}</Text>
+            <Text style={[text.title, { fontSize: 28, lineHeight: 34, marginBottom: 20 }]}>{step === 'identity' && busy ? 'Checking your ID' : TITLE[step]}</Text>
 
             {step === 'name' ? (
               <>
@@ -278,7 +288,13 @@ export function LegalSetupScreen({ initial, completed, identityStatus, identityR
               </>
             ) : null}
 
-            {step === 'identity' ? (
+            {step === 'identity' && busy ? (
+              <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 48 }}>
+                <View style={{ width: 132, height: 132, borderRadius: 40, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' }}>
+                  <ActivityIndicator size="large" color={color.blue} />
+                </View>
+              </View>
+            ) : step === 'identity' ? (
               <>
                 <Line icon="badge" value="Photo ID" />
                 <Line icon="photo_camera" value="Selfie" />

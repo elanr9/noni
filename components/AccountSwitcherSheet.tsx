@@ -1,4 +1,4 @@
-import { Alert, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { useAuth } from '../lib/auth';
 import type { StoredAccount } from '../lib/accounts';
@@ -12,6 +12,7 @@ import { color, radius, type } from '../theme/tokens';
 import { Icon, type IconName } from './ui/Icon';
 import { PressableScale } from './ui/PressableScale';
 import { SheetShell } from './ui/SheetShell';
+import { dialog } from './v2/Dialog';
 
 function roleLabel(role: string): string {
   if (role === 'campaign_manager') return 'Campaign manager';
@@ -142,7 +143,7 @@ export function AccountSwitcherSheet({
       onClose();
       await setActiveMode(mode);
     } catch (e) {
-      Alert.alert(
+      dialog.alert(
         'Could not switch',
         e instanceof Error ? e.message : 'Try again.',
       );
@@ -158,7 +159,7 @@ export function AccountSwitcherSheet({
       onClose();
       await switchAccount(account.userId);
     } catch (e) {
-      Alert.alert(
+      dialog.alert(
         'Could not switch',
         e instanceof Error ? e.message : 'Try signing in again.',
         /sign in again/i.test(e instanceof Error ? e.message : '')
@@ -181,7 +182,7 @@ export function AccountSwitcherSheet({
       onClose();
       await enableCreatorMode();
     } catch (e) {
-      Alert.alert(
+      dialog.alert(
         'Could not continue',
         e instanceof Error ? e.message : 'Try again.',
       );

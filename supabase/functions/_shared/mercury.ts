@@ -98,6 +98,7 @@ export async function callProxy<T = unknown>(
   path: string,
   method: 'GET' | 'POST',
   body?: Record<string, unknown>,
+  timeoutMs: number = PROXY_TIMEOUT_MS,
 ): Promise<T> {
   const { url, secret } = proxyConfig();
   if (!path.startsWith('/')) throw new Error(`proxy path must start with "/": ${path}`);
@@ -112,7 +113,7 @@ export async function callProxy<T = unknown>(
         Accept: 'application/json',
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(PROXY_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (cause) {
     // DNS failure, TLS failure, timeout, proxy down. Status 0 marks it

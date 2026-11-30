@@ -2,7 +2,7 @@
 // Story, slideshow and reel: canvas steps, Details, Review, and the sheets.
 
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 
 import type { BriefKind, BriefMediaFormat, WeekBrief } from '../../../../lib/briefs-api';
@@ -28,6 +28,7 @@ import { DetailsStep } from './DetailsStep';
 import { ReviewScreen } from './ReviewScreen';
 import type { DeckIdea } from '../../../../lib/deck-ai';
 import { slideFilled, useBriefEditor } from './useBriefEditor';
+import { dialog } from '../../../v2/Dialog';
 
 export interface BriefEditorProps {
   briefId: string;
@@ -87,7 +88,7 @@ export function BriefEditor(props: BriefEditorProps) {
       const pics = slide?.pics ?? [];
       E.patchAt(at, { pics: [...pics, { id: `p${Date.now().toString(36)}`, src, box: { x: 0.5, y: 0.62 - pics.length * 0.04, w: 0.5 } }] });
     } catch (e) {
-      Alert.alert('Could not add the picture', e instanceof Error ? e.message : 'Try again.');
+      dialog.alert('Could not add the picture', e instanceof Error ? e.message : 'Try again.');
     }
   };
 
@@ -253,7 +254,7 @@ export function BriefEditor(props: BriefEditorProps) {
                   c
                     ? undefined
                     : () =>
-                        Alert.alert(`Delete clip ${i}?`, s.text.trim() ? `"${s.text.trim()}"` : undefined, [
+                        dialog.alert(`Delete clip ${i}?`, s.text.trim() ? `"${s.text.trim()}"` : undefined, [
                           { text: 'Cancel', style: 'cancel' },
                           { text: 'Delete', style: 'destructive', onPress: () => E.removePoint(i) },
                         ])

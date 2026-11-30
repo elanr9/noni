@@ -10,7 +10,7 @@
 //   { kind: 'fill', text }         -> generate from the idea
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { useAuth } from '../../lib/auth';
 import { listPostTypes, type BriefFormat, type PostType } from '../../lib/briefs-api';
@@ -35,6 +35,7 @@ import {
   itemCardModel,
   ourPostCardModel,
 } from './LibraryItemCard';
+import { dialog } from '../v2/Dialog';
 
 export type LibraryPick =
   | { kind: 'copy'; briefId: string; sourceKind: 'idea' | 'example' }
@@ -203,7 +204,7 @@ export function LibraryPickerSheet({
         setRows(items.map((item): Row => ({ kind: 'item', item })));
       }
     } catch (e) {
-      Alert.alert('Could not load', e instanceof Error ? e.message : 'Try again');
+      dialog.alert('Could not load', e instanceof Error ? e.message : 'Try again');
     } finally {
       setLoading(false);
     }

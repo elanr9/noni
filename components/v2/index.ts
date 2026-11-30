@@ -3,6 +3,7 @@ export { Button, TextButton, type ButtonProps, type ButtonVariant } from './Butt
 export { Card, Empty, type CardProps } from './Card';
 export { Chip, type ChipProps } from './Chip';
 export { Chips, type ChipsProps } from './Chips';
+export { dialog, DialogHost, type DialogButton, type DialogOption } from './Dialog';
 export { Field, type FieldProps } from './Field';
 export { FilterButton, type FilterButtonProps } from './FilterButton';
 export { tap } from './haptics';

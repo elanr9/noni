@@ -115,6 +115,22 @@ async function sweepCompleted(
       continue;
     }
     swept += 1;
+    // One bank account covers every company the creator works with: carry it
+    // to their other wallets that are still waiting.
+    const { error: othersError } = await admin
+      .from('creator_wallets')
+      .update({
+        mercury_invite_status: 'completed',
+        mercury_recipient_id: invite.recipientId,
+        mercury_onboarded_at: new Date().toISOString(),
+        payout_ready: true,
+        payout_rail: 'mercury',
+        mercury_onboarding_url: null,
+      })
+      .eq('creator_id', wallet.creator_id)
+      .eq('payout_ready', false)
+      .neq('id', wallet.id);
+    if (othersError) failures.push(`${wallet.creator_id} (other companies): ${othersError.message}`);
   }
 
   return {

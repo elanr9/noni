@@ -3,7 +3,7 @@
 // the web, so the app only confirms the name and teaches the loop, then lands
 // the manager on the temporary Setup tab.
 import { useEffect, useState } from 'react';
-import { Alert, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
 import { OnboardingShell } from './_shell';
@@ -14,6 +14,7 @@ import { TextField } from '../../components/ui/TextField';
 import { useAuth } from '../../lib/auth';
 import { completeOnboarding, getCompany, saveCreatorBasics } from '../../lib/onboarding';
 import { color, radius, space, type } from '../../theme/tokens';
+import { dialog } from '../../components/v2/Dialog';
 
 const TOTAL_STEPS = 4;
 
@@ -89,7 +90,7 @@ export default function ManagerOnboarding() {
       router.replace('/(admin)/(tabs)/setup');
     } catch (e) {
       setBusy(false);
-      Alert.alert('Could not save', e instanceof Error ? e.message : 'Try again');
+      dialog.alert('Could not save', e instanceof Error ? e.message : 'Try again');
     }
   }
 

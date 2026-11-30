@@ -5,7 +5,6 @@ import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useState, type JSX } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Image,
   Modal,
@@ -20,6 +19,7 @@ import { listMediaLibrary, type MediaLibraryItem } from '../../../../lib/media-l
 import { toast } from '../../../v2/Toast';
 import { color, editor, editorType, radius } from '../../../../theme/v2';
 import { Icon, Press } from '../../../v2';
+import { dialog } from '../../../v2/Dialog';
 
 export type PicturePick = {
   localUri: string | null;
@@ -71,7 +71,7 @@ export function PicturePickerSheet(props: {
         height: asset.height > 0 ? asset.height : null,
       });
     } catch (e) {
-      Alert.alert('Could not open your photos', e instanceof Error ? e.message : 'Try again');
+      dialog.alert('Could not open your photos', e instanceof Error ? e.message : 'Try again');
     } finally {
       setBusy(false);
     }

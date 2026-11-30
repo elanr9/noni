@@ -119,32 +119,50 @@ export function paidBetween(payouts: Payout[], from: Date, to: Date): number {
   }, 0);
 }
 
-type PayoutSetupResponse = { success?: boolean; already_set_up?: boolean; ready?: boolean; message?: string; error?: string };
+type PayoutSetupResponse = { success?: boolean; already_set_up?: boolean; ready?: boolean; message?: string; error?: string; code?: string };
 
-async function invokePayoutFunction(name: 'mercury-create-invite' | 'mercury-verify-onboarding'): Promise<PayoutSetupResponse> {
-  const { data, error } = await supabase.functions.invoke(name, { body: {} });
+/** Why bank setup did not start: no campaign yet, legal details missing, or the bank side is down. */
+export type PayoutSetupCode = 'no_campaign' | 'legal_required' | 'unavailable' | 'rejected';
+
+export class PayoutSetupError extends Error {
+  readonly code: PayoutSetupCode | null;
+  constructor(message: string, code?: string | null) {
+    super(message);
+    this.name = 'PayoutSetupError';
+    this.code = code === 'no_campaign' || code === 'legal_required' || code === 'unavailable' || code === 'rejected' ? code : null;
+  }
+}
+
+async function invokePayoutFunction(name: 'mercury-create-invite' | 'mercury-verify-onboarding', payload: Record<string, unknown> = {}): Promise<PayoutSetupResponse> {
+  const { data, error } = await supabase.functions.invoke(name, { body: payload });
   if (!error) return (data ?? {}) as PayoutSetupResponse;
   if (error instanceof FunctionsHttpError) {
-    try {
-      const body = (await (error.context as Response).json()) as PayoutSetupResponse;
-      // verify-onboarding answers "start setup first" as a 400 with a message.
-      if (body.message && !body.error) return body;
-      throw new Error(body.error ?? body.message ?? 'Payout setup is unavailable right now. Try again shortly.');
-    } catch (e) {
-      if (e instanceof Error && e.message) throw e;
-    }
+    const body = (await (error.context as Response).json().catch(() => null)) as PayoutSetupResponse | null;
+    // verify-onboarding answers "start setup first" as a 400 with a message.
+    if (body?.message && !body.error) return body;
+    throw new PayoutSetupError(body?.error ?? body?.message ?? 'Bank setup is down. Try again soon.', body?.code);
   }
-  throw new Error('Could not reach Noni. Check your connection and try again.');
+  throw new PayoutSetupError('Could not reach Noni. Check your connection.');
 }
 
 /**
  * Starts bank setup: Mercury emails the creator a secure link to add their
- * bank and tax details. Safe to call again; it sends a fresh link.
+ * bank and tax details. Safe to call again; it sends a fresh link. One setup
+ * covers every company the creator works with.
  * Resolves with whether the creator is already set up.
  */
 export async function startPayoutSetup(): Promise<{ alreadySetUp: boolean }> {
   const res = await invokePayoutFunction('mercury-create-invite');
   return { alreadySetUp: res.already_set_up === true };
+}
+
+/**
+ * A bank that is already set up is carried to a company joined since. Never
+ * starts a setup and never sends an email. Resolves true when that happened.
+ */
+export async function carryPayoutSetup(): Promise<boolean> {
+  const res = await invokePayoutFunction('mercury-create-invite', { reuse_only: true });
+  return res.already_set_up === true;
 }
 
 /** After the creator finishes Mercury's form: confirms it and marks them payable. */

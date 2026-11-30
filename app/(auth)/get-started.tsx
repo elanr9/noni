@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
@@ -44,6 +43,7 @@ import { useAuth } from '../../lib/auth';
 import { hasNoniAccount, routeAfterSignIn, signInWithGoogle } from '../../lib/auth-session';
 import { languageLabel, MAX_LANGUAGES } from '../../lib/marketplace';
 import { color, motion, radius } from '../../theme/v2';
+import { dialog } from '../../components/v2/Dialog';
 
 /**
  * Get Started: a creator makes their profile in a chat with Noni, inside the
@@ -481,7 +481,7 @@ export default function GetStartedScreen() {
       // The session change above takes it from here.
       await signInWithGoogle();
     } catch (e) {
-      Alert.alert('Sign in failed', e instanceof Error ? e.message : 'Could not sign in with Google');
+      dialog.alert('Sign in failed', e instanceof Error ? e.message : 'Could not sign in with Google');
     } finally {
       setBusy(false);
     }

@@ -3,7 +3,6 @@
 // demand. Screenshots live on brief_segments keyed by talking_point_index.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   ScrollView,
   StyleSheet,
   Text,
@@ -123,6 +122,7 @@ import {
 } from '../../../lib/post-fill';
 import { supabase } from '../../../lib/supabase';
 import { color, radius, radiusAdmin, space, type } from '../../../theme/tokens';
+import { dialog } from '../../../components/v2/Dialog';
 
 /** What save must re-derive segments for: points, hook, or type changed. */
 function deriveSnapshot(params: {
@@ -417,7 +417,7 @@ export default function PostEditorScreen() {
         if (complete) setSummaryMode('view');
 
       } catch (e) {
-        Alert.alert(
+        dialog.alert(
           'Could not load',
           e instanceof Error ? e.message : 'Try again',
         );
@@ -588,12 +588,12 @@ export default function PostEditorScreen() {
         index,
       });
       if (result.kind === 'kill') {
-        Alert.alert('Generation refused', result.kill_reason);
+        dialog.alert('Generation refused', result.kill_reason);
         return;
       }
       applyRegenResult(result);
     } catch (e) {
-      Alert.alert(
+      dialog.alert(
         'Could not regenerate',
         e instanceof Error ? e.message : 'Try again',
       );
@@ -791,7 +791,7 @@ export default function PostEditorScreen() {
       setTimeout(() => setSavedFlash(false), 1600);
       return true;
     } catch (e) {
-      Alert.alert('Save failed', e instanceof Error ? e.message : 'Try again');
+      dialog.alert('Save failed', e instanceof Error ? e.message : 'Try again');
       return false;
     } finally {
       setSaving(false);
@@ -853,13 +853,13 @@ export default function PostEditorScreen() {
         companyId: profile.active_company_id,
       });
       if (result.kind === 'kill') {
-        Alert.alert('Generation refused', result.kill_reason);
+        dialog.alert('Generation refused', result.kill_reason);
         return;
       }
       setPortSheet(null);
       router.push(`/(admin)/post/${slotId}`);
     } catch (e) {
-      Alert.alert(
+      dialog.alert(
         'Could not make that version',
         e instanceof Error ? e.message : 'Try again',
       );
@@ -890,7 +890,7 @@ export default function PostEditorScreen() {
         },
       });
       if (result.kind === 'kill') {
-        Alert.alert('Generation refused', result.kill_reason);
+        dialog.alert('Generation refused', result.kill_reason);
         return;
       }
       if (source.kind === 'idea') {
@@ -906,7 +906,7 @@ export default function PostEditorScreen() {
       flashPlacedNote(result.placedScreenshots);
       setReloadNonce((n) => n + 1);
     } catch (e) {
-      Alert.alert(
+      dialog.alert(
         'Could not fill this post',
         e instanceof Error ? e.message : 'Try again',
       );
@@ -925,7 +925,7 @@ export default function PostEditorScreen() {
       setLibraryOpen(false);
       setReloadNonce((n) => n + 1);
     } catch (e) {
-      Alert.alert('Could not fill this post', e instanceof Error ? e.message : 'Try again');
+      dialog.alert('Could not fill this post', e instanceof Error ? e.message : 'Try again');
     } finally {
       setPortBusyId(null);
     }
@@ -1005,7 +1005,7 @@ export default function PostEditorScreen() {
     if (!profile || !id) return;
     const rows = await ensureSegmentsDerived();
     if (rows.length === 0) {
-      Alert.alert('Save first', 'Could not prepare clips for screenshots.');
+      dialog.alert('Save first', 'Could not prepare clips for screenshots.');
       return;
     }
     setShotPickerIndex(pointIndex);
@@ -1038,7 +1038,7 @@ export default function PostEditorScreen() {
       setSegments(restyled);
     } catch (e) {
       setTextStyle(previous);
-      Alert.alert('Could not change text style', e instanceof Error ? e.message : 'Try again');
+      dialog.alert('Could not change text style', e instanceof Error ? e.message : 'Try again');
     } finally {
       setTextStyleBusy(false);
     }
@@ -1071,7 +1071,7 @@ export default function PostEditorScreen() {
     if (!profile || !id) return;
     const segment = await resolveSegmentForPoint(pointIndex);
     if (!segment) {
-      Alert.alert('Save the post first', 'This talking point has no clip yet.');
+      dialog.alert('Save the post first', 'This talking point has no clip yet.');
       return;
     }
     setShotBusyIndex(pointIndex);
@@ -1107,7 +1107,7 @@ export default function PostEditorScreen() {
       setOverlayMode('media');
       setOverlayIndex(pointIndex);
     } catch (e) {
-      Alert.alert(
+      dialog.alert(
         'Could not attach',
         e instanceof Error ? e.message : 'Try again',
       );
@@ -1128,7 +1128,7 @@ export default function PostEditorScreen() {
         ),
       );
     } catch (e) {
-      Alert.alert(
+      dialog.alert(
         'Could not remove',
         e instanceof Error ? e.message : 'Try again',
       );
@@ -1140,7 +1140,7 @@ export default function PostEditorScreen() {
   async function openOverlay(pointIndex: number, mode: OverlayEditorMode) {
     const rows = await ensureSegmentsDerived();
     if (rows.length === 0) {
-      Alert.alert('Save first', 'Could not prepare this point.');
+      dialog.alert('Save first', 'Could not prepare this point.');
       return;
     }
     setOverlayMode(mode);
@@ -1152,7 +1152,7 @@ export default function PostEditorScreen() {
     if (pointIndex === null) return;
     const segment = segmentForOverlayIndex(pointIndex);
     if (!segment) {
-      Alert.alert('No clip yet', 'Save the post so clips exist, then add text.');
+      dialog.alert('No clip yet', 'Save the post so clips exist, then add text.');
       throw new Error('No clip yet');
     }
     setOverlaySaving(true);
@@ -1185,7 +1185,7 @@ export default function PostEditorScreen() {
         );
       }
     } catch (e) {
-      Alert.alert(
+      dialog.alert(
         'Could not save overlay',
         e instanceof Error ? e.message : 'Try again',
       );
@@ -1239,7 +1239,7 @@ export default function PostEditorScreen() {
       await markBriefComplete(id);
       router.back();
     } catch (e) {
-      Alert.alert(
+      dialog.alert(
         'Could not save',
         e instanceof Error ? e.message : 'Try again',
       );
@@ -1262,7 +1262,7 @@ export default function PostEditorScreen() {
 
   /** Wipe this post back to an empty slot in its week, then leave. */
   function confirmDeletePost() {
-    Alert.alert(
+    dialog.alert(
       'Delete this post?',
       'The slot stays in the week but everything in it is cleared. Clips and slides go too.',
       [
@@ -1283,7 +1283,7 @@ export default function PostEditorScreen() {
       await clearBrief(id);
       router.back();
     } catch (e) {
-      Alert.alert('Delete failed', e instanceof Error ? e.message : 'Try again');
+      dialog.alert('Delete failed', e instanceof Error ? e.message : 'Try again');
       setSaving(false);
     }
   }

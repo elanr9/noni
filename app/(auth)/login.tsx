@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Animated,
   Dimensions,
   Easing,
@@ -20,6 +19,7 @@ import { BubbleMark } from '../../components/ui/Wordmark';
 import { appleSignInAvailable, routeAfterSignIn, signInWithApple, signInWithGoogle } from '../../lib/auth-session';
 import { PRIVACY_URL, TERMS_URL } from '../../lib/admin-settings-api';
 import { color, radius, space, type } from '../../theme/tokens';
+import { dialog } from '../../components/v2/Dialog';
 
 const { width: WIN_W, height: WIN_H } = Dimensions.get('window');
 const ROCKET_SIZE = 150;
@@ -103,7 +103,7 @@ export default function LoginScreen() {
       const signedIn = await signInWithGoogle();
       if (signedIn) await routeAfterSignIn();
     } catch (e) {
-      Alert.alert(
+      dialog.alert(
         'Sign in failed',
         e instanceof Error ? e.message : 'Could not sign in with Google',
       );
@@ -120,7 +120,7 @@ export default function LoginScreen() {
       const signedIn = await signInWithApple();
       if (signedIn) await routeAfterSignIn();
     } catch (e) {
-      Alert.alert(
+      dialog.alert(
         'Sign in failed',
         e instanceof Error ? e.message : 'Could not sign in with Apple',
       );

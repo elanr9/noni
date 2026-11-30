@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { Alert } from 'react-native';
+
 import type { CameraView } from 'expo-camera';
 import * as Brightness from 'expo-brightness';
 import { Directory, File, Paths } from 'expo-file-system';
@@ -7,6 +7,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import type { MediaAsset } from '../../../../lib/edit-document';
 import { MAX_CLIP_MS, MIN_TAKE_MS, RECORD_ARM_MS, STOP_WATCHDOG_MS } from './constants';
 import { videoAsset } from './media-assets';
+import { dialog } from '../../../v2/Dialog';
 
 export type RecorderPhase = 'idle' | 'starting' | 'recording' | 'saving';
 
@@ -155,11 +156,11 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
           const asset = await videoAsset(await keepTake(result.uri), Math.max(MIN_TAKE_MS, Date.now() - begunAt));
           onAssetRef.current(asset);
         } else if (current && mountedRef.current) {
-          Alert.alert('Clip not saved', 'Record it again.');
+          dialog.alert('Clip not saved', 'Record it again.');
         }
       } catch (e) {
         if (sessionRef.current !== session || !mountedRef.current) return;
-        Alert.alert('Recording failed', e instanceof Error ? e.message : 'Try again.');
+        dialog.alert('Recording failed', e instanceof Error ? e.message : 'Try again.');
       } finally {
         if (sessionRef.current === session) {
           clearTimers();
@@ -192,7 +193,7 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
       setStartedAt(null);
       setPhase('idle');
       void restoreBrightness();
-      Alert.alert('Camera stalled', 'Record it again.');
+      dialog.alert('Camera stalled', 'Record it again.');
     }, STOP_WATCHDOG_MS + stopIn);
   }, [cameraRef, clearTimers, restoreBrightness, setPhase]);
 

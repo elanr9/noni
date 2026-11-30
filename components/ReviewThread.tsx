@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   StyleSheet,
   Text,
   TextInput,
@@ -11,6 +10,7 @@ import {
 import { borderWidth, color, radius, type } from '../theme/tokens';
 import { PressableScale } from './ui/PressableScale';
 import type { ReviewEvent } from '../lib/review-events';
+import { dialog } from './v2/Dialog';
 
 /**
  * One section of an admin revision note. The admin's RevisionMode flattens
@@ -92,7 +92,7 @@ export function ReviewThread({
       await onSendComment(text);
       setDraft('');
     } catch (e) {
-      Alert.alert(
+      dialog.alert(
         'Could not send',
         e instanceof Error ? e.message : 'Try again',
       );
