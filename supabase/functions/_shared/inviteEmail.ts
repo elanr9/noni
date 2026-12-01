@@ -68,7 +68,7 @@ export function inviteEmail(input: {
       preview:
         role === 'campaign_manager'
           ? `Get the app and sign in as ${email} to start.`
-          : `Get the app, sign in as ${email} and see your first brief.`,
+          : `Get the app and sign in as ${email} to start.`,
       heading:
         role === 'campaign_manager'
           ? `You're invited to manage ${companyName}`
@@ -80,15 +80,14 @@ export function inviteEmail(input: {
           : 'You get briefs that tell you exactly what to film, you post on your own account, and you get paid for every post that goes live.',
       ],
       cta: getApp,
-      steps: [
-        APP_STORE_URL
-          ? 'Download Noni on your iPhone.'
-          : 'Open this on your iPhone and install Noni through TestFlight, Apple\'s app for beta apps.',
-        `Sign in with Google as ${email}.`,
-        role === 'campaign_manager'
-          ? `You land in ${companyName}, ready to go.`
-          : `You land in ${companyName} with your first brief.`,
-      ],
+      steps: APP_STORE_URL
+        ? ['Download Noni on your iPhone.', `Sign in with Google as ${email}.`]
+        : [
+            'Open this email on your iPhone and tap Get the Noni app.',
+            'Get TestFlight from the App Store. It is Apple\'s free app for apps in beta, and Noni installs through it.',
+            'Come back and tap Install Noni.',
+            `Open Noni and sign in with Google as ${email}.`,
+          ],
       secondary: {
         lead: 'Already use Noni with this email?',
         label: 'Accept the invite here',
