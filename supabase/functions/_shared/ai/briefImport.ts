@@ -251,8 +251,10 @@ export const SETTLE_SCHEMA = obj({
 });
 
 export const PITCH_SCHEMA = obj({
-  // The plan comes first, so the batch is spread before a single post is written.
+  // The plan comes first, so the batch is spread before a single post is written:
+  // every situation with its route to the product, then the ones struck out as another one reworded.
   situations: strs,
+  cut: strs,
   posts: {
     type: 'array',
     items: obj({
@@ -303,7 +305,7 @@ export const CHECK_SCHEMA = obj({
   unsupported: { type: 'array', items: obj({ text: str, problem: str }) },
 });
 
-type RawPitch = { situations?: string[]; posts: Array<Partial<ImportPost> & { hook_style?: string }> };
+type RawPitch = { situations?: string[]; cut?: string[]; posts: Array<Partial<ImportPost> & { hook_style?: string }> };
 type RawSettle = { product: string; audience: string; tone: string; drop_rules: string[]; drop_facts: string[]; gaps: { question: string; why: string }[] };
 type RawScript = Script & { angle: string; hooks: HookOption[]; questions?: string[] };
 type RawCheck = { breaks: { rule: string; problem: string; fix: string }[]; unsupported: { text: string; problem: string }[] };
@@ -817,7 +819,8 @@ Every post has to be able to obey every rule of the brief. If a rule says someth
 Variety is the job. These posts go to a roster of creators who all post in the same weeks, to the same audience. A viewer who sees three of them must not feel they saw the same video three times. A batch fails when it is five ideas told six ways each.
 
 A post is a situation, a product moment, a format and a way of telling it. Two posts are the same post when they share the situation and the turn, however different the opening line is. So:
-- Situations. A situation is one pain in one kind of moment in one kind of life ("fronted the deposit and now chasing five friends", "9am sleep after a night shift with the neighbour mowing"). Plan them first, in "situations": one short label each, as many different ones as the brief's audience really lives. Go wide before you go deep: every pain, pillar and theme the brief names, then the ones it did not think of that its audience would know at once, across different lives, ages, homes, jobs, times of day and times of year. No more than two posts may sit on one situation, and those two must differ in format and in what happens on screen.
+- Situations. A situation is one pain in one kind of moment in one kind of life ("fronted the deposit and now chasing five friends", "9am sleep after a night shift with the neighbour mowing"). Plan them first, in "situations": one line each, as many different ones as the brief's audience really lives, written as "the situation > what the product does in it > how it is told" ("fronted the deposit, chasing five friends > it shows who still owes > a reaction to the group chat screenshot"). Go wide before you go deep: every pain, pillar and theme the brief names, then the ones it did not think of that its audience would know at once, across different lives, ages, homes, jobs, times of day and times of year. No more than two posts may sit on one situation, and those two must differ in format and in what happens on screen.
+- Then strike out. Read your plan back as the brand would. Two lines are the same post when the pain and what the product does in it are the same, whatever the person, the place or the opening: "new parent can't sleep > a story plays" and "student can't sleep > a story plays" are one post. Put every line that is another line reworded in "cut", copied exactly, and keep the stronger of the two. Write no post for a line you cut. What is left is the batch.
 - Product moments. The product is more than one thing the brief says about it. Spread the posts across everything the brief says it does, so the turn is not the same sentence in every post. When the brief demands one line in every post, the line is the same but the way each post arrives at it is not: a different thing the product did, in a different moment.
 - Ways of telling it. Use many: a story told straight to camera, a confession, a skit where the creator plays two people, a reaction to a real message or screenshot, a walk through of the screen, a list, a before and after, a ranking, things I no longer do, an unpopular opinion, a letter to one kind of person, a moment filmed as it happens with a few words over it. No way of telling it carries more than a fifth of the batch.
 - Openings. Many kinds: a confession, a question, a point of view, a result first, a mistake, a number the brief gives, a line of dialogue, a callout to one kind of person, a comparison with the old way, something shown before a word is said, a story that starts in the middle. No kind opens more than a fifth of the batch, and no two posts open on the same sentence shape.
@@ -825,7 +828,7 @@ A post is a situation, a product moment, a format and a way of telling it. Two p
 Be specific. "The 1am ceiling stare" is an idea; "trouble sleeping" is a topic.
 
 For every post, in this order:
-"situation": its label from your plan, copied exactly.
+"situation": the situation part of its line in your plan, before the first ">", copied exactly.
 "type": one of the four kinds above: the one this idea is whole in.
 "origin": "document", "pattern" or "new".
 "source": the name of the listed post or shape it comes from, copied exactly. Empty for a new post.
