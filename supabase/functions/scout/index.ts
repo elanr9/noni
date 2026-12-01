@@ -1,9 +1,11 @@
 // Scout: Noni finds creators for a company outside Noni. See engine.ts.
 //
-// POST { action: 'start', brief, platforms?, seeds?, min_followers?, max_followers?, want?, company_id? }
+// POST { action: 'start', brief, platforms?, seeds?, min_followers?, max_followers?, want?, company_id?, search_id? }
 //   Campaign managers for their company; the platform admin for any company
 //   (company_id). Creates the run and plans it in the background.
-//   200 { run }
+//   search_id adds the run to that saved search ("Find more"); without it the
+//   run starts a new saved search. A company gets SEARCHES_A_MONTH runs a
+//   calendar month (New York); failed runs do not count. 200 { run }
 //   `want` (words) and `filters` (values) say who the search must reach.
 // POST { action: 'tick', run_id? }
 //   Advances a run one step in the background. Cron (x-cron-secret) with no
@@ -18,6 +20,8 @@ import { cleanHandle, makePlan, tick, writeOne, type Platform, type PoolFilters 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
 const ACTIVE = ['planning', 'searching', 'enriching', 'vetting'];
+/** Each search costs about $2 to $3 of Apify, so a company gets three a month. */
+const SEARCHES_A_MONTH = 3;
 type Body = {
   action?: string;
   company_id?: string;
@@ -31,6 +35,7 @@ type Body = {
   want?: string;
   filters?: PoolFilters;
   creator_id?: string;
+  search_id?: string;
 };
 
 const strings = (v: unknown, allowed: string[]) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && allowed.includes(x)) : []);
@@ -91,12 +96,21 @@ Deno.serve(async (req) => {
     .order('created_at', { ascending: false }).limit(1).maybeSingle();
   if (active) return jsonResponse({ run: active, started: false });
 
-  // One search per company: it runs once, from what the company told Noni,
-  // and the company works through who it found. Only Noni runs another.
   if (!caller.platformAdmin) {
+    // The month starts at midnight in New York, not 7pm the day before.
+    const [m, y] = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'numeric', year: 'numeric' }).format(new Date()).split('/').map(Number);
+    const month = new Date(Date.UTC(y, m - 1, 1, 5)).toISOString();
     const { count } = await admin.from('scout_runs').select('id', { count: 'exact', head: true })
-      .eq('company_id', companyId).eq('status', 'done');
-    if ((count ?? 0) > 0) return jsonResponse({ error: 'Your search is done.' }, 429);
+      .eq('company_id', companyId).neq('status', 'failed').gte('created_at', month);
+    if ((count ?? 0) >= SEARCHES_A_MONTH) return jsonResponse({ error: 'No searches left this month.' }, 429);
+  }
+
+  // Find more: the run joins a saved search of this company.
+  let searchId: string | null = null;
+  if (body.search_id) {
+    const { data: head } = await admin.from('scout_runs').select('id, search_id, company_id').eq('id', body.search_id).maybeSingle();
+    if (!head || head.company_id !== companyId) return jsonResponse({ error: 'Search not found' }, 404);
+    searchId = (head.search_id as string | null) ?? (head.id as string);
   }
 
   const platforms = (body.platforms ?? ['tiktok', 'instagram']).filter((p): p is Platform => p === 'tiktok' || p === 'instagram');
@@ -118,6 +132,7 @@ Deno.serve(async (req) => {
     brief,
     plan: {},
     status: 'planning',
+    search_id: searchId,
     created_by: caller.userId,
     // Held while the plan is written so the cron does not plan it twice.
     lease_until: new Date(Date.now() + 140_000).toISOString(),
@@ -134,7 +149,13 @@ Deno.serve(async (req) => {
         ...(want ? { want } : {}),
         filters,
       });
-      await admin.from('scout_runs').update({ plan, lease_until: null, updated_at: new Date().toISOString() }).eq('id', run.id);
+      await admin.from('scout_runs').update({
+        plan,
+        // A new saved search is named by its plan.
+        ...(searchId ? {} : { title: plan.title || null }),
+        lease_until: null,
+        updated_at: new Date().toISOString(),
+      }).eq('id', run.id);
       await tick(admin, run.id);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);

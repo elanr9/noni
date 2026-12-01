@@ -40,6 +40,8 @@ import { stripDashes } from '../_shared/wp8.ts';
 export type Platform = 'tiktok' | 'instagram';
 
 export type ScoutPlan = {
+  /** 2 to 4 words naming who this search finds; the saved search's name. */
+  title?: string;
   ideal: string;
   tiktok_queries: string[];
   tiktok_hashtags: string[];
@@ -483,6 +485,7 @@ const PLAN_SYSTEM = `You plan a creator search for a UGC marketplace. A company 
 
 From the company and the brief, write searches that together surface all three kinds on TikTok and Instagram. Spread the terms: some for each kind, each term reaching different people. Cover the natural variations of the niche (levels, divisions, men's and women's, roles, seasons) rather than repeating one idea.
 
+- title: 2 to 4 plain words naming who this search finds, as a short list label ("College soccer players", "Recruiting parents", "Sorority girls"). No punctuation.
 - ideal: one plain sentence describing the person to find (who they are and what they post), 25 words at most.
 - tiktok_queries: 10 to 12 search phrases a real poster in this niche would have in their captions or that TikTok search would match to their videos. Phrases people actually type, not marketing words. Example for a study app: "study with me", "finals week routine", "ugc creator student".
 - tiktok_hashtags: 8 to 10 hashtags without the #, specific to the niche, not giant generic tags like fyp or viral.
@@ -504,8 +507,9 @@ When a "Must be" line is given, every term has to reach those people and nobody 
 const PLAN_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['ideal', 'tiktok_queries', 'tiktok_hashtags', 'instagram_hashtags', 'account_queries', 'topics', 'min_followers', 'max_followers'],
+  required: ['title', 'ideal', 'tiktok_queries', 'tiktok_hashtags', 'instagram_hashtags', 'account_queries', 'topics', 'min_followers', 'max_followers'],
   properties: {
+    title: { type: 'string' },
     ideal: { type: 'string' },
     tiktok_queries: { type: 'array', items: { type: 'string' } },
     tiktok_hashtags: { type: 'array', items: { type: 'string' } },
@@ -557,6 +561,7 @@ export async function makePlan(
   });
   const uniq = (xs: string[], n: number) => [...new Set(xs.map((x) => x.trim()).filter(Boolean))].slice(0, n);
   return {
+    title: stripDashes(data.title ?? '').replace(/[.,;:!?"]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 40),
     ideal: stripDashes(data.ideal).slice(0, 240),
     tiktok_queries: opts.platforms.includes('tiktok') ? uniq(data.tiktok_queries.map((q) => q.toLowerCase().slice(0, 60)), Math.min(MAX_TIKTOK_QUERIES, size.ttQueries)) : [],
     tiktok_hashtags: opts.platforms.includes('tiktok') ? uniq(data.tiktok_hashtags.map(tag), Math.min(MAX_TIKTOK_HASHTAGS, size.ttTags)) : [],
