@@ -5,7 +5,8 @@ import { expect } from 'jsr:@std/expect@1';
 import { zipSync } from 'npm:fflate@0.8.2';
 
 import type { AdminClient, GenerateArgs } from './briefEngine.ts';
-import { arrayItemScanner, type ImportDeps, type ImportPost, type ImportRules, ImportUnreadableError, liftRules, listInput, listPosts, tidyPosts, writeImport } from './briefImport.ts';
+import { allowedTypes, arrayItemScanner, type ImportDeps, type ImportGenerate, type ImportPost, ImportUnreadableError, pitchInput, pitchPosts, planUnderstanding, postTarget, readBrief, readUnits, tidyPosts, writeImport } from './briefImport.ts';
+import { emptyUnderstanding, mergeReads, type RawRead, type Understanding } from './briefRules.ts';
 import type { ReadDoc } from './docText.ts';
 import type { BrainContext } from './contracts.ts';
 import { DocReadError, docxToText, googleExport, htmlToText, notionPageId, notionToText, pdfLinks, readBytes, readFile, readLink } from './docText.ts';
@@ -145,160 +146,303 @@ describe('document reader', () => {
   });
 });
 
-describe('listPosts', () => {
-  const docs: ReadDoc[] = [{ kind: 'text', name: 'brief.txt', text: 'Hook one' }, { kind: 'pdf', name: 'b.pdf', base64: 'AAAA' }, { kind: 'image', name: 'p.png', base64: 'BBBB', mediaType: 'image/png' }];
 
-  it('sends the files, lets the documents set the count, and shows each post once as it is found', async () => {
-    let seen: Record<string, unknown> = {};
-    const shown: [string, number][] = [];
-    const raw = [rawPost('One'), rawPost('one'), rawPost('Two', { type: 'Nonsense' }), rawPost('Three', { origin: 'new' })];
-    const posts = await listPosts(admin, { companyId: 'co-1', docs, onPost: (p, i) => shown.push([p.title, i]) }, {
-      ...base(),
-      generateWithFiles: (async (args: { onText?: (d: string, s: string) => void }) => {
-        seen = args as Record<string, unknown>;
-        // The answer arrives in pieces; the last post is only in the finished answer.
-        const text = JSON.stringify({ readable: true, unreadable_reason: '', posts: raw.slice(0, 3) });
-        for (let i = 7; i < text.length; i += 7) args.onText?.(text.slice(i - 7, i), text.slice(0, i));
-        args.onText?.('', text);
-        return { data: { readable: true, unreadable_reason: '', posts: raw } };
-      }) as never,
+type Call = Parameters<ImportGenerate>[0];
+/** A model that answers each task from a table and records what it was asked. */
+function fake(answers: Record<string, unknown | ((call: Call, nth: number) => unknown)>): { calls: Call[]; run: ImportGenerate } {
+  const calls: Call[] = [];
+  const seen: Record<string, number> = {};
+  const run = (async (call: Call) => {
+    calls.push(call);
+    const nth = seen[call.task] ?? 0;
+    seen[call.task] = nth + 1;
+    const a = answers[call.task];
+    if (a === undefined) throw new Error(`no answer for ${call.task}`);
+    const data = typeof a === 'function' ? (a as (c: Call, n: number) => unknown)(call, nth) : a;
+    if (data instanceof Error) throw data;
+    return { data };
+  }) as ImportGenerate;
+  return { calls, run };
+}
+const read = (over: RawRead = {}): RawRead => ({ readable: true, product_name: 'Fernly', product: 'Fernly tells you when to water.', rules: [], facts: [], examples: [], ...over });
+const understood = (over: Partial<Understanding> = {}): Understanding => ({ ...emptyUnderstanding(), productName: 'Fernly', product: 'Fernly tells you when to water.', ...over });
+const idea = (title: string, over: Record<string, unknown> = {}) => ({ situation: title, type: 'Talking Head', origin: 'new', source: '', hook_style: 'confession', title, hook: `${title} and that is the whole story.`, angle: 'For new plant owners.', creator: 'a student', scene: 'at the window', direction: '', link: '', ...over });
+
+describe('readBrief', () => {
+  it('reads a short brief in one go, with its pictures, and keeps every rule in its own words', async () => {
+    const docs: ReadDoc[] = [{ kind: 'text', name: 'brief.txt', text: 'Never say guaranteed. Tag #fernlypartner.' }, { kind: 'image', name: 'Picture 1', base64: 'AAAA', mediaType: 'image/png' }];
+    const m = fake({
+      'brief.import.read': read({
+        rules: [
+          { kind: 'never_say', text: 'Never say guaranteed.', applies: '', need: 'none', where: 'anywhere', exact: ['guaranteed'] },
+          { kind: 'tag', text: 'Tag #fernlypartner.', applies: 'every post', need: 'all', where: 'caption', exact: ['#fernlypartner'] },
+          { kind: 'show', text: 'Show the plant.', applies: '', need: 'all', where: 'anywhere', exact: [] },
+        ],
+        facts: [{ wording: 'Reminds you when to water.', qualifier: '' }],
+        gaps: [{ question: 'What is the call to action?', why: 'No close can be written.' }],
+      }),
     });
-    expect((seen.documents as unknown[]).length).toBe(1);
-    expect((seen.images as unknown[]).length).toBe(1);
-    expect(String(seen.input)).toContain('<document name="brief.txt">\nHook one');
-    expect(String(seen.input)).toContain('Attached PDF files: b.pdf.');
-    expect(String(seen.input)).toContain('the documents decide it');
-    expect(posts.map((p) => [p.title, p.type, p.origin])).toEqual([['One', 'Talking Head', 'document'], ['Two', 'Talking Head', 'document'], ['Three', 'Talking Head', 'new']]);
-    expect(shown).toEqual([['One', 0], ['Two', 1], ['Three', 2]]);
+    const u = await readBrief({ companyId: 'co-1', docs }, { generateWithFiles: m.run });
+    expect(m.calls.length).toBe(1);
+    expect(m.calls[0].images?.length).toBe(1);
+    expect(u.rules.map((r) => [r.id, r.text, r.need])).toEqual([['r1', 'Never say guaranteed.', 'none'], ['r2', 'Tag #fernlypartner.', 'all'], ['r3', 'Show the plant.', 'judge']]);
+    // "every post" is no limit on where a rule applies.
+    expect(u.rules[1].applies).toBe('');
+    expect(u.facts).toEqual([{ id: 'doc:1', wording: 'Reminds you when to water.', qualifier: null }]);
+    expect(u.gaps.length).toBe(1);
+    expect(u.read).toEqual({ parts: 1, chars: 41, cut: false });
   });
 
-  it('turns an unreadable document into a reason for the manager', async () => {
-    const run = listPosts(admin, { companyId: 'co-1', docs: [{ kind: 'text', name: 'a', text: 'x' }] }, {
-      ...base(),
-      generateWithFiles: (async () => ({ data: { readable: false, unreadable_reason: 'This is a parking receipt.', posts: [] } })) as never,
+  it('reads a long brief in parts, loses nothing from the middle, and joins the parts', async () => {
+    const filler = (n: number) => Array.from({ length: n }, (_, i) => `Warm up day ${i}: like five videos and save two.`).join('\n\n');
+    const text = `Fernly brief.\n\n${filler(700)}\n\nLEGAL: the caption must begin with "Ad:".\n\n${filler(700)}\n\nFINAL: never say guaranteed.`;
+    const docs: ReadDoc[] = [{ kind: 'text', name: 'big.txt', text }];
+    const { units } = readUnits(docs);
+    expect(units.length).toBeGreaterThan(2);
+    // Every character of the brief is inside some part.
+    expect(units.some((u) => u.text.includes('LEGAL: the caption must begin'))).toBe(true);
+    expect(units[units.length - 1].text).toContain('FINAL: never say guaranteed.');
+    const m = fake({
+      'brief.import.read': (call: Call) => read({
+        product: call.input.includes('LEGAL: the caption') ? '' : 'Fernly tells you when to water.',
+        rules: [
+          ...(call.input.includes('<document name="big.txt">') && call.input.split('<opening>')[0].includes('LEGAL: the caption') ? [{ kind: 'disclosure', text: 'the caption must begin with "Ad:"', applies: '', need: 'all', where: 'caption_start', exact: ['Ad:'] }] : []),
+          ...(call.input.split('<opening>')[0].includes('FINAL: never say') ? [{ kind: 'never_say', text: 'never say guaranteed', applies: '', need: 'none', where: 'anywhere', exact: ['guaranteed'] }] : []),
+        ],
+        facts: [{ wording: 'Fernly tells you when to water.', qualifier: '' }],
+        left_out: ['account warm up'],
+      }),
+      'brief.import.settle': { product: 'Fernly tells you when to water.', audience: '', tone: '', drop_rules: [], drop_facts: [], gaps: [] },
     });
-    await expect(run).rejects.toThrow(ImportUnreadableError);
-    await expect(run).rejects.toThrow('parking receipt');
+    const u = await readBrief({ companyId: 'co-1', docs }, { generateWithFiles: m.run });
+    expect(m.calls.filter((c) => c.task === 'brief.import.read').length).toBe(units.length);
+    expect(m.calls[m.calls.length - 1].task).toBe('brief.import.settle');
+    expect(u.rules.map((r) => r.text)).toEqual(['the caption must begin with "Ad:"', 'never say guaranteed']);
+    // The same fact from every part is one fact.
+    expect(u.facts.length).toBe(1);
+    expect(u.leftOut).toEqual(['account warm up']);
+    expect(u.read.parts).toBe(units.length);
   });
 
-  it('caps the list and reads items out of a half written answer', () => {
-    expect(tidyPosts(Array.from({ length: 40 }, (_, i) => rawPost(`Post ${i}`))).length).toBe(24);
-    expect(tidyPosts(null)).toEqual([]);
-    expect(listInput([{ kind: 'pdf', name: 'b.pdf', base64: 'A' }])).toContain('Attached PDF files: b.pdf.');
-    const items: unknown[] = [];
-    const scan = arrayItemScanner((x) => items.push(x));
-    const text = '{"readable":true,"unreadable_reason":"a ] } [ { \\" trap","posts":[{"title":"A {1}","tags":["x"]},{"title":"B"},{"tit';
-    scan('', text.slice(0, 20));
-    scan('', text);
-    expect(items).toEqual([{ title: 'A {1}', tags: ['x'] }, { title: 'B' }]);
+  it('reads a failed part again, and says so when a part is lost', async () => {
+    const docs: ReadDoc[] = [{ kind: 'text', name: 'brief.txt', text: 'Never say guaranteed.' }];
+    const m = fake({ 'brief.import.read': (_c: Call, nth: number) => (nth === 0 ? new Error('overloaded') : read()) });
+    const u = await readBrief({ companyId: 'co-1', docs }, { generateWithFiles: m.run });
+    expect(m.calls.length).toBe(2);
+    expect(u.read.cut).toBe(false);
+  });
+
+  it('says why when nothing in the file is a brief', async () => {
+    const m = fake({ 'brief.import.read': { readable: false, unreadable_reason: 'That file is an invoice.' } });
+    await expect(readBrief({ companyId: 'co-1', docs: [{ kind: 'text', name: 'i.txt', text: 'Invoice 42' }] }, { generateWithFiles: m.run })).rejects.toThrow(ImportUnreadableError);
+  });
+
+  it('keeps the rules when the join asks for most of them to go', () => {
+    const u = mergeReads([read({ rules: [{ kind: 'say', text: 'Say Fernly.', need: 'judge' }, { kind: 'say', text: 'Show the plant.', need: 'judge' }] })]);
+    expect(u.rules.length).toBe(2);
   });
 });
 
-describe('liftRules', () => {
-  it('numbers the claims, drops repeats, and comes back empty when the model fails', async () => {
-    const rules = await liftRules({ companyId: 'co-1', docs: [{ kind: 'text', name: 'a', text: 'x' }] }, {
-      generateWithFiles: (async () => ({
-        data: {
-          product: 'Fernly waters plants.', guidance: 'Never say guaranteed.',
-          claims: [{ wording: 'Reminds you when to water.', qualifier: '' }, { wording: 'reminds you when to water.', qualifier: '' }, { wording: 'Free for three plants.', qualifier: 'on the free plan' }],
-        },
-      })) as never,
-    });
-    expect(rules.claims).toEqual([{ id: 'doc:1', wording: 'Reminds you when to water.', qualifier: null }, { id: 'doc:2', wording: 'Free for three plants.', qualifier: 'on the free plan' }]);
-    const none = await liftRules({ companyId: 'co-1', docs: [] }, { generateWithFiles: (async () => { throw new Error('model down'); }) as never });
-    expect(none).toEqual({ product: '', guidance: '', claims: [] });
+describe('how many posts a brief makes', () => {
+  const script = { name: 'Script 1', kind: 'script' as const, type: 'Talking Head' as const, text: 'I killed six ferns.', link: '' };
+  it('is the number the brief asks for, else the posts it holds, else whatever it honestly supports', () => {
+    expect(postTarget(understood({ asked: 15, examples: [script] }))).toEqual({ by: 'asked', count: 15 });
+    // Posts held as examples inside a brief that gives direction for more are where the batch starts, not where it ends.
+    expect(postTarget(understood({ open: true, examples: [script] }))).toEqual({ by: 'ideas', count: null });
+    expect(postTarget(understood({ examples: [script, { ...script, name: 'Script 2' }] }))).toEqual({ by: 'held', count: 2 });
+    // A post the brief only points to is not a post it holds.
+    expect(postTarget(understood({ examples: [{ ...script, kind: 'reference' }] }))).toEqual({ by: 'ideas', count: null });
+    expect(postTarget(understood())).toEqual({ by: 'ideas', count: null });
+    expect(postTarget(understood({ asked: 500 })).count).toBe(60);
+  });
+
+  it('never tells the model a number nobody asked for', () => {
+    const open = pitchInput(understood());
+    expect(open).toContain('Nobody has picked a number');
+    expect(open).toContain('Never pad');
+    expect(open).not.toMatch(/pitch \d+/i);
+    expect(pitchInput(understood({ asked: 15 }))).toContain('so pitch 15');
+    expect(pitchInput(understood({ examples: [script] }))).toContain('add none of your own');
+    // Every pitch is told how the app builds the four kinds of post.
+    for (const kind of ['Talking Head:', 'Greenscreen:', 'Slideshow:', 'Long Text:']) expect(open).toContain(kind);
+  });
+
+  it('makes a second batch only from what is different', () => {
+    const have = [{ title: 'I killed six ferns', hook: 'I killed six ferns.', type: 'Talking Head' as const, situation: 'overwatering' }];
+    const more = pitchInput(understood({ asked: 15 }), have);
+    expect(more).toContain('second batch');
+    expect(more).toContain('"I killed six ferns" [overwatering]');
+    expect(more).not.toContain('so pitch 15');
+  });
+});
+
+describe('pitchPosts', () => {
+  const docs: ReadDoc[] = [{ kind: 'text', name: 'brief.txt', text: 'Fernly brief.' }];
+
+  it('hands each post over as it is found, with no number picked for it', async () => {
+    const found: string[] = [];
+    const m = fake({ 'brief.import.pitch': { situations: ['a', 'b', 'c'], posts: [idea('Six dead ferns'), idea('Watering by the calendar'), idea('The plant sitter text')] } });
+    const posts = await pitchPosts(admin, { companyId: 'co-1', docs, understanding: understood(), onPost: (p, i) => found.push(`${i}:${p.title}`) }, { ...base(), generateWithFiles: m.run });
+    expect(posts.length).toBe(3);
+    expect(found).toEqual(['0:Six dead ferns', '1:Watering by the calendar', '2:The plant sitter text']);
+    expect(posts[0].hookStyle).toBe('confession');
+    expect(posts[0].situation).toBe('Six dead ferns');
+    // The rules and what was read ride in the shared block; the documents are there whole.
+    expect(m.calls[0].context[1]).toContain('Fernly brief.');
+  });
+
+  it('makes only the posts the brief holds when it holds posts and asks for no number', async () => {
+    const u = understood({ examples: [{ name: 'Script 1', kind: 'script', type: 'Talking Head', text: 'x', link: '' }, { name: 'Script 2', kind: 'script', type: 'Talking Head', text: 'y', link: '' }] });
+    const m = fake({ 'brief.import.pitch': { situations: [], posts: [idea('One', { origin: 'document', source: 'Script 1' }), idea('Two', { origin: 'document', source: 'Script 2' }), idea('Three of my own')] } });
+    const posts = await pitchPosts(admin, { companyId: 'co-1', docs, understanding: u }, { ...base(), generateWithFiles: m.run });
+    expect(posts.map((p) => p.title)).toEqual(['One', 'Two']);
+  });
+
+  it('keeps no more than two posts on one situation, and none that is another reworded', () => {
+    const posts = tidyPosts([
+      idea('Chasing friends for the deposit', { situation: 'chasing money' }),
+      idea('Nobody paid me back for the cabin', { situation: 'Chasing money' }),
+      idea('Still waiting on forty dollars', { situation: 'chasing money.' }),
+      idea('The friend who never answers', { situation: 'silence', hook: 'She left me on read for the fourth time this week.' }),
+      idea('My friend never answers', { situation: 'ghosting', hook: 'She left me on read for the fourth time this month.' }),
+    ]);
+    expect(posts.map((p) => p.title)).toEqual(['Chasing friends for the deposit', 'Nobody paid me back for the cabin', 'The friend who never answers']);
+  });
+
+  it('adds a second batch after the first, and may add nothing', async () => {
+    const have = tidyPosts([idea('Six dead ferns', { situation: 'overwatering' }), idea('Watering by the calendar', { situation: 'overwatering' })]);
+    const found: number[] = [];
+    const m = fake({ 'brief.import.pitch': { situations: [], posts: [idea('Six dead ferns'), idea('Third overwatering post', { situation: 'overwatering' }), idea('The plant sitter text', { situation: 'going away' })] } });
+    const more = await pitchPosts(admin, { companyId: 'co-1', docs, understanding: understood(), have, onPost: (_p, i) => found.push(i) }, { ...base(), generateWithFiles: m.run });
+    expect(more.map((p) => p.title)).toEqual(['The plant sitter text']);
+    expect(found).toEqual([2]);
+    const none = fake({ 'brief.import.pitch': { situations: [], posts: [] } });
+    expect(await pitchPosts(admin, { companyId: 'co-1', docs, understanding: understood(), have }, { ...base(), generateWithFiles: none.run })).toEqual([]);
+  });
+
+  it('pitches only kinds of post the rules can be met in', async () => {
+    const u = understood({ rules: [{ id: 'r1', kind: 'say', text: 'Say Fernly out loud.', applies: '', need: 'all', where: 'spoken', exact: ['Fernly'] }] });
+    expect(allowedTypes(u)).toEqual(['Talking Head', 'Greenscreen']);
+    const m = fake({ 'brief.import.pitch': { situations: [], posts: [idea('A slideshow idea', { type: 'Slideshow' })] } });
+    const posts = await pitchPosts(admin, { companyId: 'co-1', docs, understanding: u }, { ...base(), generateWithFiles: m.run });
+    expect(posts[0].type).toBe('Talking Head');
+  });
+
+  it('throws a reason when a first batch comes back empty', async () => {
+    const m = fake({ 'brief.import.pitch': { situations: [], posts: [] } });
+    await expect(pitchPosts(admin, { companyId: 'co-1', docs, understanding: understood() }, { ...base(), generateWithFiles: m.run })).rejects.toThrow(ImportUnreadableError);
   });
 });
 
 describe('writeImport', () => {
-  const rules: ImportRules = {
-    product: 'Fernly tells you when to water.', guidance: 'Never say guaranteed.',
-    claims: [{ id: 'doc:1', wording: 'Reminds you when to water.', qualifier: null }],
-  };
-  const post: ImportPost = { title: 'I killed six ferns', type: 'Talking Head', origin: 'document', angle: 'For new plant owners.', hook: 'I killed six ferns.', source: 'Script 1: six ferns', direction: 'Film at the window.', link: '' };
+  const u = understood({
+    rules: [
+      { id: 'r1', kind: 'never_say', text: 'Never say guaranteed.', applies: '', need: 'none', where: 'anywhere', exact: ['guaranteed'] },
+      { id: 'r2', kind: 'disclosure', text: 'Every caption carries #fernlypartner.', applies: '', need: 'all', where: 'caption', exact: ['#fernlypartner'] },
+      { id: 'r3', kind: 'show', text: 'Show a real plant.', applies: '', need: 'judge', where: 'anywhere', exact: [] },
+    ],
+    facts: [{ id: 'doc:1', wording: 'Reminds you when to water.', qualifier: null }],
+    examples: [{ name: 'Script 1: six ferns', kind: 'script', type: 'Talking Head', text: 'I killed six ferns.\nPoint: water by soil.', link: '' }],
+  });
+  const post: ImportPost = { title: 'I killed six ferns', type: 'Talking Head', origin: 'document', angle: 'For new plant owners.', hook: 'I killed six ferns.', source: 'Script 1: six ferns', direction: 'Film at the window.', link: '', creator: 'a student', scene: 'at the window', hookStyle: 'confession', situation: 'overwatering' };
   const docs: ReadDoc[] = [{ kind: 'text', name: 'brief.txt', text: 'Script 1: six ferns\nPoint: water by soil.' }, { kind: 'pdf', name: 'b.pdf', base64: 'AAAA' }];
   const script = (over: Record<string, unknown> = {}) => ({
     title: 'I killed six ferns', phrase: 'How to keep ferns alive', angle: 'For new plant owners who keep losing ferns.',
     clips: [
-      { say: 'I killed six ferns before I worked this out.', onScreen: 'I killed six ferns', cta: false, shot: 'At the window.', demo_moment_id: null, claim_ids: [] },
+      { say: 'I killed six ferns before I worked this out.', onScreen: 'I killed six ferns', cta: false, shot: 'At the window, a real fern in frame.', demo_moment_id: null, claim_ids: [] },
       { say: 'I was watering on a schedule, not by the soil.', onScreen: 'Not by the soil', cta: false, shot: 'Finger in soil.', demo_moment_id: 'made-up', claim_ids: [] },
       { say: 'Now my phone reminds me when each one is dry.', onScreen: 'It reminds me', cta: false, shot: 'Phone in hand.', demo_moment_id: null, claim_ids: ['doc:1', 'c9'] },
       { say: 'Search Fernly if you keep buying the same plant.', onScreen: 'Search Fernly', cta: true, shot: 'To camera.', demo_moment_id: null, claim_ids: [] },
     ],
     hooks: [{ say: 'x', onScreen: 'y', visual: 'z', archetype: 'confession' }],
-    caption: 'How to keep ferns alive.', tags: ['planttok', '#ferns'],
+    caption: 'How to keep ferns alive.', tags: ['planttok', '#ferns'], outline_note: 'Video on how you stopped killing ferns', questions: [],
     ...over,
   });
+  const clean = { breaks: [], unsupported: [] };
 
-  it('writes from the document, lets its claims stand and repairs what code can', async () => {
-    const calls: (GenerateArgs & { documents?: unknown[]; filesAfter?: number })[] = [];
-    const out = await writeImport(admin, { companyId: 'co-1', rules, post, docs }, {
-      ...base(),
-      generate: (async (args: GenerateArgs) => {
-        calls.push(args);
-        return { data: script() };
-      }) as never,
-    });
-    // The empty brain did not stop it: the document is what is known.
-    expect(calls[0].task).toBe('brief.import.write');
-    expect(calls[0].context.length).toBe(3);
-    expect(calls[0].context[1]).toContain('[doc:1] Reminds you when to water.');
-    // The writer reads the documents itself, in the block every post of the import shares.
-    expect(calls[0].context[1]).toContain('Point: water by soil.');
-    expect(calls[0].context[1]).toContain('Never say guaranteed.');
-    expect(calls[0].documents?.length).toBe(1);
-    expect(calls[0].filesAfter).toBe(1);
-    expect(calls[0].input).toContain('where it is called: Script 1: six ferns');
-    // Unknown ids fail the code check, so one revision is asked for.
-    expect(calls[1].task).toBe('brief.import.revise');
-    expect(calls[1].input).toContain('made-up');
-    expect(out.clips.length).toBe(4);
+  it('writes from the brief, repairs what has one right answer, and rewrites nothing that is clean', async () => {
+    const m = fake({ 'brief.import.write': script(), 'brief.import.check': clean });
+    const out = await writeImport(admin, { companyId: 'co-1', understanding: u, post, docs }, { ...base(), generateWithFiles: m.run });
+    expect(m.calls.map((c) => c.task)).toEqual(['brief.import.write', 'brief.import.check']);
+    // The rules ride word for word in the block every post of the import shares, with the documents.
+    expect(m.calls[0].context[1]).toContain('[r1] (never say) Never say guaranteed. Never, anywhere in the post: "guaranteed".');
+    expect(m.calls[0].context[1]).toContain('Point: water by soil.');
+    expect(m.calls[0].context[1]).toContain('[doc:1] Reminds you when to water.');
+    expect(m.calls[0].documents?.length).toBe(1);
+    expect(m.calls[0].filesAfter).toBe(1);
+    // The post is written from the example the brief gives for it.
+    expect(m.calls[0].input).toContain('<example name="Script 1: six ferns">');
+    // The check reads only what code cannot settle, and knows the example is the brief speaking.
+    expect(m.calls[1].input).toContain('[r3] (must show) Show a real plant.');
+    const [toJudge, settled] = m.calls[1].input.split('# Rules already checked by code');
+    expect(toJudge).not.toContain('[r1]');
+    // It still sees what code settled, so a line the brief requires is not called unsupported.
+    expect(settled).toContain('[r2] (disclosure)');
+    expect(m.calls[1].input).toContain("one of the brief's own examples");
+    // The required hashtag was missing: it is added, not sent back for a rewrite.
+    expect(out.tags).toEqual(['#fernlypartner', '#planttok', '#ferns']);
     expect(out.clips[2].claim_ids).toEqual(['doc:1']);
     expect(out.clips[1].demo_moment_id).toBeNull();
-    expect(out.tags).toEqual(['#planttok', '#ferns']);
-    expect(out.phrase).toBe('how to keep ferns alive');
-    expect(out.hooks).toEqual([]);
     expect(out.clips[0].onScreen).toBe(out.title);
-    expect(out.kill_reason).toBeNull();
+    expect(out.check).toMatchObject({ rounds: 0, flags: [], judged: true });
+    expect(out.warnings).toEqual([]);
   });
 
-  it('keeps the outline line the draft wrote when a revision rewrites it', async () => {
-    let n = 0;
-    const out = await writeImport(admin, { companyId: 'co-1', rules, post, docs }, {
-      ...base(),
-      generate: (async () => {
-        n += 1;
-        return { data: script({ outline_note: n === 1 ? 'Video on how you stopped killing ferns. Questions for the Noni team: how is it disclosed?' : 'Only the hook was changed. Questions for the Noni team: none.' }) };
-      }) as never,
-    });
-    expect(n).toBe(2);
-    expect(out.outline_note).toBe('Video on how you stopped killing ferns.');
+  it('rewrites a post that uses a banned word, and passes it once it is clean', async () => {
+    const bad = script({ caption: 'Guaranteed to keep ferns alive.' });
+    const m = fake({ 'brief.import.write': bad, 'brief.import.check': clean, 'brief.import.revise': script() });
+    const out = await writeImport(admin, { companyId: 'co-1', understanding: u, post, docs }, { ...base(), generateWithFiles: m.run });
+    expect(m.calls.map((c) => c.task)).toEqual(['brief.import.write', 'brief.import.check', 'brief.import.revise']);
+    expect(m.calls[2].input).toContain('Breaks a rule of the brief: "Never say guaranteed."');
+    expect(out.caption).toBe('How to keep ferns alive.');
+    expect(out.check.rounds).toBe(1);
+    expect(out.check.fixed).toBe(1);
+    expect(out.check.flags).toEqual([]);
   });
 
-  it('carries the example the document points to, and never an address that is not one', async () => {
-    expect(tidyPosts([rawPost('One', { link: 'https://www.tiktok.com/@a/video/765?lang=en\n-GB' }), rawPost('Two', { link: 'see the inspo' }), rawPost('Three')]).map((p) => p.link)).toEqual(['https://www.tiktok.com/@a/video/765?lang=en-GB', '', '']);
-    const calls: GenerateArgs[] = [];
-    await writeImport(admin, { companyId: 'co-1', rules, post: { ...post, link: 'https://www.tiktok.com/@a/video/765' }, docs }, {
-      ...base(),
-      generate: (async (args: GenerateArgs) => {
-        calls.push(args);
-        return { data: script() };
-      }) as never,
+  it('rewrites a post the check finds breaking a rule or stating what the brief does not give, and checks it again', async () => {
+    const m = fake({
+      'brief.import.write': script(),
+      'brief.import.check': (_c: Call, nth: number) => (nth === 0 ? { breaks: [{ rule: 'r3', problem: 'No clip shows a plant.', fix: 'Show the fern in the hook.' }, { rule: 'r99', problem: 'made up', fix: '' }], unsupported: [{ text: 'costs $3', problem: 'No price in the brief.' }] } : clean),
+      'brief.import.revise': script(),
     });
-    expect(calls[0].input).toContain('https://www.tiktok.com/@a/video/765. You have not seen this video.');
+    const out = await writeImport(admin, { companyId: 'co-1', understanding: u, post, docs }, { ...base(), generateWithFiles: m.run });
+    expect(m.calls.map((c) => c.task)).toEqual(['brief.import.write', 'brief.import.check', 'brief.import.revise', 'brief.import.check']);
+    expect(m.calls[2].input).toContain('"Show a real plant." No clip shows a plant.');
+    expect(m.calls[2].input).toContain('States something the brief does not support: "costs $3"');
+    // A break that names no real rule is not a break.
+    expect(m.calls[2].input).not.toContain('made up');
+    expect(out.check).toMatchObject({ rounds: 1, flags: [] });
   });
 
-  it('keeps the draft when the revision fails, and throws on an empty plan', async () => {
-    let n = 0;
-    const out = await writeImport(admin, { companyId: 'co-1', rules, post, docs }, {
-      ...base(),
-      generate: (async () => {
-        n += 1;
-        if (n === 2) throw new Error('model down');
-        return { data: script() };
-      }) as never,
-    });
-    expect(out.title).toBe('I killed six ferns');
-    await expect(writeImport(admin, { companyId: 'co-1', rules, post, docs }, { ...base(), generate: (async () => ({ data: script({ clips: [] }) })) as never })).rejects.toThrow('empty plan');
+  it('flags what is still broken after two rewrites instead of passing it', async () => {
+    const stuck = { breaks: [{ rule: 'r3', problem: 'No clip shows a plant.', fix: 'Show it.' }], unsupported: [] };
+    const m = fake({ 'brief.import.write': script(), 'brief.import.check': stuck, 'brief.import.revise': script() });
+    const out = await writeImport(admin, { companyId: 'co-1', understanding: u, post, docs }, { ...base(), generateWithFiles: m.run });
+    expect(m.calls.filter((c) => c.task === 'brief.import.revise').length).toBe(2);
+    expect(out.check.flags).toEqual([{ kind: 'rule', rule: 'Show a real plant.', message: 'No clip shows a plant.' }]);
+    expect(out.warnings?.[0]).toContain('Breaks the brief: Show a real plant.');
+  });
+
+  it('does not rewrite for a word count a few words over', async () => {
+    const wordy = script({ clips: script().clips.map((c, i) => (i === 0 ? { ...c, say: 'I killed six ferns in one year before I worked out what I was doing wrong.' } : c)) });
+    const m = fake({ 'brief.import.write': wordy, 'brief.import.check': clean });
+    const out = await writeImport(admin, { companyId: 'co-1', understanding: u, post, docs }, { ...base(), generateWithFiles: m.run });
+    expect(m.calls.some((c) => c.task === 'brief.import.revise')).toBe(false);
+    // It is still said on the post.
+    expect((out.warnings ?? []).join(' ')).toContain('The hook is 16 words');
+  });
+
+  it('still holds the post to the word checks when the model check cannot run', async () => {
+    const m = fake({ 'brief.import.write': script({ caption: 'Guaranteed.' }), 'brief.import.check': new Error('down'), 'brief.import.revise': script({ caption: 'Guaranteed again.' }) });
+    const out = await writeImport(admin, { companyId: 'co-1', understanding: u, post, docs }, { ...base(), generateWithFiles: m.run });
+    expect(out.check.judged).toBe(false);
+    expect(out.check.flags[0]).toMatchObject({ kind: 'rule', rule: 'Never say guaranteed.' });
+  });
+
+  it('reads an import stored before briefs were read into rules', () => {
+    const old = planUnderstanding({ product: 'Fernly.', guidance: '- Never say guaranteed\n- Tag the brand', claims: [{ wording: 'Reminds you.', qualifier: null }], posts: [] });
+    expect(old.rules.map((r) => r.text)).toEqual(['Never say guaranteed', 'Tag the brand']);
+    expect(old.facts[0].id).toBe('doc:1');
   });
 });

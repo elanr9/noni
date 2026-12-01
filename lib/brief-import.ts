@@ -1,10 +1,12 @@
 /**
- * Upload a brief, get a set of saved posts. The manager adds files or links;
- * the brief-import edge function reads them and names the posts one by one as
- * it finds them (`planImport`, a stream), and every post is written at the
- * same time (`writeImportPost`). The documents decide how many posts there
- * are. A written post saves to the Briefs library exactly as a Fill in with
- * AI brief does (`importSaveInput`).
+ * Upload a brief, get a batch of saved posts. The manager adds files or
+ * links; the brief-import edge function reads them and says what the brief
+ * holds (its rules word for word, the posts in it, what is missing); the
+ * manager corrects that (`confirmImport`); then the posts are pitched one by
+ * one and each is written and held to the brief's rules. The brief decides
+ * how many posts there are, and `moreImport` adds another batch. A written
+ * post saves to the Briefs library exactly as a Fill in with AI brief does
+ * (`importSaveInput`).
  */
 import * as DocumentPicker from 'expo-document-picker';
 import { fetch as expoFetch } from 'expo/fetch';
@@ -36,7 +38,76 @@ export type ImportSource =
   | { id: string; kind: 'link'; name: string; url: string };
 
 /** A post as the server names it. Sent back as it came when the post is written. */
-export type PlannedPost = { index: number; title: string; type: BriefType; origin: 'document' | 'new'; angle: string; hook: string; source?: string; direction?: string; /** The example video the brief points to for this post. */ link?: string };
+export type PlannedPost = {
+  index: number;
+  title: string;
+  type: BriefType;
+  /** 'document': the brief holds this post. 'pattern': new, on a shape the brief gave. 'new': new, to its rules. */
+  origin: 'document' | 'pattern' | 'new';
+  angle: string;
+  hook: string;
+  source?: string;
+  direction?: string;
+  /** The example video the brief points to for this post. */
+  link?: string;
+  creator?: string;
+  scene?: string;
+  hookStyle?: string;
+  situation?: string;
+};
+
+/** A rule of the brief, kept in its own words. Sent back as it came, changed or not. */
+export type BriefRule = {
+  id: string;
+  kind: 'say' | 'show' | 'never_say' | 'never_show' | 'tag' | 'disclosure' | 'cta' | 'claim' | 'format' | 'tone' | 'other';
+  text: string;
+  applies: string;
+  need: 'all' | 'one' | 'none' | 'judge';
+  where: string;
+  exact: string[];
+  /** Added or reworded on the review page. */
+  byManager?: boolean;
+};
+
+/** What Noni took from the brief. The manager sees this before any post is made. */
+export type Understanding = {
+  productName: string;
+  product: string;
+  audience: string;
+  tone: string;
+  /** Posts the brief asks for; 0 when it does not say. */
+  asked: number;
+  /** The brief gives direction for posts beyond the ones it holds. */
+  open: boolean;
+  rules: BriefRule[];
+  facts: { id: string; wording: string; qualifier: string | null }[];
+  /** Posts the brief already holds. */
+  examples: { name: string; kind: 'script' | 'template' | 'idea' | 'reference'; type: BriefType; text: string; link: string }[];
+  formats: string[];
+  angles: string[];
+  hooks: string[];
+  limits: { tagsMin: number; tagsMax: number; secondsMin: number; secondsMax: number; slidesMin: number; slidesMax: number };
+  /** What the brief never says and the posts need. */
+  gaps: { question: string; why: string; answer?: string }[];
+  leftOut: string[];
+  read: { parts: number; chars: number; cut: boolean };
+};
+
+/** What is still wrong with a written post after its rewrites: a rule of the brief it breaks, or something it states that the brief does not give. */
+export type PostFlag = { kind: 'rule' | 'fact'; rule?: string; message: string };
+
+/** How many posts the brief makes, when it says: the number it asks for, else the posts it holds when it asks for nothing more. Null when it is left to the ideas. */
+export function postsToMake(u: Understanding): number | null {
+  if (u.asked > 0) return Math.min(60, u.asked);
+  const held = u.examples.filter((e) => e.kind !== 'reference').length;
+  return held > 0 && !u.open ? Math.min(60, held) : null;
+}
+
+/** A rule after the manager changed its words: what code looked for is kept only where the new words still say it. */
+export function rewordRule(rule: BriefRule, words: string): BriefRule {
+  const exact = rule.exact.filter((e) => words.toLowerCase().includes(e.toLowerCase()));
+  return { ...rule, text: words, byManager: true, exact, need: exact.length ? rule.need : 'judge' };
+}
 export type Skipped = { name: string; reason: string };
 export type ImportPlanResult = { importId: string; count: number; skipped: Skipped[] };
 
@@ -51,7 +122,7 @@ export type PlanHandlers = {
   signal?: AbortSignal;
 };
 
-export type WrittenPost = { index: number; type: BriefType; plan: GuidedPlan; /** The example video the brief points to for this post. */ link?: string };
+export type WrittenPost = { index: number; type: BriefType; plan: GuidedPlan; /** The example video the brief points to for this post. */ link?: string; /** What the rule check could not put right. */ flags?: PostFlag[] };
 
 /** What the picker offers: documents, slides, sheets, text and pictures of pages. */
 const PICK_TYPES = [
@@ -142,8 +213,39 @@ function postOf(data: Record<string, unknown>): PlannedPost | null {
   const title = text(data.title).trim();
   if (!Number.isInteger(index) || index < 0 || !title) return null;
   const type = TYPES.includes(data.type as BriefType) ? (data.type as BriefType) : 'Talking Head';
-  return { index, title, type, origin: data.origin === 'new' ? 'new' : 'document', angle: text(data.angle), hook: text(data.hook), source: text(data.source), direction: text(data.direction), link: text(data.link) };
+  const origin = data.origin === 'new' ? 'new' : data.origin === 'pattern' ? 'pattern' : 'document';
+  return { index, title, type, origin, angle: text(data.angle), hook: text(data.hook), source: text(data.source), direction: text(data.direction), link: text(data.link), creator: text(data.creator), scene: text(data.scene), hookStyle: text(data.hookStyle), situation: text(data.situation) };
 }
+
+const list = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+
+/** What the server understood, with every list present. */
+export function understandingOf(raw: unknown): Understanding | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const u = raw as Partial<Understanding>;
+  const l = (u.limits ?? {}) as Partial<Understanding['limits']>;
+  return {
+    productName: text(u.productName),
+    product: text(u.product),
+    audience: text(u.audience),
+    tone: text(u.tone),
+    asked: num(u.asked),
+    open: u.open === true,
+    rules: list<BriefRule>(u.rules).filter((r) => r && typeof r.text === 'string' && r.text.trim()),
+    facts: list<Understanding['facts'][number]>(u.facts),
+    examples: list<Understanding['examples'][number]>(u.examples),
+    formats: list<string>(u.formats),
+    angles: list<string>(u.angles),
+    hooks: list<string>(u.hooks),
+    limits: { tagsMin: num(l.tagsMin), tagsMax: num(l.tagsMax), secondsMin: num(l.secondsMin), secondsMax: num(l.secondsMax), slidesMin: num(l.slidesMin), slidesMax: num(l.slidesMax) },
+    gaps: list<Understanding['gaps'][number]>(u.gaps).filter((g) => g && typeof g.question === 'string'),
+    leftOut: list<string>(u.leftOut),
+    read: { parts: num(u.read?.parts), chars: num(u.read?.chars), cut: !!u.read?.cut },
+  };
+}
+
+const flagsOf = (res: FillResponse | null | undefined): PostFlag[] => list<PostFlag>((res as { check?: { flags?: unknown } } | null | undefined)?.check?.flags).filter((f) => f && typeof f.message === 'string');
 
 /**
  * Uploads the files, then has the server read everything and name the posts,
@@ -233,12 +335,13 @@ export async function writeImportPost(importId: string, post: PlannedPost): Prom
   const res = await callAi<FillResponse>('brief-import', { action: 'write', import_id: importId, post }, WRITE_TIMEOUT_MS);
   const plan = guidedPlanOf(res, emptyGuided(), post.type);
   if (!plan.clips.length) throw new Error('empty plan');
-  return { index: post.index, type: post.type, plan: { ...plan, title: plan.title || post.title }, link: post.link || '' };
+  return { index: post.index, type: post.type, plan: { ...plan, title: plan.title || post.title }, link: post.link || '', flags: flagsOf(res) };
 }
 
 // ---------------------------------------------------------------- a run on the server
 //
-// The app does not drive the upload itself: brief-import lists the posts,
+// The app does not drive the upload itself: brief-import reads the brief,
+// waits for the manager to look at what it understood, then pitches the posts,
 // writes each one and sends a push when they are ready, with or without the
 // app open. The app starts a run and looks in on it.
 
@@ -251,16 +354,20 @@ export type FollowImportHandlers = {
   onWriting?: (index: number) => void;
   onWritten?: (written: WrittenPost) => void;
   onFailed?: (index: number) => void;
-  /** Every post the brief holds has been found. */
+  /** Every post of this batch has been found. */
   onListed?: () => void;
   signal?: AbortSignal;
 };
 
-/** A run as the Briefs tab lists it. */
-export type ImportRun = { id: string; name: string; status: 'making' | 'ready' | 'failed'; count: number };
+/** A run as the Briefs tab lists it. 'review': the brief is read and waits for the manager to look at what was understood. */
+export type ImportRun = { id: string; name: string; status: 'making' | 'review' | 'ready' | 'failed'; count: number };
+
+/** How a look at a run ended: the brief is read and waits for the manager, or every post is written. */
+export type FollowEnd = { at: 'understood'; understanding: Understanding } | { at: 'done' };
 
 type RunStatus = {
-  status?: 'reading' | 'listed' | 'ready' | 'failed';
+  status?: 'reading' | 'understood' | 'pitching' | 'listed' | 'ready' | 'failed';
+  understanding?: unknown;
   /** Why the brief could not be read. */
   reason?: string | null;
   error?: string;
@@ -272,21 +379,32 @@ const FOLLOW_MS = 2500;
 const FOLLOW_MAX_MS = 20 * 60_000;
 const READ_FAILED = "Couldn't read that brief. Try again.";
 
-/** Uploads the files and starts a run. Answers its id; the run goes on without the app. */
+/** Uploads the files and starts a run. Answers its id; the run goes on without the app, and stops once the brief is read. */
 export async function beginImport(companyId: string, sources: ImportSource[]): Promise<string> {
   const files = await Promise.all(sources.filter((s): s is Extract<ImportSource, { kind: 'file' }> => s.kind === 'file').map((s) => uploadFile(companyId, s)));
   const links = sources.flatMap((s) => (s.kind === 'link' ? [s.url] : []));
-  const res = await callAi<{ import_id?: string; error?: string }>('brief-import', { action: 'plan', background: true, files, links }, 60_000);
+  const res = await callAi<{ import_id?: string; error?: string }>('brief-import', { action: 'plan', background: true, review: true, files, links }, 60_000);
   if (!res.import_id) throw new Error(READ_FAILED);
   return res.import_id;
 }
 
+/** The manager has looked at what was read: the posts are pitched from it, as corrected. */
+export async function confirmImport(importId: string, understanding: Understanding): Promise<void> {
+  await callAi<{ ok?: boolean; error?: string }>('brief-import', { action: 'confirm', import_id: importId, understanding }, 30_000);
+}
+
+/** Another batch from the same brief, repeating nothing already pitched. It may add none. */
+export async function moreImport(importId: string): Promise<void> {
+  await callAi<{ ok?: boolean; error?: string }>('brief-import', { action: 'more', import_id: importId }, 30_000);
+}
+
 /**
- * Looks in on a run until every post is written or failed. Stopping (the
- * signal) leaves the run going. Throws with a sentence the manager can act on
- * when the brief could not be read.
+ * Looks in on a run until the brief is read and waits for the manager, or
+ * until every post is written or failed. Stopping (the signal) leaves the run
+ * going. Throws with a sentence the manager can act on when the brief could
+ * not be read.
  */
-export async function followImport(importId: string, handlers: FollowImportHandlers = {}): Promise<void> {
+export async function followImport(importId: string, handlers: FollowImportHandlers = {}): Promise<FollowEnd> {
   const until = Date.now() + FOLLOW_MAX_MS;
   const last = new Map<number, string>();
   let misses = 0;
@@ -301,6 +419,7 @@ export async function followImport(importId: string, handlers: FollowImportHandl
       if (misses >= 8) throw new Error(READ_FAILED);
     } else {
       misses = 0;
+      const busy = res.status === 'reading' || res.status === 'pitching';
       if (!sourced && (res.status !== 'reading' || res.skipped?.length)) {
         sourced = true;
         handlers.onSources?.(Array.isArray(res.skipped) ? res.skipped : []);
@@ -317,17 +436,22 @@ export async function followImport(importId: string, handlers: FollowImportHandl
         last.set(post.index, now);
         if (now === 'done' && raw.result) {
           const plan = guidedPlanOf(raw.result, emptyGuided(), post.type);
-          if (plan.clips.length) handlers.onWritten?.({ index: post.index, type: post.type, plan: { ...plan, title: plan.title || post.title }, link: post.link || '' });
+          if (plan.clips.length) handlers.onWritten?.({ index: post.index, type: post.type, plan: { ...plan, title: plan.title || post.title }, link: post.link || '', flags: flagsOf(raw.result) });
           else handlers.onFailed?.(post.index);
         } else if (now === 'failed') handlers.onFailed?.(post.index);
         else if (was !== undefined) handlers.onWriting?.(post.index);
       }
       if (res.status === 'failed') throw new Error(res.reason?.trim() || READ_FAILED);
-      if (res.status !== 'reading' && !listed) {
+      if (res.status === 'understood') {
+        const understanding = understandingOf(res.understanding);
+        if (!understanding) throw new Error(READ_FAILED);
+        return { at: 'understood', understanding };
+      }
+      if (!busy && !listed) {
         listed = true;
         handlers.onListed?.();
       }
-      if (res.status !== 'reading' && !pending) return;
+      if (!busy && !pending) return { at: 'done' };
     }
     await new Promise((r) => setTimeout(r, FOLLOW_MS));
   }

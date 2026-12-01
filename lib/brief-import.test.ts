@@ -8,7 +8,7 @@ vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 
 import { guidedPlanOf } from './brief-ai';
 import { emptyGuided, outlineTwinId } from './brief-library';
-import { fileSizeLabel, guidedOf, importSaveInput, linkSource, parseSseBlock, pool } from './brief-import';
+import { fileSizeLabel, guidedOf, importSaveInput, linkSource, parseSseBlock, pool, postsToMake, rewordRule, understandingOf } from './brief-import';
 
 const answer = (type: 'Talking Head' | 'Slideshow' | 'Long Text') => ({
   title: 'I killed six ferns',
@@ -101,5 +101,33 @@ describe('pool', () => {
     });
     expect(peak).toBe(3);
     expect(seen.sort()).toEqual([1, 2, 3, 5, 6, 7]);
+  });
+});
+
+describe('what was read from a brief', () => {
+  const base = understandingOf({ rules: [{ id: 'r1', kind: 'never_say', text: 'Never say cure or treat.', applies: '', need: 'none', where: 'anywhere', exact: ['cure', 'treat'] }, { text: '' }], examples: [{ name: 'Script 1', kind: 'script', type: 'Talking Head', text: '', link: '' }, { name: 'A top post', kind: 'reference', type: 'Talking Head', text: '', link: '' }] })!;
+
+  it('comes back with every list present', () => {
+    expect(understandingOf(null)).toBeNull();
+    expect(base.rules.length).toBe(1);
+    expect(base.gaps).toEqual([]);
+    expect(base.limits.tagsMax).toBe(0);
+  });
+
+  it('says how many posts the brief makes only when the brief does', () => {
+    // The posts it holds, when it asks for nothing more.
+    expect(postsToMake(base)).toBe(1);
+    // Its number, when it gives one.
+    expect(postsToMake({ ...base, asked: 15 })).toBe(15);
+    // Nobody picks a number for a brief that gives direction to make posts from.
+    expect(postsToMake({ ...base, open: true })).toBeNull();
+    expect(postsToMake({ ...base, examples: [] })).toBeNull();
+  });
+
+  it('keeps what code looks for in a reworded rule only where the new words still say it', () => {
+    const kept = rewordRule(base.rules[0], 'Never say cure.');
+    expect(kept).toMatchObject({ text: 'Never say cure.', exact: ['cure'], need: 'none', byManager: true });
+    const gone = rewordRule(base.rules[0], 'No medical words.');
+    expect(gone).toMatchObject({ exact: [], need: 'judge' });
   });
 });

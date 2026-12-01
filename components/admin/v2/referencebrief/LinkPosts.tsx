@@ -14,7 +14,8 @@ import { Icon, InstagramFill, InstagramMark, Press, TikTokMark } from '../../../
 const LOOK_MS = 4000;
 
 /** A run as a row: `kind` says which screen opens it. */
-export type MakingRow = { kind: 'link' | 'brief'; id: string; status: 'making' | 'ready' | 'failed'; says: string; under: string; url?: string };
+/** 'review': a brief that is read and waits for the manager to look at what was understood. */
+export type MakingRow = { kind: 'link' | 'brief'; id: string; status: 'making' | 'review' | 'ready' | 'failed'; says: string; under: string; url?: string };
 
 const plural = (n: number) => (n === 1 ? '1 post' : `${n} posts`);
 
@@ -31,7 +32,7 @@ export async function makingRows(): Promise<MakingRow[]> {
         kind: 'brief',
         id: b.id,
         status: b.status,
-        says: b.status === 'ready' ? (b.count === 1 ? 'Your post is ready' : 'Your posts are ready') : b.status === 'failed' ? "Couldn't read this brief" : 'Writing your posts',
+        says: b.status === 'ready' ? (b.count === 1 ? 'Your post is ready' : 'Your posts are ready') : b.status === 'review' ? 'Your brief is read' : b.status === 'failed' ? "Couldn't read this brief" : 'Writing your posts',
         under: [b.status === 'ready' ? plural(b.count) : null, b.name || null].filter(Boolean).join(', '),
       }),
     ),
@@ -99,7 +100,7 @@ export function LinkPosts({ onOpen, load = makingRows }: { onOpen: (row: MakingR
                   </Text>
                 ) : null}
               </View>
-              {making ? null : <Icon name={p.status === 'ready' ? 'check_circle' : 'error'} size={24} color={p.status === 'ready' ? color.green : color.pink} />}
+              {making || p.status === 'review' ? null : <Icon name={p.status === 'ready' ? 'check_circle' : 'error'} size={24} color={p.status === 'ready' ? color.green : color.pink} />}
               <Icon name="chevron_right" size={22} color={color.grey3} />
             </Press>
           </Animated.View>

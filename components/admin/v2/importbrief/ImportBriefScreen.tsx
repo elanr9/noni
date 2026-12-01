@@ -1,8 +1,11 @@
 // Upload brief: the manager adds a brief (files or a link) and Noni turns it
-// into templates. Three views on one screen:
+// into templates. Four views on one screen:
 //
 //   add      what to read: files and links, each shown as it is added
-//   posts    every post the brief holds, listed the moment it is found and
+//   read     what Noni took from the brief (its rules word for word, the posts
+//            it will make, the product, what is missing), for the manager to
+//            correct before anything is made (Understood.tsx)
+//   posts    every post of the batch, listed the moment it is found and
 //            written at the same time; a tick keeps it, a tap opens it. The
 //            reading and the writing run on the server: the manager can close
 //            this, or the app, and a push says when the posts are ready. The
@@ -10,7 +13,8 @@
 //   review   one post at a time as the template it will be saved as, with the
 //            same template view and editor as a post made in Create
 //
-// The brief decides how many posts there are.
+// The brief decides how many posts there are. More posts adds another batch
+// from the same brief. A post the rule check could not put right says so.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Image, KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewInstance } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -22,6 +26,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   MAX_SOURCES,
   beginImport,
+  confirmImport,
+  moreImport,
   fileSizeLabel,
   finishImport,
   followImport,
@@ -33,6 +39,7 @@ import {
   type ImportSource,
   type PlannedPost,
   type Skipped,
+  type Understanding,
   type WrittenPost,
 } from '../../../../lib/brief-import';
 import { useLibStore } from '../../../../lib/brief-library-api';
@@ -47,16 +54,21 @@ import { LongTextView, TemplateView } from '../newbrief/BriefViews';
 import { Celebration } from '../newbrief/Celebration';
 import { ClipFrame, Shimmer, ShimmerLine } from '../newbrief/ClipFrame';
 import { TemplateEditor } from '../newbrief/TemplateEditor';
+import { Understood } from './Understood';
 
 /** The server calls, swappable so the dev preview can run the flow without a session. */
 export type ImportApi = {
   pick: typeof pickImportFiles;
   begin: typeof beginImport;
   follow: typeof followImport;
+  /** The manager has looked at what was read: make the posts from it. */
+  confirm: typeof confirmImport;
+  /** Another batch from the same brief. */
+  more: typeof moreImport;
   retry: typeof retryImportPost;
   finish: typeof finishImport;
 };
-const REAL_API: ImportApi = { pick: pickImportFiles, begin: beginImport, follow: followImport, retry: retryImportPost, finish: finishImport };
+const REAL_API: ImportApi = { pick: pickImportFiles, begin: beginImport, follow: followImport, confirm: confirmImport, more: moreImport, retry: retryImportPost, finish: finishImport };
 
 export interface ImportBriefScreenProps {
   companyId: string;
@@ -67,7 +79,7 @@ export interface ImportBriefScreenProps {
   api?: ImportApi;
 }
 
-type Stage = 'add' | 'posts';
+type Stage = 'add' | 'read' | 'posts';
 type RowState = { status: 'queued' | 'writing' | 'done' | 'failed'; written: WrittenPost | null; g: GuidedState | null; picked: boolean };
 const QUEUED: RowState = { status: 'queued', written: null, g: null, picked: true };
 
@@ -98,6 +110,11 @@ export function ImportBriefScreen({ companyId, userId, briefsHref, jobId = null,
   const [saving, setSaving] = useState(false);
   const [party, setParty] = useState<number | null>(null);
   const [leave, setLeave] = useState(false);
+  const [understanding, setUnderstanding] = useState<Understanding | null>(null);
+  const [making, setMaking] = useState(false);
+  /** Another batch was asked for and the brief had nothing new to give. */
+  const [dry, setDry] = useState(false);
+  const foundCount = useRef(0);
 
   // One upload at a time: a run that was left behind must not write into a newer one.
   const run = useRef(0);
@@ -175,12 +192,13 @@ export function ImportBriefScreen({ companyId, userId, briefsHref, jobId = null,
       if (run.current !== id) return;
       importId.current = to;
       setWatchedPost(to);
-      await api.follow(to, {
+      const end = await api.follow(to, {
         signal: stop.current?.signal,
         onSources: (s) => run.current === id && setSkipped(s),
         onPost: (post) => {
           if (run.current !== id) return;
           seen += 1;
+          foundCount.current = Math.max(foundCount.current, post.index + 1);
           setFound((cur) => (cur.some((p) => p.index === post.index) ? cur : [...cur, post]));
         },
         onListed: () => run.current === id && setPlanning(false),
@@ -188,6 +206,11 @@ export function ImportBriefScreen({ companyId, userId, briefsHref, jobId = null,
         onWritten: (written) => run.current === id && patch(written.index, { status: 'done', written, g: guidedOf(written), picked: true }),
         onFailed: (index) => run.current === id && patch(index, { status: 'failed', picked: false }),
       });
+      // The brief is read: the manager looks at what was understood before anything is made.
+      if (run.current === id && end.at === 'understood') {
+        setUnderstanding(end.understanding);
+        setStage('read');
+      }
     } catch (e) {
       if (run.current !== id) return;
       // Posts that were already found are kept; with none, back to the start with the reason.
@@ -215,9 +238,48 @@ export function ImportBriefScreen({ companyId, userId, briefsHref, jobId = null,
     setRows({});
     setSkipped([]);
     setReview(null);
+    setUnderstanding(null);
+    setDry(false);
+    foundCount.current = 0;
     setPlanning(true);
     setStage('posts');
     return run.current;
+  };
+
+  /** Makes the posts from what was read, as the manager left it. */
+  const make = async () => {
+    const to = importId.current;
+    if (!to || !understanding || making) return;
+    setMaking(true);
+    try {
+      await api.confirm(to, understanding);
+      setPlanning(true);
+      setStage('posts');
+      void track(run.current, Promise.resolve(to));
+    } catch {
+      toast.error("Couldn't start. Try again.");
+    } finally {
+      setMaking(false);
+    }
+  };
+
+  /** Another batch from the same brief. It adds only what is different, and may add nothing. */
+  const more = async () => {
+    const to = importId.current;
+    if (!to || planning || following.current) return;
+    const before = foundCount.current;
+    setPlanning(true);
+    try {
+      await api.more(to);
+      await track(run.current, Promise.resolve(to));
+      if (foundCount.current === before) {
+        setDry(true);
+        toast.show('No new ideas left');
+      }
+    } catch {
+      setPlanning(false);
+      toast.error("Couldn't make more. Try again.");
+    }
   };
 
   const start = () => {
@@ -306,7 +368,7 @@ export function ImportBriefScreen({ companyId, userId, briefsHref, jobId = null,
   };
 
   const close = () => {
-    // Posts still being made go on without this screen; written ones are asked about.
+    // Posts still being made go on without this screen; written ones are asked about. A brief that is read waits on the Briefs tab.
     if (stage === 'posts' && !working) setLeave(true);
     else router.back();
   };
@@ -350,6 +412,15 @@ export function ImportBriefScreen({ companyId, userId, briefsHref, jobId = null,
     </>
   );
 
+  if (stage === 'read' && understanding) {
+    return (
+      <>
+        <Understood understanding={understanding} onChange={setUnderstanding} onClose={close} onMake={() => void make()} making={making} topInset={insets.top} />
+        {overlays}
+      </>
+    );
+  }
+
   if (stage === 'posts' && review !== null && ready.length) {
     return (
       <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
@@ -377,8 +448,10 @@ export function ImportBriefScreen({ companyId, userId, briefsHref, jobId = null,
 
   if (stage === 'posts') {
     const reading = !found.length;
-    const title = reading ? 'Reading your brief' : working ? `Writing ${posts(found.length)}` : `${posts(done)} ready`;
-    const label = saving ? 'Saving' : working ? (reading ? 'Reading' : `${done} of ${found.length} written`) : chosen.length ? `Save ${posts(chosen.length)}` : 'Pick a post';
+    // Before the brief is read there is nothing understood yet; after, the wait is for the posts.
+    const finding = reading && !!understanding;
+    const title = reading ? (finding ? 'Finding posts' : 'Reading your brief') : working ? `Writing ${posts(found.length)}` : `${posts(done)} ready`;
+    const label = saving ? 'Saving' : working ? (reading ? (finding ? 'Finding posts' : 'Reading') : `${done} of ${found.length} written`) : chosen.length ? `Save ${posts(chosen.length)}` : 'Pick a post';
     return (
       <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
         <PushHeader close onBack={close} />
@@ -421,6 +494,7 @@ export function ImportBriefScreen({ companyId, userId, briefsHref, jobId = null,
           ) : null}
         </ScrollView>
         <Footer>
+          {finished && !dry && !saving ? <Button variant="quiet" label="More posts" icon="add" onPress={() => void more()} /> : null}
           <Button label={label} icon={working || saving || !chosen.length ? undefined : 'check'} disabled={working || saving || !chosen.length} onPress={() => void save()} />
         </Footer>
         {overlays}
@@ -500,7 +574,7 @@ export function ImportBriefScreen({ companyId, userId, briefsHref, jobId = null,
         </Animated.View>
       </ScrollView>
       <Footer>
-        <Button label="Write posts" icon="auto_awesome" disabled={empty && !link.trim()} onPress={() => void start()} />
+        <Button label="Read brief" icon="auto_awesome" disabled={empty && !link.trim()} onPress={() => void start()} />
       </Footer>
       {overlays}
     </KeyboardAvoidingView>
@@ -580,6 +654,7 @@ function PostRow({ post, state, onOpen, onPick, onRetry }: { post: PlannedPost; 
   const first = g?.clips[0];
   const count = g?.clips.length ?? 0;
   const unit = post.type === 'Slideshow' ? 'slide' : 'clip';
+  const flags = state.written?.flags?.length ?? 0;
 
   // The tick pops when the post lands and each time it is kept.
   const pop = useSharedValue(1);
@@ -606,9 +681,10 @@ function PostRow({ post, state, onOpen, onPick, onRetry }: { post: PlannedPost; 
             {title}
           </Text>
           {isDone ? (
-            <Text numberOfLines={1} style={[text.meta, { marginTop: 3 }]}>
+            <Text numberOfLines={1} style={[text.meta, { marginTop: 3 }, flags ? { color: color.amber } : null]}>
               {post.type}
               {post.type === 'Long Text' ? '' : `, ${count} ${unit}${count === 1 ? '' : 's'}`}
+              {flags ? `, ${flags} to check` : ''}
             </Text>
           ) : status === 'failed' ? (
             <Text numberOfLines={1} style={[text.meta, { marginTop: 3, color: color.amber }]}>
@@ -668,6 +744,8 @@ function Review({ posts: list, rows, at, onClose, onPick, onOpenClip, onLongText
   };
   const settle = (e: NativeSyntheticEvent<NativeScrollEvent>) => setPage(Math.max(0, Math.min(list.length - 1, Math.round(e.nativeEvent.contentOffset.x / width))));
   const next = () => (last ? onClose() : go(page + 1));
+  // What the rule check could not put right on this post: the rule in the brief's words, and what is wrong.
+  const flags = (row?.written?.flags ?? []).slice(0, 3).map((f) => (f.kind === 'rule' && f.rule ? `${f.rule} ${f.message}` : f.message));
 
   return (
     <>
@@ -679,6 +757,11 @@ function Review({ posts: list, rows, at, onClose, onPick, onOpenClip, onLongText
           </Text>
         }
       />
+      {flags.length ? (
+        <View style={{ paddingHorizontal: space.screen, paddingBottom: 10 }}>
+          <AiNote icon="error" lines={flags} />
+        </View>
+      ) : null}
       <ScrollView ref={pager} horizontal pagingEnabled showsHorizontalScrollIndicator={false} contentOffset={{ x: page * width, y: 0 }} onMomentumScrollEnd={settle} scrollEventThrottle={32} onScroll={Platform.OS === 'web' ? settle : undefined} style={{ flex: 1 }}>
         {list.map((p, i) => {
           const g = rows[p.index]?.g;
