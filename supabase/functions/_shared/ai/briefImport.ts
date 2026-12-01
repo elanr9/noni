@@ -27,10 +27,9 @@ import {
   type AdminClient,
   type BriefEngineDeps,
   buildContext,
-  budgetFor,
   checkContext,
   checkScript,
-  countWords,
+  misbuilt,
   defaultDeps,
   ENGINE_SYSTEM,
   enforceScript,
@@ -1045,26 +1044,6 @@ function tidyTags(raw: unknown, cap: number): string[] {
     if (tags.length >= cap) break;
   }
   return tags;
-}
-
-/** How far past a word budget a post has to run before that alone is worth a rewrite. */
-const WELL_OVER = 1.3;
-
-/**
- * True when the post is not built as its kind of post is built in the app, or
- * runs well past what that kind holds. A few words over is not this.
- */
-function misbuilt(script: Script, type: BriefType, issues: Issue[]): boolean {
-  if (issues.some((i) => ['clip_count', 'empty_clip', 'long_text_shape', 'long_text_spins', 'banned_phrase'].includes(i.code))) return true;
-  const b = budgetFor(type);
-  const clips = script.clips ?? [];
-  if (b.spoken) {
-    const total = clips.reduce((n, c) => n + countWords(c.say ?? ''), 0);
-    return total > b.maxTotalWords * WELL_OVER || clips.some((c) => countWords(c.say ?? '') > b.maxClipWords * WELL_OVER);
-  }
-  if (type === 'Slideshow') return clips.some((c) => countWords(c.onScreen ?? '') > b.maxScreenWords * WELL_OVER);
-  const words = countWords(clips[0]?.onScreen ?? '');
-  return words < 30 || words > b.maxScreenWords * WELL_OVER;
 }
 
 /** The engine's own copy checks, without the ones a brief is allowed to overrule. */

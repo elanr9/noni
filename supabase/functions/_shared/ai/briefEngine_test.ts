@@ -191,6 +191,7 @@ function harness(replies: Record<string, Reply | unknown>, over: Partial<BriefEn
 
 const admin = { from: () => ({}) } as unknown as AdminClient;
 const ship: Critique = { verdict: 'ship', heard_aloud: 'Sounds like a person.', fixes: [] };
+const CLEAN = { breaks: [], unsupported: [] };
 
 // ---------------------------------------------------------------- schemas
 
@@ -713,9 +714,9 @@ describe('ask first, then one call', () => {
         clip({ say: 'Bright shade, never direct sun.', onScreen: '2. Bright shade', media_id: 'm9' }),
       ],
     };
-    const h = harness({ 'brief.draft': outlined });
+    const h = harness({ 'brief.draft': outlined, 'brief.check': CLEAN });
     const plan = (await writeBrief(admin, { ...req, thorough: true, title: 'Fern care: water weekly, use fernly, bright shade' }, h.deps)) as BriefPlan;
-    expect(h.calls.map((c) => c.task)).toEqual(['brief.draft']);
+    expect(h.calls.map((c) => c.task)).toEqual(['brief.draft', 'brief.check']);
     expect(h.calls[0].input).toContain('Point 2: use fernly');
     expect(h.calls[0].context.join('\n')).toContain('[m1] Screen recording: Watering schedule demo');
     expect(plan.clips).toHaveLength(4);
@@ -727,9 +728,14 @@ describe('ask first, then one call', () => {
 
   it('writes in one call when the checks pass, with the answers in the request and stored in the brain', async () => {
     const answers = [{ question: 'Which mistakes go in?', answers: ['Watering on a schedule', 'Pot with no drainage'] }];
-    const h = harness({ 'brief.draft': draft() });
+    const h = harness({ 'brief.draft': draft(), 'brief.check': CLEAN });
     const plan = (await writeBrief(admin, { ...req, answers }, h.deps)) as BriefPlan;
-    expect(h.calls.map((c) => c.task)).toEqual(['brief.draft']);
+    // One write, one check against the company's rules and facts, and no rewrite of a clean post.
+    expect(h.calls.map((c) => c.task)).toEqual(['brief.draft', 'brief.check']);
+    // The check reads the constraints and claims, and takes what the manager decided as the company speaking.
+    expect(h.calls[1].input).toContain('Never say a plant cannot die.');
+    expect(h.calls[1].input).toContain('Pot with no drainage');
+    expect(plan.warnings).toEqual([]);
     expect(h.calls[0].input).toContain('What the manager decided');
     expect(h.calls[0].input).toContain('Pot with no drainage');
     expect(plan.clips.length).toBeGreaterThan(0);
@@ -741,12 +747,51 @@ describe('ask first, then one call', () => {
   it('revises once when a line reads machine written', async () => {
     const sloppy = draft();
     sloppy.clips[1].say = 'In this video I show you a game changer.';
-    const h = harness({ 'brief.draft': sloppy, 'brief.revise': goodScript() });
+    const h = harness({ 'brief.draft': sloppy, 'brief.check': CLEAN, 'brief.revise': goodScript() });
     const plan = (await writeBrief(admin, req, h.deps)) as BriefPlan;
-    expect(h.calls.map((c) => c.task)).toEqual(['brief.draft', 'brief.revise']);
-    expect(h.calls[1].input).toContain('in this video');
+    expect(h.calls.map((c) => c.task)).toEqual(['brief.draft', 'brief.check', 'brief.revise']);
+    expect(h.calls[2].input).toContain('in this video');
     expect(plan.clips.map((c) => c.say).join(' ')).not.toContain('game changer');
     expect(h.recorded).toEqual([]);
+  });
+
+  it('rewrites a post that states what the company material does not give, and reads it again', async () => {
+    let read = 0;
+    const h = harness({
+      'brief.draft': draft(),
+      'brief.check': () => (read++ === 0 ? { breaks: [{ rule: 'Never say a plant cannot die.', problem: 'Clip 2 says "this fern cannot die".', fix: 'Cut the promise.' }], unsupported: [{ text: 'It costs $3 a month.', problem: 'No price is in the material.' }] } : CLEAN),
+      'brief.revise': goodScript(),
+    });
+    const plan = (await writeBrief(admin, req, h.deps)) as BriefPlan;
+    expect(h.calls.map((c) => c.task)).toEqual(['brief.draft', 'brief.check', 'brief.revise', 'brief.check']);
+    expect(h.calls[2].input).toContain('Breaks a constraint that always applies: "Never say a plant cannot die."');
+    expect(h.calls[2].input).toContain('States something the company material does not support: "It costs $3 a month."');
+    expect(plan.warnings).toEqual([]);
+  });
+
+  it('says on the post what a rewrite did not put right', async () => {
+    const stuck = { breaks: [], unsupported: [{ text: 'It costs $3 a month.', problem: 'No price is in the material.' }] };
+    const h = harness({ 'brief.draft': draft(), 'brief.check': stuck, 'brief.revise': goodScript() });
+    const plan = (await writeBrief(admin, req, h.deps)) as BriefPlan;
+    // One rewrite, never a loop.
+    expect(h.calls.filter((c) => c.task === 'brief.revise')).toHaveLength(1);
+    expect(plan.warnings?.[0]).toContain('"It costs $3 a month." is not in what Noni knows about the company.');
+  });
+
+  it('does not rewrite for a word count a few words over', async () => {
+    const wordy = draft();
+    wordy.clips[0].say = 'I killed six ferns in a single year before I finally worked out what I was doing wrong.';
+    const h = harness({ 'brief.draft': wordy, 'brief.check': CLEAN });
+    const plan = (await writeBrief(admin, req, h.deps)) as BriefPlan;
+    expect(h.calls.map((c) => c.task)).toEqual(['brief.draft', 'brief.check']);
+    // It is still said on the post.
+    expect((plan.warnings ?? []).join(' ')).toContain('The hook is 18 words');
+  });
+
+  it('still writes the post when the check cannot run', async () => {
+    const h = harness({ 'brief.draft': draft() });
+    const plan = (await writeBrief(admin, req, h.deps)) as BriefPlan;
+    expect(plan.clips.length).toBeGreaterThan(0);
   });
 
   it('keeps only answers that say something', () => {
