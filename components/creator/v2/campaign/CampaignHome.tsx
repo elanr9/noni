@@ -12,7 +12,7 @@ import { useAuth } from '../../../../lib/auth';
 import type { CreatorCampaign } from '../../../../lib/marketplace';
 import { loadMyCampaigns } from '../../../../lib/marketplace-api';
 import { markAgreementShown } from '../../../../lib/pending-agreement';
-import { profileConfirmed, startCampaignAgreement, useSetupState } from '../../../../lib/setup';
+import { callBooked, profileConfirmed, startCampaignAgreement, useSetupState } from '../../../../lib/setup';
 import { useStarter } from '../../../../lib/starter';
 import { Screen } from '../../../v2';
 import { toast } from '../../../v2/Toast';
@@ -33,6 +33,7 @@ export function FirstCampaignHome() {
   const { profile } = useAuth();
   const meId = profile?.id ?? null;
   const confirmed = profileConfirmed(profile?.onboarding_answers ?? null);
+  const booked = callBooked(profile?.onboarding_answers ?? null);
   const loadStarter = useStarter((s) => s.load);
   const [campaigns, setCampaigns] = useState<CreatorCampaign[] | null>(null);
   const [celebrate, setCelebrate] = useState(false);
@@ -40,11 +41,11 @@ export function FirstCampaignHome() {
   const load = useCallback(async () => {
     if (!meId) return;
     // The starter decides which Home this is; the campaigns say what to draw on it.
-    void loadStarter(meId, confirmed);
+    void loadStarter(meId, confirmed, booked);
     await loadMyCampaigns()
       .then(setCampaigns)
       .catch(() => undefined);
-  }, [meId, confirmed, loadStarter]);
+  }, [meId, confirmed, booked, loadStarter]);
 
   // A yes can land at any moment: read again on coming back and while the screen is up.
   useFocusEffect(

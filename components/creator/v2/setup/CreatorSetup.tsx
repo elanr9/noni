@@ -9,7 +9,7 @@ import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { useAuth } from '../../../../lib/auth';
 import { useCompany } from '../../../../lib/company-context';
 import { useMyAvatar } from '../../../../lib/my-avatar';
-import { creatorReadySeen, markCreatorReadySeen, profileConfirmed, useSetupState } from '../../../../lib/setup';
+import { callBooked, creatorReadySeen, markCreatorReadySeen, profileConfirmed, useSetupState } from '../../../../lib/setup';
 import { starterReady, useStarter } from '../../../../lib/starter';
 import { Celebration } from '../../../admin/v2/newbrief/Celebration';
 import { space, text } from '../../../../theme/v2';
@@ -124,21 +124,22 @@ export function CreatorSetupChecklist() {
   );
 }
 
-/** Home before any campaign: the profile, legal details and the bank, then a first campaign. Until the first two are done the rest of the app is closed. */
+/** Home before any campaign: the profile, legal details, the bank and the call, then a first campaign. Until the first two are done the rest of the app is closed. */
 export function StarterChecklist() {
   const router = useRouter();
   const { profile, refreshProfile } = useAuth();
   const header = useHeader(false);
   const meId = profile?.id;
   const confirmed = profileConfirmed(profile?.onboarding_answers ?? null);
+  const booked = callBooked(profile?.onboarding_answers ?? null);
   const starter = useStarter((s) => (s.meId === meId ? s.starter : null));
   const failed = useStarter((s) => s.failed);
   const loadStarter = useStarter((s) => s.load);
   const [retrying, setRetrying] = useState(false);
 
   const load = useCallback(async () => {
-    if (meId) await loadStarter(meId, confirmed);
-  }, [meId, confirmed, loadStarter]);
+    if (meId) await loadStarter(meId, confirmed, booked);
+  }, [meId, confirmed, booked, loadStarter]);
 
   useFocusEffect(
     useCallback(() => {
@@ -161,6 +162,7 @@ export function StarterChecklist() {
     if (key === 'profile') router.push('/(creator)/market/profile');
     else if (key === 'legal') router.push('/(creator)/legal');
     else if (key === 'bank') router.push('/(creator)/bank' as Href);
+    else if (key === 'call') router.push('/(creator)/setup/call' as Href);
     else if (key === 'agreement' && starter?.listingId) router.push({ pathname: '/(creator)/market/[id]', params: { id: starter.listingId } });
     else router.navigate({ pathname: '/(creator)/(tabs)/market', params: starter?.campaign === 'applied' ? { tab: 'mine' } : {} });
   };

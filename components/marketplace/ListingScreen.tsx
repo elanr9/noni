@@ -11,7 +11,6 @@ import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import {
   campaignLinks,
   coverColor,
-  dayLabel,
   fitScore,
   isFullName,
   missingToApply,
@@ -140,7 +139,6 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
     const joined = result.status === 'accepted';
     // The company said yes while the creator was still on the page: the agreement is next.
     const acceptedNow = result.status === 'offered';
-    const start = dayLabel(result.start_date);
     return (
       <Screen
         white
@@ -162,9 +160,6 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
             </Animated.View>
           </View>
           <Animated.Text entering={FadeInDown.delay(120).duration(260)} style={[text.title, { fontSize: 28, lineHeight: 34, textAlign: 'center' }]}>{joined ? `You are in with ${l.company_name}` : acceptedNow ? `${l.company_name} accepted you` : 'Applied'}</Animated.Text>
-          {joined && start ? (
-            <Text style={[text.body, { color: color.grey4, textAlign: 'center', marginTop: 10 }]}>First post due {start}</Text>
-          ) : null}
         </View>
       </Screen>
     );
@@ -250,7 +245,6 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
   }
 
   // ------------------------------------------------------------- the campaign
-  const start = dayLabel(l.start_date);
   const closed = l.status !== 'open' && !signing;
   const full = l.spots_left === 0;
   const accent = brandAccent(l.brand_color);
@@ -325,11 +319,6 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
           style={{ marginTop: 2, marginBottom: 16 }}
         />
 
-        {l.application_status === 'accepted' && start ? (
-          <Card pad={12} style={{ backgroundColor: color.greenTint }}>
-            <Text style={[text.row, { color: color.green }]}>First post due {start}</Text>
-          </Card>
-        ) : null}
         {offered ? (
           <Card pad={12} onPress={() => setStep('sign')} style={{ backgroundColor: color.greenTint, flexDirection: 'row', alignItems: 'center' }}>
             <Text style={[text.row, { color: color.green, flex: 1 }]}>{l.company_name} accepted you</Text>

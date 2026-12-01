@@ -79,14 +79,16 @@ export function postingSteps(state: SetupState): SetupStep[] {
   return [...personSteps(state).filter((s) => s.key !== 'bank'), ...campaignSteps(state)];
 }
 
-/** Before any campaign: the profile, legal details and the bank, then the way to a first campaign. */
-export function starterSteps(s: { profileReady: boolean; legalReady: boolean; bank: 'todo' | 'in_review' | 'done'; campaign: 'none' | 'applied' | 'offered' }): SetupStep[] {
+/** Before any campaign: the profile, legal details, the bank and the call, then the way to a first campaign. */
+export function starterSteps(s: { profileReady: boolean; legalReady: boolean; bank: 'todo' | 'in_review' | 'done'; call: boolean; campaign: 'none' | 'applied' | 'offered' }): SetupStep[] {
   // Campaigns open with the profile and legal details: a bank email still unopened never holds them back.
   const open = s.profileReady && s.legalReady;
   return [
     { ...STEP.profile, done: s.profileReady },
     { ...STEP.legal, done: s.legalReady },
     { ...STEP.bank, done: s.bank === 'done', waiting: s.bank === 'in_review', waitingLabel: 'Check your email' },
+    // A bank email still unopened never holds the call back.
+    { ...STEP.call, done: s.call, anytime: open },
     s.campaign === 'offered' ? { ...STEP.agreement, body: 'A brand said yes', done: false, anytime: open } : { ...STEP.campaign, done: false, waiting: s.campaign === 'applied', waitingLabel: 'Applied', anytime: open },
   ];
 }

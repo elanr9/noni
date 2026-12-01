@@ -350,6 +350,10 @@ export function profileConfirmed(answers: Json | null): boolean {
 }
 
 /** The call with the Noni team is booked: asked once, whatever campaigns come after. */
+export function callBooked(answers: Json | null): boolean {
+  return answersRecord(answers)[CALL_BOOKED_KEY] === true;
+}
+
 export async function markCallBooked(creatorId: string): Promise<void> {
   await mergeOnboardingAnswers(creatorId, { [CALL_BOOKED_KEY]: true });
 }

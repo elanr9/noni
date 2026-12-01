@@ -15,14 +15,16 @@ export type Starter = {
   legalReady: boolean;
   /** One bank for every campaign to come. An invite in their email counts as on its way. */
   bank: BankSetup;
+  /** The call with the Noni team is booked. */
+  call: boolean;
   campaign: 'none' | 'applied' | 'offered';
   /** The campaign that said yes, for the agreement to sign. */
   listingId: string | null;
 };
 
-/** Everything a new creator gives once is in: the profile, legal details and a bank (connected, or its email sent). */
+/** Everything a new creator gives once is in: the profile, legal details, a bank (connected, or its email sent) and the call booked. */
 export function starterReady(s: Starter | null): boolean {
-  return starterUnlocked(s) && s !== null && s.bank !== 'todo';
+  return starterUnlocked(s) && s !== null && s.bank !== 'todo' && s.call;
 }
 
 /** Profile and legal details are what unlock the rest of the app. */
@@ -35,14 +37,14 @@ type StarterStore = {
   /** Null until the first load lands. */
   starter: Starter | null;
   failed: boolean;
-  load: (meId: string, confirmed: boolean) => Promise<void>;
+  load: (meId: string, confirmed: boolean, callBooked: boolean) => Promise<void>;
 };
 
 export const useStarter = create<StarterStore>((set, get) => ({
   meId: null,
   starter: null,
   failed: false,
-  load: async (meId, confirmed) => {
+  load: async (meId, confirmed, callBooked) => {
     // Another account's answers never show while this one loads.
     if (get().meId !== meId) set({ meId, starter: null, failed: false });
     try {
@@ -55,6 +57,7 @@ export const useStarter = create<StarterStore>((set, get) => ({
           profileReady: confirmed && missingToApply(resume).length === 0,
           legalReady: legal.ready,
           bank,
+          call: callBooked,
           campaign: offered ? 'offered' : applied ? 'applied' : 'none',
           listingId: offered?.listing_id ?? null,
         },
