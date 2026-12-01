@@ -28,3 +28,13 @@ export function nextMonthStart(month: string): string {
   const m = Number(month.slice(5, 7));
   return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
 }
+
+/** Today's date in New York, "YYYY-MM-DD": the day an invoice is filed under. */
+export function nyDay(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+}

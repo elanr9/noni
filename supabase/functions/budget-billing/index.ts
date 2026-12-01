@@ -1,21 +1,22 @@
-// budget-billing: the monthly creator budget invoice, and the plan link ops
-// sends after the call.
+// budget-billing: the creator budget invoice, and the plan link ops sends
+// after the call.
 //
-// The budget is agreed on a call and saved by ops. Each calendar month ops
-// goes through the Invoices page in the ops console and sends every
-// company its invoice: nothing is billed until ops presses Send. Leftover
-// carries over: the invoice is the agreed budget minus what is still on the
-// balance, minus any earlier budget invoice not paid yet. A company whose
-// balance already covers the budget gets a "skipped" row and no invoice.
+// The budget is agreed on a call and saved by ops. The Invoices page in the
+// ops console shows what every company has left; when one runs low ops
+// presses Send and the invoice fills the balance back up to the budget:
+// the agreed budget minus what is still on the balance, minus any budget
+// invoice not paid yet. Nothing is billed until ops presses Send, and it
+// can be sent again any day the balance is below the budget. A balance
+// that already covers the budget sends nothing.
 // The invoice is charged to the card saved at checkout; without one, Stripe
 // emails an invoice due in 7 days. The paid invoice (metadata kind "budget")
 // is credited to the balance by the noni-web Stripe webhook, and creator pay
 // is taken from that balance.
 //
 // Platform ops (user JWT):
-//   { action: "send_month", company_id, period? }
-//                                       send that month's invoice (period is
-//                                       the month's first day, default now)
+//   { action: "send_month", company_id }
+//                                       send the invoice that fills the
+//                                       balance back up to the budget
 //   { action: "send_offer", company_id, lines: string[] }
 //                                       email the admin the link to start
 //                                       the plan agreed on the call
@@ -23,14 +24,15 @@
 // Cron (x-cron-secret, every 15 minutes): only finishes invoices ops already
 // sent that Stripe refused or a crashed run left half made.
 //
-// Safe to repeat: one company_budget_invoices row per company per month,
-// and Stripe calls carry idempotency keys.
+// Safe to repeat: one company_budget_invoices row per company per New York
+// day, an unpaid invoice counts against the next one, and Stripe calls
+// carry idempotency keys.
 
 import Stripe from 'npm:stripe@17';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { adminClient, authenticate, handleCors, jsonResponse } from '../_shared/wp8.ts';
 import { sendEmail } from '../_shared/email.ts';
-import { budgetTopUp, monthStart, nextMonthStart } from '../_shared/budget.ts';
+import { budgetTopUp, nyDay } from '../_shared/budget.ts';
 
 const WEB_URL = 'https://www.usenoni.app';
 const BILLABLE = new Set(['active', 'trialing']);
@@ -120,22 +122,19 @@ async function ensureCustomer(
 
 type Outcome = { company_id: string; period: string; status: string; amount_cents?: number; error?: string };
 
-/** Sends one month's invoice to one company. The month's row is the lock: a
-    second send for the same month finds it and stops, unless it failed
-    before. `month` is the month's first day; a row made on another day of
-    that month (the older per company billing day) counts as that month's. */
-async function billPeriod(admin: SupabaseClient, stripe: Stripe, row: BillingRow, month: string): Promise<Outcome> {
+/** Sends one company the invoice that fills its balance back up to the
+    budget. `period` is the day it is filed under; that day's row is the
+    lock, so a second send the same day stops unless the first failed.
+    Across days the sum is the guard: an invoice still being made or not
+    paid yet counts against the next one. */
+async function billPeriod(admin: SupabaseClient, stripe: Stripe, row: BillingRow, period: string): Promise<Outcome> {
   const budget = row.monthly_budget_cents;
   const { data: existing } = await admin
     .from('company_budget_invoices')
     .select('id, status, updated_at, period_start')
     .eq('company_id', row.company_id)
-    .gte('period_start', month)
-    .lt('period_start', nextMonthStart(month))
-    .order('period_start', { ascending: true })
-    .limit(1)
+    .eq('period_start', period)
     .maybeSingle();
-  const period = existing?.period_start ?? month;
   /* A failed bill is retried; so is one a crashed run left half made (the
      Stripe idempotency keys stop it billing twice). */
   const stale = existing?.status === 'billing' && Date.parse(existing.updated_at) < Date.now() - 30 * 60_000;
@@ -147,7 +146,7 @@ async function billPeriod(admin: SupabaseClient, stripe: Stripe, row: BillingRow
     .from('company_budget_invoices')
     .select('amount_cents')
     .eq('company_id', row.company_id)
-    .eq('status', 'open')
+    .in('status', ['open', 'billing'])
     .neq('period_start', period);
   const unpaid = (open ?? []).reduce((n, r) => n + (r.amount_cents ?? 0), 0);
   const leftover = Math.max(0, row.credit_balance_cents);
@@ -163,9 +162,15 @@ async function billPeriod(admin: SupabaseClient, stripe: Stripe, row: BillingRow
   };
 
   if (amount === 0) {
-    await admin
-      .from('company_budget_invoices')
-      .upsert({ ...base, status: 'skipped', error: null }, { onConflict: 'company_id,period_start' });
+    /* Nothing to send. A failed row from earlier today is closed so the
+       cron stops retrying it; otherwise no row is written. */
+    if (existing) {
+      await admin
+        .from('company_budget_invoices')
+        .update({ ...base, status: 'skipped', error: null })
+        .eq('company_id', row.company_id)
+        .eq('period_start', period);
+    }
     return { company_id: row.company_id, period, status: 'skipped', amount_cents: 0 };
   }
 
@@ -178,9 +183,8 @@ async function billPeriod(admin: SupabaseClient, stripe: Stripe, row: BillingRow
     const customer = await ensureCustomer(admin, stripe, row);
     const d = new Date(`${period}T00:00:00Z`);
     const month = `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
-    const carried = leftover + unpaid;
-    const description = carried > 0
-      ? `Noni creator budget for ${month}: ${dollars(budget)} budget, ${dollars(carried)} carried over.`
+    const description = leftover > 0
+      ? `Noni creator budget for ${month}: ${dollars(budget)} budget, ${dollars(leftover)} left on your balance.`
       : `Noni creator budget for ${month}.`;
     const metadata = { company_id: row.company_id, kind: 'budget', period };
     const key = `budget-${row.company_id}-${period}-${amount}`;
@@ -266,7 +270,7 @@ async function runCron(admin: SupabaseClient): Promise<Outcome[]> {
     const { data: row } = await admin.from('company_billing').select(BILLING_COLUMNS).eq('company_id', f.company_id).maybeSingle();
     const r = row as BillingRow | null;
     if (!r || r.monthly_budget_cents <= 0 || !BILLABLE.has(r.subscription_status) || r.billing_simulated) continue;
-    out.push(await billPeriod(admin, stripe, r, monthStart(f.period_start)));
+    out.push(await billPeriod(admin, stripe, r, String(f.period_start)));
   }
   return out;
 }
@@ -320,15 +324,13 @@ Deno.serve(async (req) => {
     }
 
     if (body?.action === 'send_month' || body?.action === 'bill_now') {
-      const month = typeof body.period === 'string' && /^\d{4}-\d{2}-01$/.test(body.period) ? body.period : monthStart(new Date().toISOString());
-      if (month > monthStart(new Date().toISOString())) return jsonResponse({ error: 'That month has not started.' }, 400);
       const { data } = await admin.from('company_billing').select(BILLING_COLUMNS).eq('company_id', companyId).maybeSingle();
       const row = data as BillingRow | null;
       if (!row) return jsonResponse({ error: 'No billing for this company yet.' }, 400);
       if (row.monthly_budget_cents <= 0) return jsonResponse({ error: 'Set a monthly creator budget first.' }, 400);
       if (!BILLABLE.has(row.subscription_status)) return jsonResponse({ error: 'The company has no active plan yet.' }, 400);
       if (row.billing_simulated) return jsonResponse({ error: 'This company is in test mode. Add credits from the Test mode tab.' }, 400);
-      const result = await billPeriod(admin, stripeClient(), row, month);
+      const result = await billPeriod(admin, stripeClient(), row, nyDay());
       if (result.status === 'failed') return jsonResponse({ error: result.error ?? 'Stripe refused the invoice.' }, 502);
       return jsonResponse({ ok: true, result });
     }
