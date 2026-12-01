@@ -12,6 +12,7 @@
 // Errors: 4xx/5xx { error }.
 
 import { addSource } from '../_shared/ai/brain.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import { briefEditSignal, editPlanSignal, renderSignal } from '../_shared/ai/signals.ts';
 import { adminClient, authenticate, handleCors, jsonResponse } from '../_shared/wp8.ts';
 
@@ -25,6 +26,7 @@ Deno.serve(async (req) => {
   if (!caller || caller.kind !== 'user') return jsonResponse({ error: 'unauthorized' }, 401);
   if (!caller.companyId) return jsonResponse({ error: 'no active company' }, 400);
   const companyId = caller.companyId;
+  aiCompany(companyId);
   const body = ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
 
   try {

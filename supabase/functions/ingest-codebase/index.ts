@@ -9,6 +9,7 @@ import {
   parseClaudeJson,
   stripDashes,
 } from '../_shared/wp8.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import { isManagerOf } from '../_shared/membership.ts';
 
 const MAX_FILE_BYTES = 100 * 1024;
@@ -295,6 +296,7 @@ Deno.serve(async (req) => {
   if (!(await isManagerOf(admin, caller.userId, companyId, caller.platformAdmin))) {
     return jsonResponse({ error: 'company_id mismatch' }, 403);
   }
+  aiCompany(companyId);
 
   const parsed = parseGitHubRepoUrl(repoUrl);
   if (!parsed) {

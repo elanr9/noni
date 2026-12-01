@@ -41,6 +41,7 @@ import {
   type SurveySuggestion,
   SURVEY_QUESTIONS,
 } from '../_shared/ai/brain.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import { brainCaller, errorResponse, text } from '../_shared/ai/brainHttp.ts';
 import { analyzeVoiceReferences, parseVoiceReferences } from '../_shared/ai/voiceReferences.ts';
 import { jsonResponse } from '../_shared/wp8.ts';
@@ -50,6 +51,7 @@ declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 Deno.serve(async (req) => {
   const caller = await brainCaller(req);
   if (caller instanceof Response) return caller;
+  aiCompany(caller.companyId);
   const { admin, companyId, userId, body } = caller;
   const action = text(body.action) || 'get';
   const coverage = async () => computeCoverage(await loadLiveFacts(admin, companyId), new Date());

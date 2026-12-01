@@ -5,12 +5,14 @@
 // 200  { context: BrainContext }   (see _shared/ai/contracts.ts)
 
 import { assembleBrainContext } from '../_shared/ai/brain.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import { brainCaller, errorResponse, text } from '../_shared/ai/brainHttp.ts';
 import { jsonResponse } from '../_shared/wp8.ts';
 
 Deno.serve(async (req) => {
   const caller = await brainCaller(req);
   if (caller instanceof Response) return caller;
+  aiCompany(caller.companyId);
   const { admin, companyId, body } = caller;
   try {
     const context = await assembleBrainContext(admin, {

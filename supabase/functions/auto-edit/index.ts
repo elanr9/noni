@@ -27,6 +27,7 @@
 
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { handleCors, jsonResponse } from '../_shared/wp8.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import { MANAGER_MEMBER_ROLES, memberRole } from '../_shared/membership.ts';
 import { transcribeClip, type TranscriptWord } from '../_shared/cues.ts';
 import type { LlmImage } from '../_shared/ai/llm.ts';
@@ -156,6 +157,7 @@ Deno.serve(async (req) => {
       .maybeSingle();
     if (!assignment) return jsonResponse({ error: 'assignment not found' }, 404);
     const companyId = assignment.company_id as string;
+    aiCompany(companyId);
 
     if (assignment.creator_id !== userId) {
       const { data: caller } = await admin.from('profiles').select('role').eq('id', userId).maybeSingle();

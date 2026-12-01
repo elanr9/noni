@@ -1,6 +1,10 @@
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 
 import { summarizeItem, type GoldenExample } from './relevance.ts';
+import { aiCompany, aiCompanyFor, assertUnderAiCap, logAiRun, tokensOf, withAiCompany } from './ai/spend.ts';
+
+// Handlers name the company their model calls are charged to with these.
+export { aiCompany, withAiCompany };
 
 export const corsHeaders: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -230,6 +234,13 @@ export function claudeModel(tier: ClaudeTier = 'draft'): string {
 export type AskClaudeOptions = {
   tier?: ClaudeTier;
   /**
+   * The company the call is charged to under the monthly AI cap. Left out,
+   * it is the company the request handler named with aiCompany().
+   */
+  companyId?: string | null;
+  /** Name of the job in ai_runs. */
+  task?: string;
+  /**
    * Stable per company text that leads the user message (brand docs,
    * playbooks). It is cached with the system prompt, so a week of drafts and
    * every validation retry pay about a tenth for it after the first call.
@@ -297,7 +308,25 @@ function noThinking(model: string): Record<string, unknown> {
   return { thinking: { type: 'disabled' } };
 }
 
-function logUsage(label: string, model: string, usage: ClaudeUsage | undefined) {
+const RUN_TIER = { draft: 'writer', fast: 'fast', research: 'research' } as const;
+
+/** Prints the usage and writes the ai_runs row the monthly AI cap is counted from. */
+function logUsage(
+  label: string,
+  model: string,
+  usage: ClaudeUsage | undefined,
+  run: { options?: AskClaudeOptions; started: number; webSearches?: number; error?: string },
+) {
+  logAiRun({
+    task: run.options?.task ?? `legacy.${label.split(' ')[0]}`,
+    tier: RUN_TIER[run.options?.tier ?? 'draft'],
+    model,
+    companyId: run.options?.companyId,
+    tokens: tokensOf(usage),
+    webSearches: run.webSearches,
+    latencyMs: Date.now() - run.started,
+    error: run.error,
+  });
   if (!usage) return;
   console.log(
     `claude ${label} ${model} in=${usage.input_tokens ?? 0} cache_read=${usage.cache_read_input_tokens ?? 0} cache_write=${usage.cache_creation_input_tokens ?? 0} out=${usage.output_tokens ?? 0}`,
@@ -313,6 +342,8 @@ export async function askClaude(
   const apiKey = Deno.env.get('ANTHROPIC_API_KEY');
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY not set');
   const model = claudeModel(options.tier);
+  await assertUnderAiCap(aiCompanyFor(options.companyId));
+  const started = Date.now();
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
@@ -335,7 +366,7 @@ export async function askClaude(
     content: Array<{ type: string; text?: string }>;
     usage?: ClaudeUsage;
   };
-  logUsage(options.tier ?? 'draft', model, data.usage);
+  logUsage(options.tier ?? 'draft', model, data.usage, { options, started });
   const text = data.content
     .filter((b) => b.type === 'text' && b.text)
     .map((b) => b.text)
@@ -367,6 +398,8 @@ export async function askClaudeStream(
   const apiKey = Deno.env.get('ANTHROPIC_API_KEY');
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY not set');
   const model = claudeModel(options.tier);
+  await assertUnderAiCap(aiCompanyFor(options.companyId));
+  const started = Date.now();
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
@@ -406,16 +439,24 @@ export async function askClaudeStream(
     }
   };
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += value;
-    const lines = buffer.split('\n');
-    buffer = lines.pop() ?? '';
-    for (const line of lines) handleLine(line.trimEnd());
+  let failed: string | undefined;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) handleLine(line.trimEnd());
+    }
+    if (buffer.trim()) handleLine(buffer.trim());
+  } catch (err) {
+    failed = err instanceof Error ? err.message : String(err);
+    throw err;
+  } finally {
+    // A stream that breaks part way is still billed for what it wrote.
+    logUsage(`${options.tier ?? 'draft'} stream`, model, usage, { options, started, error: failed });
   }
-  if (buffer.trim()) handleLine(buffer.trim());
-  logUsage(`${options.tier ?? 'draft'} stream`, model, usage);
   if (!text) throw new Error('Claude returned no text');
   return text;
 }
@@ -493,7 +534,7 @@ type ResearchBlock = {
 export async function askClaudeResearch(
   system: string,
   user: string,
-  options: { maxSearches?: number; maxTokens?: number } = {},
+  options: { maxSearches?: number; maxTokens?: number; companyId?: string | null; task?: string } = {},
 ): Promise<{ text: string; sources: ResearchSource[] }> {
   const apiKey = Deno.env.get('ANTHROPIC_API_KEY');
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY not set');
@@ -504,6 +545,8 @@ export async function askClaudeResearch(
   const sources = new Map<string, ResearchSource>();
   let text = '';
   for (let turn = 0; turn < 4; turn++) {
+    await assertUnderAiCap(aiCompanyFor(options.companyId));
+    const started = Date.now();
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
@@ -539,6 +582,11 @@ export async function askClaudeResearch(
       `research searches=${data.usage?.server_tool_use?.web_search_requests ?? 0}`,
       model,
       data.usage,
+      {
+        options: { tier: 'research', companyId: options.companyId, task: options.task },
+        started,
+        webSearches: data.usage?.server_tool_use?.web_search_requests ?? 0,
+      },
     );
     for (const block of data.content) {
       if (block.type === 'web_search_tool_result' && Array.isArray(block.content)) {
@@ -569,6 +617,8 @@ export async function askOpenAI(
   const apiKey = Deno.env.get('OPENAI_API_KEY');
   if (!apiKey) throw new Error('OPENAI_API_KEY not set');
   const model = Deno.env.get('OPENAI_MODEL') ?? 'gpt-4o-mini';
+  await assertUnderAiCap(aiCompanyFor());
+  const started = Date.now();
   const res = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: {
@@ -590,7 +640,21 @@ export async function askOpenAI(
   }
   const data = (await res.json()) as {
     choices?: Array<{ message?: { content?: string } }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
   };
+  const cachedIn = data.usage?.prompt_tokens_details?.cached_tokens ?? 0;
+  logAiRun({
+    task: 'legacy.openai',
+    tier: 'fast',
+    model,
+    tokens: {
+      inputTokens: Math.max(0, (data.usage?.prompt_tokens ?? 0) - cachedIn),
+      outputTokens: data.usage?.completion_tokens ?? 0,
+      cacheReadTokens: cachedIn,
+      cacheWriteTokens: 0,
+    },
+    latencyMs: Date.now() - started,
+  });
   const text = data.choices?.[0]?.message?.content?.trim();
   if (!text) throw new Error('OpenAI returned an empty response');
   return text;
@@ -613,6 +677,8 @@ export async function askClaudeVision(
     })),
     { type: 'text' as const, text: user },
   ];
+  await assertUnderAiCap(aiCompanyFor());
+  const started = Date.now();
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
@@ -633,7 +699,9 @@ export async function askClaudeVision(
   }
   const data = (await res.json()) as {
     content: Array<{ type: string; text?: string }>;
+    usage?: ClaudeUsage;
   };
+  logUsage('vision', model, data.usage, { options: { task: 'legacy.vision' }, started });
   return data.content
     .filter((b) => b.type === 'text' && b.text)
     .map((b) => b.text)

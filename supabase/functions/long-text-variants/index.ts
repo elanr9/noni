@@ -8,6 +8,7 @@
 // app may ask for a pool of at least `min` copies. More copies are only ever
 // added at the end: a copy never moves once a creator films under it.
 import { adminClient, authenticate, handleCors, jsonResponse } from '../_shared/wp8.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import { isMemberOf } from '../_shared/membership.ts';
 import { VARIANT_MAX, VARIANT_MIN, VARIANT_TARGET, plainLongText, writeVariants, type VariantPool } from '../_shared/ai/longText.ts';
 
@@ -45,6 +46,7 @@ Deno.serve(async (req) => {
   // The brief's own company, not the caller's active one: a creator works for several companies at once.
   const allowed = caller.kind === 'cron' ? body.company_id === row.company_id : await isMemberOf(admin, caller.userId, row.company_id, caller.platformAdmin);
   if (!allowed) return jsonResponse({ error: 'not found' }, 404);
+  aiCompany(row.company_id);
   if (row.type !== 'Long Text' || row.kind !== 'Guided') return jsonResponse({ for: '', texts: [] });
 
   const master = masterOf(row);

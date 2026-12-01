@@ -4,6 +4,7 @@
 // brief engine (_shared/ai/briefEngine.ts) from the company brain; this file
 // is auth, the request body and the response the app reads.
 import { adminClient, authenticate, handleCors, jsonResponse, streamJsonResponse } from '../_shared/wp8.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import { askBrief, tidyAnswers, writeBrief } from '../_shared/ai/briefEngine.ts';
 import type { BriefMode, BriefType } from '../_shared/ai/contracts.ts';
 
@@ -35,6 +36,7 @@ Deno.serve(async (req) => {
   const companyId = caller.kind === 'cron' ? (text(body.company_id, 36) ?? null) : caller.companyId;
   if (caller.kind === 'user' && caller.role !== 'campaign_manager') return jsonResponse({ error: 'forbidden' }, 403);
   if (!companyId) return jsonResponse({ error: 'no active company' }, 400);
+  aiCompany(companyId);
 
   const mode: BriefMode = MODES.includes(body.mode as BriefMode) ? (body.mode as BriefMode) : 'guided';
   const type: BriefType = TYPES.includes(body.type as BriefType) ? (body.type as BriefType) : 'Talking Head';

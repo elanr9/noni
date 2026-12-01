@@ -3,6 +3,9 @@
 // stop_reason handling, and one ai_runs row per call.
 import Anthropic from 'npm:@anthropic-ai/sdk@1.10.0';
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
+import { AiCapError, aiCompanyFor, assertUnderAiCap, chargeUsd, estimateCostUsd, noteAiSpend, type SpendDeps, type TokenCounts } from './spend.ts';
+
+export { estimateCostUsd, type TokenCounts };
 
 export type Tier = 'writer' | 'fast' | 'research';
 export type Effort = 'low' | 'medium' | 'high';
@@ -60,9 +63,14 @@ export class LlmRateLimitError extends LlmError {}
 export class LlmServerError extends LlmError {}
 export class LlmTimeoutError extends LlmError {}
 export class LlmConnectionError extends LlmError {}
+/** The company has used its AI money for the month (see spend.ts). No request was sent. */
+export class LlmSpendCapError extends LlmError {
+  readonly code = 'ai_cap';
+}
 
 function toLlmError(err: unknown): LlmError {
   if (err instanceof LlmError) return err;
+  if (err instanceof AiCapError) return new LlmSpendCapError(err.message, { status: err.status, cause: err });
   if (!(err instanceof Anthropic.APIError)) {
     return new LlmError(err instanceof Error ? err.message : String(err), { cause: err });
   }
@@ -115,44 +123,11 @@ export function assertStrictSchema(schema: unknown, path = '$'): void {
 
 // ---------------------------------------------------------------- cost
 
-export type TokenCounts = {
-  inputTokens: number;
-  outputTokens: number;
-  cacheReadTokens: number;
-  cacheWriteTokens: number;
-};
 export type LlmUsage = TokenCounts & {
   webSearches: number;
-  /** Token cost only (web search fees are not included); null when a model is not in the price table. */
+  /** Tokens plus web search fees. A model missing from the price table is billed at the table's dearest rate. */
   costUsd: number | null;
 };
-
-type Price = { input: number; output: number; cacheRead: number };
-// USD per million tokens. Cache writes (5 minute TTL) are 1.25x input.
-const PRICES: Array<{ prefix: string; price: Price; long?: { over: number; price: Price } }> = [
-  { prefix: 'claude-opus-5-5', price: { input: 4, output: 20, cacheRead: 0.2 } },
-  {
-    prefix: 'claude-haiku-5-5',
-    price: { input: 0.1, output: 0.5, cacheRead: 0.01 },
-    // Haiku 5.5 bills a second rate card when the prompt is over 100K tokens.
-    long: { over: 100_000, price: { input: 0.5, output: 2.5, cacheRead: 0.05 } },
-  },
-];
-const CACHE_WRITE_MULTIPLIER = 1.25;
-
-export function estimateCostUsd(model: string, t: TokenCounts): number | null {
-  const entry = PRICES.find((p) => model.startsWith(p.prefix));
-  if (!entry) return null;
-  const prompt = t.inputTokens + t.cacheReadTokens + t.cacheWriteTokens;
-  const p = entry.long && prompt > entry.long.over ? entry.long.price : entry.price;
-  return (
-    (t.inputTokens * p.input +
-      t.cacheWriteTokens * p.input * CACHE_WRITE_MULTIPLIER +
-      t.cacheReadTokens * p.cacheRead +
-      t.outputTokens * p.output) /
-    1_000_000
-  );
-}
 
 // ---------------------------------------------------------------- request
 
@@ -214,6 +189,8 @@ export type LlmDeps = {
   client?: LlmClient;
   /** Service client for ai_runs. Defaults to one built from env; null turns logging off. */
   supabase?: Pick<SupabaseClient, 'from'> | null;
+  /** For the AI cap check. Defaults to a service client built from env. */
+  spend?: SpendDeps;
 };
 
 export type LlmMeta = { usage: LlmUsage; model: string; runId: string };
@@ -364,14 +341,16 @@ class Run {
       cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
     };
     // Priced at the model that answered; a fallback turn can under or over state it slightly.
-    const cost = estimateCostUsd(message.model, tokens);
+    const searches = u.server_tool_use?.web_search_requests ?? 0;
+    const cost = chargeUsd(message.model, tokens, searches);
+    noteAiSpend(this.info.companyId, cost);
     this.usage = {
       inputTokens: this.usage.inputTokens + tokens.inputTokens,
       outputTokens: this.usage.outputTokens + tokens.outputTokens,
       cacheReadTokens: this.usage.cacheReadTokens + tokens.cacheReadTokens,
       cacheWriteTokens: this.usage.cacheWriteTokens + tokens.cacheWriteTokens,
-      webSearches: this.usage.webSearches + (u.server_tool_use?.web_search_requests ?? 0),
-      costUsd: cost === null || this.usage.costUsd === null ? null : this.usage.costUsd + cost,
+      webSearches: this.usage.webSearches + searches,
+      costUsd: (this.usage.costUsd ?? 0) + cost,
     };
     this.model = message.model;
     this.stopReason = message.stop_reason;
@@ -398,6 +377,7 @@ async function withRun<R>(info: RunInfo, deps: LlmDeps, fn: (run: Run) => Promis
   let run: Run | undefined;
   let error: LlmError | undefined;
   try {
+    await assertUnderAiCap(info.companyId, deps.spend);
     run = new Run(info, clientFrom(deps));
     return { ...(await fn(run)), ...run.meta() };
   } catch (err) {
@@ -405,7 +385,8 @@ async function withRun<R>(info: RunInfo, deps: LlmDeps, fn: (run: Run) => Promis
     error.requestId ??= run?.requestId;
     throw error;
   } finally {
-    logRun(deps, {
+    // A call the cap turned away cost nothing and is not a run.
+    if (!(error instanceof LlmSpendCapError)) logRun(deps, {
       ...(run ? { id: run.id } : {}),
       task: info.task,
       tier: info.tier,
@@ -415,7 +396,7 @@ async function withRun<R>(info: RunInfo, deps: LlmDeps, fn: (run: Run) => Promis
       output_tokens: run?.usage.outputTokens ?? 0,
       cache_read_tokens: run?.usage.cacheReadTokens ?? 0,
       cache_write_tokens: run?.usage.cacheWriteTokens ?? 0,
-      cost_usd: run?.usage.costUsd ?? null,
+      cost_usd: run?.usage.costUsd ?? 0,
       latency_ms: Date.now() - started,
       stop_reason: run?.stopReason ?? null,
       error: error ? `${error.name}: ${error.message}`.slice(0, 2000) : null,
@@ -439,7 +420,8 @@ function logRun(deps: LlmDeps, row: Record<string, unknown>): void {
 }
 
 function runInfo(req: Pick<LlmRequest, 'task' | 'companyId' | 'timeoutMs'>, tier: Tier, timeoutMs: number): RunInfo {
-  return { task: req.task, tier, model: modelFor(tier), companyId: req.companyId, timeoutMs: req.timeoutMs ?? timeoutMs };
+  // The company named on the call, else the one the request handler named (spend.ts).
+  return { task: req.task, tier, model: modelFor(tier), companyId: aiCompanyFor(req.companyId), timeoutMs: req.timeoutMs ?? timeoutMs };
 }
 
 function textOf(message: Message): string {

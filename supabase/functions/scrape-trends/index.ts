@@ -22,6 +22,7 @@ import {
   type BrandContext,
   type SourcingTerm,
 } from '../_shared/wp8.ts';
+import { withAiCompany } from '../_shared/ai/spend.ts';
 import {
   buildGatePrompt,
   RELEVANCE_THRESHOLD,
@@ -1351,7 +1352,7 @@ async function run(companyIds: string[], cfg: RunConfig): Promise<void> {
   const admin = adminClient();
   for (const id of companyIds) {
     try {
-      const n = await scrapeCompany(admin, id, cfg);
+      const n = await withAiCompany(id, () => scrapeCompany(admin, id, cfg));
       console.log(`scrape-trends ${cfg.mode}: ${n} new trends for ${id}`);
     } catch (e) {
       console.error(`scrape-trends failed for ${id}:`, e);

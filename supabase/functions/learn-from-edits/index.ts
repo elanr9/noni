@@ -388,7 +388,7 @@ async function distillCompany(admin: SupabaseClient, companyId: string): Promise
     .filter(Boolean)
     .join('\n\n');
 
-  const raw = await askClaude(distillSystem('company'), user, 4096);
+  const raw = await askClaude(distillSystem('company'), user, 4096, { companyId, task: 'learn.distill' });
   const answer = parseClaudeJson<ModelAnswer>(raw);
   const written = await applyRules(admin, companyId, rules, answer, diffs.map((d) => d.id));
 

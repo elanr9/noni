@@ -10,6 +10,7 @@ import {
   handleCors,
   jsonResponse,
 } from '../_shared/wp8.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import { assertSafePublicHttpUrl } from '../_shared/crawlSite.ts';
 import { runCompanyResearch } from '../_shared/companyResearch.ts';
 
@@ -35,6 +36,7 @@ Deno.serve(async (req) => {
   if (!caller || caller.kind !== 'user') return jsonResponse({ error: 'unauthorized' }, 401);
   if (caller.role !== 'campaign_manager') return jsonResponse({ error: 'forbidden' }, 403);
   const companyId = caller.companyId;
+  aiCompany(companyId);
   const body = ((await req.json().catch(() => null)) ?? {}) as Body;
 
   const [{ data: company }, { data: current }] = await Promise.all([

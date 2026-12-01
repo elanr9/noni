@@ -48,6 +48,7 @@ import {
   type BrandContext,
   type SseEmit,
 } from '../_shared/wp8.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import {
   brandDocBlocks,
   brandSystemOptions,
@@ -747,6 +748,7 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: 'unauthorized' }, 401);
   }
   if (caller.role !== 'campaign_manager') return jsonResponse({ error: 'forbidden' }, 403);
+  aiCompany(caller.companyId);
 
   const body = ((await req.json().catch(() => null)) ?? {}) as Body;
 

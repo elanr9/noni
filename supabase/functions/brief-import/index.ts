@@ -47,6 +47,7 @@
 // POST { action: 'list' }   the caller's runs that are not done with
 
 import { addSource } from '../_shared/ai/brain.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import { type ImportPlan, type ImportPost, type ImportResult, ImportUnreadableError, pitchPosts, planUnderstanding, readBrief, tidyPost, tidyUnderstanding, type Understanding, writeImport } from '../_shared/ai/briefImport.ts';
 import { DocReadError, type ImageType, type ReadDoc, readFile, readLinkAll, toBase64 } from '../_shared/ai/docText.ts';
 import { managerLink } from '../_shared/deep-link.ts';
@@ -428,6 +429,7 @@ Deno.serve(async (req) => {
   if (caller.role !== 'campaign_manager') return jsonResponse({ error: 'forbidden' }, 403);
   if (!caller.companyId) return jsonResponse({ error: 'no active company' }, 400);
   const companyId = caller.companyId;
+  aiCompany(companyId);
 
   const body = ((await req.json().catch(() => null)) ?? {}) as Body;
 

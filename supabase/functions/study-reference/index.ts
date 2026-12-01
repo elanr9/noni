@@ -13,6 +13,7 @@ import {
   handleCors,
   jsonResponse,
 } from '../_shared/wp8.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import {
   loadStudy,
   markStudyPending,
@@ -44,6 +45,7 @@ Deno.serve(async (req) => {
   if (!caller || caller.kind !== 'user') return jsonResponse({ error: 'unauthorized' }, 401);
   if (caller.role !== 'campaign_manager') return jsonResponse({ error: 'forbidden' }, 403);
   const companyId = caller.companyId;
+  aiCompany(companyId);
   const body = ((await req.json().catch(() => null)) ?? {}) as Body;
 
   const targets: Array<{ url: string; libraryItemId: string | null }> = [];

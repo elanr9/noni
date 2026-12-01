@@ -29,6 +29,7 @@ import Anthropic from 'npm:@anthropic-ai/sdk@1.10.0';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 
 import { type EmailContent, greet, sendEmail } from '../_shared/email.ts';
+import { logAiRun, tokensOf } from '../_shared/ai/spend.ts';
 import { adminClient, corsHeaders, handleCors, jsonResponse } from '../_shared/wp8.ts';
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
@@ -963,6 +964,7 @@ Deno.serve(async (req) => {
           history.push({ role: 'user', content: `<turn_instructions>\n${instruction}\n</turn_instructions>` });
         }
 
+        const asked = Date.now();
         const response = client.messages.stream({
           model: MODEL,
           max_tokens: 600,
@@ -980,6 +982,7 @@ Deno.serve(async (req) => {
           }
         }
         const final = await response.finalMessage();
+        logAiRun({ task: 'apply.chat', tier: 'fast', model: final.model, companyId: null, tokens: tokensOf(final.usage), latencyMs: Date.now() - asked, stopReason: final.stop_reason });
         if (final.stop_reason === 'refusal') throw new Error('refused');
         const followUp = final.content.find((b) => b.type === 'tool_use' && b.name === 'follow_up') as
           | { input?: { question?: unknown } }

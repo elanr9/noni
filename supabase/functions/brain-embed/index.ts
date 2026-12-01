@@ -27,6 +27,7 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 
 import { embedPending, EMBED_PER_REQUEST } from '../_shared/ai/brain.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import { adminClient, handleCors, jsonResponse } from '../_shared/wp8.ts';
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
@@ -92,6 +93,7 @@ Deno.serve(async (req) => {
   const token = (req.headers.get('Authorization') ?? '').replace('Bearer ', '');
   if (!token || token !== Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')) return jsonResponse({ error: 'forbidden' }, 403);
   if (!body.company_id) return jsonResponse({ error: 'company_id is required' }, 400);
+  aiCompany(body.company_id);
   EdgeRuntime.waitUntil(work(body.company_id, typeof body.hop === 'number' ? body.hop : 0));
   return jsonResponse({ started: true }, 202);
 });

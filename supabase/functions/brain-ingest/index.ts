@@ -48,6 +48,7 @@ import {
   kickEmbed,
   suggestSurveyAnswers,
 } from '../_shared/ai/brain.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import type { BrainFact, SourceKind } from '../_shared/ai/contracts.ts';
 import { brainCaller, text } from '../_shared/ai/brainHttp.ts';
 import { assertSafePublicHttpUrl, crawlPages, stripHtml } from '../_shared/crawlSite.ts';
@@ -300,6 +301,7 @@ function crawlItems(inputs: Inputs): string[] {
 /** Does one step and returns false when the run has nothing more to do. */
 async function step(admin: SupabaseClient, row: IngestRow): Promise<boolean> {
   const companyId = row.company_id;
+aiCompany(companyId);
   const progress = progressOf(row);
 
   if (row.phase === 'crawl') {
@@ -489,6 +491,7 @@ Deno.serve(async (req) => {
 
   const caller = await brainCaller(req);
   if (caller instanceof Response) return caller;
+  aiCompany(caller.companyId);
   const { admin, companyId, userId, body } = caller;
   const action = text(body.action) || 'status';
   let row = await readRow(admin, companyId);

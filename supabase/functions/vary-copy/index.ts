@@ -357,6 +357,8 @@ async function varyBrief(
     };
     const reply = await askClaude(SYSTEM, buildPrompt(brief, segments, deck, batch.length, context), deck.length ? 16000 : 8192, {
       tier: 'fast',
+      companyId: brief.company_id,
+      task: 'vary.copy',
     });
     return parseVariants(reply, batch.length);
   };

@@ -327,3 +327,27 @@ Deno.test('research resumes a paused turn and keeps every source', async () => {
   assertEquals(rows.length, 1);
   assertEquals([rows[0].tier, rows[0].input_tokens, rows[0].stop_reason], ['research', 30, 'end_turn']);
 });
+
+Deno.test('a company at its AI cap gets LlmSpendCapError and no request is sent', async () => {
+  const { resetAiSpend } = await import('./spend.ts');
+  const { LlmSpendCapError } = await import('./llm.ts');
+  resetAiSpend();
+  let sent = 0;
+  const logged: unknown[] = [];
+  const client = { beta: { messages: { stream: () => { sent++; throw new Error('must not be called'); } } } };
+  const spendDb = { rpc: () => Promise.resolve({ data: [{ spent: 10.01, cap: 10 }], error: null }), from: () => ({ insert: () => Promise.resolve({ error: null }) }) };
+  const err = await assertRejects(
+    () =>
+      generateText(
+        { task: 'cap.test', system: 's', input: 'i', companyId: 'capped-co' },
+        // deno-lint-ignore no-explicit-any
+        { client: client as any, supabase: { from: () => ({ insert: (row: unknown) => { logged.push(row); return Promise.resolve({ error: null }); } }) } as any, spend: { supabase: spendDb as any } },
+      ),
+    LlmSpendCapError,
+  );
+  assertEquals(err.retryable, false);
+  assertEquals(err.message, 'Monthly AI limit reached');
+  assertEquals(sent, 0);
+  assertEquals(logged.length, 0);
+  resetAiSpend();
+});

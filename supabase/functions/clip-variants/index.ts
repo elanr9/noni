@@ -13,6 +13,7 @@
 //        { ok: true, ready: false }   nothing to vary on this brief
 //        { error }
 import { adminClient, authenticate, handleCors, jsonResponse } from '../_shared/wp8.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import { isMemberOf } from '../_shared/membership.ts';
 import { clipsFingerprint, writeClipVariants, type ClipVariantPool } from '../_shared/ai/clipVariants.ts';
 
@@ -49,6 +50,7 @@ Deno.serve(async (req) => {
   // The brief's own company, not the caller's active one: a creator works for several companies at once.
   const allowed = caller.kind === 'cron' ? body.company_id === row.company_id : await isMemberOf(admin, caller.userId, row.company_id, caller.platformAdmin);
   if (!allowed) return jsonResponse({ error: 'not found' }, 404);
+  aiCompany(row.company_id);
 
   const clips = clipsOf(row);
   if (!clips) return jsonResponse({ ok: true, ready: false });

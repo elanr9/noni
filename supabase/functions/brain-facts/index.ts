@@ -21,6 +21,7 @@
 // Errors: 4xx/5xx { error }.
 
 import type { BrainFact, EntityType } from '../_shared/ai/contracts.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import {
   addManualFact,
   answerQuestion,
@@ -87,6 +88,7 @@ async function list({ admin, companyId, body }: BrainCaller): Promise<Response> 
 Deno.serve(async (req) => {
   const caller = await brainCaller(req);
   if (caller instanceof Response) return caller;
+  aiCompany(caller.companyId);
   const { admin, companyId, userId, body } = caller;
   const action = text(body.action) || 'list';
   try {

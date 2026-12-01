@@ -8,6 +8,7 @@
 //
 // POST { listing_id } -> { ranked }
 import { adminClient, authenticate, handleCors, jsonResponse, streamJsonResponse } from '../_shared/wp8.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import { generate } from '../_shared/ai/llm.ts';
 
 type CreatorRow = {
@@ -96,6 +97,7 @@ Deno.serve(async (req) => {
   if (caller.role !== 'campaign_manager') return jsonResponse({ error: 'forbidden' }, 403);
   if (!caller.companyId) return jsonResponse({ error: 'no active company' }, 400);
   const companyId = caller.companyId;
+  aiCompany(companyId);
 
   const body = ((await req.json().catch(() => null)) ?? {}) as { listing_id?: string };
   if (!body.listing_id) return jsonResponse({ error: 'listing_id is required' }, 400);

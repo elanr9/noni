@@ -67,6 +67,7 @@ import {
   stripDashes,
   type BrandContext,
 } from '../_shared/wp8.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import { brandAudience } from '../_shared/brandVoice.ts';
 import { brandDocBlocks as baseDocBlocks } from '../_shared/generateBrief.ts';
 import { loadStudy, loadStudyById, patternLines, type PatternCard } from '../_shared/referenceStudy.ts';
@@ -880,6 +881,7 @@ Deno.serve(async (req) => {
   const usesWeek = mode === 'ideas' || mode === 'cover' || mode === 'points' || mode === 'all' || (drafting && !making);
   const usesExamples = mode === 'ideas' || mode === 'cover' || mode === 'points' || mode === 'all' || mode === 'revise' || drafting;
   const companyId = caller.companyId;
+  aiCompany(companyId);
 
   try {
     // Covers and examples are context: a slow lookup costs the hint, not the request.

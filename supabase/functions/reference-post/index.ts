@@ -16,6 +16,7 @@
 // function calls itself (cron secret) with { id, step: 'write' }.
 
 import { adminClient, authenticate, handleCors, jsonResponse } from '../_shared/wp8.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import { recipientsForProfiles, sendPush } from '../_shared/push.ts';
 import { managerLink } from '../_shared/deep-link.ts';
 import { socialHost } from '../_shared/scrapeSocial.ts';
@@ -201,6 +202,7 @@ Deno.serve(async (req) => {
     const { data } = await admin.from('reference_posts').select(COLUMNS).eq('id', body.id).maybeSingle();
     const row = data as Row | null;
     if (!row || row.status !== 'writing') return jsonResponse({ error: 'not waiting on a write' }, 409);
+    aiCompany(row.company_id);
     EdgeRuntime.waitUntil(
       write(admin, row).catch(async (e) => {
         console.error('reference-post write crashed:', e instanceof Error ? e.message : e);
@@ -213,6 +215,7 @@ Deno.serve(async (req) => {
   if (caller.role !== 'campaign_manager') return jsonResponse({ error: 'forbidden' }, 403);
   if (!caller.companyId) return jsonResponse({ error: 'no active company' }, 400);
   const companyId = caller.companyId;
+  aiCompany(companyId);
   const mine = () => admin.from('reference_posts').select(COLUMNS).eq('company_id', companyId).eq('created_by', caller.userId);
 
   try {

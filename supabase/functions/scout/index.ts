@@ -15,6 +15,7 @@
 //   them. 200 { dm, email_subject, email_body }
 
 import { adminClient, authenticate, handleCors, jsonResponse } from '../_shared/wp8.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import { cleanHandle, makePlan, tick, writeOne, type Platform, type PoolFilters } from './engine.ts';
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
@@ -91,6 +92,7 @@ Deno.serve(async (req) => {
   if (caller.platformAdmin && body.company_id) companyId = body.company_id;
   else if (caller.role !== 'campaign_manager') return jsonResponse({ error: 'forbidden' }, 403);
   if (!companyId) return jsonResponse({ error: 'no active company' }, 400);
+  aiCompany(companyId);
 
   const { data: active } = await admin.from('scout_runs').select('*').eq('company_id', companyId).in('status', ACTIVE)
     .order('created_at', { ascending: false }).limit(1).maybeSingle();

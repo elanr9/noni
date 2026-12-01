@@ -10,6 +10,7 @@ import {
   parseClaudeJson,
   stripDashes,
 } from '../_shared/wp8.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import { crawlSite } from '../_shared/crawlSite.ts';
 import { isManagerOf } from '../_shared/membership.ts';
 
@@ -268,6 +269,7 @@ Deno.serve(async (req) => {
   if (!(await isManagerOf(admin, caller.userId, companyId, caller.platformAdmin))) {
     return jsonResponse({ error: 'company_id mismatch' }, 403);
   }
+  aiCompany(companyId);
   if (imageUrls.length === 0 && !pageUrl) {
     return jsonResponse({ error: 'expected image_urls and/or page_url' }, 400);
   }

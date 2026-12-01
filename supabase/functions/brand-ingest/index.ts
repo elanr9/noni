@@ -11,6 +11,7 @@ import {
   softenDashes,
   stripDashes,
 } from '../_shared/wp8.ts';
+import { aiCompany, withAiCompany } from '../_shared/ai/spend.ts';
 import { crawlSite } from '../_shared/crawlSite.ts';
 
 type HumanDocKind = 'product_truth' | 'audience_niche' | 'voice';
@@ -389,6 +390,7 @@ Deno.serve(async (req) => {
   try {
     if (caller.kind === 'user') {
       if (caller.role !== 'campaign_manager') return jsonResponse({ error: 'forbidden' }, 403);
+      aiCompany(caller.companyId);
       if (body.action === 'cleanup_doc') {
         const kind = body.kind;
         const content = body.content?.trim() ?? '';
@@ -415,7 +417,7 @@ Deno.serve(async (req) => {
     let refreshed = 0;
     for (const p of profiles ?? []) {
       try {
-        await refreshLearnings(admin, p.company_id);
+        await withAiCompany(p.company_id, () => refreshLearnings(admin, p.company_id));
         refreshed += 1;
       } catch (e) {
         console.error(`brand-ingest failed for ${p.company_id}:`, e);

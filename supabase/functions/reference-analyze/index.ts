@@ -9,6 +9,7 @@
 // poll; send { force: true } to run it again (also re-runs a finished one).
 
 import { adminClient, authenticate, handleCors, jsonResponse } from '../_shared/wp8.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
 import { socialHost } from '../_shared/scrapeSocial.ts';
 import { analyzeReference, briefTypeOf, getAnalysisState, markAnalysisPending, REFERENCE_ANALYSIS_VERSION, STALE_RUN_MS } from '../_shared/ai/reference.ts';
 
@@ -25,6 +26,7 @@ Deno.serve(async (req) => {
   if (caller.role !== 'campaign_manager') return jsonResponse({ error: 'forbidden' }, 403);
   if (!caller.companyId) return jsonResponse({ error: 'no active company' }, 400);
   const companyId = caller.companyId;
+  aiCompany(companyId);
   const body = ((await req.json().catch(() => null)) ?? {}) as Body;
   const url = body.url?.trim();
   if (!url || socialHost(url) === null) return jsonResponse({ error: 'Paste a TikTok or Instagram link.' }, 400);

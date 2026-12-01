@@ -24,6 +24,7 @@ import Anthropic from 'npm:@anthropic-ai/sdk@1.10.0';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 
 import { addManualFact, loadLiveFacts, type CompanySnapshot } from '../_shared/ai/brain.ts';
+import { aiCompany, aiCompanyFor, assertUnderAiCap, logAiRun, tokensOf } from '../_shared/ai/spend.ts';
 import { renderRetrieved } from '../_shared/ai/brainCore.ts';
 import { generate } from '../_shared/ai/llm.ts';
 import { adminClient, authenticate, corsHeaders, handleCors, jsonResponse } from '../_shared/wp8.ts';
@@ -554,6 +555,7 @@ Deno.serve(async (req) => {
   if (!caller || caller.kind !== 'user') return jsonResponse({ error: 'unauthorized' }, 401);
   if (!caller.companyAdmin && !caller.platformAdmin) return jsonResponse({ error: 'Company admins only' }, 403);
   if (!caller.companyId) return jsonResponse({ error: 'No active company' }, 400);
+  aiCompany(caller.companyId);
   const body = ((await req.json().catch(() => null)) ?? {}) as {
     action?: string;
     answer?: { slot?: string; value?: string | string[]; text?: string };
@@ -647,6 +649,8 @@ Deno.serve(async (req) => {
           history.push({ role: 'user', content: `<turn_instructions>\n${instruction}\n</turn_instructions>` });
         }
 
+        await assertUnderAiCap(aiCompanyFor(caller.companyId));
+        const asked = Date.now();
         const response = client.messages.stream({
           model: MODEL,
           max_tokens: 600,
@@ -664,6 +668,7 @@ Deno.serve(async (req) => {
           }
         }
         const final = await response.finalMessage();
+        logAiRun({ task: 'onboarding.chat', tier: 'fast', model: final.model, companyId: caller.companyId, tokens: tokensOf(final.usage), latencyMs: Date.now() - asked, stopReason: final.stop_reason });
         if (final.stop_reason === 'refusal') throw new Error('refused');
         const followUp = final.content.find((b) => b.type === 'tool_use' && b.name === 'follow_up') as
           | { input?: { question?: unknown } }
