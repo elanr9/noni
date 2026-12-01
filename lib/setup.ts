@@ -404,7 +404,7 @@ export type ManagerSetupState = {
   generalChatId: string | null;
   /** A creator joined the roster, or this manager already sent an invite. */
   creators: boolean;
-  /** The account template has its bio, link and example account, so creators know what to set up. */
+  /** The account template has its bio, link, example account, a username idea and the profile name, so creators know what to set up. */
   template: boolean;
 };
 
@@ -447,7 +447,13 @@ export async function fetchManagerSetupState(
     outline: (outline.count ?? 0) > 0,
     message: (sent.count ?? 0) > 0,
     generalChatId: general.data?.id ?? null,
-    template: !!template && (template.instagramBio.trim() || template.tiktokBio.trim()).length > 0 && template.instagramLink.trim().length > 0 && template.exampleScreenshotPath !== null,
+    template:
+      !!template &&
+      (template.instagramBio.trim() || template.tiktokBio.trim()).length > 0 &&
+      template.instagramLink.trim().length > 0 &&
+      template.exampleScreenshotPath !== null &&
+      template.usernameIdeas.some((u) => u.trim()) &&
+      template.displayName.trim().length > 0,
     creators:
       (creators.count ?? 0) > 0 ||
       hasCompanyFlag(answers, CREATOR_INVITED_KEY, companyId),
