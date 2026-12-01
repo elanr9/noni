@@ -2,8 +2,16 @@
 // setup (migration 181), run by Stripe Identity on Stripe's own page.
 //
 // Noni never sees the document or the selfie. It keeps the session id and the
-// result on creator_legal: verified or not, and whether the name on the ID
-// matches the legal name the creator gave.
+// result on creator_legal: verified or not, and the name on the ID, which is
+// the creator's legal name from then on (migration 202: the app no longer asks
+// for it). A creator who typed a name before 202 keeps it, with whether the ID
+// matched. The record starts with the creator's contractor confirmation
+// (attest_creator_legal) and is complete once the check passes.
+//
+// The birth date on the ID is a sensitive result Stripe only gives a
+// restricted key. With STRIPE_IDENTITY_KEY set it is read, saved, and a
+// creator under 18 does not pass. Without it the age is the one given at
+// sign up.
 //
 // Body: { action: 'start' | 'check' | 'probe' }
 //   probe  -> { available: boolean }: is Stripe Identity switched on
@@ -15,7 +23,8 @@
 // The first time Stripe answers a start, the require_identity flag turns on:
 // from then on signing and payouts need a passed check.
 //
-// Env: STRIPE_SECRET_KEY.
+// Env: STRIPE_SECRET_KEY, and optionally STRIPE_IDENTITY_KEY (a restricted
+// key with Identity verification results and recent detailed results: read).
 
 import { adminClient, handleCors, jsonResponse } from '../_shared/wp8.ts';
 
@@ -29,11 +38,11 @@ type Session = {
   url: string | null;
   status: 'requires_input' | 'processing' | 'verified' | 'canceled';
   last_error?: { code?: string; reason?: string } | null;
-  verified_outputs?: { first_name?: string | null; last_name?: string | null } | null;
+  verified_outputs?: { first_name?: string | null; last_name?: string | null; dob?: { day?: number | null; month?: number | null; year?: number | null } | null } | null;
 } & StripeError;
 
-async function stripe(path: string, method: 'GET' | 'POST', form?: Record<string, string>): Promise<Session> {
-  const key = Deno.env.get('STRIPE_SECRET_KEY');
+async function stripe(path: string, method: 'GET' | 'POST', form?: Record<string, string>, withKey?: string): Promise<Session> {
+  const key = withKey ?? Deno.env.get('STRIPE_SECRET_KEY');
   if (!key) throw new Error('STRIPE_SECRET_KEY missing');
   const res = await fetch(`${STRIPE_API}${path}`, {
     method,
@@ -48,22 +57,71 @@ function plain(value: string | null | undefined): string {
   return String(value ?? '').normalize('NFD').replace(/[^a-zA-Z]/g, '').toLowerCase();
 }
 
-/** Records a passed check, and whether the name on the ID is the legal name given. */
-async function markVerified(
-  admin: ReturnType<typeof adminClient>,
-  userId: string,
-  legal: { legal_first_name: string; legal_last_name: string },
-  session: Session,
-): Promise<void> {
-  const first = plain(session.verified_outputs?.first_name);
-  const last = plain(session.verified_outputs?.last_name);
-  const match = first && last ? plain(legal.legal_first_name).startsWith(first.slice(0, 3)) && last === plain(legal.legal_last_name) : null;
+/** A name as written, not shouted: an ID prints "ELAN ROMO", the record keeps "Elan Romo". Mixed case is left alone. */
+function asWritten(value: string | null | undefined): string {
+  const v = String(value ?? '').trim().replace(/\s+/g, ' ');
+  return v && v === v.toUpperCase() ? v.toLowerCase().replace(/(^|[\s'-])\p{L}/gu, (c) => c.toUpperCase()) : v;
+}
+
+type LegalRow = { legal_first_name: string | null; legal_last_name: string | null; date_of_birth: string | null; completed_at: string | null };
+
+/** The birth date on the ID, as YYYY-MM-DD. Null without the restricted key, or when Stripe gives none. */
+async function birthDateOnId(sessionId: string): Promise<string | null> {
+  const key = Deno.env.get('STRIPE_IDENTITY_KEY');
+  if (!key) return null;
+  const s = await stripe(`/identity/verification_sessions/${sessionId}?expand[]=verified_outputs.dob`, 'GET', undefined, key).catch(() => null);
+  const dob = s?.verified_outputs?.dob;
+  if (!dob?.year || !dob.month || !dob.day) return null;
+  return `${dob.year}-${String(dob.month).padStart(2, '0')}-${String(dob.day).padStart(2, '0')}`;
+}
+
+function ageOn(iso: string, today = new Date()): number {
+  const [y, m, d] = iso.split('-').map(Number);
+  const had = today.getUTCMonth() + 1 > m || (today.getUTCMonth() + 1 === m && today.getUTCDate() >= d);
+  return today.getUTCFullYear() - y - (had ? 0 : 1);
+}
+
+/**
+ * Records a passed check and completes the legal record: the name on the ID
+ * becomes the legal name (a name typed before 202 is kept, with whether the ID
+ * matched it). Answers with a message instead when the record cannot be
+ * completed: the creator is under 18, or the ID gave no name.
+ */
+async function markVerified(admin: ReturnType<typeof adminClient>, userId: string, legal: LegalRow, session: Session): Promise<string | null> {
   const now = new Date().toISOString();
+  const fail = async (code: string, message: string): Promise<string> => {
+    await admin.from('creator_legal').update({ identity_status: 'failed', identity_error: `${code} ${message}`.slice(0, 300), updated_at: now }).eq('user_id', userId);
+    return message;
+  };
+
+  const idFirst = asWritten(session.verified_outputs?.first_name);
+  const idLast = asWritten(session.verified_outputs?.last_name);
+  const typed = !!legal.legal_first_name?.trim() && !!legal.legal_last_name?.trim();
+  if (!typed && (!idFirst || !idLast)) return fail('no_name', 'The name on your ID could not be read. Try again.');
+
+  const born = legal.date_of_birth ?? (await birthDateOnId(session.id));
+  if (born && ageOn(born) < 18) return fail('under_18', 'You must be 18 or older.');
+
+  const first = plain(idFirst);
+  const last = plain(idLast);
+  const match = typed && first && last ? plain(legal.legal_first_name).startsWith(first.slice(0, 3)) && last === plain(legal.legal_last_name) : null;
   const { error } = await admin
     .from('creator_legal')
-    .update({ identity_status: 'verified', identity_verified_at: now, identity_name_match: match, identity_error: null, updated_at: now })
+    .update({
+      ...(typed ? {} : { legal_first_name: idFirst.slice(0, 80), legal_last_name: idLast.slice(0, 80) }),
+      ...(born && !legal.date_of_birth ? { date_of_birth: born } : {}),
+      identity_status: 'verified',
+      identity_verified_at: now,
+      identity_name_match: match,
+      identity_error: null,
+      completed_at: legal.completed_at ?? now,
+      updated_at: now,
+    })
     .eq('user_id', userId);
   if (error) throw error;
+  // The marketplace age rule reads the birth year from the creator profile.
+  if (born) await admin.from('creator_profiles').update({ birth_year: Number(born.slice(0, 4)) }).eq('user_id', userId);
+  return null;
 }
 
 Deno.serve(async (req) => {
@@ -89,11 +147,12 @@ Deno.serve(async (req) => {
 
     const { data: legal, error } = await admin
       .from('creator_legal')
-      .select('user_id, legal_first_name, legal_last_name, country, completed_at, identity_status, identity_session_id')
+      .select('user_id, legal_first_name, legal_last_name, date_of_birth, country, completed_at, attested_at, identity_status, identity_session_id')
       .eq('user_id', user.id)
       .maybeSingle();
     if (error) throw error;
-    if (!legal?.completed_at) return jsonResponse({ error: 'legal_required', message: 'Add your legal details first.' }, 400);
+    // The contractor confirmation comes first; a record completed before 202 carries it too.
+    if (!legal?.attested_at && !legal?.completed_at) return jsonResponse({ error: 'legal_required', message: 'Confirm your details first.' }, 400);
 
     if (legal.identity_status === 'verified') {
       return jsonResponse(action === 'start' ? { verified: true } : { status: 'verified' });
@@ -105,8 +164,8 @@ Deno.serve(async (req) => {
         const open = await stripe(`/identity/verification_sessions/${legal.identity_session_id}?expand[]=verified_outputs`, 'GET');
         if (open.status === 'processing') return jsonResponse({ pending: true });
         if (open.status === 'verified') {
-          await markVerified(admin, user.id, legal, open);
-          return jsonResponse({ verified: true });
+          const problem = await markVerified(admin, user.id, legal, open);
+          return jsonResponse(problem ? { status: 'failed', message: problem } : { verified: true });
         }
         if (open.status === 'requires_input' && open.url) {
           await admin.from('creator_legal').update({ identity_status: 'pending', identity_error: null, updated_at: new Date().toISOString() }).eq('user_id', user.id);
@@ -146,8 +205,8 @@ Deno.serve(async (req) => {
     if (session.error) throw new Error(session.error.message ?? 'Stripe Identity failed');
 
     if (session.status === 'verified') {
-      await markVerified(admin, user.id, legal, session);
-      return jsonResponse({ status: 'verified' });
+      const problem = await markVerified(admin, user.id, legal, session);
+      return jsonResponse(problem ? { status: 'failed', message: problem } : { status: 'verified' });
     }
     if (session.status === 'processing') return jsonResponse({ status: 'pending' });
     if (session.status === 'requires_input' && session.last_error) {

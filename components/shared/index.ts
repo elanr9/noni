@@ -13,4 +13,4 @@ export {
   WAIT_RED_TINT,
   type WaitBadgeProps,
 } from './WaitBadge';
-export { CompanyChips, CompanyPicker, inCreatorFilter } from './CompanyChips';
+export { CompanyChips, CompanyPicker, inCreatorFilter, useCampaignDots } from './CompanyChips';

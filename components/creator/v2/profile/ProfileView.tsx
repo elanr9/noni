@@ -1,35 +1,38 @@
-// The creator's own profile, opened from their photo on Home: photo, name and
-// where they are, three figures across every company, then their posts and
-// the profile brands read. Takes its data as props so the dev preview renders
-// it with no session.
-import { useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
-import { ActivityIndicator, Linking, RefreshControl, ScrollView, StyleSheet, Text, View, type RefreshControlProps } from 'react-native';
-import Animated, { FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withSequence, withSpring } from 'react-native-reanimated';
+// The creator's own profile, opened from their photo on Home. It is their
+// application: a company reads it to decide. Photo, name, bio and interests,
+// their social accounts, their figures and campaigns once something is live,
+// and their videos. It is one page and never scrolls: the videos take whatever
+// height is left. Edit profile turns the top into one list, a row for each
+// part, and a tap opens a sheet for that one thing.
+// Takes its data as props so the dev preview renders it with no session.
+import { useMemo, useState, type ReactElement } from 'react';
+import * as Clipboard from 'expo-clipboard';
+import { ActivityIndicator, Linking, RefreshControl, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type RefreshControlProps } from 'react-native';
+import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ageFromBirthYear, countryLabel, genderLabel, languageLabel, missingToApply, type CreatorResume } from '../../../../lib/marketplace';
-import { fmt, money, today } from '../../../../lib/v2-format';
+import { ageFromBirthYear, countryLabel, languageLabel, nicheLabel, socialAccounts, totalFollowers, type CreatorResume } from '../../../../lib/marketplace';
+import { fmt, today } from '../../../../lib/v2-format';
 import type { V2Post } from '../../../../lib/v2-posts';
 import { isVideoLink } from '../../../../lib/video-thumb';
 import { color, radius, shadow, space } from '../../../../theme/v2';
 import { PostGrid } from '../../../admin/v2/creator/PostGrid';
 import { LoadError } from '../../../admin/v2/posts/LoadError';
-import { SettingsCard, SettingsRow } from '../../../admin/v2/settings/SettingsParts';
-import { NicheTags } from '../../../marketplace/parts';
-import type { Tab as EditorTab } from '../../../marketplace/ResumeEditor';
+import type { ResumePatch } from '../../../marketplace/ResumeEditor';
 import { CompanyMark } from '../../../shared/CompanyMark';
-import { Avatar, Button, Icon, InstagramMark, Press, Screen, Skeleton, SwipeTabs, TikTokMark, UnderlineTabs, tap } from '../../../v2';
+import { SocialMark } from '../../../shared/SocialMark';
+import { Avatar, Icon, Press, Screen, Skeleton, tap } from '../../../v2';
+import { toast } from '../../../v2/Toast';
 import { NameSheet } from '../settings/AccountSheets';
-import { VideoTile, YOUTUBE_RED } from './VideoTile';
+import { ProfileEditSheet, profileVideos, type EditTarget } from './ProfileEditSheet';
+import { VideoTile } from './VideoTile';
 
-export type ProfilePage = 'posts' | 'about';
+/** `posts` opens on the grid of everything they made. */
+export type ProfilePage = 'profile' | 'posts';
 export type PhotoState = 'idle' | 'uploading' | 'done';
 export type ProfileCompany = { id: string; name: string; logoPath: string | null };
-
-const PAGES: { key: ProfilePage; label: string }[] = [
-  { key: 'posts', label: 'Posts' },
-  { key: 'about', label: 'About' },
-];
+/** A campaign they posted for. `views` is null when their posts there are not loaded. */
+export type ProfileExperience = ProfileCompany & { posts: number; views: number | null };
 
 export interface ProfileViewProps {
   name: string | null;
@@ -45,72 +48,101 @@ export interface ProfileViewProps {
   /** The posts could not be loaded. */
   failed?: boolean;
   onRetry?: () => void;
-  /** Paid into their wallets, every company, cents. */
-  earnedCents: number;
   /** Every company they create for: more than one tags each post with its company. */
   companies: ProfileCompany[];
+  /** The campaigns they have posted for, now and before. */
+  experience?: ProfileExperience[];
   onPost: (p: V2Post) => void;
-  /** Opens the editor, on a tab when one is given. */
-  onEdit: (tab?: EditorTab) => void;
+  /** Saves the parts of the profile given. */
+  save: (patch: ResumePatch) => Promise<void>;
+  /** Dev preview: opens editable. */
+  startEditing?: boolean;
+  /** Dev preview: the edit sheet it opens with. */
+  startTarget?: EditTarget | null;
   refreshing?: boolean;
   onRefresh?: () => void;
-  /** Dev preview: the tab it opens on. */
+  /** Dev preview: the page it opens on. */
   startPage?: ProfilePage;
 }
 
-function Figure({ v, label }: { v: string | number; label: string }) {
-  return (
-    <View style={{ flex: 1, alignItems: 'center' }}>
-      <Text style={styles.figure}>{v}</Text>
-      <Text style={styles.figureLabel}>{label}</Text>
-    </View>
-  );
+function open(url: string) {
+  tap();
+  void Linking.openURL(url).catch(() => undefined);
 }
 
-/** The photo with its camera disc: a spinner while it uploads, a green tick that pops when it lands. */
+const AVATAR = 96;
+
+/** The photo on its white edge with the camera disc: a spinner while it uploads, a green tick once it lands. */
 function Photo({ name, photo, state, onPress }: { name: string | null; photo: string | null; state: PhotoState; onPress: () => void }) {
-  const pop = useSharedValue(1);
-  const style = useAnimatedStyle(() => ({ transform: [{ scale: pop.get() }] }));
-  useEffect(() => {
-    if (state === 'done') pop.set(withSequence(withSpring(1.08, { damping: 8, stiffness: 420 }), withSpring(1, { damping: 14 })));
-  }, [state, pop]);
   return (
-    <Press accessibilityRole="button" accessibilityLabel="Change photo" accessibilityState={{ busy: state === 'uploading' }} onPress={onPress} disabled={state === 'uploading'}>
-      <Animated.View style={style}>
-        <Avatar name={name ?? undefined} photo={photo} size={72} ring={false} />
-        {state === 'uploading' ? (
-          <Animated.View entering={FadeIn.duration(160)} style={[StyleSheet.absoluteFill, { borderRadius: radius.pill, backgroundColor: 'rgba(255,255,255,0.6)', alignItems: 'center', justifyContent: 'center' }]}>
-            <ActivityIndicator color={color.blueDeep} />
-          </Animated.View>
-        ) : null}
-      </Animated.View>
+    <Press accessibilityRole="button" accessibilityLabel="Change photo" accessibilityState={{ busy: state === 'uploading' }} onPress={onPress} disabled={state === 'uploading'} style={styles.photo}>
+      <Avatar name={name ?? undefined} photo={photo} size={AVATAR} ring={false} />
+      {state === 'uploading' ? (
+        <Animated.View entering={FadeIn.duration(160)} style={styles.photoBusy}>
+          <ActivityIndicator color={color.blueDeep} />
+        </Animated.View>
+      ) : null}
       <View style={[styles.disc, { backgroundColor: state === 'done' ? color.green : color.blue }]}>
         {state === 'done' ? (
           <Animated.View key="done" entering={FadeIn.duration(180)} exiting={FadeOut.duration(120)}>
-            <Icon name="check" size={15} color={color.white} />
+            <Icon name="check" size={16} color={color.white} />
           </Animated.View>
         ) : (
-          <Icon name="photo_camera" size={14} color={color.white} />
+          <Icon name="photo_camera" size={15} color={color.white} />
         )}
       </View>
     </Press>
   );
 }
 
-function Handle({ mark, handle }: { mark: ReactNode; handle: string }) {
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, minWidth: 0 }}>
-      {mark}
-      <Text numberOfLines={1} style={styles.handle}>{`@${handle}`}</Text>
-    </View>
+/** One figure of the strip; with onPress it opens what it counts. */
+function Figure({ v, label, onPress }: { v: string | number; label: string; onPress?: () => void }) {
+  const body = (
+    <>
+      <Text style={styles.figure}>{v}</Text>
+      <Text style={styles.figureLabel}>{label}</Text>
+    </>
+  );
+  return onPress ? (
+    <Press accessibilityRole="button" accessibilityLabel={`${v} ${label}`} onPress={onPress} style={styles.figureCell}>
+      {body}
+    </Press>
+  ) : (
+    <View style={styles.figureCell}>{body}</View>
   );
 }
 
-export function ProfileView({ name, photo, photoState = 'idle', onPhoto, saveName, onSettings, resume, posts, failed = false, onRetry, earnedCents, companies, onPost, onEdit, refreshing = false, onRefresh, startPage = 'posts' }: ProfileViewProps) {
+/** One part of the profile in the edit list: what it is, what it says now, and the way in. */
+function EditRow({ label, value, lines = 1, last = false, onPress }: { label: string; value: string | null; lines?: number; last?: boolean; onPress: () => void }) {
+  return (
+    <Press accessibilityRole="button" accessibilityLabel={`Edit ${label}`} onPress={onPress} style={[styles.editRow, last ? { borderBottomWidth: 0 } : null]}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={styles.editLabelSmall}>{label}</Text>
+        <Text numberOfLines={lines} style={[styles.editValue, value ? null : { color: color.grey3 }]}>
+          {value || 'Add'}
+        </Text>
+      </View>
+      <Icon name="chevron_right" size={22} color={color.grey3} />
+    </Press>
+  );
+}
+
+const count = (n: number, one: string, many: string) => `${fmt(n)} ${n === 1 ? one : many}`;
+
+export function ProfileView({ name, photo, photoState = 'idle', onPhoto, saveName, onSettings, resume, posts, failed = false, onRetry, companies, experience = [], onPost, save, startEditing = false, startTarget = null, refreshing = false, onRefresh, startPage = 'profile' }: ProfileViewProps) {
   const insets = useSafeAreaInsets();
-  const [page, setPage] = useState<ProfilePage>(startPage);
+  // null is the profile; 'all' every post; a company id that company's posts.
+  const [grid, setGrid] = useState<string | null>(startPage === 'posts' ? 'all' : null);
   const [naming, setNaming] = useState(false);
+  const [editing, setEditing] = useState(startEditing);
+  const [target, setTarget] = useState<EditTarget | null>(startTarget);
   const bottom = insets.bottom + 16;
+  // The videos are as tall as the room the page has left for them.
+  const [room, setRoom] = useState<{ w: number; h: number } | null>(null);
+  const onRoom = (e: LayoutChangeEvent) => {
+    const { width: w, height: h } = e.nativeEvent.layout;
+    setRoom((cur) => (cur && Math.abs(cur.w - w) < 1 && Math.abs(cur.h - h) < 1 ? cur : { w, h }));
+  };
   const refresh: ReactElement<RefreshControlProps> | undefined = onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.grey4} colors={[color.blue]} /> : undefined;
 
   // Everything they made, newest first, never a day still to come.
@@ -120,207 +152,264 @@ export function ProfileView({ name, photo, photoState = 'idle', onPhoto, saveNam
   }, [posts]);
   const live = mine.filter((p) => p.state === 'Posted');
   const views = live.reduce((n, p) => n + p.views, 0);
-  const place = [resume?.location, countryLabel(resume?.country)].filter(Boolean).join(', ');
   const byId = useMemo(() => new Map(companies.map((c) => [c.id, c])), [companies]);
-  const tagFor =
-    companies.length > 1
-      ? (p: V2Post) => {
-          const c = p.companyId ? byId.get(p.companyId) : undefined;
-          return c ? <CompanyMark companyId={c.id} name={c.name} logoPath={c.logoPath} size={22} radius={7} style={styles.tag} /> : null;
-        }
-      : undefined;
+  const hasPostsIn = useMemo(() => new Set(mine.map((p) => p.companyId).filter(Boolean)), [mine]);
+
+  const r = resume;
+  const accounts = socialAccounts(r);
+  const followers = totalFollowers(accounts);
+  const age = ageFromBirthYear(r?.birth_year);
+  const place = [r?.location, r?.country && r.country !== 'US' ? countryLabel(r.country) : null].filter(Boolean).join(', ');
+  const facts = [place, age !== null ? String(age) : null, (r?.languages ?? []).slice(0, 3).map(languageLabel).join(', ')].filter(Boolean).join(' · ');
+  const bio = r?.bio?.trim() || null;
+  const niches = r?.niches ?? [];
+  const saved = profileVideos(r);
+  const videos = saved.map((v) => v.url);
+  const languages = (r?.languages ?? []).map(languageLabel).join(', ');
+
+  const change = async (patch: ResumePatch) => {
+    try {
+      await save(patch);
+      tap();
+    } catch {
+      toast.error('Could not save. Try again.');
+    }
+  };
+  /** An empty video card takes the link they just copied. With no link copied it opens a field to paste one into. */
+  const addVideo = async () => {
+    let copied = '';
+    try {
+      copied = (await Clipboard.getStringAsync()).trim();
+    } catch {
+      copied = '';
+    }
+    if (isVideoLink(copied) && !videos.includes(copied)) return change({ portfolio: [...saved, { url: copied }] });
+    setTarget('video');
+  };
+  const loading = r === undefined || (posts === null && !failed);
+  // A creator with nothing live yet gets no row of zeros.
+  const active = mine.length > 0 || experience.length > 0;
+
+  if (grid !== null) {
+    const shown = grid === 'all' ? mine : mine.filter((p) => p.companyId === grid);
+    const tagFor =
+      grid === 'all' && companies.length > 1
+        ? (p: V2Post) => {
+            const c = p.companyId ? byId.get(p.companyId) : undefined;
+            return c ? <CompanyMark companyId={c.id} name={c.name} logoPath={c.logoPath} size={22} radius={7} style={styles.tag} /> : null;
+          }
+        : undefined;
+    return (
+      <Screen back={() => setGrid(null)} title={grid === 'all' ? 'Posts' : (experience.find((e) => e.id === grid)?.name ?? byId.get(grid)?.name ?? 'Posts')}>
+        <Animated.View entering={FadeIn.duration(160)} style={{ flex: 1 }}>
+          <PostGrid posts={shown} onPost={onPost} empty="No posts yet" bottomInset={bottom} refreshControl={refresh} tagFor={tagFor} />
+        </Animated.View>
+      </Screen>
+    );
+  }
 
   return (
     <>
       <Screen
-        back
+        back={editing ? () => setEditing(false) : true}
         right={
-          <Press accessibilityRole="button" accessibilityLabel="Settings" onPress={onSettings} style={styles.gear}>
-            <Icon name="settings" size={20} color={color.ink} />
-          </Press>
+          editing ? (
+            <Press accessibilityRole="button" accessibilityLabel="Done" onPress={() => setEditing(false)} style={[styles.edit, styles.done]}>
+              <Text style={[styles.editLabel, { color: color.white }]}>Done</Text>
+            </Press>
+          ) : (
+            <>
+              <Press accessibilityRole="button" accessibilityLabel="Edit profile" disabled={r === undefined} onPress={() => setEditing(true)} style={styles.edit}>
+                <Icon name="edit" size={16} color={color.ink} />
+                <Text style={styles.editLabel}>Edit profile</Text>
+              </Press>
+              <Press accessibilityRole="button" accessibilityLabel="Settings" onPress={onSettings} style={styles.gear}>
+                <Icon name="settings" size={20} color={color.ink} />
+              </Press>
+            </>
+          )
         }
       >
-        <View style={{ paddingHorizontal: space.screen, paddingTop: 2 }}>
-          <View style={styles.who}>
+        {/* One page. It only scrolls on a phone too short to hold it. */}
+        <ScrollView bounces={false} alwaysBounceVertical={false} showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: space.screen, paddingTop: 4, paddingBottom: bottom }}>
+          <View style={{ alignItems: 'center' }}>
             <Photo name={name} photo={photo} state={photoState} onPress={onPhoto} />
-            {posts === null && !failed ? (
-              <Skeleton h={44} style={{ flex: 1, marginBottom: 0 }} />
-            ) : (
-              <Animated.View entering={FadeIn.duration(220)} style={{ flex: 1, flexDirection: 'row' }}>
-                <Figure v={live.length} label="posts" />
-                <Figure v={fmt(views)} label="views" />
-                <Figure v={money(earnedCents)} label="earned" />
-              </Animated.View>
+            {editing ? null : (
+              <>
+                <Press accessibilityRole="button" accessibilityLabel="Edit name" onPress={() => setNaming(true)} style={{ marginTop: 10, minHeight: 34, justifyContent: 'center' }}>
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={[styles.name, name ? null : { color: color.grey4 }]}>
+                    {name || 'Add your name'}
+                  </Text>
+                </Press>
+                {facts ? (
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={styles.facts}>
+                    {facts}
+                  </Text>
+                ) : null}
+                {bio ? (
+                  <Text numberOfLines={3} style={styles.bio}>
+                    {bio}
+                  </Text>
+                ) : null}
+                {niches.length > 0 ? (
+                  <View style={styles.niches}>
+                    {niches.map((n) => (
+                      <View key={n} style={styles.niche}>
+                        <Text style={styles.nicheLabel}>{nicheLabel(n)}</Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+              </>
             )}
           </View>
-          <Press accessibilityRole="button" accessibilityLabel="Edit name" onPress={() => setNaming(true)} style={styles.nameRow}>
-            <Text numberOfLines={1} style={[styles.name, name ? null : { color: color.grey4 }]}>
-              {name || 'Add your name'}
-            </Text>
-            <Icon name="edit" size={16} color={color.grey3} />
-          </Press>
-          {place || resume?.tiktok || resume?.instagram || resume?.youtube ? (
-            <View style={styles.facts}>
-              {place ? (
-                <Text numberOfLines={1} style={[styles.handle, { flexShrink: 0, maxWidth: '50%' }]}>
-                  {place}
-                </Text>
-              ) : null}
-              {resume?.tiktok ? <Handle mark={<TikTokMark size={14} brand />} handle={resume.tiktok} /> : null}
-              {resume?.instagram ? <Handle mark={<InstagramMark size={14} color={color.pink} />} handle={resume.instagram} /> : null}
-              {resume?.youtube && !(resume.tiktok && resume.instagram) ? <Handle mark={<Icon name="play_circle" size={15} color={YOUTUBE_RED} />} handle={resume.youtube} /> : null}
-            </View>
+
+          {editing ? (
+            <Animated.View entering={FadeIn.duration(180)} style={styles.editList}>
+              <EditRow label="Name" value={name} onPress={() => setNaming(true)} />
+              <EditRow label="Hometown" value={r?.location ?? null} onPress={() => setTarget('hometown')} />
+              <EditRow label="Bio" value={bio} lines={2} onPress={() => setTarget('bio')} />
+              <EditRow label="Languages" value={languages || null} onPress={() => setTarget('languages')} />
+              <EditRow last label="Interests" value={niches.map(nicheLabel).join(', ') || null} onPress={() => setTarget('interests')} />
+            </Animated.View>
           ) : null}
-          <UnderlineTabs items={PAGES} value={page} onChange={setPage} style={{ marginTop: 12, marginBottom: 12 }} />
-        </View>
-        <SwipeTabs keys={PAGES.map((p) => p.key)} value={page} onChange={setPage} style={{ flex: 1 }}>
-        {page === 'about' ? (
-          <About resume={resume} onEdit={onEdit} bottomInset={bottom} refreshControl={refresh} />
-        ) : failed ? (
-          <View style={{ paddingHorizontal: space.screen }}>
-            <LoadError onRetry={onRetry ?? (() => undefined)} />
-          </View>
-        ) : posts === null ? (
-          <View style={{ flexDirection: 'row', gap: 2 }}>
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} h={170} r={0} style={{ flex: 1, marginBottom: 0, boxShadow: 'none', backgroundColor: color.grey2 }} />
-            ))}
-          </View>
-        ) : (
-          <PostGrid posts={mine} onPost={onPost} empty="No posts yet" bottomInset={bottom} refreshControl={refresh} tagFor={tagFor} />
-        )}
-        </SwipeTabs>
+
+          {failed ? (
+            <View style={{ marginTop: 20 }}>
+              <LoadError onRetry={onRetry ?? (() => undefined)} />
+            </View>
+          ) : loading ? (
+            <Skeleton h={120} style={{ marginTop: 20, marginBottom: 0 }} />
+          ) : (
+            <Animated.View entering={FadeIn.duration(200)} style={{ flex: 1 }}>
+              {accounts.length > 0 || editing ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.rail} contentContainerStyle={styles.railIn}>
+                  {accounts.map((a) => (
+                    <Press key={a.key} accessibilityRole={editing ? 'button' : 'link'} accessibilityLabel={`${editing ? 'Edit ' : ''}${a.name}, ${a.handle}`} onPress={() => (editing ? setTarget(a.key) : open(a.url))} style={styles.account}>
+                      <SocialMark k={a.key} size={32} />
+                      <View style={{ flexShrink: 1, minWidth: 0 }}>
+                        <Text numberOfLines={1} style={styles.accountHandle}>
+                          {a.key === 'linkedin' ? a.handle : `@${a.handle}`}
+                        </Text>
+                        {a.followers ? <Text numberOfLines={1} style={styles.accountSub}>{`${fmt(a.followers)} followers`}</Text> : null}
+                      </View>
+                    </Press>
+                  ))}
+                  {editing && accounts.length < 5 ? (
+                    <Press accessibilityRole="button" accessibilityLabel="Add account" onPress={() => setTarget('account')} style={styles.account}>
+                      <View style={styles.plus}>
+                        <Icon name="add" size={20} color={color.blue} weight={700} />
+                      </View>
+                      <Text style={styles.accountHandle}>Add account</Text>
+                    </Press>
+                  ) : null}
+                </ScrollView>
+              ) : null}
+
+              {active && !editing ? (
+                <View style={styles.figures}>
+                  {followers !== null ? <Figure v={fmt(followers)} label="Followers" /> : null}
+                  <Figure v={fmt(views)} label="Views" />
+                  <Figure v={fmt(mine.length)} label={mine.length === 1 ? 'Post' : 'Posts'} onPress={mine.length > 0 ? () => setGrid('all') : undefined} />
+                </View>
+              ) : null}
+
+              {experience.length > 0 && !editing ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.rail} contentContainerStyle={styles.railIn}>
+                  {experience.map((e) => {
+                    const sub = [count(e.posts, 'post', 'posts'), e.views ? `${fmt(e.views)} views` : null].filter(Boolean).join(' · ');
+                    const body = (
+                      <>
+                        <CompanyMark companyId={e.id} name={e.name} logoPath={e.logoPath} size={32} radius={10} />
+                        <View style={{ flexShrink: 1, minWidth: 0 }}>
+                          <Text numberOfLines={1} style={styles.accountHandle}>
+                            {e.name}
+                          </Text>
+                          <Text numberOfLines={1} style={styles.accountSub}>
+                            {sub}
+                          </Text>
+                        </View>
+                      </>
+                    );
+                    return hasPostsIn.has(e.id) ? (
+                      <Press key={e.id} accessibilityRole="button" accessibilityLabel={`${e.name}, ${sub}`} onPress={() => setGrid(e.id)} style={styles.account}>
+                        {body}
+                      </Press>
+                    ) : (
+                      <View key={e.id} accessibilityLabel={`${e.name}, ${sub}`} style={styles.account}>
+                        {body}
+                      </View>
+                    );
+                  })}
+                </ScrollView>
+              ) : null}
+
+              {/* The videos fill what is left of the page, up to a phone's own shape. */}
+              <View onLayout={onRoom} style={styles.videos}>
+                {room
+                  ? (() => {
+                      const w = (room.w - 16) / 3;
+                      const h = Math.min(room.h, (w * 16) / 9);
+                      return (
+                        <View style={{ flexDirection: 'row', gap: 8, height: h }}>
+                          {videos.map((url) => (
+                            <VideoTile key={url} url={url} ratio={w / h} onPress={editing ? undefined : () => open(url)} onRemove={editing ? () => void change({ portfolio: saved.filter((v) => v.url !== url) }) : undefined} />
+                          ))}
+                          {Array.from({ length: 3 - videos.length }, (_, i) => (
+                            <Press key={i} accessibilityRole="button" accessibilityLabel="Add video" onPress={() => void addVideo()} style={styles.slot}>
+                              <View style={styles.plus}>
+                                <Icon name="videocam" size={20} color={color.blue} />
+                              </View>
+                              {i === 0 && videos.length === 0 ? <Text style={styles.slotLabel}>Add video</Text> : null}
+                            </Press>
+                          ))}
+                        </View>
+                      );
+                    })()
+                  : null}
+              </View>
+            </Animated.View>
+          )}
+        </ScrollView>
       </Screen>
+
       <NameSheet open={naming} onClose={() => setNaming(false)} current={name ?? ''} save={saveName} />
+      <ProfileEditSheet target={target} onTarget={setTarget} resume={r ?? null} save={save} />
     </>
   );
 }
 
-function open(url: string) {
-  tap();
-  void Linking.openURL(url).catch(() => undefined);
-}
-
-function Social({ mark, name, handle, followers, url }: { mark: ReactNode; name: string; handle: string; followers: number | null; url: string }) {
-  return (
-    <Press accessibilityRole="link" accessibilityLabel={`@${handle}`} onPress={() => open(url)} style={styles.social}>
-      {mark}
-      <Text numberOfLines={1} style={styles.socialCount}>
-        {followers ? fmt(followers) : `@${handle}`}
-      </Text>
-      <Text numberOfLines={1} style={styles.socialHandle}>
-        {followers ? `@${handle}` : name}
-      </Text>
-    </Press>
-  );
-}
-
-function Block({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <View>
-      <Text style={styles.title}>{title}</Text>
-      {children}
-    </View>
-  );
-}
-
-/** The tab of the editor that fills in something `missingToApply` names. */
-function tabFor(missing: string): EditorTab {
-  return missing.includes('age') ? 'you' : 'socials';
-}
-
-function About({ resume, onEdit, bottomInset, refreshControl }: { resume: CreatorResume | null | undefined; onEdit: (tab?: EditorTab) => void; bottomInset: number; refreshControl?: ReactElement<RefreshControlProps> }) {
-  const r = resume;
-  const missing = r === undefined ? [] : missingToApply(r);
-  const age = ageFromBirthYear(r?.birth_year);
-  const you = [age !== null ? String(age) : null, genderLabel(r?.gender)].filter(Boolean).join(' · ');
-  const videos = (r?.portfolio ?? []).map((v) => v.url).filter(isVideoLink).slice(0, 3);
-  const hasSocial = !!(r?.tiktok || r?.instagram || r?.youtube);
-  const hasFacts = !!you || !!r?.languages.length || !!r?.niches.length;
-
-  return (
-    <View style={{ flex: 1 }}>
-      <ScrollView refreshControl={refreshControl} alwaysBounceVertical={!!refreshControl} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: space.screen, paddingBottom: 12, gap: 10 }}>
-        {r === undefined ? (
-          <>
-            <Skeleton h={92} style={{ marginBottom: 0 }} />
-            <Skeleton h={120} style={{ marginBottom: 0 }} />
-          </>
-        ) : (
-          <Animated.View entering={FadeIn.duration(220)} style={{ gap: 10 }}>
-            {missing.length > 0 ? (
-              <View style={{ marginBottom: -8 }}>
-                <SettingsCard>
-                  {missing.map((m, i) => (
-                    <SettingsRow key={m} icon="add" label={`Add ${m}`} last={i === missing.length - 1} onPress={() => onEdit(tabFor(m))} />
-                  ))}
-                </SettingsCard>
-              </View>
-            ) : null}
-
-            {hasSocial && r ? (
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                {r.tiktok ? <Social name="TikTok" mark={<TikTokMark size={22} brand />} handle={r.tiktok} followers={r.tiktok_followers} url={`https://www.tiktok.com/@${r.tiktok}`} /> : null}
-                {r.instagram ? <Social name="Instagram" mark={<InstagramMark size={22} color={color.pink} />} handle={r.instagram} followers={r.instagram_followers} url={`https://www.instagram.com/${r.instagram}`} /> : null}
-                {r.youtube ? <Social name="YouTube" mark={<Icon name="play_circle" size={22} color={YOUTUBE_RED} />} handle={r.youtube} followers={r.youtube_followers} url={`https://www.youtube.com/@${r.youtube}`} /> : null}
-              </View>
-            ) : null}
-
-            {hasFacts && r ? (
-              <View style={styles.card}>
-                {you ? (
-                  <Block title="You">
-                    <Text style={styles.body}>{you}</Text>
-                  </Block>
-                ) : null}
-                {r.languages.length > 0 ? (
-                  <Block title="Languages">
-                    <Text style={styles.body}>{r.languages.map(languageLabel).join(', ')}</Text>
-                  </Block>
-                ) : null}
-                {r.niches.length > 0 ? (
-                  <Block title="Interests">
-                    <NicheTags niches={r.niches} max={5} />
-                  </Block>
-                ) : null}
-              </View>
-            ) : null}
-
-            {videos.length > 0 ? (
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                {videos.map((url) => (
-                  <VideoTile key={url} url={url} ratio={4 / 5} onPress={() => open(url)} />
-                ))}
-                {Array.from({ length: 3 - videos.length }, (_, i) => (
-                  <View key={i} style={{ flex: 1 }} />
-                ))}
-              </View>
-            ) : null}
-          </Animated.View>
-        )}
-      </ScrollView>
-      <View style={{ flexDirection: 'row', paddingHorizontal: space.screen, paddingTop: 8, paddingBottom: bottomInset }}>
-        <Button label="Edit profile" icon="edit" onPress={() => onEdit()} />
-      </View>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  gear: { width: 36, height: 36, borderRadius: 999, backgroundColor: color.grey2, alignItems: 'center', justifyContent: 'center' },
-  who: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 2 },
-  disc: { position: 'absolute', right: -3, bottom: -3, width: 26, height: 26, borderRadius: 999, alignItems: 'center', justifyContent: 'center', borderWidth: 2.5, borderColor: color.bg },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', maxWidth: '100%', minHeight: 44, paddingHorizontal: 2, marginTop: 4 },
-  name: { flexShrink: 1, fontSize: 20, lineHeight: 25, fontWeight: '800', letterSpacing: -0.3, color: color.ink },
-  facts: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 2, marginTop: -4, minHeight: 20 },
-  handle: { flexShrink: 1, fontSize: 14, lineHeight: 18, fontWeight: '500', color: color.grey4 },
-  figure: { fontSize: 19, lineHeight: 24, fontWeight: '800', letterSpacing: -0.3, color: color.ink, fontVariant: ['tabular-nums'] },
+  edit: { height: 36, paddingLeft: 12, paddingRight: 14, borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: color.card, ...shadow.card },
+  editLabel: { fontSize: 14, lineHeight: 18, fontWeight: '700', color: color.ink },
+  done: { paddingLeft: 16, paddingRight: 16, backgroundColor: color.blue },
+  editList: { marginTop: 16, paddingHorizontal: 16, backgroundColor: color.card, borderRadius: 20, ...shadow.card },
+  editRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 58, paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: color.grey1 },
+  editLabelSmall: { fontSize: 12, lineHeight: 16, fontWeight: '600', color: color.grey4 },
+  editValue: { marginTop: 1, fontSize: 16, lineHeight: 21, fontWeight: '600', color: color.ink },
+  gear: { width: 36, height: 36, marginLeft: 4, borderRadius: radius.pill, backgroundColor: color.card, alignItems: 'center', justifyContent: 'center', ...shadow.card },
+  photo: { padding: 4, borderRadius: radius.pill, backgroundColor: color.card, ...shadow.card },
+  photoBusy: { position: 'absolute', top: 4, left: 4, width: AVATAR, height: AVATAR, borderRadius: radius.pill, backgroundColor: 'rgba(255,255,255,0.6)', alignItems: 'center', justifyContent: 'center' },
+  disc: { position: 'absolute', right: 2, bottom: 2, width: 30, height: 30, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: color.card },
+  name: { fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.6, color: color.ink, textAlign: 'center' },
+  facts: { marginTop: 1, fontSize: 15, lineHeight: 20, fontWeight: '500', color: color.grey4, textAlign: 'center' },
+  bio: { marginTop: 10, maxWidth: 330, fontSize: 16, lineHeight: 22, fontWeight: '400', color: color.ink, textAlign: 'center' },
+  niches: { marginTop: 14, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 6 },
+  niche: { height: 30, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: color.card, justifyContent: 'center' },
+  nicheLabel: { fontSize: 14, lineHeight: 18, fontWeight: '600', color: color.ink },
+  figures: { flexDirection: 'row', marginTop: 12, paddingVertical: 12, backgroundColor: color.card, borderRadius: 18, ...shadow.card },
+  figureCell: { flex: 1, alignItems: 'center' },
+  figure: { fontSize: 22, lineHeight: 27, fontWeight: '800', letterSpacing: -0.4, color: color.ink, fontVariant: ['tabular-nums'] },
   figureLabel: { fontSize: 13, lineHeight: 16, fontWeight: '500', color: color.grey4 },
+  // A rail runs to the screen edges, keeps room for its tiles' shadows, and sits centred while everything fits.
+  rail: { flexGrow: 0, marginHorizontal: -space.screen, marginTop: 4, marginBottom: -20 },
+  railIn: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: space.screen, gap: 8, paddingTop: 8, paddingBottom: 20 },
+  account: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 52, maxWidth: 230, paddingLeft: 10, paddingRight: 16, backgroundColor: color.card, borderRadius: 18, ...shadow.card },
+  accountHandle: { fontSize: 15, lineHeight: 19, fontWeight: '700', letterSpacing: -0.2, color: color.ink },
+  accountSub: { fontSize: 12, lineHeight: 15, fontWeight: '500', color: color.grey4 },
+  plus: { width: 32, height: 32, borderRadius: radius.pill, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' },
+  videos: { flex: 1, minHeight: 96, marginTop: 16, justifyContent: 'flex-start' },
+  slot: { flex: 1, borderRadius: radius.card, backgroundColor: color.card, alignItems: 'center', justifyContent: 'center', gap: 8, ...shadow.card },
+  slotLabel: { fontSize: 13, lineHeight: 17, fontWeight: '700', color: color.ink },
   tag: { borderWidth: 1.5, borderColor: color.white },
-  card: { padding: 16, gap: 14, backgroundColor: color.card, borderRadius: radius.card, ...shadow.card },
-  title: { marginBottom: 5, fontSize: 13, lineHeight: 16, fontWeight: '700', color: color.grey4 },
-  body: { fontSize: 15, lineHeight: 21, fontWeight: '500', color: color.ink },
-  social: { flex: 1, minWidth: 0, paddingVertical: 14, paddingHorizontal: 8, alignItems: 'center', backgroundColor: color.card, borderRadius: radius.card, ...shadow.card },
-  socialCount: { marginTop: 8, maxWidth: '100%', fontSize: 17, lineHeight: 22, fontWeight: '800', letterSpacing: -0.3, color: color.ink, fontVariant: ['tabular-nums'] },
-  socialHandle: { maxWidth: '100%', fontSize: 12, lineHeight: 16, fontWeight: '500', color: color.grey4 },
 });

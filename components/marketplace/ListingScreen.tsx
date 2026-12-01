@@ -1,35 +1,38 @@
-// A campaign as a creator sees it, and the two steps that follow on the same
-// screen: read and sign the company's agreement, then the receipt. Applying
-// and signing are one act; an invite is signed the same way and lands the
-// creator in the company at once.
+// A campaign as a creator sees it: one page with the company, what a month
+// pays and a short rundown, with a few example posts behind Examples. Apply
+// asks one thing, why this company, and sends it with the application. The
+// two steps that follow are on the same screen: read and sign the company's
+// agreement, then the receipt. An invite is signed the same way and lands
+// the creator in the company at once.
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Linking, Platform, ScrollView, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 
 import {
-  campaignFacts,
+  campaignLinks,
   coverColor,
   dayLabel,
-  hasViewPay,
+  fitScore,
   isFullName,
   missingToApply,
-  payRangeLabel,
+  monthRangeLabel,
+  spotsLabel,
   standing,
   type CreatorResume,
   type FeedListing,
+  type ListingBrief,
   type TopPost,
 } from '../../lib/marketplace';
-import { color, radius, space, text } from '../../theme/v2';
-import { Button, Card, Chip, Field, Icon, IconButton, Press, Screen } from '../v2';
-import { PayBlock } from './CampaignCard';
+import { color, radius, shadow, space, text } from '../../theme/v2';
+import { Button, Card, Icon, IconButton, Press, Screen, Sheet } from '../v2';
+import { PayNotes } from './CampaignCard';
 import { openReport } from '../../lib/moderation';
 import { BrandButton, brandAccent } from './creator/BrandButton';
-import { EarnChart } from './creator/EarnChart';
-import { FactPills } from './creator/FactPills';
+import { CampaignHead, ExamplePosts, PayCard, Requirements } from './creator/CampaignPage';
 import { LogoTile } from './creator/LogoTile';
 import { TopPosts, type ThumbSource } from './creator/TopPosts';
 import { ThreadSheet, type ThreadSource } from './MessageThread';
-import { ContractText, NicheTags, UnreadDot } from './parts';
+import { ContractText, UnreadDot } from './parts';
 import { SignaturePad, isDrawn } from './SignaturePad';
 
 export type SignResult = { status: string; start_date: string | null };
@@ -45,8 +48,8 @@ export interface ListingScreenProps {
   onLegal?: () => void;
   /** Start on the signing step (dev preview). */
   initialStep?: Step;
-  /** One tap: nothing is signed until the company accepts. */
-  onApply: () => Promise<SignResult>;
+  /** Sends the application with the creator's answer to why this company. Nothing is signed until the company accepts. */
+  onApply: (why: string) => Promise<SignResult>;
   /** Signs the agreement made for this creator (after an accept or an invite). */
   onSign: (signedName: string, signature: string) => Promise<SignResult>;
   onWithdraw: () => Promise<void>;
@@ -62,15 +65,24 @@ export interface ListingScreenProps {
   messages?: ThreadSource;
   /** Start with the thread open (dev preview). */
   initialThread?: boolean;
-  /** The company's most viewed live posts; the strip is left out when there are none. */
+  /** The company's most viewed live posts, shown with the example posts; left out when there are none. */
   topPosts?: TopPost[];
   /** Where the strip's pictures come from (dev preview); the public post link by default. */
   topPostThumb?: ThumbSource;
+  /** The company's outlines, shown as example posts; Examples is left out when there are none. */
+  briefs?: ListingBrief[];
+  /** Start with the example posts open (dev preview). */
+  initialBrief?: boolean;
+  /** Start with the apply question open (dev preview). */
+  initialApply?: boolean;
 }
+
+/** The server keeps this much of the answer. */
+const WHY_MAX = 600;
 
 type Step = 'view' | 'sign' | 'done';
 
-export function ListingScreen({ listing: l, resume, defaultName, legalReady = true, onLegal, initialStep = 'view', onApply, onSign, onWithdraw, onEditProfile, onEnterCompany, onBack, unread = 0, onMessagesRead, messages, initialThread = false, topPosts, topPostThumb }: ListingScreenProps) {
+export function ListingScreen({ listing: l, resume, defaultName, legalReady = true, onLegal, initialStep = 'view', onApply, onSign, onWithdraw, onEditProfile, onEnterCompany, onBack, unread = 0, onMessagesRead, messages, initialThread = false, topPosts, topPostThumb, briefs, initialBrief = false, initialApply = false }: ListingScreenProps) {
   // Accepted and not signed yet: the agreement is the first thing they see.
   const [step, setStep] = useState<Step>(l.application_status === 'offered' ? 'sign' : initialStep);
   const [name, setName] = useState(defaultName);
@@ -81,7 +93,10 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
   const [result, setResult] = useState<SignResult | null>(null);
   const [threadOpen, setThreadOpen] = useState(initialThread);
   const [seen, setSeen] = useState(false);
-  const [readAll, setReadAll] = useState(false);
+  const [briefOpen, setBriefOpen] = useState(initialBrief);
+  const [applyOpen, setApplyOpen] = useState(initialApply);
+  const [why, setWhy] = useState('');
+  const [contractOpen, setContractOpen] = useState(false);
 
   const invited = l.application_status === 'invited';
   const offered = l.application_status === 'offered';
@@ -110,8 +125,9 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
     setBusy(true);
     setError(null);
     try {
-      const r = await onApply();
+      const r = await onApply(why.trim());
       setResult(r);
+      setApplyOpen(false);
       setStep('done');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'That did not go through. Try again.');
@@ -169,35 +185,66 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
 
   if (step === 'sign') {
     const ready = isFullName(name) && isDrawn(signature) && !busy;
+    // One page, nothing to scroll: who it is with, the contract behind one card, and the line to sign on.
     return (
-      <Screen
-        white
-        back={() => setStep('view')}
-        title={l.contract_title}
-        footer={<BrandButton brand={l.brand_color} label={busy ? 'Submitting' : 'Submit'} disabled={!ready} onPress={sign} />}
-      >
+      <Screen back={offered ? onBack : () => setStep('view')} footer={<BrandButton brand={l.brand_color} label={busy ? 'Signing' : 'Sign'} disabled={!ready} onPress={sign} />}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-          <ScrollView scrollEnabled={!drawing} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.screen, paddingBottom: 24 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 16 }}>
-              <LogoTile name={l.company_name} logoPath={l.logo_path} brandColor={l.brand_color} companyId={l.company_id} size={48} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={1} style={text.row}>{l.company_name}</Text>
-                <Text numberOfLines={1} style={[text.meta, { fontSize: 14, fontVariant: ['tabular-nums'] }]}>{payRangeLabel(l)}</Text>
+          {/* It fits one screen; on a phone too short for it the page scrolls rather than cut the signature off. */}
+          <ScrollView scrollEnabled={!drawing} alwaysBounceVertical={false} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, paddingHorizontal: space.screen, paddingBottom: 16 }}>
+            <View style={{ flex: 1, minHeight: 136, alignItems: 'center', justifyContent: 'center', paddingBottom: 12 }}>
+              <LogoTile name={l.company_name} logoPath={l.logo_path} brandColor={l.brand_color} companyId={l.company_id} size={68} />
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ marginTop: 12, fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.6, color: color.ink, textAlign: 'center' }}>
+                {l.company_name}
+              </Text>
+              <Text style={{ marginTop: 2, fontSize: 16, lineHeight: 22, fontWeight: '600', color: color.grey4, fontVariant: ['tabular-nums'] }}>{monthRangeLabel(l)}/month</Text>
+            </View>
+
+            <PayNotes terms={l} tile={color.card} style={{ marginBottom: space.cardGap }} />
+
+            <Press accessibilityRole="button" accessibilityLabel="View contract" onPress={() => setContractOpen(true)} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14, marginBottom: space.cardGap, borderRadius: 20, backgroundColor: color.card, ...shadow.card }}>
+              <View style={{ width: 48, height: 48, borderRadius: 15, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name="description" size={24} color={color.blue} />
               </View>
-            </View>
-            <PayBlock terms={l} />
-            <View style={{ backgroundColor: color.grey1, borderRadius: radius.card, padding: 16, marginBottom: 20 }}>
-              <ContractText body={l.contract_body} />
-            </View>
+              <Text style={{ flex: 1, fontSize: 18, lineHeight: 23, fontWeight: '800', letterSpacing: -0.3, color: color.ink }}>View contract</Text>
+              <Icon name="chevron_right" size={24} color={color.grey3} />
+            </Press>
 
-            <Text style={[text.meta, { marginBottom: 6 }]}>Your full legal name</Text>
-            <SignatureField value={name} onChange={setName} />
-
-            <Text style={[text.meta, { marginBottom: 6, marginTop: 4 }]}>Signature</Text>
-            <SignaturePad value={signature} onChange={setSignature} onDrawing={setDrawing} />
-            {error ? <Text style={[text.body, { color: color.pink }]}>{error}</Text> : null}
+            {/* The signature block as it sits on paper: the line to sign on, the name printed under it. */}
+            <View style={{ borderRadius: 20, backgroundColor: color.card, ...shadow.card }}>
+              <View>
+                <SignaturePad bare value={signature} onChange={setSignature} onDrawing={setDrawing} />
+                {signature ? null : (
+                  <Text pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 58, textAlign: 'center', fontSize: 20, fontWeight: '700', color: drawing ? 'transparent' : color.grey3 }}>
+                    Sign here
+                  </Text>
+                )}
+                {signature ? (
+                  <Press accessibilityRole="button" accessibilityLabel="Clear signature" onPress={() => setSignature('')} hitSlop={8} style={{ position: 'absolute', top: 10, right: 10, height: 30, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: color.grey1, justifyContent: 'center' }}>
+                    <Text style={{ fontSize: 13, fontWeight: '700', color: color.ink }}>Clear</Text>
+                  </Press>
+                ) : null}
+              </View>
+              <View style={{ height: 1.5, marginHorizontal: 18, backgroundColor: color.grey2 }} />
+              <TextInput
+                value={name}
+                onChangeText={setName}
+                placeholder="Your full legal name"
+                placeholderTextColor={color.grey3}
+                accessibilityLabel="Your full legal name"
+                autoCapitalize="words"
+                autoCorrect={false}
+                maxLength={80}
+                style={{ height: 52, paddingHorizontal: 18, margin: 0, fontSize: 17, fontWeight: '700', color: color.ink }}
+              />
+            </View>
+            {error ? <Text style={[text.body, { color: color.pink, marginTop: 10 }]}>{error}</Text> : null}
           </ScrollView>
         </KeyboardAvoidingView>
+
+        <Sheet open={contractOpen} onClose={() => setContractOpen(false)} title={l.contract_title} footer={<Button variant="quiet" label="Close" onPress={() => setContractOpen(false)} />}>
+          <PayNotes terms={l} style={{ marginBottom: 20 }} />
+          <ContractText body={l.contract_body} />
+        </Sheet>
       </Screen>
     );
   }
@@ -238,11 +285,24 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
     // The profile is the application; legal details are the one other thing asked first.
     footer = <Button label="Add legal details" variant="secondary" onPress={onLegal} />;
   } else {
-    footer = <BrandButton brand={l.brand_color} label={busy ? 'Applying' : 'Apply'} disabled={busy} onPress={apply} />;
+    footer = (
+      <BrandButton
+        brand={l.brand_color}
+        label="Apply"
+        onPress={() => {
+          setError(null);
+          setApplyOpen(true);
+        }}
+      />
+    );
   }
   // Closed or full with nothing to act on: say so where the chip goes.
-  const chip = state ?? (closed ? { label: 'Closed', tone: 'grey' as const } : full ? { label: 'Full', tone: 'grey' as const } : null);
-  const facts = campaignFacts(l);
+  const fit = fitScore(resume, l);
+  const chip = state ?? (closed ? { label: 'Closed', tone: 'grey' as const } : full ? { label: 'Full', tone: 'grey' as const } : fit !== null ? { label: `${fit}% fit`, tone: 'grey' as const } : null);
+  const links = campaignLinks(l);
+  const posts = topPosts && topPosts.length > 0 ? <TopPosts compact posts={topPosts} tint={coverColor(l.brand_color)} thumb={topPostThumb} /> : null;
+  const examples = (briefs ?? []).slice(0, 3);
+  const open = (url: string) => void Linking.openURL(url).catch(() => undefined);
 
   return (
     <Screen
@@ -250,35 +310,35 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
       footer={footer}
       right={<IconButton name="flag" label="Report or block" onPress={() => openReport({ kind: 'listing', targetId: l.id, block: { companyId: l.company_id, label: l.company_name }, onBlocked: onBack })} />}
     >
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: space.screen, paddingBottom: 24 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', marginTop: 4, marginBottom: 14 }}>
-          <LogoTile name={l.company_name} logoPath={l.logo_path} brandColor={l.brand_color} companyId={l.company_id} size={76} />
-          {chip ? <Chip label={chip.label} tone={chip.tone} /> : null}
-        </View>
-        <Text style={[text.title, { fontSize: 30, lineHeight: 34 }]}>{l.company_name}</Text>
-        {l.title && l.title !== l.company_name ? <Text style={[text.row, { marginTop: 6 }]}>{l.title}</Text> : null}
-        {l.tagline ? <Text style={[text.body, { color: color.grey4, lineHeight: 21, marginTop: 4 }]}>{l.tagline}</Text> : null}
-        <View style={{ height: 18 }} />
+      {/* One page: the pay card takes the height that is left. It only scrolls on a screen too short to hold it. */}
+      <ScrollView showsVerticalScrollIndicator={false} alwaysBounceVertical={false} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: space.screen, paddingBottom: 4 }}>
+        <CampaignHead
+          name={l.company_name}
+          logoPath={l.logo_path}
+          brandColor={l.brand_color}
+          companyId={l.company_id}
+          line={l.tagline || (l.title !== l.company_name ? l.title : null)}
+          links={links}
+          chip={chip}
+          accent={accent}
+          onLink={open}
+          style={{ marginTop: 2, marginBottom: 16 }}
+        />
 
         {l.application_status === 'accepted' && start ? (
-          <Card style={{ backgroundColor: color.greenTint }}>
+          <Card pad={12} style={{ backgroundColor: color.greenTint }}>
             <Text style={[text.row, { color: color.green }]}>First post due {start}</Text>
           </Card>
         ) : null}
         {offered ? (
-          <Card onPress={() => setStep('sign')} style={{ backgroundColor: color.greenTint, flexDirection: 'row', alignItems: 'center' }}>
+          <Card pad={12} onPress={() => setStep('sign')} style={{ backgroundColor: color.greenTint, flexDirection: 'row', alignItems: 'center' }}>
             <Text style={[text.row, { color: color.green, flex: 1 }]}>{l.company_name} accepted you</Text>
             <Icon name="chevron_right" size={22} color={color.green} />
           </Card>
         ) : null}
-        {error && step === 'view' ? <Text style={[text.body, { color: color.pink, marginBottom: 12 }]}>{error}</Text> : null}
-        {l.application_status === 'applied' ? (
-          <Card style={{ backgroundColor: color.amberTint }}>
-            <Text style={[text.row, { color: color.amber }]}>Waiting on {l.company_name}</Text>
-          </Card>
-        ) : null}
+        {error && step === 'view' && !applyOpen ? <Text style={[text.body, { color: color.pink, marginBottom: 12 }]}>{error}</Text> : null}
         {invited && l.invite_message ? (
-          <Card style={{ backgroundColor: color.purpleTint }}>
+          <Card pad={12} style={{ backgroundColor: color.purpleTint }}>
             <Text style={[text.meta, { color: color.purple, fontWeight: '700', marginBottom: 4 }]}>{l.company_name} wrote</Text>
             <Text style={[text.body, { color: color.ink }]}>{l.invite_message}</Text>
           </Card>
@@ -297,47 +357,50 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
           </Card>
         ) : null}
 
-        {l.about ? (
-          <Card>
-            <Text style={[text.card, { marginBottom: 8 }]}>About</Text>
-            <Text style={[text.body, { lineHeight: 22 }]}>{l.about}</Text>
-          </Card>
-        ) : null}
+        {/* The pay: what a month comes to, the month drawn, and what one post pays. It takes the height that is left. */}
+        <PayCard terms={l} accent={accent} style={{ flexGrow: 1 }} />
 
-        {topPosts && topPosts.length > 0 ? (
-          <Card>
-            <Text style={[text.card, { marginBottom: 12 }]}>Top posts</Text>
-            <TopPosts posts={topPosts} tint={coverColor(l.brand_color)} thumb={topPostThumb} />
-          </Card>
-        ) : null}
-
-        <Card>
-          <Text style={[text.card, { marginBottom: 12 }]}>{hasViewPay(l) ? 'What you could earn' : 'Pay'}</Text>
-          <EarnChart terms={l} accent={accent} />
-          <FactPills facts={facts} platforms={l.platforms} style={{ marginTop: hasViewPay(l) ? 16 : 0 }} />
-        </Card>
-
-        {l.requirements || l.niches.length > 0 ? (
-          <Card>
-            <Text style={[text.card, { marginBottom: 8 }]}>Who they want</Text>
-            {l.requirements ? <Text style={[text.body, { lineHeight: 22, marginBottom: l.niches.length > 0 ? 12 : 0 }]}>{l.requirements}</Text> : null}
-            <NicheTags niches={l.niches} highlight={resume?.niches ?? []} max={8} />
-          </Card>
-        ) : null}
-
-        <Card>
-          <Text style={[text.card, { marginBottom: 8 }]}>{l.contract_title}</Text>
-          <ContractText body={l.contract_body} lines={readAll ? undefined : signing ? 8 : 5} />
-          {readAll ? null : (
-            <Press onPress={() => setReadAll(true)} accessibilityRole="button" hitSlop={8} style={{ alignSelf: 'flex-start', marginTop: 10 }}>
-              <Text style={{ fontSize: 15, fontWeight: '700', color: accent }}>Read all</Text>
-            </Press>
-          )}
-          {l.application_status === 'accepted' && l.signed_at ? (
-            <Text style={[text.meta, { marginTop: 10 }]}>Signed {dayLabel(l.signed_at) ?? ''}</Text>
-          ) : null}
-        </Card>
+        {/* The rundown: the company's own lines, how much work, when. */}
+        <Requirements
+          requirements={l.requirements}
+          terms={l}
+          startDays={l.start_days}
+          minAge={l.min_age}
+          platforms={l.platforms}
+          spots={l.spots !== null && l.spots_left !== null && l.spots_left > 0 ? spotsLabel(l) : null}
+          accent={accent}
+          onExamples={examples.length > 0 || posts ? () => setBriefOpen(true) : undefined}
+        />
       </ScrollView>
+
+      <Sheet open={briefOpen && (examples.length > 0 || !!posts)} onClose={() => setBriefOpen(false)} title="Example posts">
+        <ExamplePosts posts={examples} brandColor={l.brand_color} />
+        {posts ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: examples.length > 0 ? 16 : 0 }}>
+            <Text style={text.row}>Top posts</Text>
+            {posts}
+          </View>
+        ) : null}
+      </Sheet>
+      {/* Apply asks one thing. The answer goes to the company with the application. */}
+      <Sheet
+        open={applyOpen}
+        onClose={() => setApplyOpen(false)}
+        title={`Why ${l.company_name}?`}
+        footer={<BrandButton brand={l.brand_color} label={busy ? 'Applying' : 'Apply'} disabled={busy || why.trim().length < 2} onPress={apply} />}
+      >
+        <TextInput
+          value={why}
+          onChangeText={(v) => setWhy(v.slice(0, WHY_MAX))}
+          autoFocus
+          multiline
+          placeholder="Why you want to work with them"
+          placeholderTextColor={color.grey3}
+          accessibilityLabel={`Why you want to work with ${l.company_name}`}
+          style={{ minHeight: 132, padding: 0, margin: 0, fontSize: 18, lineHeight: 26, color: color.ink, textAlignVertical: 'top' }}
+        />
+        {error ? <Text style={[text.body, { color: color.pink, marginTop: 8 }]}>{error}</Text> : null}
+      </Sheet>
       <ThreadSheet
         applicationId={threadOpen && canMessage ? l.application_id : null}
         title={l.company_name}
@@ -350,12 +413,5 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
         onClose={() => setThreadOpen(false)}
       />
     </Screen>
-  );
-}
-
-/** The typed name that stands as the signature. */
-function SignatureField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  return (
-    <Field value={value} onChange={onChange} placeholder="First and last name" autoCapitalize="words" autoCorrect={false} maxLength={80} />
   );
 }

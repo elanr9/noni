@@ -8,28 +8,34 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
+  EXPLORE_SORTS,
+  NO_EXPLORE_QUERY,
   campaignTodo,
-  exploreFeed,
+  exploreCampaigns,
+  exploreQueryLabel,
   feedNiches,
+  liveExploreQuery,
   groupCampaigns,
   isFreshListing,
   missingToApply,
   nicheLabel,
   pastLabel,
-  payRangeLabel,
+  monthRangeLabel,
   standing,
   type CampaignKind,
   type CreatorCampaign,
   type CreatorResume,
-  type ExploreFilter,
+  type ExploreQuery,
   type FeedListing,
 } from '../../lib/marketplace';
 import { money } from '../../lib/v2-format';
 import { color, radius, space, text, type Tone } from '../../theme/v2';
-import { Button, Card, Chip, Chips, Icon, Press, RootTitle, type IconName, Seg, Sheet, Skeleton, SwipeBlock, SwipeTabs, UnderlineTabs, useTabBarInset } from '../v2';
+import { Button, Card, Chip, Icon, Press, type IconName, Seg, Sheet, Skeleton, SwipeTabs, UnderlineTabs, useTabBarInset } from '../v2';
 import { CampaignRow, RowList, RowListSkeleton } from './creator/CampaignRow';
 import { LogoTile } from './creator/LogoTile';
+import { Pills } from './parts';
 import { markOpened, useOpenedCampaigns } from './creator/opened';
+import { CreatorBar } from '../creator/v2/HomeHeader';
 
 export type MarketTab = 'explore' | 'mine';
 type MineKey = 'active' | 'applied' | 'past';
@@ -43,6 +49,8 @@ export interface CreatorMarketScreenProps {
   failed?: boolean;
   refreshing?: boolean;
   initialTab?: MarketTab;
+  /** Start with the Explore filter sheet open (dev preview). */
+  initialFilterOpen?: boolean;
   /** Start on one of My campaigns' groups (dev preview). */
   initialMine?: MineKey;
   /** Whose opened campaigns to remember on this device; without it they last until the app closes. */
@@ -80,6 +88,7 @@ export function CreatorMarketScreen({
   failed,
   refreshing = false,
   initialTab,
+  initialFilterOpen = false,
   initialMine,
   userId,
   onRefresh,
@@ -94,16 +103,18 @@ export function CreatorMarketScreen({
   const barInset = useTabBarInset();
   const groups = useMemo(() => groupCampaigns(campaigns ?? []), [campaigns]);
   const [tab, setTab] = useState<MarketTab>(initialTab ?? 'explore');
-  const [filter, setFilter] = useState<ExploreFilter>('all');
+  const [picked, setPicked] = useState<ExploreQuery>(NO_EXPLORE_QUERY);
+  const [filterOpen, setFilterOpen] = useState(initialFilterOpen);
   const [mine, setMine] = useState<MineKey>(initialMine ?? 'active');
   const [menu, setMenu] = useState<CreatorCampaign | null>(null);
   const seen = useOpenedCampaigns(userId);
 
-  // Chips: All, For you, then every niche that has an open campaign right now.
+  // One filter pill: the niches that have an open campaign right now, and the sort. Best fit first by default.
   const niches = useMemo(() => feedNiches(listings ?? []), [listings]);
-  const chips = useMemo(() => [{ key: 'all', label: 'All' }, { key: 'for_you', label: 'For you' }, ...niches.map((n) => ({ key: n, label: nicheLabel(n) }))], [niches]);
-  const active = chips.some((c) => c.key === filter) ? filter : 'all';
-  const { pinned, list } = useMemo(() => exploreFeed(listings ?? [], active), [listings, active]);
+  const query = useMemo(() => liveExploreQuery(picked, niches), [picked, niches]);
+  const { pinned, list, fit } = useMemo(() => exploreCampaigns(listings ?? [], resume, query), [listings, resume, query]);
+  const pill = exploreQueryLabel(query);
+  const filtered = pill.label !== 'Filter' || pill.count > 0;
   // The company's colour for rows that only know the company (My campaigns).
   const brandOf = useMemo(() => new Map((listings ?? []).map((l) => [l.company_id, l.brand_color] as const)), [listings]);
 
@@ -120,7 +131,14 @@ export function CreatorMarketScreen({
     onOpen(l);
   };
 
-  const exploreRow = (l: FeedListing, i: number) => (
+  // Under the name: what a month pays. One thing on the right: where the creator stands, Full, the fit, or with no fit to show, the spots left.
+  const exploreRow = (l: FeedListing, i: number) => {
+    const boost = l.application_status === null ? spotsBoost(l) : null;
+    const full = boost !== null && l.spots_left === 0;
+    const score = full ? undefined : fit.get(l.id);
+    const state = standing(l);
+    const month = monthRangeLabel(l);
+    return (
     <CampaignRow
       key={l.id}
       index={i}
@@ -128,24 +146,25 @@ export function CreatorMarketScreen({
       logoPath={l.logo_path}
       brandColor={l.brand_color}
       companyId={l.company_id}
-      line={payRangeLabel(l)}
-      state={standing(l)}
-      boost={l.application_status === null ? spotsBoost(l) : null}
+      state={state}
+      boost={score === undefined ? boost : null}
+      fit={score}
+      pay={month}
       fresh={seen !== null && isFreshListing(l, seen)}
       onPress={() => open(l)}
-      accessibilityLabel={`${l.company_name}, ${payRangeLabel(l)}${standing(l) ? `, ${standing(l)?.label}` : ''}`}
+      accessibilityLabel={`${l.company_name}, ${month} a month${state ? `, ${state.label}` : score !== undefined ? `, ${score}% fit` : ''}`}
     />
-  );
+    );
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
+      <CreatorBar />
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: space.screen, paddingBottom: barInset }}
         refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.grey4} /> : undefined}
       >
-        <RootTitle title="Campaigns" />
-
         <UnderlineTabs
           items={[
             { key: 'explore', label: 'Explore' },
@@ -164,19 +183,23 @@ export function CreatorMarketScreen({
                 <LoadFailed onRetry={onRefresh} />
               ) : (
                 <>
-                  <View style={{ flexDirection: 'row', gap: 8, marginBottom: 14, paddingTop: 2 }}>
-                    {[52, 84, 96, 72].map((w, i) => (
-                      <Skeleton key={i} h={36} w={w} r={radius.pill} style={{ marginBottom: 0 }} />
-                    ))}
-                  </View>
+                  <Skeleton h={32} w={88} r={radius.pill} style={{ marginBottom: 12 }} />
                   <RowListSkeleton rows={7} />
                 </>
               )
             ) : (
               <>
-                <SwipeBlock style={{ marginBottom: 10 }}>
-                  <Chips options={chips.map((c) => c.label)} value={chips.find((c) => c.key === active)?.label ?? 'All'} onChange={(label) => setFilter(chips.find((c) => c.label === label)?.key ?? 'all')} />
-                </SwipeBlock>
+                <Press
+                  onPress={() => setFilterOpen(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel={filtered ? `Filter, ${pill.count > 0 ? `${pill.count} picked` : pill.label}` : 'Filter'}
+                  hitSlop={6}
+                  style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, height: 32, paddingLeft: 10, paddingRight: 12, borderRadius: radius.pill, backgroundColor: filtered ? color.blueTint : color.card, marginBottom: 12 }}
+                >
+                  <Icon name="tune" size={16} color={filtered ? color.blueDeep : color.grey4} />
+                  <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: '600', color: filtered ? color.blueDeep : color.ink }}>{pill.label}</Text>
+                  {pill.count > 0 ? <Text style={{ fontSize: 14, fontWeight: '700', color: color.blueDeep, fontVariant: ['tabular-nums'] }}>{pill.count}</Text> : null}
+                </Press>
 
                 {todo ? (
                   <Press
@@ -194,9 +217,9 @@ export function CreatorMarketScreen({
                 {pinned.length > 0 ? <RowList>{pinned.map(exploreRow)}</RowList> : null}
 
                 {list.length > 0 ? (
-                  <RowList key={active}>{list.map(exploreRow)}</RowList>
+                  <RowList key={`${query.sort}-${query.niches.join()}`}>{list.map(exploreRow)}</RowList>
                 ) : (
-                  <Nothing title={active === 'all' ? 'No open campaigns' : 'Nothing here yet'} action={active === 'all' ? undefined : { label: 'Show all', onPress: () => setFilter('all') }} />
+                  <Nothing title={query.niches.length === 0 ? 'No open campaigns' : 'Nothing here yet'} action={query.niches.length === 0 ? undefined : { label: 'Show all', onPress: () => setPicked(NO_EXPLORE_QUERY) }} />
                 )}
               </>
             )}
@@ -265,8 +288,48 @@ export function CreatorMarketScreen({
         </SwipeTabs>
       </ScrollView>
 
+      <ExploreFilterSheet open={filterOpen} query={query} niches={niches} onApply={setPicked} onClose={() => setFilterOpen(false)} />
       <LeaveSheet campaign={menu} onClose={() => setMenu(null)} onOpen={(c) => (setMenu(null), onOpenCampaign(c))} onLeave={onLeave} />
     </View>
+  );
+}
+
+/** Explore's one filter: how to sort, and which niches to show. Nothing changes until Done. */
+function ExploreFilterSheet({ open, query, niches, onApply, onClose }: { open: boolean; query: ExploreQuery; niches: string[]; onApply: (q: ExploreQuery) => void; onClose: () => void }) {
+  const [q, setQ] = useState(query);
+  // Each opening starts from what is in force, not from an abandoned edit.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setQ(query);
+  }
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title="Filter"
+      footer={
+        <>
+          <Button label="Clear" variant="quiet" onPress={() => setQ(NO_EXPLORE_QUERY)} />
+          <Button
+            label="Done"
+            onPress={() => {
+              onApply(q);
+              onClose();
+            }}
+          />
+        </>
+      }
+    >
+      <Text style={[text.row, { marginBottom: 10 }]}>Sort</Text>
+      <Pills onWhite options={EXPLORE_SORTS} value={[q.sort]} onToggle={(sort) => setQ((c) => ({ ...c, sort }))} style={{ marginBottom: 20 }} />
+      {niches.length > 0 ? (
+        <>
+          <Text style={[text.row, { marginBottom: 10 }]}>Niche</Text>
+          <Pills onWhite options={niches.map((n) => ({ key: n, label: nicheLabel(n) }))} value={q.niches} onToggle={(n) => setQ((c) => ({ ...c, niches: c.niches.includes(n) ? c.niches.filter((x) => x !== n) : [...c.niches, n] }))} style={{ marginBottom: 4 }} />
+        </>
+      ) : null}
+    </Sheet>
   );
 }
 

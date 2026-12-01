@@ -1,0 +1,94 @@
+import { useState, type ReactNode } from 'react';
+import { View } from 'react-native';
+import { useLocalSearchParams } from 'expo-router';
+
+import { Accepted } from '../../components/creator/v2/campaign/Accepted';
+import { AccountsGuide } from '../../components/creator/v2/campaign/AccountsGuide';
+import { CallView } from '../../components/creator/v2/campaign/CallView';
+import { CampaignPath } from '../../components/creator/v2/campaign/CampaignPath';
+import { SubmitView } from '../../components/creator/v2/campaign/SubmitView';
+import { WaitingHome } from '../../components/creator/v2/campaign/WaitingHome';
+import { WarmupGuide } from '../../components/creator/v2/campaign/WarmupGuide';
+import { HomeHeader } from '../../components/creator/v2/HomeHeader';
+import { campaignSteps } from '../../components/creator/v2/setup/SetupChecklist';
+import { Screen } from '../../components/v2';
+import { deriveSetupState } from '../../lib/setup';
+
+const COMPANY = { id: 'inkbound', name: 'Inkbound AI', logoPath: null };
+const PHRASES = ['college soccer recruiting', 'how to go d1 soccer', 'd1 soccer', 'college soccer', 'how to email college coach', 'soccer highlight video'];
+
+// Dev only: a first campaign from applying to posting.
+// ?v=waiting | accepted | path (&done=N, &review=1) | call (&s=tried|booked) | accounts (&p=N) | warmup (&p=N) | submit (&s=connected|ready|pending|sent)
+export default function Preview() {
+  const { v = 'path', done, review, s, p } = useLocalSearchParams<{ v?: string; done?: string; review?: string; s?: string; p?: string }>();
+  const [n, setN] = useState(Number(done ?? 1));
+  const page = Number(p ?? 0);
+  const none = () => undefined;
+
+  if (v === 'accepted') return <Accepted company={COMPANY} onStart={none} />;
+  if (v === 'call') return <CallView state={s === 'booked' ? 'booked' : s === 'tried' ? 'tried' : 'todo'} onPick={none} onAlready={none} onDone={none} />;
+  if (v === 'accounts') {
+    return (
+      <AccountsGuide
+        company="Inkbound AI"
+        usernames={['elan.collegerecruiting', 'elan.d1recruit', 'recruitingwithelan']}
+        names={['Elan | College Recruiting']}
+        instagramBio={'Helping you get recruited to play college soccer\nFree recruiting tips every day'}
+        tiktokBio=""
+        link="https://inkbound.ai/elan"
+        photoUrl={null}
+        exampleUrl={s === 'mock' ? null : 'https://picsum.photos/seed/noni-profile/780/1688'}
+        onCopy={none}
+        onSavePhoto={none}
+        onBack={none}
+        onDone={none}
+        startPage={page}
+      />
+    );
+  }
+  if (v === 'warmup') return <WarmupGuide niche="college soccer recruiting" phrases={PHRASES} onCopy={none} onBack={none} onDone={none} startPage={page} />;
+  if (v === 'submit') {
+    const connected = s !== undefined;
+    const filled = s === 'ready' || s === 'pending';
+    return (
+      <SubmitView
+        accounts={[
+          { key: 'tiktok', name: 'TikTok', ask: '15 seconds of your For You page', connected, handle: 'elan.recruiting', recording: filled ? 'picked' : 'none' },
+          { key: 'instagram', name: 'Instagram', ask: '20 seconds of home, explore and reels', connected, handle: 'elan.recruiting', recording: filled ? 'picked' : 'none' },
+        ]}
+        status={s === 'pending' ? 'pending' : null}
+        sent={s === 'sent'}
+        onConnect={none}
+        onPick={none}
+        onSubmit={none}
+        onDone={none}
+      />
+    );
+  }
+
+  const header = (
+    <View20>
+      <HomeHeader name="Elan" unread={3} chips={false} profileButton onProfile={none} onBell={none} />
+    </View20>
+  );
+  if (v === 'waiting') {
+    return (
+      <Screen>
+        {header}
+        <WaitingHome applied={[COMPANY]} onBrowse={none} />
+      </Screen>
+    );
+  }
+  const base = campaignSteps(deriveSetupState(null, null, { full: true, profileReady: true, legalReady: true, agreement: 'to_sign', applicationId: null, listingId: null }));
+  const steps = base.map((st, i) => ({ ...st, done: i < n, waiting: !!review && i === base.length - 1 && i >= n }));
+  return (
+    <Screen>
+      {header}
+      <CampaignPath company={COMPANY} steps={steps} onStep={() => setN((x) => Math.min(base.length, x + 1))} />
+    </Screen>
+  );
+}
+
+function View20({ children }: { children: ReactNode }) {
+  return <View style={{ paddingHorizontal: 20, paddingBottom: 12 }}>{children}</View>;
+}

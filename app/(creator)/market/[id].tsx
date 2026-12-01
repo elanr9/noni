@@ -8,9 +8,9 @@ import { Button, Screen, Skeleton } from '../../../components/v2';
 import { toast } from '../../../components/v2/Toast';
 import { useAuth } from '../../../lib/auth';
 import { loadLegal, loadLegalStatus } from '../../../lib/legal';
-import type { CreatorResume, FeedListing, TopPost } from '../../../lib/marketplace';
+import type { CreatorResume, FeedListing, ListingBrief, TopPost } from '../../../lib/marketplace';
 import { registerPushToken } from '../../../lib/notifications';
-import { applyToListing, loadFeed, loadMyResume, loadThreadUnread, loadTopPosts, signAgreement, withdrawApplication } from '../../../lib/marketplace-api';
+import { applyToListing, loadFeed, loadListingBriefs, loadMyResume, loadThreadUnread, loadTopPosts, signAgreement, withdrawApplication } from '../../../lib/marketplace-api';
 import { space, text } from '../../../theme/v2';
 
 /** One campaign: read it and apply; once accepted, sign the agreement made for you. */
@@ -26,14 +26,18 @@ export default function CreatorListing() {
   const [legal, setLegal] = useState<{ ready: boolean; name: string } | null>(null);
   const [failed, setFailed] = useState(false);
   const [topPosts, setTopPosts] = useState<TopPost[]>([]);
+  const [briefs, setBriefs] = useState<ListingBrief[]>([]);
 
-  // Opening a campaign takes its "new" dot off the list, and asks once for its top posts.
+  // Opening a campaign takes its "new" dot off the list, and asks once for its top posts and briefs.
   useEffect(() => {
     if (!id || !meId) return;
     void markOpened(meId, id);
     let live = true;
     void loadTopPosts(id).then((rows) => {
       if (live) setTopPosts(rows);
+    });
+    void loadListingBriefs(id).then((rows) => {
+      if (live) setBriefs(rows);
     });
     return () => {
       live = false;
@@ -91,11 +95,15 @@ export default function CreatorListing() {
     return (
       <Screen back>
         <View style={{ paddingHorizontal: space.screen, paddingTop: 4 }}>
-          <Skeleton h={76} w={76} r={21} style={{ marginBottom: 14 }} />
-          <Skeleton h={30} w="62%" r={10} style={{ marginBottom: 10 }} />
-          <Skeleton h={16} w="84%" r={8} style={{ marginBottom: 22 }} />
-          <Skeleton h={120} />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 16 }}>
+            <Skeleton h={76} w={76} r={21} style={{ marginBottom: 0 }} />
+            <View style={{ flex: 1 }}>
+              <Skeleton h={24} w="62%" r={10} style={{ marginBottom: 8 }} />
+              <Skeleton h={14} w="90%" r={8} style={{ marginBottom: 0 }} />
+            </View>
+          </View>
           <Skeleton h={300} />
+          <Skeleton h={170} />
         </View>
       </Screen>
     );
@@ -121,11 +129,12 @@ export default function CreatorListing() {
       onLegal={() => router.push('/(creator)/legal')}
       unread={unread}
       topPosts={topPosts}
+      briefs={briefs}
       onMessagesRead={() => setUnread(0)}
       onBack={() => router.back()}
       onEditProfile={() => router.push('/(creator)/market/profile')}
-      onApply={async () => {
-        const result = await applyToListing(listing.id);
+      onApply={async (why) => {
+        const result = await applyToListing(listing.id, why);
         // The answer comes as a push: this is the moment to ask for them.
         if (meId) void registerPushToken(meId);
         await load();

@@ -115,6 +115,13 @@ export function attachForegroundPushRefresh(
   return () => sub.remove();
 }
 
+/** Runs `onPush` for every push that lands while the app is open. */
+export function attachForegroundPush(onPush: () => void): () => void {
+  if (Platform.OS === 'web') return () => {};
+  const sub = Notifications.addNotificationReceivedListener(() => onPush());
+  return () => sub.remove();
+}
+
 function easProjectId(): string | undefined {
   const extra = Constants.expoConfig?.extra as
     | { eas?: { projectId?: string } }

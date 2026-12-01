@@ -15,7 +15,7 @@ export default function CreatorMarket() {
   const router = useRouter();
   const { tab } = useLocalSearchParams<{ tab?: string }>();
   const { profile, refreshProfile, refreshCompanies } = useAuth();
-  const { switchToSide, refreshSummary, setCreatorFilter } = useCompany();
+  const { refreshSummary, setCreatorFilter } = useCompany();
   const meId = profile?.id;
   const [listings, setListings] = useState<FeedListing[] | null>(null);
   const [resume, setResume] = useState<CreatorResume | null>(null);
@@ -80,14 +80,9 @@ export default function CreatorMarket() {
           if (c.listing_id) router.push({ pathname: '/(creator)/market/[id]', params: { id: c.listing_id } });
           return;
         }
-        try {
-          // Every campaign already shows on Home; opening one narrows Home to it.
-          setCreatorFilter(c.company_id);
-          await switchToSide(c.company_id, 'creator');
-          router.navigate('/(creator)/(tabs)');
-        } catch {
-          toast.error('Could not open that campaign');
-        }
+        // Opening a campaign you are in picks it in the bar and lands on its Home.
+        setCreatorFilter(c.company_id);
+        router.navigate('/(creator)/(tabs)');
       }}
       onLeave={async (c) => {
         await leaveCampaign(c.company_id);

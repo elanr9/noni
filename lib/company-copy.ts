@@ -78,10 +78,10 @@ export function resolveCompanyNiche(src: NicheSources): CompanyNiche {
     ...new Set(
       (fromTemplate.length > 0
         ? fromTemplate
-        : list(src.researchSearches).slice(0, 3).concat(niche ? [niche] : [])
+        : list(src.researchSearches).slice(0, 7).concat(niche ? [niche] : [])
       ).map(inSentence),
     ),
-  ].slice(0, 3);
+  ].slice(0, 8);
 
   const keywords: string[] = [];
   const push = (w: string) => {
@@ -121,13 +121,54 @@ export type AccountNameSuggestions = {
   usernames: string[];
 };
 
+/** What the company wrote on its Account template for creators to copy. */
+export type AccountNameIdeas = {
+  /** Up to 3 username ideas, e.g. ".collegerecruiting" or "recruitingwithname". */
+  usernames: string[];
+  /** The profile name, e.g. "name | College Recruiting". Empty when not set. */
+  displayName: string;
+};
+
 /**
- * Display name is the creator plus the company's niche; usernames mix the
+ * A company's username idea with the creator's first name put in, no @.
+ * "name" at either end is where the first name goes ("recruitingwithname" ->
+ * "recruitingwithsam"); any other idea gets the name in front, joined by the
+ * idea's own leading dot or underscore, else a dot (".d1recruit" -> "sam.d1recruit").
+ */
+export function usernameFromIdea(idea: string, firstName: string): string {
+  const first = handleToken(firstName).slice(0, 12) || 'creator';
+  const raw = idea
+    .trim()
+    .toLowerCase()
+    .replace(/^@/, '')
+    .replace(/[^a-z0-9._]/g, '');
+  if (!/[a-z0-9]/.test(raw)) return '';
+  let out: string;
+  if (raw === 'name') out = first;
+  else if (/^name[._]/.test(raw)) out = first + raw.slice(4);
+  else if (raw.endsWith('name')) out = raw.slice(0, -4) + first;
+  else if (/^[._]/.test(raw)) out = first + raw;
+  else out = `${first}.${raw}`;
+  return out.slice(0, 30).replace(/[._]+$/, '');
+}
+
+/** A company's profile name with the creator's first name put in: the word "name" is replaced, else the name leads. */
+export function displayNameFromIdea(idea: string, firstName: string): string {
+  const text = idea.replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  const first = firstName.trim() || 'Creator';
+  return /\bname\b/i.test(text) ? text.replace(/\bname\b/i, first) : `${first} | ${text}`;
+}
+
+/**
+ * The company's own ideas come first and stand alone. With none, the display
+ * name is the creator plus the company's niche, and usernames mix the
  * creator's name with the niche keywords, else the company slug.
  */
 export function suggestAccountNames(
   fullName: string,
   company: CompanyNiche,
+  ideas?: AccountNameIdeas | null,
 ): AccountNameSuggestions {
   const parts = fullName.trim().split(/\s+/).filter(Boolean);
   const first = parts[0] ?? 'Creator';
@@ -137,24 +178,31 @@ export function suggestAccountNames(
   const short = firstTok.slice(0, 12);
   const label = company.niche ? titleCase(company.niche) : null;
 
-  const displayNames = label
-    ? [
-        `${first} | ${label}`,
-        last ? `${first} ${last} | ${label}` : `${label} with ${first}`,
-        `${label} with ${first}`,
-      ]
-    : [first, last ? `${first} ${last}` : `${first} creates`];
+  const own = [...new Set((ideas?.usernames ?? []).map((u) => usernameFromIdea(u, first)).filter((u) => u.length >= 3))].slice(0, 3);
+  const ownName = displayNameFromIdea(ideas?.displayName ?? '', first);
+
+  const displayNames = ownName
+    ? [ownName]
+    : label
+      ? [
+          `${first} | ${label}`,
+          last ? `${first} ${last} | ${label}` : `${label} with ${first}`,
+          `${label} with ${first}`,
+        ]
+      : [first, last ? `${first} ${last}` : `${first} creates`];
 
   const stems = company.keywords.length > 0 ? company.keywords.slice(0, 4) : [company.slug];
-  const usernames = new Set<string>();
-  for (const stem of stems) {
-    if (!stem) continue;
-    usernames.add(`${short}.${stem}`);
-    usernames.add(`${short}${stem}`);
+  const usernames = new Set<string>(own);
+  if (own.length === 0) {
+    for (const stem of stems) {
+      if (!stem) continue;
+      usernames.add(`${short}.${stem}`);
+      usernames.add(`${short}${stem}`);
+    }
+    if (stems[0]) usernames.add(`${stems[0]}with${short}`);
+    if (lastTok) usernames.add(`${short}.${lastTok}`);
+    usernames.add(`${short}.creates`);
   }
-  if (stems[0]) usernames.add(`${stems[0]}with${short}`);
-  if (lastTok) usernames.add(`${short}.${lastTok}`);
-  usernames.add(`${short}.creates`);
 
   return {
     displayNames: [...new Set(displayNames)],

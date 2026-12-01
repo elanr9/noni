@@ -14,6 +14,7 @@ import type {
   Listing,
   MarketCreator,
   ThreadMessage,
+  ListingBrief,
   TopPost,
 } from './marketplace';
 import { messageBody, unreadByApplication } from './marketplace';
@@ -47,7 +48,7 @@ export async function saveMyResume(patch: Partial<Omit<CreatorResume, 'user_id'>
   return data as CreatorResume;
 }
 
-/** Apply to a campaign. Nothing is signed until the company accepts (migration 169). */
+/** Apply to a campaign with the creator's answer to why this company. Nothing is signed until the company accepts (migration 169). */
 export async function applyToListing(listingId: string, note = ''): Promise<{ status: string; start_date: string | null }> {
   const { data, error } = await db.rpc('apply_to_listing', {
     p_listing_id: listingId,
@@ -185,6 +186,26 @@ export async function loadApplicantLane(companyId: string): Promise<{ applicants
   return { applicants: rows.filter((r) => r.application_status === 'applied' && r.application_id), brandColor: listing.brand_color };
 }
 
+/** What an applicant's profile shows beyond their creators row (migration 206). */
+export type CreatorExtras = {
+  linkedin: string | null;
+  x: string | null;
+  /** Campaigns they have posts live in, most posts first. */
+  experience: { id: string; name: string; logo_path: string | null; posts: number; views: number }[];
+};
+
+/** Resolves null when the server cannot say: the profile shows without those parts. */
+export async function loadCreatorExtras(creatorId: string): Promise<CreatorExtras | null> {
+  try {
+    const { data, error } = await db.rpc('creator_profile_extras', { p_creator_id: creatorId });
+    if (error || !data) return null;
+    const d = data as Partial<CreatorExtras>;
+    return { linkedin: d.linkedin ?? null, x: d.x ?? null, experience: Array.isArray(d.experience) ? d.experience : [] };
+  } catch {
+    return null;
+  }
+}
+
 /** Creators who signed and applied to the company's campaign and still wait on an answer, newest first. */
 export async function loadApplicants(companyId: string): Promise<MarketCreator[]> {
   return (await loadApplicantLane(companyId)).applicants;
@@ -288,6 +309,19 @@ export async function loadCreatorForCompany(companyId: string, creatorId: string
  * The company's three most viewed live posts (migration 185). Resolves empty
  * when the function is not there yet or fails: the strip is simply not shown.
  */
+/** Up to three of the company's outlines, newest first (migration 203). Empty when there are none or the server cannot say. */
+export async function loadListingBriefs(listingId: string): Promise<ListingBrief[]> {
+  try {
+    const { data, error } = await db.rpc('listing_briefs', { p_listing_id: listingId });
+    if (error) return [];
+    return ((data ?? []) as Partial<ListingBrief>[])
+      .filter((b) => !!b.title?.trim())
+      .map((b) => ({ title: (b.title ?? '').trim(), type: b.type ?? 'Talking Head', notes: b.notes ?? null }));
+  } catch {
+    return [];
+  }
+}
+
 export async function loadTopPosts(listingId: string): Promise<TopPost[]> {
   try {
     const { data, error } = await db.rpc('listing_top_posts', { p_listing_id: listingId });

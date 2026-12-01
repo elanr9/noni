@@ -4,7 +4,7 @@
 import { type ReactElement, type ReactNode } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View, type RefreshControlProps } from 'react-native';
 
-import { creatorFactLine, experienceLabel, languageLabel, type MarketCreator } from '../../../../lib/marketplace';
+import { creatorFactLine, experienceLabel, languageLabel, socialAccounts, type MarketCreator } from '../../../../lib/marketplace';
 import { fmt } from '../../../../lib/v2-format';
 import { color, radius, shadow } from '../../../../theme/v2';
 import { Icon, InstagramMark, Press, Skeleton, TikTokMark } from '../../../v2';
@@ -61,7 +61,8 @@ export function CreatorAbout({
         Boolean,
       ) as string[])
     : [];
-  const blank = c && !c.tiktok && !c.instagram && !c.youtube && !c.bio && facts.length === 0 && experience.length === 0 && !c.best_campaign && c.niches.length === 0 && c.portfolio.length === 0;
+  const socials = socialAccounts(c);
+  const blank = c && socials.length === 0 && !c.bio?.trim() && facts.length === 0 && experience.length === 0 && !c.best_campaign && c.niches.length === 0 && c.portfolio.length === 0;
 
   return (
     <ScrollView
@@ -82,18 +83,18 @@ export function CreatorAbout({
         <Text style={styles.empty}>No profile yet</Text>
       ) : (
         <>
-          {c.tiktok || c.instagram || c.youtube ? (
+          {socials.length > 0 ? (
             <View style={{ flexDirection: 'row', gap: 8 }}>
-              {c.tiktok ? <Social name="TikTok" mark={<TikTokMark size={22} brand />} handle={c.tiktok} followers={c.tiktok_followers} url={`https://www.tiktok.com/@${c.tiktok}`} /> : null}
-              {c.instagram ? <Social name="Instagram" mark={<InstagramMark size={22} color={color.pink} />} handle={c.instagram} followers={c.instagram_followers} url={`https://www.instagram.com/${c.instagram}`} /> : null}
-              {c.youtube ? <Social name="YouTube" mark={<Icon name="play_circle" size={22} color="#FF0000" />} handle={c.youtube} followers={c.youtube_followers} url={`https://www.youtube.com/@${c.youtube}`} /> : null}
+              {socials.map((a) => (
+                <Social key={a.key} name={a.name} mark={a.key === 'tiktok' ? <TikTokMark size={22} brand /> : a.key === 'instagram' ? <InstagramMark size={22} color={color.pink} /> : <Icon name="play_circle" size={22} color="#FF0000" />} handle={a.handle} followers={a.followers} url={a.url} />
+              ))}
             </View>
           ) : null}
 
-          {c.bio || facts.length > 0 ? (
+          {c.bio?.trim() || facts.length > 0 ? (
             <Block title="About">
-              {c.bio ? <Text style={styles.body}>{c.bio}</Text> : null}
-              {facts.length > 0 ? <Text style={[styles.meta, c.bio ? { marginTop: 8 } : null]}>{facts.join(' · ')}</Text> : null}
+              {c.bio?.trim() ? <Text style={styles.body}>{c.bio.trim()}</Text> : null}
+              {facts.length > 0 ? <Text style={[styles.meta, c.bio?.trim() ? { marginTop: 8 } : null]}>{facts.join(' · ')}</Text> : null}
             </Block>
           ) : null}
 

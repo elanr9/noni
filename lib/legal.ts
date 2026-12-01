@@ -33,6 +33,8 @@ export type LegalDetails = {
 
 export type LegalStatus = {
   completed: boolean;
+  /** The contractor confirmation is given, so the ID check can run (migration 202). */
+  attested: boolean;
   identityStatus: IdentityStatus;
   identityRequired: boolean;
   /** May sign and be paid. */
@@ -86,7 +88,7 @@ export function legalStepError(step: LegalStep, d: LegalDetails, today: Date = n
   if (step === 'country') return /^[A-Z]{2}$/.test(d.country) ? null : 'Pick your country';
   if (d.line1.trim().length < 3 || !d.city.trim()) return 'Enter your home address';
   if (d.country === 'US') {
-    if (!US_REGIONS.has(d.region.trim().toUpperCase())) return 'Enter your state, like TX';
+    if (!US_REGIONS.has(d.region.trim().toUpperCase())) return 'Pick your state';
     if (!/^\d{5}(-\d{4})?$/.test(d.postalCode.trim())) return 'Check your ZIP code';
   }
   return null;
@@ -105,13 +107,13 @@ type Untyped = {
 const db = supabase as unknown as Untyped;
 
 type LegalRow = {
-  legal_first_name: string;
-  legal_last_name: string;
-  date_of_birth: string;
+  legal_first_name: string | null;
+  legal_last_name: string | null;
+  date_of_birth: string | null;
   country: string;
-  address_line1: string;
+  address_line1: string | null;
   address_line2: string | null;
-  city: string;
+  city: string | null;
   region: string | null;
   postal_code: string | null;
 };
@@ -127,13 +129,14 @@ export async function loadLegal(userId: string): Promise<LegalDetails | null> {
   const r = data as LegalRow | null;
   if (!r) return null;
   return {
-    firstName: r.legal_first_name,
-    lastName: r.legal_last_name,
-    dateOfBirth: r.date_of_birth,
+    // Empty until the ID check has passed: the name is read off the ID (migration 202).
+    firstName: r.legal_first_name ?? '',
+    lastName: r.legal_last_name ?? '',
+    dateOfBirth: r.date_of_birth ?? '',
     country: r.country,
-    line1: r.address_line1,
+    line1: r.address_line1 ?? '',
     line2: r.address_line2 ?? '',
-    city: r.city,
+    city: r.city ?? '',
     region: r.region ?? '',
     postalCode: r.postal_code ?? '',
   };
@@ -142,8 +145,8 @@ export async function loadLegal(userId: string): Promise<LegalDetails | null> {
 export async function loadLegalStatus(): Promise<LegalStatus> {
   const { data, error } = await db.rpc('my_legal_status');
   if (error) throw new Error('Could not load your legal details.');
-  const s = (data ?? {}) as { completed?: boolean; identity_status?: IdentityStatus; identity_required?: boolean; ready?: boolean };
-  return { completed: s.completed === true, identityStatus: s.identity_status ?? 'none', identityRequired: s.identity_required === true, ready: s.ready === true };
+  const s = (data ?? {}) as { completed?: boolean; attested?: boolean; identity_status?: IdentityStatus; identity_required?: boolean; ready?: boolean };
+  return { completed: s.completed === true, attested: s.attested === true || s.completed === true, identityStatus: s.identity_status ?? 'none', identityRequired: s.identity_required === true, ready: s.ready === true };
 }
 
 /** Saves the details with the creator's confirmation. The server checks every field again. */
@@ -164,6 +167,18 @@ export async function saveLegal(d: LegalDetails): Promise<void> {
   // The confirm step also accepts the Noni Terms; kept on record with the version (migration 187).
   const terms = await db.rpc('accept_terms', { p_audience: 'creator', p_version: TERMS_VERSION });
   if (terms.error) throw new Error('Could not save your details. Try again.');
+}
+
+/**
+ * The creator confirms they work as an independent contractor and accepts the
+ * Noni Terms, both kept on record. This is all the app asks before the ID
+ * check: the legal name comes from the ID (migration 202).
+ */
+export async function attestLegal(): Promise<void> {
+  const { error } = await db.rpc('attest_creator_legal');
+  if (error) throw new Error('Could not save that. Try again.');
+  const terms = await db.rpc('accept_terms', { p_audience: 'creator', p_version: TERMS_VERSION });
+  if (terms.error) throw new Error('Could not save that. Try again.');
 }
 
 type IdentityAnswer = { url?: string; verified?: boolean; pending?: boolean; available?: boolean; status?: IdentityStatus; message?: string; error?: string };
@@ -191,6 +206,7 @@ export async function runIdentityCheck(): Promise<IdentityOutcome> {
   const start = await identity('start');
   if (start.available === false) return { status: 'unavailable' };
   if (start.verified) return { status: 'verified' };
+  if (start.status === 'failed') return { status: 'failed', message: start.message };
   if (start.pending) return { status: 'pending' };
   if (!start.url) throw new Error('The ID check is not available right now. Try again.');
   await WebBrowser.openAuthSessionAsync(start.url, IDENTITY_RETURN);

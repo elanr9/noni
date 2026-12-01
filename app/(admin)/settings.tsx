@@ -39,6 +39,7 @@ import {
   type InvitedManager,
   type TeamMember,
 } from '../../lib/admin-settings-api';
+import { modesForProfile } from '../../lib/active-mode';
 import { useAuth } from '../../lib/auth';
 import { useCompany } from '../../lib/company-context';
 import { sideLabel, sideForRole } from '../../lib/companies-api';
@@ -72,7 +73,7 @@ function errorText(e: unknown, fallback: string): string {
 
 export default function SettingsScreen() {
   const router = useRouter();
-  const { profile, refreshManagerAccess, signOut } = useAuth();
+  const { profile, refreshManagerAccess, setActiveMode, signOut } = useAuth();
   const { active, summaryRows, openSwitcher } = useCompany();
   const companyId = profile?.active_company_id;
 
@@ -113,6 +114,8 @@ export default function SettingsScreen() {
 
   const company = summary?.name ?? active?.name ?? 'your company';
   const canSwitch = summaryRows.length > 1;
+  // The creator side with no campaign yet has no row in the switcher: this is its way in.
+  const canCreate = !!profile && modesForProfile(profile).includes('creator');
   // Only an admin invites campaign managers: the company's admin or Noni's.
   // A manager never does, whatever permissions their seat carries.
   const canInviteManagers =
@@ -199,7 +202,7 @@ export default function SettingsScreen() {
             <SettingsRow
               icon="notifications"
               label="Notifications"
-              last
+              last={!canCreate}
               right={
                 prefs === null ? (
                   <Skeleton w={48} h={28} r={radius.pill} style={skel} />
@@ -208,6 +211,9 @@ export default function SettingsScreen() {
                 )
               }
             />
+            {canCreate ? (
+              <SettingsRow icon="swap_horiz" label="Switch to creator" last onPress={() => void setActiveMode('creator')} />
+            ) : null}
           </SettingsCard>
 
           <SettingsCard>

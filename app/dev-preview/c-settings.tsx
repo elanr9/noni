@@ -26,7 +26,6 @@ export default function Preview() {
       photo={null}
       companies={companies}
       accounts={loading ? null : two ? { fieldvision: DONE, 'lumen-00': { ...HALF, publishing: DONE.publishing } } : { fieldvision: v === 'todo' ? HALF : DONE }}
-      legalDone={loading ? null : !fresh && v !== 'todo'}
       payouts={loading ? null : v === 'todo' ? 'Not set up' : two ? 'Setting up' : 'Ready'}
       prefs={loading ? null : prefs}
       pushGranted={loading ? null : push !== 'off'}
@@ -36,9 +35,7 @@ export default function Preview() {
       canManage={two}
       onSwitchToManager={() => undefined}
       blockedCount={two ? 1 : 0}
-      onProfile={() => undefined}
       onAccounts={() => undefined}
-      onLegal={() => undefined}
       onPayouts={() => undefined}
       onSupport={() => undefined}
       signOut={async () => undefined}

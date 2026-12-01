@@ -29,8 +29,9 @@ export type AccountSubmissionInput = {
   creatorId: string;
   tiktokHandle: string;
   instagramHandle: string;
-  instagramScreenshotPath: string;
-  tiktokScreenshotPath: string;
+  /** Null since the accounts are read from the connection: no profile screenshot is asked for. */
+  instagramScreenshotPath: string | null;
+  tiktokScreenshotPath: string | null;
   /** A newly picked file, or the path already stored from an earlier submit. */
   instagramRecording: LocalFile | { path: string };
   tiktokRecording: LocalFile | { path: string };

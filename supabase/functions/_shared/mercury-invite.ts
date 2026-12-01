@@ -1,4 +1,5 @@
-// Creating a Mercury recipient invite and recording it on the creator's wallet.
+// Creating a Mercury recipient invite and recording it on the creator's wallet,
+// or on the person's own row (creator_bank_setup) when no company holds it.
 //
 // Shared because two functions need it: mercury-create-invite (creator taps
 // "Set up payouts") and mercury-verify-onboarding (the previous link expired,
@@ -8,6 +9,7 @@
 import { type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 
 import { callProxy, getCreatorEmail, type MercuryInvite } from './mercury.ts';
+import { writeBankSetup } from './bank-setup.ts';
 import { sendMercuryInviteEmail } from './mercury-emails.ts';
 
 export type InviteResult = {
@@ -19,7 +21,9 @@ export type InviteResult = {
 };
 
 /**
- * Create a Mercury invite for a creator and store it on creator_wallets.
+ * Create a Mercury invite for a creator and store it on creator_wallets, or
+ * on creator_bank_setup when companyId is null (no company yet, or the open
+ * invite already lives on the person row).
  *
  * Order matters. Mercury is called first, then the row is written, then the
  * email goes out: if the email fails we still hold the invite id and the sweep
@@ -29,12 +33,8 @@ export type InviteResult = {
 export async function createInviteForCreator(
   admin: SupabaseClient,
   creatorId: string,
-  companyId: string,
+  companyId: string | null,
 ): Promise<InviteResult> {
-  if (!companyId) {
-    throw new Error('Creator has no company; cannot set up payouts');
-  }
-
   const { data: profile, error: profileError } = await admin
     .from('profiles')
     .select('full_name')
@@ -68,20 +68,22 @@ export async function createInviteForCreator(
     throw new Error('Mercury returned an invite with no id or onboardingUrl');
   }
 
-  const { error: walletError } = await admin.from('creator_wallets').upsert(
-    {
-      company_id: companyId,
-      creator_id: creatorId,
-      mercury_invite_id: invite.id,
-      mercury_onboarding_url: invite.onboardingUrl,
-      mercury_invite_status: 'created',
-      mercury_invite_sent_at: new Date().toISOString(),
-      // A re-issued invite starts the reminder clock over.
-      mercury_invite_reminder_sent_at: null,
-    },
-    { onConflict: 'company_id,creator_id' },
-  );
-  if (walletError) throw walletError;
+  const issued = {
+    mercury_invite_id: invite.id,
+    mercury_onboarding_url: invite.onboardingUrl,
+    mercury_invite_status: 'created',
+    mercury_invite_sent_at: new Date().toISOString(),
+    // A re-issued invite starts the reminder clock over.
+    mercury_invite_reminder_sent_at: null,
+  };
+  if (companyId) {
+    const { error: walletError } = await admin
+      .from('creator_wallets')
+      .upsert({ company_id: companyId, creator_id: creatorId, ...issued }, { onConflict: 'company_id,creator_id' });
+    if (walletError) throw walletError;
+  } else {
+    await writeBankSetup(admin, creatorId, issued);
+  }
 
   await sendMercuryInviteEmail(email, profile?.full_name ?? null, invite.onboardingUrl);
 

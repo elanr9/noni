@@ -1,30 +1,28 @@
-// The setup list with its data: one for a campaign the creator is in, one for
-// a creator no campaign has taken on yet.
+// The setup list with its data: the once-only steps for a creator in a campaign,
+// and the list for a creator no campaign has taken on yet. What each campaign
+// asks for (signing, the call, accounts, warm up) is its own Home: see campaign/CampaignHome.
 import { useCallback, useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Modal, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 
-import { retryAccountSubmission, useAccountSubmission } from '../../../../lib/account-submission';
 import { useAuth } from '../../../../lib/auth';
 import { useCompany } from '../../../../lib/company-context';
 import { useMyAvatar } from '../../../../lib/my-avatar';
-import { markAgreementShown } from '../../../../lib/pending-agreement';
-import { profileConfirmed, startCampaignAgreement, useSetupState } from '../../../../lib/setup';
-import { useStarter } from '../../../../lib/starter';
+import { creatorReadySeen, markCreatorReadySeen, profileConfirmed, useSetupState } from '../../../../lib/setup';
+import { starterReady, useStarter } from '../../../../lib/starter';
+import { Celebration } from '../../../admin/v2/newbrief/Celebration';
 import { space, text } from '../../../../theme/v2';
 import { CompanyMark } from '../../../shared/CompanyMark';
-import { CompanyPicker } from '../../../shared/CompanyChips';
 import { Button, Screen, Sheet } from '../../../v2';
-import { toast } from '../../../v2/Toast';
 import { HomeHeader } from '../HomeHeader';
-import { SetupChecklist, campaignSteps, starterSteps, type SetupStep, type SetupStepKey } from './SetupChecklist';
+import { SetupChecklist, personSteps, starterSteps, type SetupStep, type SetupStepKey } from './SetupChecklist';
 
 function inviteSeenKey(creatorId: string): string {
   return `noni.inviteSeen.${creatorId}`;
 }
 
-function useHeader(chips: boolean) {
+function useHeader(chips: boolean, profileButton?: boolean) {
   const router = useRouter();
   const { profile } = useAuth();
   const { openNotifications, unreadNotifications } = useCompany();
@@ -35,24 +33,23 @@ function useHeader(chips: boolean) {
       photo={photo}
       unread={unreadNotifications}
       chips={chips}
+      profileButton={profileButton}
       onProfile={() => router.push('/(creator)/profile' as Href)}
       onBell={openNotifications}
     />
   );
 }
 
-/** Home until setup is done in the campaign the app is on. */
+/** Home until the profile and legal details are in. */
 export function CreatorSetupChecklist() {
   const router = useRouter();
   const { profile, activeCompany } = useAuth();
-  const { creatorCompanies } = useCompany();
   const { state, refresh } = useSetupState(profile);
-  const submission = useAccountSubmission();
-  const header = useHeader(false);
+  // No profile button while the profile and legal details are still owed.
+  const header = useHeader(false, false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [failed, setFailed] = useState(false);
   const [retrying, setRetrying] = useState(false);
-  const [opening, setOpening] = useState(false);
   const companyId = profile?.active_company_id ?? null;
 
   const reload = useCallback(async () => {
@@ -92,35 +89,13 @@ export function CreatorSetupChecklist() {
     if (creatorId) void AsyncStorage.setItem(inviteSeenKey(creatorId), 'true').catch(() => undefined);
   };
 
-  const openAgreement = async () => {
-    if (!companyId || opening) return;
-    setOpening(true);
-    try {
-      const { listingId, applicationId, signed } = await startCampaignAgreement(companyId);
-      if (signed) {
-        await reload();
-        return;
-      }
-      if (applicationId) markAgreementShown(applicationId);
-      router.push({ pathname: '/(creator)/market/[id]', params: { id: listingId } });
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not open the agreement. Try again.');
-    } finally {
-      setOpening(false);
-    }
-  };
-
   const onStep = (key: SetupStepKey): void => {
-    if (state === null) return;
     if (key === 'profile') router.push('/(creator)/market/profile');
     else if (key === 'legal') router.push('/(creator)/legal');
-    else if (key === 'agreement') void openAgreement();
-    else if (key === 'accounts') router.push((state.accounts !== 'done' ? '/(creator)/account-setup' : '/(creator)/setup/connect') as Href);
-    else if (key === 'warmup') router.push('/(creator)/setup/warmup' as Href);
-    else if (key === 'bank') router.push('/(creator)/payouts' as Href);
+    else if (key === 'bank') router.push('/(creator)/bank' as Href);
   };
 
-  const steps = state !== null ? campaignSteps(state, submission.status === 'sending') : null;
+  const steps = state !== null ? personSteps(state) : null;
   const company = activeCompany?.name ?? 'Your campaign';
 
   return (
@@ -128,7 +103,6 @@ export function CreatorSetupChecklist() {
       <Screen>
         <SetupChecklist
           header={header}
-          context={creatorCompanies.length > 1 ? <CompanyPicker /> : null}
           steps={steps}
           failed={failed}
           retrying={retrying}
@@ -137,7 +111,6 @@ export function CreatorSetupChecklist() {
             void reload().finally(() => setRetrying(false));
           }}
           onStep={onStep}
-          notice={submission.status === 'failed' ? { title: 'Your accounts did not send', body: submission.error ?? 'Tap to try again.', onPress: retryAccountSubmission } : null}
         />
       </Screen>
 
@@ -151,10 +124,10 @@ export function CreatorSetupChecklist() {
   );
 }
 
-/** Home before any campaign: the profile, legal details, then a first campaign. Until the first two are done the rest of the app is closed. */
+/** Home before any campaign: the profile, legal details and the bank, then a first campaign. Until the first two are done the rest of the app is closed. */
 export function StarterChecklist() {
   const router = useRouter();
-  const { profile } = useAuth();
+  const { profile, refreshProfile } = useAuth();
   const header = useHeader(false);
   const meId = profile?.id;
   const confirmed = profileConfirmed(profile?.onboarding_answers ?? null);
@@ -175,14 +148,25 @@ export function StarterChecklist() {
 
   const steps: SetupStep[] | null = starter ? starterSteps(starter) : null;
 
+  // Everything they give once is in: the closing moment, once, and it leads to Campaigns.
+  const [readyClosed, setReadyClosed] = useState(false);
+  const readyOpen = !readyClosed && starterReady(starter) && profile !== null && !creatorReadySeen(profile.onboarding_answers);
+  const closeReady = () => {
+    setReadyClosed(true);
+    if (meId) void markCreatorReadySeen(meId).then(refreshProfile).catch(() => undefined);
+    router.navigate('/(creator)/(tabs)/market');
+  };
+
   const onStep = (key: SetupStepKey): void => {
     if (key === 'profile') router.push('/(creator)/market/profile');
     else if (key === 'legal') router.push('/(creator)/legal');
+    else if (key === 'bank') router.push('/(creator)/bank' as Href);
     else if (key === 'agreement' && starter?.listingId) router.push({ pathname: '/(creator)/market/[id]', params: { id: starter.listingId } });
     else router.navigate({ pathname: '/(creator)/(tabs)/market', params: starter?.campaign === 'applied' ? { tab: 'mine' } : {} });
   };
 
   return (
+    <>
     <Screen>
       <SetupChecklist
         header={header}
@@ -196,5 +180,9 @@ export function StarterChecklist() {
         onStep={onStep}
       />
     </Screen>
+      <Modal visible={readyOpen} animationType="fade" statusBarTranslucent onRequestClose={closeReady}>
+        <View style={{ flex: 1 }}>{readyOpen ? <Celebration big title="Congrats, all done!" sub="" action={{ label: 'Apply for your first campaign', onPress: closeReady }} /> : null}</View>
+      </Modal>
+    </>
   );
 }

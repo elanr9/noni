@@ -1,10 +1,10 @@
-import { useCallback, useState } from 'react';
+import { useCallback } from 'react';
 import { Tabs, useFocusEffect, useRouter } from 'expo-router';
 
 import { TabBar, type TabBarEntry } from '../../../components/v2';
 import { useAuth } from '../../../lib/auth';
 import { useCompany } from '../../../lib/company-context';
-import { unreadCreatorDmCount } from '../../../lib/creator-inbox-api';
+import { useCampaignAttention } from '../../../lib/campaign-attention';
 import { starterUnlocked, useStarter } from '../../../lib/starter';
 import { color, screenTransition } from '../../../theme/v2';
 
@@ -25,11 +25,12 @@ export default function CreatorTabsLayout() {
   const router = useRouter();
   const companyId = profile?.active_company_id;
   const meId = profile?.id;
-  const [unread, setUnread] = useState(0);
+  const { elsewhere, creatorCompanies, creatorFilter, noCampaign } = useCompany();
   // A new creator has no tab bar until the profile and legal details are in: Home is the setup list and nothing else opens.
-  const locked = useStarter((s) => !companyId && !(s.meId === meId && starterUnlocked(s.starter)));
+  const locked = useStarter((s) => noCampaign && !(s.meId === meId && starterUnlocked(s.starter)));
   // Red dot on Home when the manager side has something waiting.
-  const { elsewhere, creatorCompanies } = useCompany();
+  // The Messages count is the picked campaign's; the others show as a dot on their chip.
+  const unread = useCampaignAttention((s) => s.dm[creatorFilter] ?? 0);
   const managerWaiting = elsewhere.some((s) => s.role !== 'creator');
   const ids = creatorCompanies.map((c) => c.companyId).join(',');
 
@@ -37,20 +38,20 @@ export default function CreatorTabsLayout() {
     useCallback(() => {
       // A creator no company has taken on yet has no inbox to count.
       if (!ids || meId === undefined) return;
-      const read = () => {
-        void Promise.all(ids.split(',').map((id) => unreadCreatorDmCount(id, meId).catch(() => 0)))
-          .then((counts) => setUnread(counts.reduce((n, c) => n + c, 0)))
-          .catch(() => undefined);
-      };
+      const list = ids.split(',');
+      const attention = useCampaignAttention.getState();
+      const read = () => void attention.loadDms(list, meId).catch(() => undefined);
       read();
+      // What each campaign still needs, for the dot on its chip.
+      void attention.loadSetup(list, meId, companyId).catch(() => undefined);
       const timer = setInterval(read, POLL_MS);
       return () => clearInterval(timer);
-    }, [ids, meId]),
+    }, [ids, meId, companyId]),
   );
 
   return (
     <Tabs
-      tabBar={(props) => (locked ? null : <TabBar {...props} entries={ENTRIES} onCreate={() => (companyId ? router.push('/(creator)/create') : router.navigate('/(creator)/(tabs)/market'))} counts={{ messages: unread || undefined }} dots={{ index: managerWaiting }} />)}
+      tabBar={(props) => (locked ? null : <TabBar {...props} entries={ENTRIES} onCreate={() => (noCampaign ? router.navigate('/(creator)/(tabs)/market') : router.push('/(creator)/create'))} counts={{ messages: unread || undefined }} dots={{ index: managerWaiting }} />)}
       screenOptions={{
         headerShown: false,
         sceneStyle: { backgroundColor: color.bg },

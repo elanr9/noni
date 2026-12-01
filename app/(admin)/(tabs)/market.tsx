@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { AdminMarketScreen, type MarketScope } from '../../../components/marketplace/AdminMarketScreen';
 import { CreatorSheet, FiltersSheet, InviteSheet } from '../../../components/marketplace/AdminSheets';
@@ -15,10 +15,12 @@ export default function AdminMarket() {
   const router = useRouter();
   const { profile } = useAuth();
   const companyId = profile?.active_company_id;
+  // From the "applied to your campaign" push: the creator whose application to open.
+  const { applicant } = useLocalSearchParams<{ applicant?: string }>();
 
   const [listing, setListing] = useState<Listing | null>(null);
   const [listingLoaded, setListingLoaded] = useState(false);
-  const [scope, setScope] = useState<MarketScope>('all');
+  const [scope, setScope] = useState<MarketScope>(applicant ? 'applicants' : 'all');
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<CreatorSort>('match');
@@ -36,6 +38,23 @@ export default function AdminMarket() {
   const [inviting, setInviting] = useState<MarketCreator | null>(null);
   const [thread, setThread] = useState<MarketCreator | null>(null);
   const [unread, setUnread] = useState<Record<string, number>>({});
+
+  // A push for another creator while Market is already open: go to Applied again.
+  const opened = useRef<string | null>(null);
+  useEffect(() => {
+    if (!applicant || opened.current === applicant) return;
+    setScope((s) => {
+      if (s !== 'applicants') setCreators(null);
+      return 'applicants';
+    });
+  }, [applicant]);
+  // Once the applicants are in, their application opens by itself, one time.
+  useEffect(() => {
+    if (!applicant || opened.current === applicant || scope !== 'applicants' || !creators) return;
+    opened.current = applicant;
+    const found = creators.find((c) => c.creator_id === applicant);
+    if (found) setOpenCreator(found);
+  }, [applicant, scope, creators]);
 
   // The search box waits for a pause before it asks the server.
   useEffect(() => {

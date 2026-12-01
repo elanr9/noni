@@ -28,15 +28,29 @@ import {
   sortCreators,
   spotsLabel,
   standing,
+  campaignAsks,
   campaignFacts,
-  earnCurve,
-  earnScale,
+  campaignLinks,
+  siteAddress,
+  socialHandle,
+  EXPLORE_SORTS,
+  FIT_CEILING,
+  FIT_FLOOR,
+  NO_EXPLORE_QUERY,
+  exploreCampaigns,
   exploreFeed,
+  exploreQueryCount,
+  exploreQueryLabel,
+  fitScore,
+  liveExploreQuery,
   feedNiches,
   hasViewPay,
   isFreshListing,
   payAtViews,
-  payRangeLabel,
+  monthRangeEnds,
+  monthRangeLabel,
+  monthlyRange,
+  requirementLines,
   podium,
   topPayCents,
   viewsAtCap,
@@ -154,17 +168,17 @@ describe('campaign terms', () => {
     expect(paySub({ cents_per_1k_views: 100, view_pay_cap_cents: 0 })).toBeNull();
   });
   it('lists the pay terms without trailing zeros', () => {
-    expect(payLines(DEFAULT_TERMS)).toEqual(['$10 a video', '$5 a slideshow', 'Paid at 500 views', '$1 per 1,000 views', 'Up to $300 view pay a post']);
+    expect(payLines(DEFAULT_TERMS)).toEqual(['$10 minimum per video', '$5 minimum per slideshow', 'Paid at 500 views on either platform', '$1 per 1,000 views', 'Max $300 per post']);
     expect(payLines({ video_post_cents: 2500, static_post_cents: 750, cents_per_1k_views: 250, view_pay_cap_cents: 100000, min_views: 1500 })).toEqual([
-      '$25 a video',
-      '$7.50 a slideshow',
-      'Paid at 1,500 views',
+      '$25 minimum per video',
+      '$7.50 minimum per slideshow',
+      'Paid at 1,500 views on either platform',
       '$2.50 per 1,000 views',
-      'Up to $1,000 view pay a post',
+      'Max $1,000 per post',
     ]);
   });
   it('leaves out what does not apply', () => {
-    expect(payLines({ ...DEFAULT_TERMS, min_views: 0, view_pay_cap_cents: 0 })).toEqual(['$10 a video', '$5 a slideshow']);
+    expect(payLines({ ...DEFAULT_TERMS, min_views: 0, view_pay_cap_cents: 0 })).toEqual(['$10 per video', '$5 per slideshow']);
   });
   it('gives every preview campaign its own terms', () => {
     expect(PREVIEW_FEED.slice(0, 4).map(payHeadline)).toEqual(['$10/video', '$25/video', '$15/video', '$12.50/video']);
@@ -249,29 +263,23 @@ describe('what a post could earn', () => {
     expect(hasViewPay(flat)).toBe(false);
     expect(payAtViews(flat, 2_000_000)).toBe(1000);
     expect(viewsAtCap(flat)).toBe(0);
-    expect(earnScale(flat)).toBeNull();
-    expect(payRangeLabel(flat)).toBe('$10 per video');
+    expect(monthRangeLabel({ ...flat, posts_per_day_min: 2, posts_per_day_max: 2 })).toBe('$600');
   });
-  it('writes the range a video can pay', () => {
-    expect(payRangeLabel(t)).toBe('$10–$310 per video');
-    expect(PREVIEW_FEED.slice(0, 4).map(payRangeLabel)).toEqual(['$10–$310 per video', '$25–$525 per video', '$15–$315 per video', '$12.50–$212.50 per video']);
-  });
-  it('sizes the chart past the cap in round steps', () => {
-    expect(earnScale(t)).toEqual({ maxViews: 380_000, step: 10_000, startViews: 100_000, capViews: 300_000 });
+  it('writes what a month can pay', () => {
+    // 2 videos a day at $10 for 30 days; 3 a day plus two posts at the $300 cap.
+    expect(monthlyRange(t)).toEqual({ low: 60_000, high: 150_000 });
+    expect(monthRangeLabel(t)).toBe('$600–$1.5k');
+    expect(monthRangeEnds(t)).toEqual({ low: '2 posts a day', high: '3 posts a day + view pay' });
+    expect(monthRangeEnds({ ...t, posts_per_day_min: 1, posts_per_day_max: 1, view_pay_cap_cents: 0 })).toEqual({ low: '1 post a day', high: '1 post a day' });
     for (const l of PREVIEW_FEED) {
-      const s = earnScale(l);
-      if (!s) continue;
-      expect(s.maxViews).toBeGreaterThan(s.capViews);
-      expect(s.maxViews % s.step).toBe(0);
-      expect(s.maxViews / s.step).toBeLessThanOrEqual(60);
-      expect(payAtViews(l, s.maxViews)).toBe(topPayCents(l));
+      const r = monthlyRange(l);
+      expect(r.low).toBeGreaterThan(0);
+      expect(r.high).toBeGreaterThanOrEqual(r.low);
     }
   });
-  it('draws the line through the same numbers', () => {
-    expect(earnCurve(t, 380_000)).toEqual([[0, 0], [500, 50], [500, 1050], [300_000, 31_000], [380_000, 31_000]]);
-    expect(earnCurve({ ...t, min_views: 0 }, 380_000)[0]).toEqual([0, 1000]);
-    const xs = earnCurve(t, 380_000).map((p) => p[0]);
-    expect([...xs].sort((a, b) => a - b)).toEqual(xs);
+  it('reads the company requirements one per line', () => {
+    expect(requirementLines(' - Plays or played soccer\n\n• Posts 3 times a week \n')).toEqual(['Plays or played soccer', 'Posts 3 times a week']);
+    expect(requirementLines(null)).toEqual([]);
   });
 });
 
@@ -324,5 +332,131 @@ describe('explore', () => {
     expect(podium([p(5), p(50), p(20), p(1)]).map((x) => [x.rank, x.views])).toEqual([[2, 20], [1, 50], [3, 5]]);
     expect(podium([p(7)]).map((x) => x.rank)).toEqual([1]);
     expect(podium([])).toEqual([]);
+  });
+});
+
+describe('fit score', () => {
+  const feed = PREVIEW_FEED as FeedListing[];
+  const me = PREVIEW_RESUME;
+  const year = (me.birth_year ?? 0) + 21;
+  const l = (id: string) => feed.find((x) => x.id === id) as FeedListing;
+  it('gives the same whole number for the same inputs, inside the floor and ceiling', () => {
+    for (const x of feed) {
+      const s = fitScore(me, x, year);
+      expect(s).toBe(fitScore(me, x, year));
+      expect(Number.isInteger(s)).toBe(true);
+      expect(s).toBeGreaterThanOrEqual(FIT_FLOOR);
+      expect(s).toBeLessThanOrEqual(FIT_CEILING);
+    }
+  });
+  it('ranks shared niches above none', () => {
+    expect(fitScore(me, l('l1'), year)).toBe(94);
+    expect(fitScore(me, l('l5'), year)).toBe(67);
+    expect(fitScore(me, l('l4'), year)).toBe(43);
+    expect(new Set(feed.map((x) => fitScore(me, x, year))).size).toBeGreaterThan(2);
+  });
+  it('gives no score with nothing to compare', () => {
+    expect(fitScore(null, l('l1'), year)).toBeNull();
+    expect(fitScore({ ...me, niches: [] }, l('l1'), year)).toBeNull();
+    expect(fitScore(me, { ...l('l1'), niches: [] }, year)).toBeNull();
+  });
+  it('scores on niches alone when that is all there is', () => {
+    const bare = { ...me, tiktok: null, instagram: null, tiktok_followers: null, instagram_followers: null, bio: null, best_campaign: null };
+    expect(fitScore(bare, l('l1'), year)).toBe(FIT_CEILING);
+    expect(fitScore(bare, l('l5'), year)).toBe(59);
+    expect(fitScore(bare, l('l4'), year)).toBe(FIT_FLOOR);
+  });
+  it('counts accounts and followers on the campaign platforms only', () => {
+    const tiktokOnly = { ...l('l5'), platforms: ['tiktok'] };
+    const both = fitScore(me, l('l5'), year) as number;
+    expect(fitScore({ ...me, instagram: null, instagram_followers: null }, l('l5'), year)).toBeLessThan(both);
+    expect(fitScore({ ...me, instagram: null, instagram_followers: null }, tiktokOnly, year)).toBe(fitScore(me, tiktokOnly, year));
+    expect(fitScore({ ...me, tiktok_followers: 150, instagram_followers: 0 }, l('l5'), year)).toBeLessThan(both);
+  });
+  it('gives the floor to a creator under the minimum age', () => {
+    expect(fitScore(me, { ...l('l1'), min_age: 25 }, year)).toBe(FIT_FLOOR);
+    expect(fitScore({ ...me, birth_year: null }, { ...l('l1'), min_age: 25 }, year)).toBe(94);
+  });
+});
+
+describe('explore filter', () => {
+  const feed = PREVIEW_FEED as FeedListing[];
+  const year = (PREVIEW_RESUME.birth_year ?? 0) + 21;
+  const run = (q = NO_EXPLORE_QUERY, resume: typeof PREVIEW_RESUME | null = PREVIEW_RESUME) => exploreCampaigns(feed, resume, q, year);
+  it('sorts by best fit unless told otherwise, open campaigns before the ones applied to', () => {
+    const { list, fit, pinned } = run();
+    expect(pinned.map((l) => l.application_status)).toEqual(['offered', 'invited']);
+    const open = list.filter((l) => l.application_status === null);
+    const scores = open.map((l) => fit.get(l.id) as number);
+    expect(scores).toEqual([...scores].sort((a, b) => b - a));
+    expect(list[0].id).toBe('l1');
+    expect(list.at(-1)?.id).toBe('l3');
+    expect(fit.has('l3')).toBe(false);
+    expect(pinned.some((l) => fit.has(l.id))).toBe(false);
+    expect(EXPLORE_SORTS[0].key).toBe(NO_EXPLORE_QUERY.sort);
+  });
+  it('sorts by the most a video can pay, and by newest', () => {
+    const pay = run({ niches: [], sort: 'pay' }).list.filter((l) => l.application_status === null);
+    expect(pay[0].id).toBe('l12');
+    expect(pay.at(-1)?.id).toBe('l10');
+    const newest = run({ niches: [], sort: 'newest' }).list.filter((l) => l.application_status === null);
+    expect(newest[0].id).toBe('l5');
+    expect(newest.at(-1)?.id).toBe('l10');
+  });
+  it('keeps campaigns in any picked niche', () => {
+    expect(run({ niches: ['music'], sort: 'fit' }).list.map((l) => l.id)).toEqual(['l10']);
+    const two = run({ niches: ['music', 'finance'], sort: 'fit' }).list.map((l) => l.id);
+    expect([...two].sort()).toEqual(['l10', 'l4']);
+    expect(run({ niches: ['gaming'], sort: 'fit' }).list).toEqual([]);
+  });
+  it('still lists and sorts with no profile, without scores', () => {
+    const { list, fit } = run(NO_EXPLORE_QUERY, null);
+    expect(fit.size).toBe(0);
+    expect(list.length).toBe(run().list.length);
+    expect(list[0].niche_overlap).toBe(2);
+  });
+  it('words the filter pill', () => {
+    expect(exploreQueryLabel(NO_EXPLORE_QUERY)).toEqual({ label: 'Filter', count: 0 });
+    expect(exploreQueryLabel({ niches: ['finance'], sort: 'fit' })).toEqual({ label: 'Finance', count: 0 });
+    expect(exploreQueryLabel({ niches: [], sort: 'pay' })).toEqual({ label: 'Highest pay', count: 0 });
+    expect(exploreQueryLabel({ niches: ['finance', 'music'], sort: 'newest' })).toEqual({ label: 'Filter', count: 3 });
+    expect(exploreQueryCount({ niches: ['finance'], sort: 'fit' })).toBe(1);
+  });
+  it('drops a picked niche that has no open campaign any more', () => {
+    const q = { niches: ['music'], sort: 'pay' as const };
+    expect(liveExploreQuery(q, ['music', 'food'])).toBe(q);
+    expect(liveExploreQuery(q, ['food'])).toEqual({ niches: [], sort: 'pay' });
+  });
+});
+
+describe('campaign links', () => {
+  it('reads a handle from what a company types or pastes', () => {
+    expect(socialHandle('@lumen.notes')).toBe('lumen.notes');
+    expect(socialHandle('https://www.tiktok.com/@lumen?lang=en')).toBe('lumen');
+    expect(socialHandle('instagram.com/lumen_notes/')).toBe('lumen_notes');
+    expect(socialHandle('not a handle')).toBeNull();
+    expect(socialHandle('')).toBeNull();
+  });
+
+  it('keeps a web address without its scheme and drops what is not one', () => {
+    expect(siteAddress('https://lumennotes.com/')).toBe('lumennotes.com');
+    expect(siteAddress('www.inkbound.ai/creators')).toBe('www.inkbound.ai/creators');
+    expect(siteAddress('javascript:alert(1)')).toBeNull();
+    expect(siteAddress('lumen')).toBeNull();
+  });
+
+  it('builds https links only for what is filled in', () => {
+    expect(campaignLinks({ company_website: 'www.inkbound.ai', company_tiktok: 'inkbound', company_instagram: null })).toEqual([
+      { key: 'website', label: 'inkbound.ai', url: 'https://www.inkbound.ai' },
+      { key: 'tiktok', label: '@inkbound', url: 'https://www.tiktok.com/@inkbound' },
+    ]);
+    expect(campaignLinks({ company_website: null })).toEqual([]);
+  });
+});
+
+describe('campaignAsks', () => {
+  it('gives the rundown one short line each', () => {
+    expect(campaignAsks({ ...DEFAULT_TERMS, start_days: 3, min_age: 18 }).map((a) => a.label)).toEqual(['2 to 3 posts a day', 'Paid from 500 views', 'First post in 3 days']);
+    expect(campaignAsks({ ...DEFAULT_TERMS, min_views: 0, start_days: 0, min_age: 21 }).map((a) => a.key)).toEqual(['posts', 'start', 'age']);
   });
 });

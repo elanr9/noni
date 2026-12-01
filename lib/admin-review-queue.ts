@@ -67,8 +67,12 @@ type ReviewQueueState = {
   avatars: Record<string, string | null>;
   /** Creators on the roster (any account state); null until known. 0 means a brand-new company. */
   creatorCount: number | null;
-  /** Loads (or reloads) the queue. `quiet` keeps the current lists on screen. */
-  load: (companyId: string, opts?: { quiet?: boolean }) => Promise<void>;
+  /**
+   * Loads (or reloads) the queue. `quiet` keeps the current lists on screen.
+   * One load runs at a time per company; `again` (something changed on the
+   * server) reads once more after the load already running.
+   */
+  load: (companyId: string, opts?: { quiet?: boolean; again?: boolean }) => Promise<void>;
   /** Removes a post now; call the returned function to put it back. */
   removePost: (id: string) => () => void;
   removeMusic: (assignmentId: string) => () => void;
@@ -118,23 +122,11 @@ function reinsert<T>(list: T[], item: T, index: number, same: (a: T) => boolean)
   return next;
 }
 
-export const useReviewQueue = create<ReviewQueueState>((set, get) => ({
-  companyId: null,
-  status: 'idle',
-  error: null,
-  posts: [],
-  music: [],
-  accounts: [],
-  applicants: [],
-  unread: {},
-  brandColor: null,
-  avatars: {},
-  creatorCount: null,
+/** The load in flight, so the tab bar and the Review screen share one read. */
+let inflight: { companyId: string; promise: Promise<void>; again: boolean } | null = null;
 
-  async load(companyId, opts) {
-    const switched = get().companyId !== companyId;
-    if (switched) set({ companyId, posts: [], music: [], accounts: [], applicants: [], unread: {}, brandColor: null, avatars: {}, creatorCount: null, status: 'loading', error: null });
-    else if (!opts?.quiet) set({ status: 'loading', error: null });
+export const useReviewQueue = create<ReviewQueueState>((set, get) => {
+  async function read(companyId: string): Promise<void> {
     void rosterCreatorCount(companyId)
       .then((n) => {
         if (get().companyId === companyId) set({ creatorCount: n });
@@ -204,6 +196,36 @@ export const useReviewQueue = create<ReviewQueueState>((set, get) => ({
       if (get().companyId !== companyId) return;
       set({ status: 'error', error: e instanceof Error ? e.message : 'Could not load the queue' });
     }
+  }
+
+  return {
+  companyId: null,
+  status: 'idle',
+  error: null,
+  posts: [],
+  music: [],
+  accounts: [],
+  applicants: [],
+  unread: {},
+  brandColor: null,
+  avatars: {},
+  creatorCount: null,
+
+  load(companyId, opts) {
+    const switched = get().companyId !== companyId;
+    if (switched) set({ companyId, posts: [], music: [], accounts: [], applicants: [], unread: {}, brandColor: null, avatars: {}, creatorCount: null, status: 'loading', error: null });
+    else if (!opts?.quiet) set({ status: 'loading', error: null });
+    if (inflight && inflight.companyId === companyId) {
+      if (opts?.again) inflight.again = true;
+      return inflight.promise;
+    }
+    const mine: { companyId: string; promise: Promise<void>; again: boolean } = { companyId, promise: Promise.resolve(), again: false };
+    mine.promise = read(companyId).then(() => {
+      if (inflight === mine) inflight = null;
+      if (mine.again && get().companyId === companyId) return get().load(companyId, { quiet: true });
+    });
+    inflight = mine;
+    return mine.promise;
   },
 
   removePost(id) {
@@ -244,7 +266,8 @@ export const useReviewQueue = create<ReviewQueueState>((set, get) => ({
     delete rest[applicationId];
     set({ unread: rest });
   },
-}));
+};
+});
 
 /** Accounts a manager still has to decide (sent-back ones wait on the creator). */
 export function pendingAccounts(accounts: AccountApprovalItem[]): AccountApprovalItem[] {

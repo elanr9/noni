@@ -144,8 +144,6 @@ const CREATOR: Slot[] = [
     options: [
       { value: 'female', label: 'Female' },
       { value: 'male', label: 'Male' },
-      { value: 'nonbinary', label: 'Non-binary' },
-      { value: 'undisclosed', label: 'Prefer not to say' },
     ],
   },
   {
@@ -165,23 +163,7 @@ const CREATOR: Slot[] = [
     when: (a) => Boolean(a.country) && a.country !== 'US',
     ask: `Say exactly: ${UNAVAILABLE}`,
   },
-  {
-    key: 'languages',
-    kind: 'multi',
-    max: 5,
-    ask: 'Ask what languages they speak, up to five.',
-    // The languages brands in the United States ask for most, short enough to read at a glance.
-    options: [
-      { value: 'english', label: 'English' },
-      { value: 'spanish', label: 'Spanish' },
-      { value: 'chinese', label: 'Chinese' },
-      { value: 'french', label: 'French' },
-      { value: 'portuguese', label: 'Portuguese' },
-      { value: 'arabic', label: 'Arabic' },
-      { value: 'hindi', label: 'Hindi' },
-      { value: 'korean', label: 'Korean' },
-    ],
-  },
+  // Languages are not asked here: the creator picks them on their profile, the first step of setup.
   {
     key: 'experience',
     kind: 'choice',
@@ -233,7 +215,7 @@ const CREATOR: Slot[] = [
     kind: 'multi',
     max: 5,
     ask: 'Ask what they post about, up to five. Say brands use these to find them.',
-    // One word each, so all sixteen fit on a phone without scrolling.
+    // One word each, so all fifteen fit on a phone without scrolling.
     options: [
       { value: 'social', label: 'Social' },
       { value: 'finance', label: 'Finance' },
@@ -250,7 +232,6 @@ const CREATOR: Slot[] = [
       { value: 'fashion_beauty', label: 'Beauty' },
       { value: 'sports', label: 'Sports' },
       { value: 'gaming', label: 'Gaming' },
-      { value: 'other', label: 'Other' },
     ],
   },
   {

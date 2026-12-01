@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { Text } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { Easing, FadeIn, useAnimatedProps, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
@@ -20,10 +20,12 @@ export interface CelebrationProps {
   action?: { label: string; onPress: () => void };
   /** The end of something bigger: more pieces, thrown wider, in two waves. */
   big?: boolean;
+  /** Stands in the white disc in place of the check (a company's logo). */
+  mark?: ReactNode;
 }
 
 /** Blue flood, white disc pops in, the check draws, the pieces burst, then the copy rises. */
-export function Celebration({ twin = false, title, sub, action, big = false }: CelebrationProps) {
+export function Celebration({ twin = false, title, sub, action, big = false, mark }: CelebrationProps) {
   const insets = useSafeAreaInsets();
   const line = sub ?? (twin ? 'Saved as Guided and Outline' : 'Saved to Briefs');
   const t3 = useSharedValue(0);
@@ -51,14 +53,16 @@ export function Celebration({ twin = false, title, sub, action, big = false }: C
         <Piece key={i} i={i} big={big} />
       ))}
       <Animated.View style={[{ width: 112, height: 112, borderRadius: 999, backgroundColor: color.white, alignItems: 'center', justifyContent: 'center', boxShadow: briefs.discShadow }, disc]}>
-        <Svg width={64} height={64} viewBox="0 0 64 64" fill="none">
-          <AnimatedPath d="M16 33 L27 44 L48 21" stroke={color.blue} strokeWidth={7} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={60} animatedProps={check} />
-        </Svg>
+        {mark ?? (
+          <Svg width={64} height={64} viewBox="0 0 64 64" fill="none">
+            <AnimatedPath d="M16 33 L27 44 L48 21" stroke={color.blue} strokeWidth={7} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={60} animatedProps={check} />
+          </Svg>
+        )}
       </Animated.View>
       <Animated.Text style={[{ marginTop: 28, fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.4, textAlign: 'center', paddingHorizontal: 24, color: color.white }, rise1]}>{title ?? 'Your post has been created!'}</Animated.Text>
       {line ? (
         <Animated.View style={rise2}>
-          <Text style={{ marginTop: 8, fontSize: 15, lineHeight: 20, fontWeight: '500', textAlign: 'center', color: color.white }}>{line}</Text>
+          <Text style={{ marginTop: 8, fontSize: 15, lineHeight: 20, fontWeight: '500', textAlign: 'center', paddingHorizontal: 32, color: color.white }}>{line}</Text>
         </Animated.View>
       ) : null}
       {action ? (

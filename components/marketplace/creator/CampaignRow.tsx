@@ -1,6 +1,6 @@
 // The dense campaign row the creator's lists are made of: logo tile, company
-// name, one line under it, and on the right where the creator stands or a
-// chevron. Rows sit together in one white card with hairlines between them.
+// name, one line under it (on Explore what a month pays, in green), and on
+// the right where the creator stands or a chevron. Rows sit together in one white card with hairlines between them.
 import { Children, type ReactNode } from 'react';
 import { Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
@@ -42,6 +42,10 @@ export interface CampaignRowProps {
   state?: { label: string; tone: Tone } | null;
   /** A small extra chip before the state, such as spots left. */
   boost?: { label: string; tone: Tone } | null;
+  /** Fit for this creator as a percent, drawn quietly before the chevron. Left out on a row with a state. */
+  fit?: number | null;
+  /** What a month pays ("$600–$1.5k"), drawn green under the name in place of the line. */
+  pay?: string | null;
   /** Blue dot after the name: new to this creator. */
   fresh?: boolean;
   /** Pink dot on the logo: unread messages. */
@@ -52,7 +56,7 @@ export interface CampaignRowProps {
   accessibilityLabel?: string;
 }
 
-export function CampaignRow({ name, logoPath, brandColor, companyId, line, lineInk, state, boost, fresh, unread, index = 0, onPress, accessibilityLabel }: CampaignRowProps) {
+export function CampaignRow({ name, logoPath, brandColor, companyId, line, lineInk, state, boost, fit, pay, fresh, unread, index = 0, onPress, accessibilityLabel }: CampaignRowProps) {
   const body = (
     <>
       <View>
@@ -64,9 +68,15 @@ export function CampaignRow({ name, logoPath, brandColor, companyId, line, lineI
           <Text numberOfLines={1} style={[text.row, { flexShrink: 1 }]}>{name}</Text>
           {fresh ? <Animated.View entering={FadeIn.duration(180)} accessibilityLabel="New" style={{ width: 8, height: 8, borderRadius: radius.pill, backgroundColor: color.blue }} /> : null}
         </View>
-        {line ? <Text numberOfLines={1} style={[text.meta, { fontSize: 14, fontVariant: ['tabular-nums'], color: lineInk ? color.ink : color.grey4 }]}>{line}</Text> : null}
+        {pay ? (
+          <Text allowFontScaling={false} numberOfLines={1} style={{ fontSize: 17, lineHeight: 22, fontWeight: '800', letterSpacing: -0.2, color: color.green, fontVariant: ['tabular-nums'] }}>
+            {pay}
+            <Text style={{ fontSize: 14, fontWeight: '500', letterSpacing: 0, color: color.grey4 }}>{'\u200A'}/month</Text>
+          </Text>
+        ) : line ? <Text numberOfLines={1} style={[text.meta, { fontSize: 14, fontVariant: ['tabular-nums'], color: lineInk ? color.ink : color.grey4 }]}>{line}</Text> : null}
       </View>
       {boost ? <Chip small label={boost.label} tone={boost.tone} style={{ alignSelf: 'center' }} /> : null}
+      {!state && typeof fit === 'number' ? <Text style={{ fontSize: 13, fontWeight: '600', color: color.grey4, fontVariant: ['tabular-nums'], marginRight: -6 }}>{fit}% fit</Text> : null}
       {state ? <Chip small label={state.label} tone={state.tone} style={{ alignSelf: 'center' }} /> : onPress ? <Icon name="chevron_right" size={22} color={color.grey3} /> : null}
     </>
   );

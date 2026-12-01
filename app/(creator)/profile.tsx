@@ -1,20 +1,20 @@
 // The creator's own profile, pushed from their photo on Home. Posts, views and
-// earnings cover every company they create for; a creator no company has taken
+// campaigns cover every company they create for; a creator no company has taken
 // on yet sees the same screen with no posts.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useRouter } from 'expo-router';
 
-import { ProfileView, type PhotoState } from '../../components/creator/v2/profile/ProfileView';
+import { ProfileView, type PhotoState, type ProfileExperience } from '../../components/creator/v2/profile/ProfileView';
 import { tap } from '../../components/v2';
 import { toast } from '../../components/v2/Toast';
 import { useAuth } from '../../lib/auth';
 import { useCompany } from '../../lib/company-context';
 import { postTapHref } from '../../lib/creator-resume';
 import { saveMyName, signedAvatarUrl, uploadMyAvatar } from '../../lib/creator-settings-api';
-import type { CreatorResume } from '../../lib/marketplace';
-import { loadMyResume } from '../../lib/marketplace-api';
-import { creatorById, useV2Data } from '../../lib/v2-posts';
+import type { CreatorCampaign, CreatorResume } from '../../lib/marketplace';
+import { loadMyCampaigns, loadMyResume, saveMyResume } from '../../lib/marketplace-api';
+import { useV2Data } from '../../lib/v2-posts';
 
 export default function CreatorProfile() {
   const router = useRouter();
@@ -24,12 +24,12 @@ export default function CreatorProfile() {
   const companyId = profile?.active_company_id ?? null;
 
   const posts = useV2Data((s) => s.posts);
-  const creators = useV2Data((s) => s.creators);
   const loaded = useV2Data((s) => s.loaded);
   const error = useV2Data((s) => s.error);
   const load = useV2Data((s) => s.load);
 
   const [resume, setResume] = useState<CreatorResume | null | undefined>(undefined);
+  const [campaigns, setCampaigns] = useState<CreatorCampaign[]>([]);
   const [photo, setPhoto] = useState<string | null>(null);
   const [photoState, setPhotoState] = useState<PhotoState>('idle');
   const [refreshing, setRefreshing] = useState(false);
@@ -41,6 +41,10 @@ export default function CreatorProfile() {
 
   const loadResume = useCallback(async () => {
     if (!meId) return;
+    // The campaigns they are in or left; the profile still shows without them.
+    void loadMyCampaigns()
+      .then(setCampaigns)
+      .catch(() => undefined);
     try {
       setResume(await loadMyResume(meId));
     } catch {
@@ -48,7 +52,7 @@ export default function CreatorProfile() {
     }
   }, [meId]);
 
-  // Back from the editor: what they changed is on the About tab.
+  // Back from the editor: what they changed is on the profile.
   useFocusEffect(
     useCallback(() => {
       void loadResume();
@@ -103,7 +107,15 @@ export default function CreatorProfile() {
   };
 
   const mine = useMemo(() => (meId ? posts.filter((p) => p.creatorId === meId) : []), [posts, meId]);
-  const me = meId ? creatorById(creators, meId) : undefined;
+  // Experience: every campaign they are in or left with a post live, most posts first.
+  const experience = useMemo<ProfileExperience[]>(() => {
+    const viewsIn = new Map<string, number>();
+    for (const p of mine) if (p.companyId && p.state === 'Posted') viewsIn.set(p.companyId, (viewsIn.get(p.companyId) ?? 0) + p.views);
+    return campaigns
+      .filter((c) => (c.kind === 'active' || (c.kind === 'past' && c.application_status === 'left')) && c.posted > 0)
+      .map((c) => ({ id: c.company_id, name: c.company_name, logoPath: c.logo_path, posts: c.posted, views: viewsIn.get(c.company_id) ?? null }))
+      .sort((a, b) => b.posts - a.posts);
+  }, [campaigns, mine]);
   const failed = !!companyId && loaded && !!error && posts.length === 0;
 
   const onRefresh = async () => {
@@ -129,8 +141,8 @@ export default function CreatorProfile() {
       posts={!companyId ? [] : loaded ? mine : null}
       failed={failed}
       onRetry={() => void onRefresh()}
-      earnedCents={me?.earnedCents ?? 0}
       companies={creatorCompanies.map((c) => ({ id: c.companyId, name: c.name, logoPath: c.logoPath }))}
+      experience={experience}
       onPost={(p) => {
         const href = postTapHref(p);
         if (!href) return;
@@ -143,7 +155,7 @@ export default function CreatorProfile() {
           }
         })();
       }}
-      onEdit={(tab) => router.push(tab ? { pathname: '/(creator)/market/profile', params: { tab } } : '/(creator)/market/profile')}
+      save={async (patch) => setResume(await saveMyResume(patch))}
       refreshing={refreshing}
       onRefresh={() => void onRefresh()}
     />

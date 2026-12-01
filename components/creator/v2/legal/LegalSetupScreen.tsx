@@ -1,138 +1,66 @@
-// A creator's legal details, asked once: legal name, date of birth, country,
-// home address, a confirmation, then the ID check on Stripe's page. One thing
-// per page. Coming back later opens on the review page, where any line can be
-// changed. Data comes in as props; the route loads and saves.
-import { useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, KeyboardAvoidingView, Linking, Platform, Text, View } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
+// A creator's legal setup, done once so they can be paid. It asks for nothing
+// to be typed. It opens on a page that says why and that their details are
+// safe, then one page that lists what Stripe's ID check asks for; starting the
+// check is also their confirmation that they work as an independent
+// contractor and accept the Terms. Stripe reads the legal name off the ID, and
+// the flow ends on "You're verified!". The tax form (SSN, address) is taken by
+// Mercury at bank setup, so none of it is asked here. Someone already verified
+// who opens this again sees that they are. Data comes in as props; the route
+// loads and saves.
+import { useState } from 'react';
+import { ActivityIndicator, Linking, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ALL_COUNTRIES, countryName } from '../../../../lib/countries';
-import { TERMS_URL, addressLine, birthInputFromIso, formatBirthInput, legalStepError, parseBirthInput, type IdentityOutcome, type IdentityStatus, type LegalDetails, type LegalStep } from '../../../../lib/legal';
-import { color, radius, text } from '../../../../theme/v2';
-import { Button, Field, Icon, Press, type IconName } from '../../../v2';
+import { TERMS_URL, type IdentityOutcome, type IdentityStatus } from '../../../../lib/legal';
+import { color, radius } from '../../../../theme/v2';
+import { Celebration } from '../../../admin/v2/newbrief/Celebration';
+import { Icon, type IconName } from '../../../v2';
+import { CHOICE, FlowScreen } from '../flow/kit';
 
-type Step = LegalStep | 'confirm' | 'identity' | 'done';
-const ASK: LegalStep[] = ['name', 'birth', 'country', 'address'];
+type Step = 'intro' | 'identity' | 'verified' | 'done';
 
-const TITLE: Record<Step, string> = {
-  name: 'Legal name',
-  birth: 'Date of birth',
-  country: 'Country',
-  address: 'Home address',
-  confirm: 'Confirm',
-  identity: 'Verify your ID',
-  done: 'All set',
-};
+/** What the opening page promises. Each line is true of how the details are kept: only the creator and Noni can read them, no brand ever can, and the ID photo goes to Stripe, not Noni. */
+const PROMISES: { icon: IconName; line: string }[] = [
+  { icon: 'lock', line: 'Private and encrypted' },
+  { icon: 'block', line: 'Never shared with brands' },
+  { icon: 'verified', line: 'ID checked securely by Stripe' },
+];
+
+/** What Stripe's page asks a creator in the United States for. */
+const NEEDED: { icon: IconName; line: string }[] = [
+  { icon: 'badge', line: 'Photo ID' },
+  { icon: 'photo_camera', line: 'Face scan' },
+  { icon: 'lock', line: 'Last 4 of your SSN' },
+];
 
 export interface LegalSetupScreenProps {
-  initial: LegalDetails;
-  /** Details are already on file: open on the review page. */
-  completed: boolean;
   identityStatus: IdentityStatus;
-  /** The ID check is part of the setup (Stripe Identity is on). */
-  identityRequired: boolean;
-  onSave: (details: LegalDetails) => Promise<void>;
+  /** The legal name on file, once the ID check has read it. */
+  legalName?: string | null;
+  /** Records the contractor confirmation and the Terms. Run before the ID check opens. */
+  onAttest: () => Promise<void>;
   onVerify: () => Promise<IdentityOutcome>;
-  /** Can the ID check run at all. Asked once after the first save when it is not yet required. */
-  onProbe: () => Promise<boolean>;
   onDone: () => void;
   onBack: () => void;
 }
 
-export function LegalSetupScreen({ initial, completed, identityStatus, identityRequired, onSave, onVerify, onProbe, onDone, onBack }: LegalSetupScreenProps) {
-  const insets = useSafeAreaInsets();
-  const needsId = identityRequired && identityStatus !== 'verified';
-  const [step, setStep] = useState<Step>(completed ? (needsId ? 'identity' : 'confirm') : 'name');
-  // Changing one line from the review page comes straight back to it.
-  const [editing, setEditing] = useState(false);
-  const [d, setD] = useState<LegalDetails>(initial);
-  const [birth, setBirth] = useState(birthInputFromIso(initial.dateOfBirth));
-  const [search, setSearch] = useState('');
+export function LegalSetupScreen({ identityStatus, legalName, onAttest, onVerify, onDone, onBack }: LegalSetupScreenProps) {
+  const [step, setStep] = useState<Step>(identityStatus === 'verified' ? 'verified' : identityStatus === 'none' ? 'intro' : 'identity');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [idState, setIdState] = useState<IdentityStatus>(identityStatus);
-
-  const set = (patch: Partial<LegalDetails>) => {
-    setError(null);
-    setD((cur) => ({ ...cur, ...patch }));
-  };
-
-  const countries = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const list = q ? ALL_COUNTRIES.filter((c) => c.name.toLowerCase().includes(q)) : ALL_COUNTRIES;
-    // The United States first while nothing is typed.
-    return q ? list : [...list.filter((c) => c.code === 'US'), ...list.filter((c) => c.code !== 'US')];
-  }, [search]);
-
-  const at = step === 'confirm' || step === 'identity' || step === 'done' ? ASK.length : ASK.indexOf(step);
-  const share = step === 'done' ? 1 : (at + (step === 'identity' ? 1 : 0)) / (ASK.length + 2);
-
-  const back = () => {
-    setError(null);
-    if (editing) {
-      setEditing(false);
-      setStep('confirm');
-    } else if (step === 'name' || step === 'done' || (completed && (step === 'confirm' || step === 'identity'))) onBack();
-    else if (step === 'confirm') setStep('address');
-    else if (step === 'identity') setStep('confirm');
-    else setStep(ASK[ASK.indexOf(step as LegalStep) - 1]);
-  };
-
-  const next = () => {
-    if (step === 'done') return onDone();
-    if (step === 'confirm') return void confirm();
-    if (step === 'identity') return void verify();
-    const problem = legalStepError(step, d);
-    if (problem) {
-      setError(problem);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => undefined);
-      return;
-    }
-    void Haptics.selectionAsync().catch(() => undefined);
-    if (editing) {
-      setEditing(false);
-      setStep('confirm');
-    } else setStep(ASK[ASK.indexOf(step) + 1] ?? 'confirm');
-  };
-
-  const finish = () => {
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
-    setStep('done');
-  };
-
-  const confirm = async () => {
-    for (const s of ASK) {
-      const problem = legalStepError(s, d);
-      if (problem) {
-        setError(problem);
-        setStep(s);
-        return;
-      }
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      await onSave(d);
-      if (idState === 'verified') finish();
-      else if (identityRequired || (await onProbe().catch(() => false))) setStep('identity');
-      else finish();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save your details. Try again.');
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const verify = async () => {
     setBusy(true);
     setError(null);
     try {
+      await onAttest();
       const res = await onVerify();
-      if (res.status === 'unavailable' || res.status === 'verified') {
-        if (res.status === 'verified') setIdState('verified');
-        finish();
+      if (res.status === 'verified') {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+        setStep('done');
+      } else if (res.status === 'unavailable') {
+        setError('The ID check is not available right now. Try again soon.');
       } else if (res.status === 'pending') {
         setIdState('pending');
         setError('Still checking. Try again in a minute.');
@@ -147,190 +75,82 @@ export function LegalSetupScreen({ initial, completed, identityStatus, identityR
     }
   };
 
-  const edit = (s: LegalStep) => {
-    setError(null);
-    setEditing(true);
-    setStep(s);
-  };
+  // The end is a moment of its own: the same burst that closes every other setup in the app.
+  if (step === 'done') return <Celebration big title="You're verified!" sub="" action={{ label: 'Done', onPress: onDone }} />;
 
-  const label =
-    step === 'done' ? 'Done' : step === 'confirm' ? (busy ? 'Saving' : 'Confirm') : step === 'identity' ? (busy ? 'Checking' : idState === 'failed' || idState === 'pending' ? 'Try again' : 'Start') : editing ? 'Save' : 'Continue';
+  const hero = (icon: IconName, bg: string) => (
+    <View style={{ width: 132, height: 132, borderRadius: radius.pill, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
+      <Icon name={icon} size={68} color={color.white} />
+    </View>
+  );
+
+  if (step === 'verified') {
+    return (
+      <FlowScreen step="verified" onBack={onBack} hero={hero('verified', color.green)} title="You're verified" sub={legalName?.trim() || null} cta={{ label: 'Done', onPress: onDone }}>
+        <Lines lines={PROMISES} />
+      </FlowScreen>
+    );
+  }
+
+  if (step === 'intro') {
+    return (
+      // The title is the owner's own line.
+      <FlowScreen step="intro" onBack={onBack} hero={hero('payments', color.blue)} title="Time to get everything set up so we can pay you!" cta={{ label: 'Get started', onPress: () => setStep('identity') }}>
+        <Lines lines={PROMISES} />
+      </FlowScreen>
+    );
+  }
 
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: color.card }}>
-      <View style={{ paddingTop: insets.top }}>
-        <View style={{ height: 52, justifyContent: 'center', paddingLeft: 4 }}>
-          {step !== 'done' ? (
-            <Press accessibilityRole="button" accessibilityLabel="Back" onPress={back} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="chevron_left" size={32} color={color.ink} />
-            </Press>
-          ) : null}
+    <FlowScreen
+      step="identity"
+      onBack={identityStatus === 'none' ? () => setStep('intro') : onBack}
+      title={busy ? 'Checking your ID' : 'Verify your ID'}
+      sub={busy ? null : 'Stripe runs the check. Noni never sees your ID.'}
+      error={error}
+      cta={{ label: idState === 'failed' || idState === 'pending' ? 'Try again' : 'Verify my ID', onPress: () => void verify(), busy }}
+      note={
+        busy ? null : (
+          <Text style={{ marginBottom: 14, fontSize: 13, lineHeight: 18, color: color.grey4, textAlign: 'center' }}>
+            By continuing I confirm I work as an independent contractor, not an employee, and I agree to the{' '}
+            <Text accessibilityRole="link" onPress={() => void Linking.openURL(TERMS_URL)} style={{ textDecorationLine: 'underline' }}>
+              Noni Terms
+            </Text>
+            .
+          </Text>
+        )
+      }
+    >
+      {busy ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 96 }}>
+          <ActivityIndicator size="large" color={color.blue} />
         </View>
-        {step !== 'done' ? (
-          <View style={{ height: 4, marginHorizontal: 20, borderRadius: radius.pill, backgroundColor: color.grey1 }}>
-            <View style={{ width: `${Math.round(share * 100)}%`, height: 4, borderRadius: radius.pill, backgroundColor: color.blue }} />
-          </View>
-        ) : null}
-      </View>
-
-      <Animated.View key={step} entering={FadeIn.duration(180)} style={{ flex: 1, paddingHorizontal: 20, paddingTop: 24 }}>
-        {step === 'done' ? (
-          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 24 }}>
-            <View style={{ width: 132, height: 132, borderRadius: 40, backgroundColor: color.greenTint, alignItems: 'center', justifyContent: 'center', marginBottom: 28 }}>
-              <Icon name={idState === 'verified' ? 'verified' : 'check'} size={64} weight={700} color={color.green} />
-            </View>
-            <Text style={{ fontSize: 30, lineHeight: 36, fontWeight: '800', letterSpacing: -0.7, color: color.ink, textAlign: 'center' }}>{idState === 'verified' ? "You're verified" : TITLE.done}</Text>
-            <View style={{ alignSelf: 'stretch', marginTop: 28, paddingHorizontal: 16, borderRadius: radius.card, backgroundColor: color.grey1 }}>
-              {[`${d.firstName.trim()} ${d.lastName.trim()}`.trim(), addressLine(d), idState === 'verified' ? 'Photo ID and selfie' : ''].filter(Boolean).map((line, i) => (
-                <Animated.View key={line} entering={FadeIn.duration(260).delay(160 + i * 140)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, borderTopWidth: i ? 1 : 0, borderTopColor: color.grey2 }}>
-                  <Icon name="check_circle" size={22} color={color.green} />
-                  <Text numberOfLines={1} style={[text.row, { flex: 1 }]}>{line}</Text>
-                </Animated.View>
-              ))}
-            </View>
-          </View>
-        ) : (
-          <>
-            <Text style={[text.title, { fontSize: 28, lineHeight: 34, marginBottom: 20 }]}>{step === 'identity' && busy ? 'Checking your ID' : TITLE[step]}</Text>
-
-            {step === 'name' ? (
-              <>
-                <Field value={d.firstName} onChange={(v) => set({ firstName: v })} placeholder="First name" autoFocus autoCapitalize="words" autoCorrect={false} textContentType="givenName" returnKeyType="next" />
-                <Field value={d.lastName} onChange={(v) => set({ lastName: v })} placeholder="Last name" autoCapitalize="words" autoCorrect={false} textContentType="familyName" returnKeyType="done" onSubmitEditing={next} />
-              </>
-            ) : null}
-
-            {step === 'birth' ? (
-              <Field
-                value={birth}
-                onChange={(v) => {
-                  const shown = formatBirthInput(v);
-                  setBirth(shown);
-                  set({ dateOfBirth: parseBirthInput(shown) ?? '' });
-                }}
-                placeholder="MM/DD/YYYY"
-                autoFocus
-                keyboardType="number-pad"
-                maxLength={10}
-              />
-            ) : null}
-
-            {step === 'country' ? (
-              <>
-                <Field value={search} onChange={setSearch} placeholder="Search" autoCorrect={false} right={<Icon name="search" size={20} color={color.grey3} />} />
-                <FlatList
-                  data={countries}
-                  keyExtractor={(c) => c.code}
-                  keyboardShouldPersistTaps="handled"
-                  showsVerticalScrollIndicator={false}
-                  style={{ flex: 1 }}
-                  renderItem={({ item }) => {
-                    const on = item.code === d.country;
-                    return (
-                      <Press
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: on }}
-                        onPress={() => set({ country: item.code, region: item.code === d.country ? d.region : '', postalCode: item.code === d.country ? d.postalCode : '' })}
-                        style={{ flexDirection: 'row', alignItems: 'center', height: 52, paddingHorizontal: 14, borderRadius: radius.option, backgroundColor: on ? color.blueTint : color.card }}
-                      >
-                        <Text numberOfLines={1} style={[text.row, { flex: 1, color: on ? color.blueDeep : color.ink }]}>{item.name}</Text>
-                        {on ? <Icon name="check" size={22} weight={700} color={color.blueDeep} /> : null}
-                      </Press>
-                    );
-                  }}
-                />
-              </>
-            ) : null}
-
-            {step === 'address' ? (
-              <>
-                <Field value={d.line1} onChange={(v) => set({ line1: v })} placeholder="Street address" autoFocus autoCapitalize="words" textContentType="streetAddressLine1" />
-                <Field value={d.line2} onChange={(v) => set({ line2: v })} placeholder="Apt or unit" autoCapitalize="words" textContentType="streetAddressLine2" />
-                <Field value={d.city} onChange={(v) => set({ city: v })} placeholder="City" autoCapitalize="words" textContentType="addressCity" />
-                <View style={{ flexDirection: 'row', gap: 12 }}>
-                  <Field
-                    style={{ flex: 1 }}
-                    value={d.region}
-                    onChange={(v) => set({ region: d.country === 'US' ? v.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 2) : v })}
-                    placeholder={d.country === 'US' ? 'State' : 'Region'}
-                    autoCapitalize="characters"
-                    autoCorrect={false}
-                    textContentType="addressState"
-                  />
-                  <Field
-                    style={{ flex: 1 }}
-                    value={d.postalCode}
-                    onChange={(v) => set({ postalCode: v })}
-                    placeholder={d.country === 'US' ? 'ZIP' : 'Postal code'}
-                    autoCapitalize="characters"
-                    autoCorrect={false}
-                    keyboardType={d.country === 'US' ? 'number-pad' : 'default'}
-                    textContentType="postalCode"
-                  />
-                </View>
-              </>
-            ) : null}
-
-            {step === 'confirm' ? (
-              <>
-                <Line icon="person" value={`${d.firstName.trim()} ${d.lastName.trim()}`} onPress={() => edit('name')} />
-                <Line icon="calendar_today" value={birthInputFromIso(d.dateOfBirth)} onPress={() => edit('birth')} />
-                <Line icon="public" value={countryName(d.country)} onPress={() => edit('country')} />
-                <Line icon="home" value={addressLine(d)} onPress={() => edit('address')} />
-                {idState === 'verified' ? <Line icon="verified" value="ID verified" tone="green" /> : null}
-                <Text style={[text.meta, { marginTop: 16 }]}>
-                  I confirm this is correct, that I work as an independent contractor, not an employee, and I agree to the{' '}
-                  <Text accessibilityRole="link" onPress={() => void Linking.openURL(TERMS_URL)} style={{ textDecorationLine: 'underline' }}>
-                    Noni Terms
-                  </Text>
-                  .
-                </Text>
-              </>
-            ) : null}
-
-            {step === 'identity' && busy ? (
-              <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 48 }}>
-                <View style={{ width: 132, height: 132, borderRadius: 40, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' }}>
-                  <ActivityIndicator size="large" color={color.blue} />
-                </View>
+      ) : (
+        <View style={{ gap: 10 }}>
+          {NEEDED.map((n) => (
+            <View key={n.line} style={[CHOICE, { flexDirection: 'row', alignItems: 'center', gap: 14, height: 76, paddingLeft: 14, paddingRight: 18 }]}>
+              <View style={{ width: 44, height: 44, borderRadius: radius.pill, backgroundColor: color.card, alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name={n.icon} size={22} color={color.ink} />
               </View>
-            ) : step === 'identity' ? (
-              <>
-                <Line icon="badge" value="Photo ID" />
-                <Line icon="photo_camera" value="Selfie" />
-                {d.country === 'US' ? <Line icon="lock" value="Social Security number" /> : null}
-              </>
-            ) : null}
-
-            {error ? <Text style={{ fontSize: 14, lineHeight: 19, color: color.pink, marginTop: 4 }}>{error}</Text> : null}
-          </>
-        )}
-      </Animated.View>
-
-      <View style={{ flexDirection: 'row', paddingHorizontal: 20, paddingTop: 8, paddingBottom: Math.max(insets.bottom, 16) }}>
-        <Button label={label} disabled={busy} onPress={next} />
-      </View>
-    </KeyboardAvoidingView>
+              <Text style={{ flex: 1, fontSize: 18, fontWeight: '700', letterSpacing: -0.2, color: color.ink }}>{n.line}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+    </FlowScreen>
   );
 }
 
-function Line({ icon, value, onPress, tone }: { icon: IconName; value: string; onPress?: () => void; tone?: 'green' }) {
-  const fg = tone === 'green' ? color.green : color.blueDeep;
-  const body = (
-    <>
-      <View style={{ width: 34, height: 34, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: tone === 'green' ? color.greenTint : color.blueTint }}>
-        <Icon name={icon} size={19} color={fg} />
-      </View>
-      <Text numberOfLines={2} style={[text.row, { flex: 1 }]}>{value}</Text>
-      {onPress ? <Icon name="edit" size={18} color={color.grey3} /> : null}
-    </>
-  );
-  const style = { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12, minHeight: 56 };
-  return onPress ? (
-    <Press accessibilityRole="button" accessibilityLabel={`Change ${value}`} onPress={onPress} style={style}>
-      {body}
-    </Press>
-  ) : (
-    <View style={style}>{body}</View>
+/** Short promises, one a line: a blue mark and a few words, no boxes. */
+function Lines({ lines }: { lines: { icon: IconName; line: string }[] }) {
+  return (
+    <View style={{ alignSelf: 'center', gap: 18, marginTop: 4 }}>
+      {lines.map((p) => (
+        <View key={p.line} style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+          <Icon name={p.icon} size={26} color={color.blue} />
+          <Text style={{ flexShrink: 1, fontSize: 18, fontWeight: '600', letterSpacing: -0.2, color: color.ink }}>{p.line}</Text>
+        </View>
+      ))}
+    </View>
   );
 }

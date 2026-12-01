@@ -64,3 +64,23 @@ describe('destinationForProfile for a manager in several companies', () => {
     expect(destinationForProfile(manager(B), true, 'admin')).toBe('/(admin)/(tabs)/setup');
   });
 });
+
+describe('destinationForProfile with no company', () => {
+  const who = (role: string, can_create: boolean, onboarded = true) =>
+    ({ id: 'u1', role, can_create, onboarded, active_company_id: null, onboarding_answers: null }) as unknown as Profile;
+
+  it('never opens the manager side', () => {
+    expect(destinationForProfile(who('admin', true), true, 'admin')).toBe('/platform-admin');
+    expect(destinationForProfile(who('campaign_manager', false), true, 'admin')).toBe('/(auth)/invite-required');
+    expect(destinationForProfile(who('company_admin', false), true, 'admin')).toBe('/(auth)/invite-required');
+  });
+
+  it('sends anyone who creates to the creator side', () => {
+    expect(destinationForProfile(who('creator', false), true, 'creator')).toBe('/(creator)/(tabs)');
+    expect(destinationForProfile(who('campaign_manager', true), true, 'admin')).toBe('/(creator)/(tabs)');
+  });
+
+  it('sends a new account to the chat', () => {
+    expect(destinationForProfile(null, true, null)).toBe('/(auth)/get-started');
+  });
+});

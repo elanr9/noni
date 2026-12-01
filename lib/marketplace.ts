@@ -6,7 +6,7 @@
  * The server side is supabase migrations 155 and 163; these types mirror
  * what its functions return.
  */
-import { fmt, money } from './v2-format';
+import { fmt, money, sales } from './v2-format';
 
 export type ListingStatus = 'draft' | 'open' | 'paused' | 'closed';
 /** 'offered': the company accepted and the creator's agreement is waiting to be signed. */
@@ -217,14 +217,28 @@ export function paySub(l: Pick<CampaignTerms, 'cents_per_1k_views' | 'view_pay_c
   return `+${money(l.cents_per_1k_views)}/1k views`;
 }
 
+type PayNoteTerms = Omit<CampaignTerms, 'posts_per_day_min' | 'posts_per_day_max'>;
+
+/**
+ * The pay terms as figures: each amount with what it is for, and the view
+ * minimum as the line under them. With view pay on top, the flat amount is the
+ * least a post pays, so it reads "minimum".
+ */
+export function payNotes(l: PayNoteTerms): { figures: { value: string; label: string }[]; foot: string | null } {
+  const views = l.view_pay_cap_cents > 0;
+  const figures = [
+    { value: money(l.video_post_cents), label: views ? 'minimum per video' : 'per video' },
+    { value: money(l.static_post_cents), label: views ? 'minimum per slideshow' : 'per slideshow' },
+  ];
+  if (views) figures.push({ value: money(l.cents_per_1k_views), label: 'per 1,000 views' }, { value: money(l.view_pay_cap_cents), label: 'max per post' });
+  return { figures, foot: l.min_views > 0 ? `Paid at ${l.min_views.toLocaleString('en-US')} views on either platform` : null };
+}
+
 /** The pay terms, one short line each. */
-export function payLines(l: Omit<CampaignTerms, 'posts_per_day_min' | 'posts_per_day_max'>): string[] {
-  const lines = [`${money(l.video_post_cents)} a video`, `${money(l.static_post_cents)} a slideshow`];
-  if (l.min_views > 0) lines.push(`Paid at ${l.min_views.toLocaleString('en-US')} views`);
-  if (l.view_pay_cap_cents > 0) {
-    lines.push(`${money(l.cents_per_1k_views)} per 1,000 views`, `Up to ${money(l.view_pay_cap_cents)} view pay a post`);
-  }
-  return lines;
+export function payLines(l: PayNoteTerms): string[] {
+  const { figures, foot } = payNotes(l);
+  const line = (f: { value: string; label: string }) => (f.label === 'max per post' ? `Max ${f.value} per post` : `${f.value} ${f.label}`);
+  return [...figures.slice(0, 2).map(line), ...(foot ? [foot] : []), ...figures.slice(2).map(line)];
 }
 
 /** One line of numbers for an applicant: "24.6k followers · 842k views · 31 posts". */
@@ -272,6 +286,11 @@ export type FeedListing = {
   logo_path: string | null;
   /** Never null from the feed: the server picks one from the company name. */
   brand_color: string | null;
+  /** The company's accounts as bare handles (migration 190). */
+  company_tiktok?: string | null;
+  company_instagram?: string | null;
+  /** How many briefs the company has ready. */
+  brief_count?: number;
 } & CampaignTerms;
 
 /** A company's own listing row (table marketplace_listings). */
@@ -297,6 +316,10 @@ export type Listing = {
   contract_version: number;
   opened_at: string | null;
   brand_color: string | null;
+  /** The company's links, shown on the campaign page (migration 190). */
+  website?: string | null;
+  tiktok?: string | null;
+  instagram?: string | null;
 } & CampaignTerms;
 
 export type PortfolioLink = { url: string; note?: string };
@@ -362,6 +385,9 @@ export type CreatorResume = {
   country: string | null;
   languages: string[];
   youtube: string | null;
+  /** LinkedIn and X usernames (migration 197). */
+  linkedin?: string | null;
+  x?: string | null;
   tiktok_followers: number | null;
   instagram_followers: number | null;
   youtube_followers: number | null;
@@ -471,8 +497,40 @@ export function creatorFactLine(c: Pick<MarketCreator, 'age' | 'gender' | 'locat
 
 /** The handle a company sees first: TikTok, then Instagram. */
 export function mainHandle(c: Pick<MarketCreator, 'tiktok' | 'instagram'>): string | null {
-  const h = c.tiktok ?? c.instagram;
+  const h = bareHandle(c.tiktok) ?? bareHandle(c.instagram);
   return h ? `@${h}` : null;
+}
+
+/** A stored handle with nothing in front of it: "@@elan" and " elan " both give "elan"; null when there is none. */
+export function bareHandle(value: string | null | undefined): string | null {
+  const v = (value ?? '').trim().replace(/^@+/, '').trim();
+  return v || null;
+}
+
+export type SocialAccount = { key: 'tiktok' | 'instagram' | 'youtube' | 'linkedin' | 'x'; name: string; handle: string; followers: number | null; url: string };
+
+type SocialFields = Pick<CreatorResume, 'tiktok' | 'instagram' | 'youtube' | 'tiktok_followers' | 'instagram_followers' | 'youtube_followers'> & { linkedin?: string | null; x?: string | null };
+
+/** Only the accounts the creator added, handles bare (shown as `@${handle}`, LinkedIn with no @). */
+export function socialAccounts(r: SocialFields | null | undefined): SocialAccount[] {
+  const out: SocialAccount[] = [];
+  const tiktok = bareHandle(r?.tiktok);
+  if (tiktok) out.push({ key: 'tiktok', name: 'TikTok', handle: tiktok, followers: r?.tiktok_followers ?? null, url: `https://www.tiktok.com/@${tiktok}` });
+  const instagram = bareHandle(r?.instagram);
+  if (instagram) out.push({ key: 'instagram', name: 'Instagram', handle: instagram, followers: r?.instagram_followers ?? null, url: `https://www.instagram.com/${instagram}` });
+  const youtube = bareHandle(r?.youtube);
+  if (youtube) out.push({ key: 'youtube', name: 'YouTube', handle: youtube, followers: r?.youtube_followers ?? null, url: `https://www.youtube.com/@${youtube}` });
+  const linkedin = bareHandle(r?.linkedin);
+  if (linkedin) out.push({ key: 'linkedin', name: 'LinkedIn', handle: linkedin, followers: null, url: `https://www.linkedin.com/in/${encodeURIComponent(linkedin)}` });
+  const x = bareHandle(r?.x);
+  if (x) out.push({ key: 'x', name: 'X', handle: x, followers: null, url: `https://x.com/${encodeURIComponent(x)}` });
+  return out;
+}
+
+/** Followers across the accounts they added; null when none has a count. */
+export function totalFollowers(accounts: SocialAccount[]): number | null {
+  const counted = accounts.filter((a) => (a.followers ?? 0) > 0);
+  return counted.length > 0 ? counted.reduce((n, a) => n + (a.followers ?? 0), 0) : null;
 }
 
 /** The three numbers on a creator card. */
@@ -658,39 +716,37 @@ export function topPayCents(t: PayTerms, kind: PostKind = 'video'): number {
   return (kind === 'static' ? t.static_post_cents : t.video_post_cents) + (hasViewPay(t) ? t.view_pay_cap_cents : 0);
 }
 
-/** "$10–$310 per video", or "$10 per video" with no view pay. */
-export function payRangeLabel(t: PayTerms): string {
-  const top = topPayCents(t);
-  return top > t.video_post_cents ? `${money(t.video_post_cents)}–${money(top)} per video` : `${money(t.video_post_cents)} per video`;
+/** Days in the month the range is worked out over. */
+export const MONTH_DAYS = 30;
+/** Posts in a month counted at the full view pay cap in the top of the range. */
+export const MONTH_CAPPED_POSTS = 2;
+
+/**
+ * What a creator can expect to make in a month, in cents. Low: the fewest
+ * posts a day, each one a video that reaches the minimum views. High: the most
+ * posts a day, plus MONTH_CAPPED_POSTS posts that reach the view pay cap.
+ */
+export function monthlyRange(t: CampaignTerms): { low: number; high: number } {
+  const min = Math.max(1, t.posts_per_day_min);
+  const max = Math.max(min, t.posts_per_day_max);
+  return {
+    low: min * MONTH_DAYS * t.video_post_cents,
+    high: max * MONTH_DAYS * t.video_post_cents + (hasViewPay(t) ? MONTH_CAPPED_POSTS * t.view_pay_cap_cents : 0),
+  };
 }
 
-/** The smallest of 1, 2, 5 times a power of ten that is at least n. */
-function niceStep(n: number): number {
-  const pow = 10 ** Math.floor(Math.log10(Math.max(1, n)));
-  return [1, 2, 5, 10].map((m) => m * pow).find((s) => s >= n) ?? 10 * pow;
+/** "$600–$1.5k", or "$600" when both ends are the same. */
+export function monthRangeLabel(t: CampaignTerms): string {
+  const { low, high } = monthlyRange(t);
+  return high > low ? `${sales(low)}–${sales(high)}` : sales(low);
 }
 
-/** The earnings chart's x axis: how far it runs, the marker's step and where the marker starts. Null with no view pay. */
-export function earnScale(t: Pick<CampaignTerms, 'cents_per_1k_views' | 'view_pay_cap_cents'>): { maxViews: number; step: number; startViews: number; capViews: number } | null {
-  const capViews = viewsAtCap(t);
-  if (capViews <= 0) return null;
-  const step = Math.max(1000, niceStep(capViews / 30));
-  const maxViews = Math.ceil((capViews * 1.25) / step) * step;
-  const startViews = Math.max(step, Math.round(capViews / 3 / step) * step);
-  return { maxViews, step, startViews, capViews };
-}
-
-/** The pay line as [views, cents] corners: view pay alone up to the minimum, the jump to the base there, the climb, then the cap. */
-export function earnCurve(t: PayTerms, maxViews: number): [number, number][] {
-  const viewPay = (v: number) => (hasViewPay(t) ? Math.min(t.view_pay_cap_cents, (v / 1000) * t.cents_per_1k_views) : 0);
-  const capViews = viewsAtCap(t);
-  const at = Math.min(Math.max(0, t.min_views), maxViews);
-  const pts: [number, number][] = [];
-  if (at > 0) pts.push([0, 0], [at, viewPay(at)]);
-  pts.push([at, t.video_post_cents + viewPay(at)]);
-  if (capViews > at && capViews < maxViews) pts.push([capViews, t.video_post_cents + viewPay(capViews)]);
-  if (maxViews > at) pts.push([maxViews, t.video_post_cents + viewPay(maxViews)]);
-  return pts;
+/** What each end of the month range stands for: "2 posts a day" and "3 posts a day + view pay". */
+export function monthRangeEnds(t: CampaignTerms): { low: string; high: string } {
+  const min = Math.max(1, t.posts_per_day_min);
+  const max = Math.max(min, t.posts_per_day_max);
+  const posts = (n: number) => (n === 1 ? '1 post a day' : `${n} posts a day`);
+  return { low: posts(min), high: hasViewPay(t) ? `${posts(max)} + view pay` : posts(max) };
 }
 
 export type CampaignFact = { key: string; label: string; value: string };
@@ -715,6 +771,63 @@ export function campaignFacts(
   out.push({ key: 'start', label: 'First post', value: l.start_days === 0 ? 'Same day' : `In ${l.start_days} ${l.start_days === 1 ? 'day' : 'days'}` });
   if (l.min_age > 18) out.push({ key: 'age', label: 'Age', value: `${l.min_age}+` });
   return out;
+}
+
+/** "@lumen", "tiktok.com/@lumen?x=1" and "https://www.instagram.com/lumen/" all give "lumen"; anything else gives null. The server cleans the same way. */
+export function socialHandle(value: string | null | undefined): string | null {
+  const v = (value ?? '')
+    .trim()
+    .replace(/^(https?:\/\/)?(www\.|m\.|vm\.)?(tiktok\.com|instagram\.com)\//i, '')
+    .replace(/^@+/, '')
+    .replace(/[/?#].*$/, '');
+  return /^[A-Za-z0-9._]{1,30}$/.test(v) ? v : null;
+}
+
+/** A typed web address with no scheme and no trailing slash, or null when it is not one. */
+export function siteAddress(value: string | null | undefined): string | null {
+  const v = (value ?? '')
+    .trim()
+    .slice(0, 200)
+    .replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, '')
+    .replace(/\/+$/, '');
+  return /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:[0-9]+)?([/?#]\S*)?$/.test(v) ? v : null;
+}
+
+export type CampaignLink = { key: 'website' | 'tiktok' | 'instagram'; label: string; url: string };
+
+/** The company's links on a campaign page: always https, and only the ones that are real. */
+export function campaignLinks(l: Pick<FeedListing, 'company_website' | 'company_tiktok' | 'company_instagram'>): CampaignLink[] {
+  const out: CampaignLink[] = [];
+  const site = siteAddress(l.company_website);
+  if (site) out.push({ key: 'website', label: site.replace(/^www\./, '').replace(/[/?#].*$/, ''), url: `https://${site}` });
+  const tiktok = socialHandle(l.company_tiktok);
+  if (tiktok) out.push({ key: 'tiktok', label: `@${tiktok}`, url: `https://www.tiktok.com/@${tiktok}` });
+  const instagram = socialHandle(l.company_instagram);
+  if (instagram) out.push({ key: 'instagram', label: `@${instagram}`, url: `https://www.instagram.com/${instagram}/` });
+  return out;
+}
+
+/** The short rundown on a campaign page: what the job asks, one line each. */
+export function campaignAsks(
+  l: Pick<FeedListing, 'posts_per_day_min' | 'posts_per_day_max' | 'start_days' | 'min_age' | 'min_views'>,
+): { key: 'posts' | 'views' | 'start' | 'age'; label: string }[] {
+  const out: { key: 'posts' | 'views' | 'start' | 'age'; label: string }[] = [{ key: 'posts', label: postsPerDayLabel(l) }];
+  if (l.min_views > 0) out.push({ key: 'views', label: `Paid from ${fmt(l.min_views)} views` });
+  out.push({ key: 'start', label: l.start_days === 0 ? 'First post the same day' : `First post in ${l.start_days} ${l.start_days === 1 ? 'day' : 'days'}` });
+  if (l.min_age > 18) out.push({ key: 'age', label: `${l.min_age} or older` });
+  return out;
+}
+
+/** One of the company's outlines, shown on the campaign page as an example post. `type` is the brief type ("Talking Head", "Slideshow"). */
+export type ListingBrief = { title: string; type: string; notes: string | null };
+
+/** The company's own requirements, one per line as it wrote them, at most four. */
+export function requirementLines(requirements: string | null | undefined): string[] {
+  return (requirements ?? '')
+    .split('\n')
+    .map((l) => l.replace(/^[\s•*-]+/, '').trim())
+    .filter(Boolean)
+    .slice(0, 4);
 }
 
 /** 'all', 'for_you', or one niche key. */
@@ -751,6 +864,113 @@ export function exploreFeed(rows: FeedListing[], filter: ExploreFilter = 'all'):
       return filter === 'all' || l.niches.includes(filter);
     }),
   };
+}
+
+export const FIT_FLOOR = 20;
+export const FIT_CEILING = 98;
+
+const FIT_SKIP = new Set(['about', 'that', 'this', 'with', 'your', 'from', 'have', 'they', 'their', 'what', 'when', 'will', 'want', 'make', 'made', 'post', 'posts', 'video', 'videos', 'content', 'creator', 'creators', 'actually', 'comfortable']);
+
+/** Plain words of four letters or more, a trailing s dropped, for matching a bio to a campaign. */
+function fitWords(...parts: (string | null | undefined)[]): Set<string> {
+  const out = new Set<string>();
+  for (const w of parts.join(' ').toLowerCase().match(/[a-z]{4,}/g) ?? []) if (!FIT_SKIP.has(w)) out.add(w.replace(/s$/, ''));
+  return out;
+}
+
+/**
+ * How well a campaign fits this creator, as a whole percent from FIT_FLOOR to
+ * FIT_CEILING, or null when there is nothing to compare (the creator or the
+ * campaign has no niches). Four parts, each 0 to 1, weighted and averaged over
+ * the parts that can be read:
+ *   niches 60    shared niches out of two (or out of one when the campaign names one)
+ *   platforms 15 share of the campaign's platforms the creator has an account on
+ *   audience 15  followers on those platforms on a log scale, 100 gives 0 and 10,000 gives 1
+ *   words 10     words the bio shares with what the campaign asks for, two is full
+ * A creator younger than the campaign's minimum age gets the floor.
+ */
+export function fitScore(
+  r: Pick<CreatorResume, 'niches' | 'tiktok' | 'instagram' | 'tiktok_followers' | 'instagram_followers' | 'bio' | 'best_campaign' | 'birth_year'> | null | undefined,
+  l: Pick<FeedListing, 'niches' | 'platforms' | 'min_age' | 'requirements' | 'title' | 'tagline'>,
+  year = new Date().getFullYear(),
+): number | null {
+  if (!r || r.niches.length === 0 || l.niches.length === 0) return null;
+  if (r.birth_year && year - r.birth_year < l.min_age) return FIT_FLOOR;
+  const parts: [weight: number, score: number][] = [];
+  parts.push([60, Math.min(1, l.niches.filter((n) => r.niches.includes(n)).length / Math.min(2, l.niches.length))]);
+
+  const accounts = { tiktok: r.tiktok, instagram: r.instagram } as Record<string, string | null>;
+  const followers = { tiktok: r.tiktok_followers, instagram: r.instagram_followers } as Record<string, number | null>;
+  if (l.platforms.length > 0 && (r.tiktok || r.instagram)) parts.push([15, l.platforms.filter((p) => !!accounts[p]).length / l.platforms.length]);
+  const counts = l.platforms.map((p) => followers[p]).filter((n): n is number => typeof n === 'number' && n >= 0);
+  if (counts.length > 0) parts.push([15, Math.min(1, Math.max(0, (Math.log10(Math.max(1, counts.reduce((a, b) => a + b, 0))) - 2) / 2))]);
+
+  const mine = fitWords(r.bio, r.best_campaign);
+  const asked = fitWords(l.requirements, l.title, l.tagline);
+  if (mine.size > 0 && asked.size > 0) parts.push([10, Math.min(1, [...asked].filter((w) => mine.has(w)).length / 2)]);
+
+  const weight = parts.reduce((a, [w]) => a + w, 0);
+  const raw = parts.reduce((a, [w, s]) => a + w * s, 0) / weight;
+  return Math.round(FIT_FLOOR + (FIT_CEILING - FIT_FLOOR) * raw);
+}
+
+export type ExploreSort = 'fit' | 'pay' | 'newest';
+
+export const EXPLORE_SORTS: { key: ExploreSort; label: string }[] = [
+  { key: 'fit', label: 'Best fit' },
+  { key: 'pay', label: 'Highest pay' },
+  { key: 'newest', label: 'Newest' },
+];
+
+/** What the creator picked in the Explore filter sheet. No niches means every niche. */
+export type ExploreQuery = { niches: string[]; sort: ExploreSort };
+
+export const NO_EXPLORE_QUERY: ExploreQuery = { niches: [], sort: 'fit' };
+
+/** How many things are picked: each niche, plus a sort other than best fit. */
+export function exploreQueryCount(q: ExploreQuery): number {
+  return q.niches.length + (q.sort === 'fit' ? 0 : 1);
+}
+
+/** The filter pill's words: "Filter" with nothing picked, the one pick by name, or "Filter" beside a count. */
+export function exploreQueryLabel(q: ExploreQuery): { label: string; count: number } {
+  const count = exploreQueryCount(q);
+  if (count !== 1) return { label: 'Filter', count };
+  return { label: q.niches.length === 1 ? nicheLabel(q.niches[0]) : (EXPLORE_SORTS.find((s) => s.key === q.sort)?.label ?? 'Filter'), count: 0 };
+}
+
+/** A query without the niches that no open campaign has any more. */
+export function liveExploreQuery(q: ExploreQuery, niches: readonly string[]): ExploreQuery {
+  const kept = q.niches.filter((n) => niches.includes(n));
+  return kept.length === q.niches.length ? q : { ...q, niches: kept };
+}
+
+/**
+ * Explore for one creator: pinned as in exploreFeed, the list narrowed to the
+ * picked niches (any of them) and sorted, and each campaign's fit by id. Rows
+ * the creator has a standing on carry no fit and sort after the open ones.
+ */
+export function exploreCampaigns(
+  rows: FeedListing[],
+  resume: CreatorResume | null | undefined,
+  q: ExploreQuery = NO_EXPLORE_QUERY,
+  year?: number,
+): { pinned: FeedListing[]; list: FeedListing[]; fit: Map<string, number> } {
+  const { pinned, list } = exploreFeed(rows);
+  const fit = new Map<string, number>();
+  for (const l of list) {
+    const score = l.application_status === null ? fitScore(resume, l, year) : null;
+    if (score !== null) fit.set(l.id, score);
+  }
+  const open = (l: FeedListing) => Number(l.application_status === null);
+  const at = (l: FeedListing) => Date.parse(l.opened_at ?? '') || 0;
+  const by: Record<ExploreSort, (a: FeedListing, b: FeedListing) => number> = {
+    fit: (a, b) => (fit.get(b.id) ?? -1) - (fit.get(a.id) ?? -1) || b.niche_overlap - a.niche_overlap,
+    pay: (a, b) => topPayCents(b) - topPayCents(a) || b.video_post_cents - a.video_post_cents,
+    newest: () => 0,
+  };
+  const picked = q.niches.length === 0 ? list : list.filter((l) => l.niches.some((n) => q.niches.includes(n)));
+  return { pinned, list: [...picked].sort((a, b) => open(b) - open(a) || by[q.sort](a, b) || at(b) - at(a) || a.id.localeCompare(b.id)), fit };
 }
 
 export const FRESH_DAYS = 7;

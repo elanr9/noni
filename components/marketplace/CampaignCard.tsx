@@ -11,7 +11,7 @@ import {
   isLightColor,
   nicheLabel,
   payHeadline,
-  payLines,
+  payNotes,
   paySub,
   postsPerDayLabel,
   spotsLabel,
@@ -93,16 +93,34 @@ export function CampaignCard({ campaign: c, mine = [], state, note, onPress, sty
 }
 
 /** The "Pay" block: one line per term. */
+/** The pay terms as figures: two to a row, the amount large with what it is for under it, then when a post is paid. `tile` is the colour behind each figure. */
+export function PayNotes({ terms, tile = color.grey1, style }: { terms: Omit<CampaignTerms, 'posts_per_day_min' | 'posts_per_day_max'>; tile?: string; style?: StyleProp<ViewStyle> }) {
+  const { figures, foot } = payNotes(terms);
+  return (
+    <View style={style}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {figures.map((f) => (
+          <View key={f.label} accessibilityLabel={`${f.value} ${f.label}`} style={{ flexGrow: 1, flexBasis: '45%', paddingVertical: 12, paddingHorizontal: 12, borderRadius: 16, backgroundColor: tile }}>
+            <Text style={{ fontSize: 24, lineHeight: 29, fontWeight: '800', letterSpacing: -0.5, color: color.ink, fontVariant: ['tabular-nums'] }}>{f.value}</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ marginTop: 1, fontSize: 13, lineHeight: 17, fontWeight: '600', letterSpacing: -0.2, color: color.grey4 }}>{f.label}</Text>
+          </View>
+        ))}
+      </View>
+      {foot ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, paddingHorizontal: 2 }}>
+          <Icon name="check_circle" size={18} color={color.green} />
+          <Text style={{ flex: 1, fontSize: 14, lineHeight: 19, fontWeight: '600', color: color.ink, fontVariant: ['tabular-nums'] }}>{foot}</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 export function PayBlock({ terms, children, style }: { terms: Omit<CampaignTerms, 'posts_per_day_min' | 'posts_per_day_max'>; children?: ReactNode; style?: StyleProp<ViewStyle> }) {
   return (
     <Card style={style}>
-      <Text style={[text.card, { marginBottom: 8 }]}>Pay</Text>
-      {payLines(terms).map((line) => (
-        <View key={line} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 5 }}>
-          <Icon name="check" size={18} weight={700} color={color.green} />
-          <Text style={[text.body, { flex: 1, fontVariant: ['tabular-nums'] }]}>{line}</Text>
-        </View>
-      ))}
+      <Text style={[text.card, { marginBottom: 10 }]}>Pay</Text>
+      <PayNotes terms={terms} />
       {children}
     </Card>
   );

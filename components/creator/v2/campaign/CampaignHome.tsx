@@ -1,0 +1,160 @@
+// Home while a campaign is not ready to post in, with its data. Before any
+// campaign: the applications still with a company, or the one that said yes
+// (the celebration, once, then the path with signing first). After signing:
+// the same path for the campaign the app is on, until its last step is approved.
+import { useCallback, useEffect, useState } from 'react';
+import { AppState, Modal, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useFocusEffect, useRouter, type Href } from 'expo-router';
+
+import { retryAccountSubmission, useAccountSubmission } from '../../../../lib/account-submission';
+import { useAuth } from '../../../../lib/auth';
+import type { CreatorCampaign } from '../../../../lib/marketplace';
+import { loadMyCampaigns } from '../../../../lib/marketplace-api';
+import { markAgreementShown } from '../../../../lib/pending-agreement';
+import { profileConfirmed, startCampaignAgreement, useSetupState } from '../../../../lib/setup';
+import { useStarter } from '../../../../lib/starter';
+import { Screen } from '../../../v2';
+import { toast } from '../../../v2/Toast';
+import { CreatorBar } from '../HomeHeader';
+import { campaignSteps, offeredSteps, type SetupStepKey } from '../setup/SetupChecklist';
+import { Accepted } from './Accepted';
+import { CampaignPath, type PathCompany } from './CampaignPath';
+import { WaitingHome } from './WaitingHome';
+
+const POLL_MS = 20_000;
+const seenKey = (applicationId: string) => `noni.accepted.${applicationId}`;
+
+const asCompany = (c: CreatorCampaign): PathCompany => ({ id: c.company_id, name: c.company_name, logoPath: c.logo_path });
+
+/** A creator no campaign has taken on yet, with an application out or a yes to sign. */
+export function FirstCampaignHome() {
+  const router = useRouter();
+  const { profile } = useAuth();
+  const meId = profile?.id ?? null;
+  const confirmed = profileConfirmed(profile?.onboarding_answers ?? null);
+  const loadStarter = useStarter((s) => s.load);
+  const [campaigns, setCampaigns] = useState<CreatorCampaign[] | null>(null);
+  const [celebrate, setCelebrate] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!meId) return;
+    // The starter decides which Home this is; the campaigns say what to draw on it.
+    void loadStarter(meId, confirmed);
+    await loadMyCampaigns()
+      .then(setCampaigns)
+      .catch(() => undefined);
+  }, [meId, confirmed, loadStarter]);
+
+  // A yes can land at any moment: read again on coming back and while the screen is up.
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+      const timer = setInterval(() => void load(), POLL_MS);
+      const sub = AppState.addEventListener('change', (state) => {
+        if (state === 'active') void load();
+      });
+      return () => {
+        clearInterval(timer);
+        sub.remove();
+      };
+    }, [load]),
+  );
+
+  const offered = campaigns?.find((c) => c.kind === 'offered' || c.kind === 'invited') ?? null;
+  const applied = (campaigns ?? []).filter((c) => c.kind === 'applied');
+  const offerId = offered?.application_id ?? offered?.listing_id ?? null;
+
+  // The celebration plays the first time the yes is seen, on this phone.
+  useEffect(() => {
+    if (!offerId) return;
+    let live = true;
+    void AsyncStorage.getItem(seenKey(offerId))
+      .then((seen) => {
+        if (live && seen === null) setCelebrate(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [offerId]);
+
+  const closeCelebrate = () => {
+    setCelebrate(false);
+    if (offerId) void AsyncStorage.setItem(seenKey(offerId), '1').catch(() => undefined);
+  };
+
+  const sign = () => {
+    if (!offered?.listing_id) return;
+    if (offered.application_id) markAgreementShown(offered.application_id);
+    router.push({ pathname: '/(creator)/market/[id]', params: { id: offered.listing_id } });
+  };
+
+  return (
+    <Screen>
+      <CreatorBar chips={false} />
+      {offered ? (
+        <CampaignPath company={asCompany(offered)} steps={offeredSteps()} onStep={sign} />
+      ) : campaigns === null ? null : (
+        <WaitingHome applied={applied.map(asCompany)} onBrowse={() => router.navigate('/(creator)/(tabs)/market')} />
+      )}
+      <Modal visible={celebrate && offered !== null} animationType="fade" statusBarTranslucent onRequestClose={closeCelebrate}>
+        <View style={{ flex: 1 }}>{celebrate && offered ? <Accepted company={asCompany(offered)} onStart={closeCelebrate} /> : null}</View>
+      </Modal>
+    </Screen>
+  );
+}
+
+/** The campaign the app is on, joined and not yet ready to post in. */
+export function CampaignSetupHome() {
+  const router = useRouter();
+  const { profile, activeCompany } = useAuth();
+  const { state, refresh } = useSetupState(profile);
+  const submission = useAccountSubmission();
+  const [busy, setBusy] = useState(false);
+  const companyId = profile?.active_company_id ?? null;
+
+  // Back from a step, or a review that came in: the path is read again.
+  useFocusEffect(
+    useCallback(() => {
+      void refresh().catch(() => undefined);
+    }, [refresh]),
+  );
+
+  const onStep = async (key: SetupStepKey) => {
+    if (busy || !companyId) return;
+    if (key === 'call') return router.push('/(creator)/setup/call' as Href);
+    if (key === 'made') return router.push('/(creator)/setup/accounts' as Href);
+    if (key === 'warmed') return router.push('/(creator)/setup/warmup' as Href);
+    if (key === 'submit') return router.push('/(creator)/setup/submit' as Href);
+    if (key !== 'agreement') return;
+    setBusy(true);
+    try {
+      const { listingId, applicationId, signed } = await startCampaignAgreement(companyId);
+      if (signed) {
+        await refresh();
+        return;
+      }
+      if (applicationId) markAgreementShown(applicationId);
+      router.push({ pathname: '/(creator)/market/[id]', params: { id: listingId } });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not open this. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!companyId) return null;
+  return (
+    <Screen>
+      <CreatorBar />
+      <CampaignPath
+        company={{ id: companyId, name: activeCompany?.name ?? 'Your campaign', logoPath: activeCompany?.logoPath ?? null }}
+        steps={state ? campaignSteps(state, submission.status === 'sending') : null}
+        busy={busy}
+        onStep={(key) => void onStep(key)}
+        notice={submission.status === 'failed' ? { title: 'Your accounts did not send', body: submission.error ?? 'Tap to try again.', onPress: retryAccountSubmission } : null}
+      />
+    </Screen>
+  );
+}

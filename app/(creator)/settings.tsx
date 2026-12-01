@@ -1,5 +1,5 @@
 // Creator Settings: who they are, what each campaign still needs from them
-// (accounts, legal details, payouts), notifications, support, sign out and
+// (accounts, payouts), notifications, support, sign out and
 // delete. Opened from the gear on the profile screen.
 import { useCallback, useEffect, useState } from 'react';
 import { AppState, Linking, Platform } from 'react-native';
@@ -13,7 +13,6 @@ import { modesForProfile } from '../../lib/active-mode';
 import { useAuth } from '../../lib/auth';
 import { useCompany } from '../../lib/company-context';
 import { loadCreatorAccountsAll, signedAvatarUrl, type CreatorAccountsView } from '../../lib/creator-settings-api';
-import { loadLegalStatus } from '../../lib/legal';
 import { useBlocks } from '../../lib/moderation';
 import { registerPushToken } from '../../lib/notifications';
 import { loadPayoutSummaryAll, payoutSetupLabel } from '../../lib/payouts-api';
@@ -22,7 +21,8 @@ import { contactSupport } from '../../lib/support';
 export default function CreatorSettingsScreen() {
   const router = useRouter();
   const { profile, session, setActiveMode, signOut } = useAuth();
-  const { creatorCompanies, enterCompany } = useCompany();
+  const { companies, creatorCompanies, enterCompany, switchToSide } = useCompany();
+  const managed = companies.find((c) => c.role !== 'creator');
   const meId = profile?.id ?? null;
   const ids = creatorCompanies.map((c) => c.companyId).join(',');
 
@@ -30,7 +30,6 @@ export default function CreatorSettingsScreen() {
   const [photo, setPhoto] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<Record<string, CreatorAccountsView> | null>(null);
   const [accountsFailed, setAccountsFailed] = useState(false);
-  const [legalDone, setLegalDone] = useState<boolean | null>(null);
   const [payouts, setPayouts] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
   const [pushGranted, setPushGranted] = useState<boolean | null>(null);
@@ -70,7 +69,7 @@ export default function CreatorSettingsScreen() {
     }
   }, []);
 
-  // Coming back from account setup, legal or payouts shows where each now stands.
+  // Coming back from account setup or payouts shows where each now stands.
   useFocusEffect(
     useCallback(() => {
       if (!meId) return;
@@ -84,11 +83,6 @@ export default function CreatorSettingsScreen() {
         .catch(() => {
           if (!cancelled) setPrefs({});
         });
-      void loadLegalStatus()
-        .then((s) => {
-          if (!cancelled) setLegalDone(s.ready);
-        })
-        .catch(() => undefined);
       if (ids) {
         void loadPayoutSummaryAll(ids.split(','), meId)
           .then((s) => {
@@ -158,7 +152,9 @@ export default function CreatorSettingsScreen() {
   const switchToManager = async () => {
     setSwitching(true);
     try {
-      await setActiveMode('admin');
+      // The app may be on a company they only create for: the manager side opens on one they manage.
+      if (modesForProfile(profile!).includes('admin')) await setActiveMode('admin');
+      else if (managed) await switchToSide(managed.companyId, 'admin');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not switch. Try again.');
     } finally {
@@ -177,18 +173,16 @@ export default function CreatorSettingsScreen() {
       accounts={accounts}
       accountsFailed={accountsFailed}
       onRetryAccounts={() => void loadAccounts()}
-      legalDone={legalDone}
       payouts={payouts}
       prefs={prefs}
       pushGranted={pushGranted}
       onAllNotifs={(on) => void setAllNotifs(on)}
       onPref={(key, on) => void setPref(key, on)}
       onAllowPush={() => void allowPush()}
-      canManage={modesForProfile(profile).includes('admin')}
+      canManage={modesForProfile(profile).includes('admin') || managed !== undefined}
       switching={switching}
       onSwitchToManager={() => void switchToManager()}
       blockedCount={blockedCount}
-      onProfile={() => router.push('/(creator)/market/profile')}
       onAccounts={async (companyId, next) => {
         try {
           await enterCompany(companyId);
@@ -197,7 +191,6 @@ export default function CreatorSettingsScreen() {
           toast.error('Could not open that campaign. Try again.');
         }
       }}
-      onLegal={() => router.push('/(creator)/legal')}
       onPayouts={() => router.push('/(creator)/payouts')}
       onSupport={() => contactSupport('Noni creator support', profile.full_name)}
       signOut={signOut}

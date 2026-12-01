@@ -1,24 +1,58 @@
-// Creator side: every company the person creates for, as logo chips over the
-// merged feed. All shows everything; a company narrows it. Hidden with one company.
+// Creator side: the campaign bar. Every company the person creates for as a logo
+// chip, one picked at a time, and the whole creator side shows that company only.
+// A red dot marks a company with something waiting; those come first.
 import type { ReactNode } from 'react';
 import { ScrollView, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
+import { useCampaignAttention } from '../../lib/campaign-attention';
 import { useCompany } from '../../lib/company-context';
+import { personReady, type SetupState } from '../../lib/setup';
 import { color, radius } from '../../theme/v2';
 import { Press } from '../v2/Press';
 import { CompanyMark } from './CompanyMark';
+import { WAIT_RED } from './WaitBadge';
+
+/** A setup step the creator can act on now. One in review waits on someone else. */
+function setupOpen(state: SetupState | undefined): boolean {
+  if (!state) return false;
+  if (!personReady(state)) return true;
+  if (state.full && state.agreement !== null && state.agreement !== 'done') return true;
+  if (state.call !== 'done' || state.made !== 'done' || state.warmed !== 'done') return true;
+  return state.warmup !== 'done' && state.warmup !== 'in_review';
+}
+
+/** Company ids with a to do, an unread message or an unread notification. */
+export function useCampaignDots(): Record<string, boolean> {
+  const { creatorCompanies, statusFor, notifications } = useCompany();
+  const dm = useCampaignAttention((s) => s.dm);
+  const setup = useCampaignAttention((s) => s.setup);
+  const dots: Record<string, boolean> = {};
+  for (const c of creatorCompanies) {
+    const id = c.companyId;
+    dots[id] =
+      (statusFor(id, 'creator')?.waiting ?? 0) > 0 ||
+      (dm[id] ?? 0) > 0 ||
+      setupOpen(setup[id]) ||
+      notifications.some((n) => n.companyId === id && n.readAt === null);
+  }
+  return dots;
+}
 
 export function CompanyChips({ style }: { style?: StyleProp<ViewStyle> }) {
   const { creatorCompanies, creatorFilter, setCreatorFilter } = useCompany();
-  if (creatorCompanies.length < 2) return null;
+  const dots = useCampaignDots();
+  if (creatorCompanies.length === 0) return null;
+  // Waiting first, nothing to do on the right; the order inside each half never moves.
+  const ordered = [...creatorCompanies.filter((c) => dots[c.companyId]), ...creatorCompanies.filter((c) => !dots[c.companyId])];
   return (
     <View style={style}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingRight: 4 }}>
-        <Chip on={creatorFilter === 'all'} label="All" onPress={() => setCreatorFilter('all')} />
-        {creatorCompanies.map((c) => (
+      {/* The dot hangs over the chip's corner, so the row keeps room for it. */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: -4 }} contentContainerStyle={{ gap: 8, paddingVertical: 4, paddingRight: 4 }}>
+        {ordered.map((c) => (
           <Chip
             key={c.companyId}
             on={creatorFilter === c.companyId}
+            dot={dots[c.companyId] === true}
             label={c.name}
             onPress={() => setCreatorFilter(c.companyId)}
             mark={<CompanyMark companyId={c.companyId} name={c.name} logoPath={c.logoPath} size={22} />}
@@ -29,11 +63,11 @@ export function CompanyChips({ style }: { style?: StyleProp<ViewStyle> }) {
   );
 }
 
-function Chip({ on, label, mark, onPress }: { on: boolean; label: string; mark?: ReactNode; onPress: () => void }) {
+function Chip({ on, label, mark, dot = false, onPress }: { on: boolean; label: string; mark?: ReactNode; dot?: boolean; onPress: () => void }) {
   return (
     <Press
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={dot ? `${label}, something waiting` : label}
       accessibilityState={{ selected: on }}
       onPress={onPress}
       style={{
@@ -53,13 +87,16 @@ function Chip({ on, label, mark, onPress }: { on: boolean; label: string; mark?:
       <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: '700', color: on ? color.white : color.ink, maxWidth: 140 }}>
         {label}
       </Text>
+      {dot ? (
+        <View pointerEvents="none" style={{ position: 'absolute', top: -3, right: -1, width: 11, height: 11, borderRadius: radius.pill, backgroundColor: WAIT_RED, boxShadow: `0 0 0 2px ${color.bg}` }} />
+      ) : null}
     </Press>
   );
 }
 
 /** Create: which company the new post is for. Picking one points the app at it. Hidden with one company. */
 export function CompanyPicker({ style }: { style?: StyleProp<ViewStyle> }) {
-  const { creatorCompanies, active, enterCompany } = useCompany();
+  const { creatorCompanies, creatorFilter, setCreatorFilter } = useCompany();
   if (creatorCompanies.length < 2) return null;
   return (
     <View style={style}>
@@ -67,9 +104,9 @@ export function CompanyPicker({ style }: { style?: StyleProp<ViewStyle> }) {
         {creatorCompanies.map((c) => (
           <Chip
             key={c.companyId}
-            on={active?.companyId === c.companyId}
+            on={creatorFilter === c.companyId}
             label={c.name}
-            onPress={() => void enterCompany(c.companyId)}
+            onPress={() => setCreatorFilter(c.companyId)}
             mark={<CompanyMark companyId={c.companyId} name={c.name} logoPath={c.logoPath} size={22} />}
           />
         ))}
@@ -78,7 +115,7 @@ export function CompanyPicker({ style }: { style?: StyleProp<ViewStyle> }) {
   );
 }
 
-/** True when an item of `companyId` passes the creator filter. */
+/** True when an item of `companyId` belongs to the company the creator side is on. */
 export function inCreatorFilter(filter: string, companyId: string | null | undefined): boolean {
   return filter === 'all' || !companyId || companyId === filter;
 }

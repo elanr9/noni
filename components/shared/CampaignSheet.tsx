@@ -19,16 +19,18 @@ type RowProps = {
   row: CompanyStatus;
   current: boolean;
   last: boolean;
+  /** The one row for the whole creator side: no company on it, the bar there picks one. */
+  creatorSide?: boolean;
   onPress: () => void;
 };
 
-function CompanyRow({ row, current, last, onPress }: RowProps) {
+function CompanyRow({ row, current, last, creatorSide = false, onPress }: RowProps) {
   const waiting = row.waiting > 0;
   const side = sideLabel(sideForRole(row.role));
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${row.name}, ${side}. ${row.line}`}
+      accessibilityLabel={creatorSide ? `Creator. ${row.line}` : `${row.name}, ${side}. ${row.line}`}
       onPress={onPress}
       style={({ pressed }) => [
         styles.row,
@@ -36,15 +38,23 @@ function CompanyRow({ row, current, last, onPress }: RowProps) {
         pressed && styles.rowPressed,
       ]}
     >
-      <CompanyMark companyId={row.companyId} name={row.name} logoPath={row.logoPath} size={42} />
+      {creatorSide ? (
+        <View style={styles.creatorMark}>
+          <Icon name="circle-user-round" size={22} color={color.blue500} />
+        </View>
+      ) : (
+        <CompanyMark companyId={row.companyId} name={row.name} logoPath={row.logoPath} size={42} />
+      )}
       <View style={styles.rowText}>
         <View style={styles.nameRow}>
           <Text style={styles.rowName} numberOfLines={1}>
-            {row.name}
+            {creatorSide ? 'Creator' : row.name}
           </Text>
-          <View style={styles.sideChip}>
-            <Text style={styles.sideChipText}>{side}</Text>
-          </View>
+          {creatorSide ? null : (
+            <View style={styles.sideChip}>
+              <Text style={styles.sideChipText}>{side}</Text>
+            </View>
+          )}
         </View>
         <View style={styles.lineRow}>
           {waiting && <View style={styles.dot} />}
@@ -100,7 +110,18 @@ export function CampaignSheet() {
           briefDue: false,
         }
       : null);
+  // The creator side is one place: its bar moves between companies. So it is one row here, never one per company.
+  const creatorRows = summaryRows.filter((s) => sideForRole(s.role) === 'creator');
+  const creatorWaiting = creatorRows.reduce((n, s) => n + s.waiting, 0);
+  // It opens on this company when the person creates for it, else on the one with the most waiting.
+  const creatorTarget =
+    creatorRows.find((s) => s.companyId === activeId) ?? [...creatorRows].sort((a, b) => b.waiting - a.waiting)[0];
+  const creatorRow: CompanyStatus | null =
+    activeSide !== 'creator' && creatorTarget
+      ? { ...creatorTarget, waiting: creatorWaiting, line: creatorWaiting > 0 ? `${creatorWaiting} waiting` : 'Caught up' }
+      : null;
   const others = summaryRows
+    .filter((s) => sideForRole(s.role) !== 'creator')
     .filter((s) => !(s.companyId === activeId && sideForRole(s.role) === activeSide))
     .sort((a, b) => {
       const aHere = a.companyId === activeId ? 1 : 0;
@@ -145,10 +166,13 @@ export function CampaignSheet() {
           <CompanyRow row={current} current last onPress={() => pick(current)} />
         </View>
       )}
-      {others.length > 0 && (
+      {(others.length > 0 || creatorRow) && (
         <View style={styles.section}>
           <SectionLabel style={styles.sectionLabel}>Switch to</SectionLabel>
           <View style={styles.card}>
+            {creatorRow && (
+              <CompanyRow row={creatorRow} current={false} creatorSide last={others.length === 0} onPress={() => pick(creatorRow)} />
+            )}
             {others.map((row, i) => (
               <CompanyRow
                 key={`${row.companyId}:${sideForRole(row.role)}`}
@@ -227,6 +251,14 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: -0.2,
     color: color.ink,
+  },
+  creatorMark: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
+    backgroundColor: color.fillQuiet,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   sideChip: {
     paddingHorizontal: 7,

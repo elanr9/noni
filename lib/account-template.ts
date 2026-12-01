@@ -24,10 +24,14 @@ export type AccountTemplate = {
   niche: string;
   /** What creators type into TikTok and Instagram search while warming up. */
   searchPhrases: string[];
+  /** Up to 3 username ideas creators copy, e.g. ".collegerecruiting" or "recruitingwithname". The creator's first name goes in for them. */
+  usernameIdeas: string[];
+  /** The profile name creators copy, e.g. "name | College Recruiting". */
+  displayName: string;
 };
 
-export type { AccountNameSuggestions } from './company-copy';
-export { suggestAccountNames } from './company-copy';
+export type { AccountNameIdeas, AccountNameSuggestions } from './company-copy';
+export { displayNameFromIdea, suggestAccountNames, usernameFromIdea } from './company-copy';
 
 export function parseAccountTemplate(settings: Json | null): AccountTemplate | null {
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
@@ -50,6 +54,10 @@ export function parseAccountTemplate(settings: Json | null): AccountTemplate | n
     searchPhrases: Array.isArray(t.search_phrases)
       ? t.search_phrases.filter((x): x is string => typeof x === 'string')
       : [],
+    usernameIdeas: Array.isArray(t.username_ideas)
+      ? t.username_ideas.filter((x): x is string => typeof x === 'string').slice(0, 3)
+      : [],
+    displayName: typeof t.display_name === 'string' ? t.display_name : '',
   };
 }
 
@@ -89,6 +97,8 @@ export async function saveAccountTemplate(
       example_screenshot_path: template.exampleScreenshotPath,
       niche: template.niche.trim(),
       search_phrases: template.searchPhrases.map((p) => p.trim()).filter(Boolean),
+      username_ideas: template.usernameIdeas.map((u) => u.trim()).filter(Boolean).slice(0, 3),
+      display_name: template.displayName.trim(),
     },
   };
   const { error } = await supabase

@@ -1,12 +1,12 @@
 // What Create shows before setup is done: how far along the creator is and
-// the way back to the setup list on Home, so the raised button never does nothing.
+// the way back to Home, where what is left is listed, so the raised button never does nothing.
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 
 import type { SetupState } from '../../../lib/setup';
 import { color, motion, num, text } from '../../../theme/v2';
 import { Button, Sheet } from '../../v2';
-import { campaignSteps } from './setup/SetupChecklist';
+import { postingSteps } from './setup/SetupChecklist';
 
 export function SetupGateSheet({ state, onClose, onOpen }: { state: SetupState; onClose: () => void; onOpen: () => void }) {
   const [open, setOpen] = useState(true);
@@ -14,7 +14,7 @@ export function SetupGateSheet({ state, onClose, onOpen }: { state: SetupState; 
     setOpen(false);
     setTimeout(after, motion.sheet);
   };
-  const steps = campaignSteps(state);
+  const steps = postingSteps(state);
   const done = steps.filter((s) => s.done).length;
   const next = steps.find((s) => !s.done);
   return (

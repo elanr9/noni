@@ -1,5 +1,6 @@
 // "Top posts": the company's three most viewed live posts as a podium, the
-// first in the middle and larger. Thumbnails come from the public post link
+// first in the middle and larger. On the campaign page they sit small beside
+// the pay (compact): three tiles in view order, each with its view count. Thumbnails come from the public post link
 // (TikTok answers one; Instagram has none, so the tile shows the platform mark
 // on the company's colour). Tapping opens the post.
 import { useEffect, useState } from 'react';
@@ -57,7 +58,54 @@ function Tile({ post, big, tint, thumb, index }: { post: TopPost & { rank: numbe
   );
 }
 
-export function TopPosts({ posts, tint, thumb = fromLink }: { posts: TopPost[]; tint: string; thumb?: ThumbSource }) {
+const SMALL_W = 50;
+
+function SmallTile({ post, tint, thumb }: { post: TopPost; tint: string; thumb: ThumbSource }) {
+  const [frame, setFrame] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void thumb(post).then((u) => {
+      if (live) setFrame(u);
+    });
+    return () => {
+      live = false;
+    };
+  }, [post, thumb]);
+  const link = linkOf(post);
+  return (
+    <Press
+      accessibilityRole="link"
+      accessibilityLabel={`${fmt(post.views)} views`}
+      hitSlop={3}
+      onPress={link ? () => void Linking.openURL(link).catch(() => undefined) : undefined}
+      style={{ width: SMALL_W, aspectRatio: 9 / 16, borderRadius: 10, overflow: 'hidden', backgroundColor: tint, alignItems: 'center', justifyContent: 'center' }}
+    >
+      {frame ? (
+        <Image source={{ uri: frame }} onError={() => setFrame(null)} resizeMode="cover" style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' }} />
+      ) : post.tiktok_url ? (
+        <TikTokMark size={18} color={color.white} />
+      ) : (
+        <InstagramMark size={17} color={color.white} />
+      )}
+      <View style={{ position: 'absolute', bottom: 4, left: 4, right: 4, height: 17, borderRadius: radius.pill, backgroundColor: color.white, alignItems: 'center', justifyContent: 'center' }}>
+        <Text allowFontScaling={false} numberOfLines={1} style={{ fontSize: 10, fontWeight: '800', color: color.ink, fontVariant: ['tabular-nums'] }}>{fmt(post.views)}</Text>
+      </View>
+    </Press>
+  );
+}
+
+export function TopPosts({ posts, tint, thumb = fromLink, compact }: { posts: TopPost[]; tint: string; thumb?: ThumbSource; compact?: boolean }) {
+  if (compact) {
+    const top = [...posts].sort((a, b) => b.views - a.views).slice(0, 3);
+    if (top.length === 0) return null;
+    return (
+      <View style={{ flexDirection: 'row', gap: 6 }}>
+        {top.map((p) => (
+          <SmallTile key={linkOf(p) ?? String(p.views)} post={p} tint={tint} thumb={thumb} />
+        ))}
+      </View>
+    );
+  }
   const order = podium(posts);
   if (order.length === 0) return null;
   return (

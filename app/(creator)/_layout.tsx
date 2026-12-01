@@ -3,11 +3,12 @@ import { ActivityIndicator, View } from 'react-native';
 import { Redirect, Stack, usePathname } from 'expo-router';
 
 import {
-  profileCanCreate,
+  profileHasCreatorSide,
   profileIsCampaignManager,
   profileIsPlatformAdmin,
 } from '../../lib/active-mode';
 import { useAuth } from '../../lib/auth';
+import { useCompany } from '../../lib/company-context';
 import { CreatorQueueProvider } from '../../lib/creator-queue';
 import { usePendingAgreement } from '../../lib/pending-agreement';
 import { trackPresence } from '../../lib/presence';
@@ -34,6 +35,7 @@ const SETUP_EXEMPT = [
   '/shared-post',
   '/earnings',
   '/payouts',
+  '/bank',
   '/create',
   '/assignment',
   // The marketplace belongs to the person, not to one company's setup.
@@ -73,16 +75,17 @@ function LoadingScreen() {
 export default function CreatorLayout() {
   const { session, profile, loading, activeMode } = useAuth();
   const pathname = usePathname();
+  const { noCampaign } = useCompany();
 
   const inCreatorMode =
     !!profile &&
     profile.onboarded === true &&
-    profileCanCreate(profile) &&
+    profileHasCreatorSide(profile) &&
     (!profileIsPlatformAdmin(profile) || activeMode === 'creator');
   const setupFlagged =
     inCreatorMode &&
     isSetupCompleteFlag(profile.onboarding_answers, profile.active_company_id);
-  const setup = useSetupState(inCreatorMode && !setupFlagged ? profile : null);
+  const setup = useSetupState(inCreatorMode && !setupFlagged && !noCampaign ? profile : null);
 
   // Managers see a green dot on the creator's inbox row while the app is open.
   const presenceCompanyId = inCreatorMode ? profile.active_company_id : null;
@@ -93,7 +96,7 @@ export default function CreatorLayout() {
   }, [presenceCompanyId, presenceProfileId]);
 
   // A creator with no campaign yet: what they still owe before the app opens up.
-  const starterId = inCreatorMode && !profile.active_company_id ? profile.id : null;
+  const starterId = inCreatorMode && noCampaign ? profile.id : null;
   const confirmed = inCreatorMode ? profileConfirmed(profile.onboarding_answers) : false;
   const starterKnown = useStarter((s) => s.meId === starterId && s.starter !== null);
   const starterOpen = useStarter((s) => s.meId === starterId && starterUnlocked(s.starter));
@@ -103,7 +106,8 @@ export default function CreatorLayout() {
   }, [starterId, confirmed, loadStarter]);
 
   // A company said yes: the agreement to sign opens first.
-  usePendingAgreement(inCreatorMode ? profile.id : null);
+  // A first campaign celebrates on Home and leads to signing from there.
+  usePendingAgreement(inCreatorMode && !noCampaign ? profile.id : null);
 
   if (loading) return <LoadingScreen />;
   if (!session) return <Redirect href="/(auth)/login" />;
@@ -111,7 +115,7 @@ export default function CreatorLayout() {
   if (profile && profileIsPlatformAdmin(profile) && activeMode !== 'creator') {
     return (
       <Redirect
-        href={activeMode === 'admin' ? '/(admin)/(tabs)/analytics' : '/platform-admin'}
+        href={activeMode === 'admin' && profile.active_company_id ? '/(admin)/(tabs)/analytics' : '/platform-admin'}
       />
     );
   }
@@ -123,7 +127,7 @@ export default function CreatorLayout() {
       return <Redirect href="/platform-admin" />;
     }
     if (profileIsCampaignManager(profile)) {
-      return <Redirect href="/(admin)/(tabs)/analytics" />;
+      return <Redirect href={profile.active_company_id ? '/(admin)/(tabs)/analytics' : '/(auth)/invite-required'} />;
     }
     return <Redirect href="/(auth)/login" />;
   }
@@ -134,7 +138,7 @@ export default function CreatorLayout() {
   }
 
   const exempt = isSetupExempt(pathname);
-  if (!setupFlagged && !exempt) {
+  if (starterId === null && !setupFlagged && !exempt) {
     if (setup.state === null) return <LoadingScreen />;
     if (!setup.state.complete) return <Redirect href="/(creator)/(tabs)" />;
   }
@@ -171,6 +175,9 @@ export default function CreatorLayout() {
           <Stack.Screen name="setup/index" />
           <Stack.Screen name="setup/connect" options={{ headerShown: false }} />
           <Stack.Screen name="setup/warmup" options={{ headerShown: false }} />
+          <Stack.Screen name="setup/call" options={{ headerShown: false }} />
+          <Stack.Screen name="setup/accounts" options={{ headerShown: false }} />
+          <Stack.Screen name="setup/submit" options={{ headerShown: false }} />
           <Stack.Screen name="posts/[id]" />
         </Stack>
     </CreatorQueueProvider>

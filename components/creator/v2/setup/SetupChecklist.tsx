@@ -13,7 +13,7 @@ import { CountChip, Progress } from '../../../admin/v2/setup/ManagerSetup';
 import { Chip, Icon, Press, Skeleton, useTabBarInset, type IconName } from '../../../v2';
 import { LoadError } from '../LoadError';
 
-export type SetupStepKey = 'profile' | 'legal' | 'agreement' | 'accounts' | 'warmup' | 'bank' | 'campaign';
+export type SetupStepKey = 'profile' | 'legal' | 'agreement' | 'call' | 'made' | 'warmed' | 'submit' | 'bank' | 'campaign';
 
 export type SetupStep = {
   key: SetupStepKey;
@@ -28,41 +28,66 @@ export type SetupStep = {
   waitingLabel?: string;
   /** Can be done at any point, whatever is still open before it. */
   anytime?: boolean;
+  /** What the step's button says on the campaign path. */
+  cta?: string;
 };
 
 const STEP = {
   profile: { key: 'profile', icon: 'person', tone: 'purple', title: 'Complete your profile', body: 'Brands see it before they pick you' },
   legal: { key: 'legal', icon: 'badge', tone: 'amber', title: 'Add legal details', body: 'Asked once, so you can be paid' },
-  agreement: { key: 'agreement', icon: 'description', tone: 'blue', title: 'Sign your agreement', body: 'What you make and what you earn' },
+  agreement: { key: 'agreement', icon: 'description', tone: 'blue', title: 'Sign your agreement', body: 'What you make and what you earn', cta: 'Sign' },
   campaign: { key: 'campaign', icon: 'storefront', tone: 'blue', title: 'Apply for your first campaign', body: 'Pick a brand you like' },
-  accounts: { key: 'accounts', icon: 'link', tone: 'pink', title: 'Connect your accounts', body: 'The TikTok and Instagram you post from' },
-  warmup: { key: 'warmup', icon: 'bolt', tone: 'amber', title: 'Warm up your accounts', body: 'Get them ready for your first post' },
+  call: { key: 'call', icon: 'calendar_today', tone: 'purple', title: 'Book a call', body: 'Meet the Noni team', cta: 'Pick a time' },
+  made: { key: 'made', icon: 'person_add', tone: 'pink', title: 'Make your accounts', body: 'A new TikTok and Instagram', cta: 'Start' },
+  warmed: { key: 'warmed', icon: 'local_fire_department', tone: 'amber', title: 'Warm them up', body: 'Get them ready for your first post', cta: 'Start' },
+  submit: { key: 'submit', icon: 'send', tone: 'green', title: 'Send your accounts', body: 'Connect them and add a screen recording', cta: 'Start' },
   bank: { key: 'bank', icon: 'payments', tone: 'green', title: 'Connect your bank', body: 'Where your pay is sent' },
 } as const satisfies Record<SetupStepKey, Omit<SetupStep, 'done'>>;
 
-/** The steps a campaign asks for, in the order they are done. */
-export function campaignSteps(state: SetupState, submitting = false): SetupStep[] {
+/** Done once, whatever campaigns come after: the profile, legal details and the bank. */
+export function personSteps(state: SetupState): SetupStep[] {
   const steps: SetupStep[] = [];
   if (state.full) {
     steps.push({ ...STEP.profile, done: state.profile === 'done' });
     steps.push({ ...STEP.legal, done: state.legal === 'done' });
-    if (state.agreement !== null) steps.push({ ...STEP.agreement, done: state.agreement === 'done' });
   }
-  steps.push({ ...STEP.accounts, done: state.accounts === 'done' && state.connect === 'done' });
-  // While the proof is still uploading there is no account row yet, so the step would read as open.
-  const warmup = submitting ? 'in_review' : state.warmup;
-  steps.push({ ...STEP.warmup, done: warmup === 'done', waiting: warmup === 'in_review' });
   // The bank never holds posting back, so it is open from the moment legal details are in.
   steps.push({ ...STEP.bank, done: state.bank === 'done', waiting: state.bank === 'in_review', waitingLabel: 'Check your email', anytime: state.legal === 'done' });
   return steps;
 }
 
-/** Before any campaign: the profile and legal details, then the way to a first campaign. */
-export function starterSteps(s: { profileReady: boolean; legalReady: boolean; campaign: 'none' | 'applied' | 'offered' }): SetupStep[] {
+/** What a campaign asks for before the first post in it, in the order it is done. */
+export function campaignSteps(state: SetupState, submitting = false): SetupStep[] {
+  const steps: SetupStep[] = [];
+  if (state.full && state.agreement !== null) steps.push({ ...STEP.agreement, done: state.agreement === 'done' });
+  if (state.full) steps.push({ ...STEP.call, done: state.call === 'done' });
+  steps.push({ ...STEP.made, done: state.made === 'done' });
+  steps.push({ ...STEP.warmed, done: state.warmed === 'done' });
+  // While the recordings are still uploading there is no review yet, so the step would read as open.
+  const proof = submitting ? 'in_review' : state.warmup;
+  steps.push({ ...STEP.submit, done: proof === 'done', waiting: proof === 'in_review' });
+  return steps;
+}
+
+/** The same path before the agreement is signed: only signing is open. */
+export function offeredSteps(): SetupStep[] {
+  return [STEP.agreement, STEP.call, STEP.made, STEP.warmed, STEP.submit].map((s) => ({ ...s, done: false }));
+}
+
+/** Everything between the creator and a post in this campaign. */
+export function postingSteps(state: SetupState): SetupStep[] {
+  return [...personSteps(state).filter((s) => s.key !== 'bank'), ...campaignSteps(state)];
+}
+
+/** Before any campaign: the profile, legal details and the bank, then the way to a first campaign. */
+export function starterSteps(s: { profileReady: boolean; legalReady: boolean; bank: 'todo' | 'in_review' | 'done'; campaign: 'none' | 'applied' | 'offered' }): SetupStep[] {
+  // Campaigns open with the profile and legal details: a bank email still unopened never holds them back.
+  const open = s.profileReady && s.legalReady;
   return [
     { ...STEP.profile, done: s.profileReady },
     { ...STEP.legal, done: s.legalReady },
-    s.campaign === 'offered' ? { ...STEP.agreement, body: 'A brand said yes', done: false } : { ...STEP.campaign, done: false, waiting: s.campaign === 'applied', waitingLabel: 'Applied' },
+    { ...STEP.bank, done: s.bank === 'done', waiting: s.bank === 'in_review', waitingLabel: 'Check your email' },
+    s.campaign === 'offered' ? { ...STEP.agreement, body: 'A brand said yes', done: false, anytime: open } : { ...STEP.campaign, done: false, waiting: s.campaign === 'applied', waitingLabel: 'Applied', anytime: open },
   ];
 }
 

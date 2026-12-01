@@ -13,6 +13,7 @@ import {
   sendPushWithPrefs as sendPush,
 } from '../_shared/push.ts';
 import { creatorLink, managerLink } from '../_shared/deep-link.ts';
+import { asInt, extractMetrics, type FetchedMetrics } from '../_shared/post-metrics.ts';
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
@@ -31,6 +32,8 @@ function milestoneLabel(threshold: number): string {
 }
 
 type PostRow = {
+  status?: string | null;
+  posted_at?: string | null;
   id: string;
   platform: string | null;
   provider_post_id: string | null;
@@ -40,30 +43,10 @@ type PostRow = {
   submissions: { creator_id: string } | { creator_id: string }[] | null;
 };
 
-type PlatformMetrics = {
-  views?: number | null;
-  likes?: number | null;
-  comments?: number | null;
-  shares?: number | null;
-  saves?: number | null;
-  impressions?: number | null;
-};
-
 function uploadPostKey(): string {
   const key = Deno.env.get('UPLOAD_POST_API_KEY');
   if (!key) throw new Error('UPLOAD_POST_API_KEY missing');
   return key;
-}
-
-function asInt(value: unknown): number {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return Math.max(0, Math.floor(value));
-  }
-  if (typeof value === 'string' && value.trim() !== '') {
-    const n = Number(value);
-    if (Number.isFinite(n)) return Math.max(0, Math.floor(n));
-  }
-  return 0;
 }
 
 function unwrapOne<T>(value: T | T[] | null | undefined): T | null {
@@ -71,50 +54,15 @@ function unwrapOne<T>(value: T | T[] | null | undefined): T | null {
   return Array.isArray(value) ? (value[0] ?? null) : value;
 }
 
-type FetchedMetrics = {
-  views: number;
-  likes: number;
-  comments: number;
-  shares: number;
-  /** Null when the platform does not report saves; distinct from zero. */
-  saves: number | null;
-};
-
-function extractMetrics(
-  body: Record<string, unknown>,
-  platform: string | null,
-): FetchedMetrics | null {
-  const platforms = body.platforms;
-  if (!platforms || typeof platforms !== 'object' || Array.isArray(platforms)) {
-    return null;
-  }
-  const map = platforms as Record<string, unknown>;
-  const keys = platform && map[platform] ? [platform] : Object.keys(map);
-  for (const key of keys) {
-    const entry = map[key];
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
-    const row = entry as Record<string, unknown>;
-    if (row.success === false) continue;
-    const metrics = (row.post_metrics ?? row.metrics) as PlatformMetrics | undefined;
-    if (!metrics || typeof metrics !== 'object') continue;
-    const views = asInt(metrics.views ?? metrics.impressions);
-    return {
-      views,
-      likes: asInt(metrics.likes),
-      comments: asInt(metrics.comments),
-      shares: asInt(metrics.shares),
-      saves: metrics.saves === null || metrics.saves === undefined
-        ? null
-        : asInt(metrics.saves),
-    };
-  }
-  return null;
-}
+/** Shared by every company in one run: stops the reads when Upload-Post says slow down or time runs short. */
+type PollBudget = { limited: boolean; deadline: number };
 
 async function fetchPostAnalytics(
   requestId: string,
   platform: string | null,
+  budget: PollBudget,
 ): Promise<FetchedMetrics | null> {
+  if (budget.limited || Date.now() > budget.deadline) return null;
   const url = new URL(
     `https://api.upload-post.com/api/uploadposts/post-analytics/${encodeURIComponent(requestId)}`,
   );
@@ -123,11 +71,18 @@ async function fetchPostAnalytics(
     headers: { Authorization: `Apikey ${uploadPostKey()}` },
   });
   if (!res.ok) {
+    if (res.status === 429) budget.limited = true;
     console.error(`post-analytics ${requestId}: ${res.status} ${await res.text()}`);
     return null;
   }
   const body = (await res.json()) as Record<string, unknown>;
-  return extractMetrics(body, platform);
+  const metrics = extractMetrics(body, platform);
+  if (!metrics) {
+    console.warn(
+      `post-analytics ${requestId} ${platform ?? ''}: no view count yet ${JSON.stringify(body).slice(0, 300)}`,
+    );
+  }
+  return metrics;
 }
 
 async function notifyCreditsLow(
@@ -401,7 +356,47 @@ async function revenueByAssignment(
   return revenue;
 }
 
-async function pollCompany(admin: SupabaseClient, companyId: string): Promise<{
+type PollOptions = { budget: PollBudget };
+
+/**
+ * Files a reading through record_post_metrics (migration 198): views are kept
+ * as a running high, a reading that changes nothing is not stored, and the
+ * assignment's total is redone from every platform's last reading. Returns
+ * the views now on record, or null when it could not be saved.
+ */
+async function recordReading(
+  admin: SupabaseClient,
+  postId: string,
+  metrics: FetchedMetrics,
+): Promise<number | null> {
+  const { data, error } = await admin.rpc('record_post_metrics', {
+    p_post: postId,
+    p_views: metrics.views,
+    p_likes: metrics.likes,
+    p_comments: metrics.comments,
+    p_shares: metrics.shares,
+    p_saves: metrics.saves,
+  });
+  if (error) {
+    console.error(`record_post_metrics ${postId}:`, error.message);
+    return null;
+  }
+  return data === null || data === undefined ? null : asInt(data);
+}
+
+type Snapshot = {
+  views: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  saves: number | null;
+};
+
+async function pollCompany(
+  admin: SupabaseClient,
+  companyId: string,
+  opts: PollOptions,
+): Promise<{
   polled: number;
   credited: number;
   skipped: number;
@@ -445,7 +440,7 @@ async function pollCompany(admin: SupabaseClient, companyId: string): Promise<{
       ? admin
           .from('posts')
           .select(
-            'id, platform, provider_post_id, post_url, task_id, milestones_fired, submissions!inner(creator_id)',
+            'id, platform, provider_post_id, post_url, task_id, milestones_fired, status, posted_at, submissions!inner(creator_id)',
           )
           .in('task_id', taskIds)
           .is('assignment_id', null)
@@ -508,6 +503,10 @@ async function pollCompany(admin: SupabaseClient, companyId: string): Promise<{
     });
   }
 
+  // Start somewhere new each day, so a run cut short never starves the same posts.
+  const offset = pending.length > 0 ? Math.floor(Date.now() / 86_400_000) % pending.length : 0;
+  const queue = [...pending.slice(offset), ...pending.slice(0, offset)];
+
   let polled = 0;
   let credited = 0;
   let skipped = 0;
@@ -522,46 +521,53 @@ async function pollCompany(admin: SupabaseClient, companyId: string): Promise<{
     { windowViews: number; bestPostViews: number; postId: string }
   >();
 
-  for (const post of pending) {
-    const metrics = await fetchPostAnalytics(post.requestId, post.platform);
+  for (const post of queue) {
+    // The 5 minute job keeps the readings fresh; this run reads once more
+    // within its time, and falls back to the reading on record.
+    const metrics = await fetchPostAnalytics(post.requestId, post.platform, opts.budget);
+    let current: Snapshot | null = null;
     if (metrics) {
-      const { error: insertError } = await admin.from('post_metrics').insert({
-        post_id: post.postId,
-        views: metrics.views,
-        likes: metrics.likes,
-        comments: metrics.comments,
-        shares: metrics.shares,
-        saves: metrics.saves,
-      });
-      if (insertError) {
-        console.error(`post_metrics insert ${post.postId}:`, insertError.message);
-      } else {
-        polled += 1;
-      }
+      const views = await recordReading(admin, post.postId, metrics);
+      if (views !== null) current = { ...metrics, views };
+    }
+    if (current) {
+      polled += 1;
     } else {
       skipped += 1;
+      const { data: lastRows } = await admin
+        .from('post_metrics')
+        .select('views, likes, comments, shares, saves')
+        .eq('post_id', post.postId)
+        .order('fetched_at', { ascending: false })
+        .limit(1);
+      const lastRow = (lastRows ?? [])[0];
+      if (lastRow) {
+        current = {
+          views: asInt(lastRow.views),
+          likes: asInt(lastRow.likes),
+          comments: asInt(lastRow.comments),
+          shares: asInt(lastRow.shares),
+          saves: lastRow.saves === null || lastRow.saves === undefined ? null : asInt(lastRow.saves),
+        };
+      }
     }
 
-    // Snapshot history (includes the one just written). A failed fetch today
-    // still pays from earlier snapshots, and base pay never waits on analytics.
-    const { data: history } = await admin
-      .from('post_metrics')
-      .select('views, fetched_at')
-      .eq('post_id', post.postId);
-    const snapshots = (history ?? []).map((r) => ({
-      views: asInt(r.views),
-      at: r.fetched_at as string,
-    }));
-
+    // A failed read today still pays from the earlier readings, and base pay
+    // never waits on analytics.
     if (post.assignment && post.liveSince) {
       const windowEnd =
         new Date(post.liveSince).getTime() + VIEW_WINDOW_DAYS * 24 * 60 * 60 * 1000;
-      const windowViews = Math.max(
-        0,
-        ...snapshots
-          .filter((r) => new Date(r.at).getTime() <= windowEnd)
-          .map((r) => r.views),
-      );
+      let windowViews = current?.views ?? 0;
+      if (Date.now() > windowEnd) {
+        const { data: inWindow } = await admin
+          .from('post_metrics')
+          .select('views')
+          .eq('post_id', post.postId)
+          .lte('fetched_at', new Date(windowEnd).toISOString())
+          .order('views', { ascending: false })
+          .limit(1);
+        windowViews = asInt((inWindow ?? [])[0]?.views);
+      }
       const entry = payable.get(post.assignment.id) ?? {
         windowViews: 0,
         bestPostViews: 0,
@@ -572,16 +578,30 @@ async function pollCompany(admin: SupabaseClient, companyId: string): Promise<{
       payable.set(post.assignment.id, entry);
     }
 
-    if (!metrics) continue;
+    if (post.assignment && current) {
+      // Roll up into the assignment's displayed metrics from the last good
+      // reading of every platform, so one failed read never drops a platform.
+      const rollup = rollups.get(post.assignment.id) ?? {
+        creatorId: post.assignment.creator_id,
+        views: 0,
+        likes: 0,
+        postId: post.postId,
+        postUrl: null,
+      };
+      rollup.views += current.views;
+      rollup.likes += current.likes;
+      if (rollup.postUrl === null) rollup.postUrl = post.postUrl;
+      rollups.set(post.assignment.id, rollup);
+    }
+    // Posts with no assignment (pre-campaign legacy tasks) earn nothing under
+    // creator pay v2: there is no brief format to price them by.
 
-    // Best views ever seen for this post, so a platform undercount on one
-    // poll never hides a crossed milestone.
-    const bestViews = Math.max(metrics.views, ...snapshots.map((r) => r.views));
+    if (!current) continue;
 
     // Milestones fire once per post per threshold. Membership check first,
     // then an atomic claim so a concurrent poll cannot double-fire.
     for (const threshold of MILESTONES) {
-      if (bestViews < threshold) break;
+      if (current.views < threshold) break;
       if (post.milestonesFired.includes(threshold)) continue;
       const { data: claimed, error: claimError } = await admin.rpc(
         'claim_post_milestone',
@@ -604,23 +624,6 @@ async function pollCompany(admin: SupabaseClient, companyId: string): Promise<{
         });
       }
     }
-
-    if (post.assignment) {
-      // Roll up into the assignment's displayed metrics.
-      const rollup = rollups.get(post.assignment.id) ?? {
-        creatorId: post.assignment.creator_id,
-        views: 0,
-        likes: 0,
-        postId: post.postId,
-        postUrl: null,
-      };
-      rollup.views += metrics.views;
-      rollup.likes += asInt(metrics.likes);
-      if (rollup.postUrl === null) rollup.postUrl = post.postUrl;
-      rollups.set(post.assignment.id, rollup);
-    }
-    // Posts with no assignment (pre-campaign legacy tasks) earn nothing under
-    // creator pay v2: there is no brief format to price them by.
   }
 
   // Pay every assignment with a live post: base pay once, view pay as the
@@ -732,13 +735,18 @@ async function pollCompany(admin: SupabaseClient, companyId: string): Promise<{
     const assignment = assignmentById.get(assignmentId);
     if (!assignment) continue;
 
-    const patch: Record<string, unknown> = {
-      metrics: {
-        views: rollup.views,
-        likes: rollup.likes,
-        revenue_cents: revenue.get(assignmentId) ?? 0,
-      },
+    const nextMetrics = {
+      views: rollup.views,
+      likes: rollup.likes,
+      revenue_cents: revenue.get(assignmentId) ?? 0,
     };
+    const had = assignment.metrics ?? {};
+    const same =
+      had.views === nextMetrics.views &&
+      had.likes === nextMetrics.likes &&
+      had.revenue_cents === nextMetrics.revenue_cents;
+    if (same && !(assignment.post_url === null && rollup.postUrl !== null)) continue;
+    const patch: Record<string, unknown> = { metrics: nextMetrics };
     if (assignment.post_url === null && rollup.postUrl !== null) {
       patch.post_url = rollup.postUrl;
     }
@@ -756,17 +764,70 @@ async function pollCompany(admin: SupabaseClient, companyId: string): Promise<{
   return { polled, credited, skipped };
 }
 
+/** Stop reading before the function's own time limit, leaving room to pay and notify. */
+const RUN_BUDGET_MS = 110_000;
+
+/** The daily run: reads every post once more, pays, and sends the milestone pushes. */
 async function run(companyIds: string[]): Promise<void> {
   const admin = adminClient();
-  for (const id of companyIds) {
+  const opts: PollOptions = {
+    budget: { limited: false, deadline: Date.now() + RUN_BUDGET_MS },
+  };
+  const offset = companyIds.length > 0 ? Math.floor(Date.now() / 86_400_000) % companyIds.length : 0;
+  for (const id of [...companyIds.slice(offset), ...companyIds.slice(0, offset)]) {
     try {
-      const result = await pollCompany(admin, id);
+      const result = await pollCompany(admin, id, opts);
       console.log(
         `poll-metrics ${id}: polled=${result.polled} credited=${result.credited} skipped=${result.skipped}`,
       );
     } catch (e) {
       console.error(`poll-metrics failed for ${id}:`, e);
     }
+  }
+  if (opts.budget.limited) console.warn('poll-metrics: Upload-Post rate limit hit, the rest use the reading on record');
+  else if (Date.now() > opts.budget.deadline) console.warn('poll-metrics: out of time, the rest use the reading on record');
+}
+
+/** Reads per 5 minute tick: under Upload-Post's 100 analytics reads per 5 minutes, with room for the daily run. */
+const TICK_READS = 80;
+const TICK_PARALLEL = 4;
+
+/**
+ * The 5 minute job: reads views for the live posts read longest ago (none
+ * more than once in 55 minutes, newer posts first), so today's views are
+ * never more than about an hour old. Views only: no pay, no pushes.
+ */
+async function tick(): Promise<void> {
+  const admin = adminClient();
+  const budget: PollBudget = { limited: false, deadline: Date.now() + 60_000 };
+  const { data, error } = await admin.rpc('posts_due_for_metrics', { p_limit: TICK_READS });
+  if (error) {
+    console.error('poll-metrics tick: due posts', error.message);
+    return;
+  }
+  const queue = [...((data ?? []) as { id: string; platform: string | null; provider_post_id: string }[])];
+  let read = 0;
+  let empty = 0;
+  const worker = async () => {
+    for (let post = queue.shift(); post; post = queue.shift()) {
+      try {
+        const metrics = await fetchPostAnalytics(post.provider_post_id, post.platform, budget);
+        if (metrics) {
+          if ((await recordReading(admin, post.id, metrics)) !== null) read += 1;
+        } else if (!budget.limited && Date.now() <= budget.deadline) {
+          // Nothing to read yet: back of the line, so it never holds up the rest.
+          empty += 1;
+          await admin.from('posts').update({ metrics_checked_at: new Date().toISOString() }).eq('id', post.id);
+        }
+      } catch (e) {
+        console.error(`poll-metrics tick ${post.id}:`, e);
+      }
+    }
+  };
+  const total = queue.length;
+  await Promise.all(Array.from({ length: TICK_PARALLEL }, worker));
+  if (total > 0) {
+    console.log(`poll-metrics tick: due=${total} read=${read} empty=${empty}${budget.limited ? ' rate limited' : ''}`);
   }
 }
 
@@ -786,6 +847,14 @@ Deno.serve(async (req) => {
   } else {
     const { data } = await admin.from('companies').select('id');
     companyIds = (data ?? []).map((r) => r.id as string);
+  }
+
+  // The 5 minute job sends { scope: 'tick' }: views only. Everything else
+  // (the daily job, a manager's refresh) reads every post and pays.
+  const body = (await req.json().catch(() => null)) as { scope?: string } | null;
+  if (caller.kind !== 'user' && body?.scope === 'tick') {
+    EdgeRuntime.waitUntil(tick());
+    return jsonResponse({ started: true, scope: 'tick' }, 202);
   }
 
   EdgeRuntime.waitUntil(run(companyIds));

@@ -40,11 +40,14 @@ export type SwitchToastState = {
 
 type CompanyState = {
   companies: CompanyMembership[];
-  /** Companies the person creates for. The creator side shows all of them at once. */
+  /** Companies the person creates for. */
   creatorCompanies: CompanyMembership[];
-  /** Creator side filter: 'all' or one company id. */
+  /** No company they create for yet: the creator side is the new creator setup list. */
+  noCampaign: boolean;
+  /** The one company the creator side shows. 'all' only when there is none to pick. */
   creatorFilter: string;
-  setCreatorFilter: (filter: string) => void;
+  /** Picks the company the creator side shows and points the app at it. */
+  setCreatorFilter: (companyId: string) => void;
   /** Points the app at a company before opening one of its items. Silent on the creator side. */
   enterCompany: (companyId: string) => Promise<void>;
   active: CompanyMembership | null;
@@ -109,7 +112,8 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<SwitchToastState | null>(null);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [creatorFilter, setCreatorFilter] = useState('all');
+  const [picked, setPicked] = useState<string | null>(null);
+  const picking = useRef(0);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const userId = profile?.id ?? null;
   const activeCompanyId = profile?.active_company_id ?? null;
@@ -301,9 +305,44 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
       );
   }, [activeSide, creatorCompanies]);
 
-  // A filter on a company the person left reads as all.
-  const shownFilter =
-    creatorFilter !== 'all' && !creatorCompanies.some((c) => c.companyId === creatorFilter) ? 'all' : creatorFilter;
+  // The creator side is one company at a time: the one picked in the bar, else the one the app is on.
+  const isMine = (id: string | null) => id !== null && creatorCompanies.some((c) => c.companyId === id);
+  const shownFilter = isMine(picked)
+    ? (picked as string)
+    : isMine(activeCompanyId)
+      ? (activeCompanyId as string)
+      : (creatorCompanies[0]?.companyId ?? 'all');
+
+  // The bar answers at once; the server follows. A pick that fails stays on screen, and opening an item points the app again.
+  const setCreatorFilter = useCallback(
+    (companyId: string) => {
+      setPicked(companyId);
+      picking.current += 1;
+      void enterCompany(companyId)
+        .catch((e) => console.error('creator company pick failed', e))
+        .finally(() => {
+          picking.current -= 1;
+        });
+    },
+    [enterCompany],
+  );
+
+  // No company at all, or companies they only manage: a new creator, whatever they run on the manager side.
+  const noCampaign = !activeCompanyId || (companies.length > 0 && creatorCompanies.length === 0);
+
+  // On the creator side the app is always on a company they create for. The first one they get
+  // (an application accepted while they sat on a company they only manage) is entered for them.
+  const onCreatorCompany = creatorCompanies.some((c) => c.companyId === activeCompanyId);
+  const firstCreatorCompany = creatorCompanies[0]?.companyId ?? null;
+  useEffect(() => {
+    if (activeSide !== 'creator' || !inModeGroup || onCreatorCompany || firstCreatorCompany === null || picking.current > 0) return;
+    setCreatorFilter(firstCreatorCompany);
+  }, [activeSide, inModeGroup, onCreatorCompany, firstCreatorCompany, setCreatorFilter]);
+
+  // The app moved to another company some other way (a push, an item opened, Create): the bar follows.
+  useEffect(() => {
+    if (picking.current === 0) setPicked(activeCompanyId);
+  }, [activeCompanyId]);
 
   const switchToSide = useCallback(
     async (companyId: string, side: CompanySide) => {
@@ -458,6 +497,7 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
     () => ({
       companies,
       creatorCompanies,
+      noCampaign,
       creatorFilter: shownFilter,
       setCreatorFilter,
       enterCompany,
@@ -490,7 +530,9 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
     [
       companies,
       creatorCompanies,
+      noCampaign,
       shownFilter,
+      setCreatorFilter,
       enterCompany,
       activeCompany,
       activeSide,

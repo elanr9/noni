@@ -5,10 +5,10 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { LegalSetupScreen } from '../../components/creator/v2/legal/LegalSetupScreen';
 import { Button, Screen } from '../../components/v2';
 import { useAuth } from '../../lib/auth';
-import { EMPTY_LEGAL, identityAvailable, loadLegal, loadLegalStatus, runIdentityCheck, saveLegal, type LegalDetails, type LegalStatus } from '../../lib/legal';
+import { attestLegal, loadLegal, loadLegalStatus, runIdentityCheck, type LegalDetails, type LegalStatus } from '../../lib/legal';
 import { color } from '../../theme/v2';
 
-/** Legal details, given once: needed to sign an agreement and to be paid. */
+/** Legal setup, done once: the contractor confirmation and the ID check. Needed to sign an agreement and to be paid. */
 export default function CreatorLegal() {
   const router = useRouter();
   const { profile } = useAuth();
@@ -47,21 +47,7 @@ export default function CreatorLegal() {
     );
   }
 
-  // A first name and last name guessed from the profile save typing; the creator corrects them.
-  const [first = '', ...rest] = (profile?.full_name ?? '').trim().split(/\s+/);
-  const initial = loaded.details ?? { ...EMPTY_LEGAL, firstName: first, lastName: rest.join(' ') };
+  const legalName = loaded.details ? `${loaded.details.firstName} ${loaded.details.lastName}`.trim() : '';
 
-  return (
-    <LegalSetupScreen
-      initial={initial}
-      completed={loaded.status.completed}
-      identityStatus={loaded.status.identityStatus}
-      identityRequired={loaded.status.identityRequired}
-      onSave={saveLegal}
-      onVerify={runIdentityCheck}
-      onProbe={identityAvailable}
-      onDone={leave}
-      onBack={leave}
-    />
-  );
+  return <LegalSetupScreen identityStatus={loaded.status.identityStatus} legalName={legalName} onAttest={attestLegal} onVerify={runIdentityCheck} onDone={leave} onBack={leave} />;
 }

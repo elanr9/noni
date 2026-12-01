@@ -42,6 +42,13 @@ describe('parseDeepLink', () => {
 });
 
 describe('routeForDeepLink', () => {
+  it('opens Market on the creator who applied', () => {
+    expect(routeForDeepLink({ role: 'manager', companyId: A, screen: 'market', id: ASSIGNMENT })).toBe(
+      `/(admin)/review/applicant/${ASSIGNMENT}`,
+    );
+    expect(routeForDeepLink({ role: 'manager', companyId: A, screen: 'market', id: null })).toBe('/(admin)/(tabs)/market');
+  });
+
   it('maps creator screens', () => {
     expect(routeForDeepLink({ role: 'creator', companyId: A, screen: 'home', id: null })).toBe(
       '/(creator)/(tabs)',

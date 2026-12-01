@@ -19,6 +19,8 @@ export const ICON_FONT_FILES = {
 
 const CODEPOINTS = {
   add: 0xe145,
+  repeat: 0xe040,
+  download: 0xf090,
   add_photo_alternate: 0xe43e,
   align_horizontal_center: 0xe00f,
   align_horizontal_left: 0xe00d,
@@ -150,6 +152,13 @@ const CODEPOINTS = {
   badge: 0xea67,
   flag: 0xe153,
   block: 0xe14b,
+  account_balance: 0xe84f,
+  fitness_center: 0xeb43,
+  flight: 0xe539,
+  restaurant: 0xe56c,
+  spa: 0xeb4c,
+  sports_basketball: 0xea26,
+  sports_esports: 0xea28,
 } as const;
 
 export type IconName = keyof typeof CODEPOINTS;

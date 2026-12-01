@@ -18,7 +18,8 @@ const APRON = 40;
 const CREATE = 64;
 /** The Create column, as a share of the bar: two routes either side makes five equal columns. */
 const CREATE_SHARE = 0.2;
-const PILL = 64;
+/** The active pill sits behind the icon only, so no label can ever run past it. */
+const PILL = 56;
 const SPRING = Easing.bezier(0.22, 1.2, 0.36, 1);
 
 /** Full bar height for a bottom inset: 88 on a phone with a home indicator. */
@@ -64,7 +65,7 @@ function notchPath(W: number, H: number): string {
 
 /**
  * v2 shell bar: white with a notch under the raised blue Create button, and a blue-tint pill
- * that slides behind the active tab. Create stays dead centre: the routes before it share the
+ * that slides behind the active tab's icon. Create stays dead centre: the routes before it share the
  * left of the bar and the routes after it share the right. Absolute at the bottom; the apron
  * above the bar only catches taps on the Create button.
  */
@@ -204,7 +205,7 @@ const styles = StyleSheet.create({
   side: { flex: 1, flexDirection: 'row' },
   item: { flex: 1, alignItems: 'center', paddingTop: 10, gap: 4, height: BODY },
   createItem: { alignItems: 'center', marginTop: -APRON, height: BODY + APRON },
-  pill: { position: 'absolute', top: 4, left: 0, height: 60, borderRadius: radius.pill, backgroundColor: color.blueTint },
+  pill: { position: 'absolute', top: 7, left: 0, height: 32, borderRadius: radius.pill, backgroundColor: color.blueTint },
   label: { fontSize: 12, lineHeight: 14 },
   labelNarrow: { fontSize: 10.5, lineHeight: 14 },
   badge: { position: 'absolute', top: -6, right: -10, minWidth: 18, height: 18, paddingHorizontal: 5, borderRadius: radius.pill, borderWidth: 2, borderColor: color.white, alignItems: 'center', justifyContent: 'center' },

@@ -78,7 +78,8 @@ export function Sheet({ open, onClose, title, children, footer }: SheetProps) {
               paddingTop: 12,
               paddingHorizontal: 20,
               paddingBottom: keyboard ? 12 : 34,
-              maxHeight: height * 0.86,
+              // With the keyboard up the sheet sits on top of it, so it only gets what is left above: never taller than the screen.
+              maxHeight: Math.min(height * 0.86, height - keyboard - 60),
               ...shadow.float,
             },
             panel,

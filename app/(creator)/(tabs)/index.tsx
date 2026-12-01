@@ -1,5 +1,6 @@
-// Creator Home (v2): greeting, figures and this week's posts. Until setup is
-// complete the tab shows the checklist instead.
+// Creator Home (v2): figures and this week's posts. Until the profile and legal details are in the tab
+// shows the setup list; while a first application is out, where it stands; and for a campaign joined
+// but not ready to post in, that campaign's path (see CampaignHome).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -11,21 +12,29 @@ import { earnedThisMonth } from '../../../lib/creator-earnings';
 import { discardCreatorPost } from '../../../lib/creator-posts-api';
 import { postTapHref } from '../../../lib/creator-resume';
 import { forgetPostDrafts } from '../../../components/creator/v2/record/model';
-import { creatorIntroSeen, isSetupCompleteFlag, markCreatorIntroSeen, useSetupState } from '../../../lib/setup';
+import { creatorIntroSeen, isSetupCompleteFlag, markCreatorIntroSeen, personReady, profileConfirmed, useSetupState } from '../../../lib/setup';
 import { useV2Data } from '../../../lib/v2-posts';
 import { Celebration } from '../../../components/admin/v2/newbrief/Celebration';
+import { CampaignSetupHome, FirstCampaignHome } from '../../../components/creator/v2/campaign/CampaignHome';
 import { CreatorIntro } from '../../../components/creator/v2/setup/CreatorIntro';
 import { CreatorSetupChecklist, StarterChecklist } from '../../../components/creator/v2/setup/CreatorSetup';
 import { useMyAvatar } from '../../../lib/my-avatar';
+import { starterUnlocked, useStarter } from '../../../lib/starter';
 
 export default function CreatorHome() {
   const { profile, refreshProfile } = useAuth();
   const router = useRouter();
+  const { creatorCompanies, creatorFilter, enterCompany, noCampaign } = useCompany();
   const setupFlagged =
     profile !== null &&
     isSetupCompleteFlag(profile.onboarding_answers, profile.active_company_id);
-  const setup = useSetupState(!setupFlagged ? profile : null);
-  const setupPending = !setupFlagged && (setup.state === null || !setup.state.complete);
+  const setup = useSetupState(!setupFlagged && !noCampaign ? profile : null);
+  // The setup list stands in for Home only until the profile and legal details are in. What a campaign
+  // asks for after that is a To do on Home, so posts in other campaigns stay in reach.
+  // Before the server has answered, someone who has been through their profile is shown Home.
+  const setupPending =
+    !setupFlagged &&
+    (setup.state === null ? profile !== null && !profileConfirmed(profile.onboarding_answers) : !personReady(setup.state));
   const companyId = profile?.active_company_id;
   const photo = useMyAvatar();
   // The last step landed while the list was on screen: the closing moment plays before Home takes over.
@@ -46,14 +55,15 @@ export default function CreatorHome() {
   };
   const load = useV2Data((s) => s.load);
   const meId = profile?.id;
+  // A new creator who has applied somewhere: Home is where that application stands, not the setup list.
+  const applying = useStarter((s) => s.meId === meId && starterUnlocked(s.starter) && s.starter?.campaign !== 'none');
   // The welcome pages: open until read, for a creator who has not finished setup. Closing them is remembered on the account.
   const [introClosed, setIntroClosed] = useState(false);
-  const introOpen = !introClosed && profile !== null && !creatorIntroSeen(profile.onboarding_answers) && (!companyId || (!setupFlagged && setup.state !== null && !setup.state.complete));
+  const introOpen = !introClosed && profile !== null && !creatorIntroSeen(profile.onboarding_answers) && (noCampaign || (!setupFlagged && setup.state !== null && !setup.state.complete));
   const closeIntro = () => {
     setIntroClosed(true);
     if (meId) void markCreatorIntroSeen(meId).then(refreshProfile).catch(() => undefined);
   };
-  const { creatorCompanies, creatorFilter, enterCompany } = useCompany();
   const [earned, setEarned] = useState<Record<string, number> | null>(null);
 
   useEffect(() => {
@@ -83,46 +93,60 @@ export default function CreatorHome() {
       {introOpen ? <CreatorIntro onDone={closeIntro} /> : null}
     </Modal>
   );
-  if (!companyId) {
+  if (noCampaign || !companyId) {
     return (
       <>
-        <StarterChecklist />
+        {applying ? <FirstCampaignHome /> : <StarterChecklist />}
         {intro}
       </>
     );
   }
-  if (setupPending || finale) {
+  if (setupPending) {
     return (
       <>
         <CreatorSetupChecklist />
         {intro}
-        <Modal visible={finale} animationType="fade" statusBarTranslucent onRequestClose={closeFinale}>
-          <View style={{ flex: 1 }}>{finale ? <Celebration big title="You are set up!" sub="" action={{ label: 'Start posting', onPress: closeFinale }} /> : null}</View>
-        </Modal>
+      </>
+    );
+  }
+
+  // Joined and not ready to post yet: Home is this campaign's path and nothing else.
+  if (!setupFlagged && setup.state !== null && !setup.state.complete && !finale) {
+    return (
+      <>
+        <CampaignSetupHome />
+        {intro}
       </>
     );
   }
 
   return (
-    <HomeScreen
-      meId={profile.id}
-      photo={photo}
-      onProfile={() => router.push('/(creator)/profile')}
-      firstName={profile.full_name?.trim().split(/\s+/)[0] || 'there'}
-      earnedCents={earnedCents}
-      onEarnings={() => router.navigate('/(creator)/(tabs)/earnings')}
-      onPost={async (p) => {
-        const href = postTapHref(p);
-        if (!href) return;
-        if (p.companyId) await enterCompany(p.companyId);
-        router.push(href);
-      }}
-      onDiscard={async (p) => {
-        if (!p.assignmentId) return;
-        await discardCreatorPost(p.assignmentId);
-        await forgetPostDrafts(p.assignmentId, p.libraryBriefId);
-        if (companyId) await load(companyId, true);
-      }}
-    />
+    <>
+      {intro}
+      {/* A campaign's last step landed while Home was open. */}
+      <Modal visible={finale} animationType="fade" statusBarTranslucent onRequestClose={closeFinale}>
+        <View style={{ flex: 1 }}>{finale ? <Celebration big title="You are set up!" sub="" action={{ label: 'Start posting', onPress: closeFinale }} /> : null}</View>
+      </Modal>
+      <HomeScreen
+        meId={profile.id}
+        photo={photo}
+        onProfile={() => router.push('/(creator)/profile')}
+        firstName={profile.full_name?.trim().split(/\s+/)[0] || 'there'}
+        earnedCents={earnedCents}
+        onEarnings={() => router.navigate('/(creator)/(tabs)/earnings')}
+        onPost={async (p) => {
+          const href = postTapHref(p);
+          if (!href) return;
+          if (p.companyId) await enterCompany(p.companyId);
+          router.push(href);
+        }}
+        onDiscard={async (p) => {
+          if (!p.assignmentId) return;
+          await discardCreatorPost(p.assignmentId);
+          await forgetPostDrafts(p.assignmentId, p.libraryBriefId);
+          if (companyId) await load(companyId, true);
+        }}
+      />
+    </>
   );
 }

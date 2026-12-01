@@ -1,6 +1,7 @@
 import {
   defaultMode,
   profileCanCreate,
+  profileHasCreatorSide,
   profileIsCampaignManager,
   profileIsPlatformAdmin,
   type AppMode,
@@ -90,20 +91,22 @@ export function destinationForProfile(
   if (!profile) return '/(auth)/get-started';
   if (profileIsPlatformAdmin(profile)) {
     const active = mode ?? defaultMode(profile);
-    if (active === 'admin') return '/(admin)/(tabs)/analytics';
+    // No company, no manager side.
+    if (active === 'admin' && profile.active_company_id) return '/(admin)/(tabs)/analytics';
     if (active === 'creator') return '/(creator)/(tabs)';
     return '/platform-admin';
   }
   // An approved creator no company has taken on yet (migration 154) lands on
-  // Home, which is the welcome and their setup list until they are set up. Anyone else without a company is blocked.
+  // Home, which is the welcome and their setup list until they are set up. A manager who also creates
+  // and has no company left is a creator. Anyone else without a company is blocked: the manager side never opens.
   if (!profile.active_company_id) {
-    return profile.role === 'creator' && profile.onboarded ? '/(creator)/(tabs)' : '/(auth)/invite-required';
+    return profileCanCreate(profile) && profile.onboarded ? '/(creator)/(tabs)' : '/(auth)/invite-required';
   }
   if (!profile.onboarded) return '/(onboarding)';
   const active = mode ?? defaultMode(profile);
   if (
     profileIsCampaignManager(profile) &&
-    profileCanCreate(profile) &&
+    profileHasCreatorSide(profile) &&
     active === 'creator'
   ) {
     return '/(creator)/(tabs)';

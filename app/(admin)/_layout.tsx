@@ -3,10 +3,11 @@ import { Redirect, Stack } from 'expo-router';
 import { LoadingScreen } from '../../components/Screen';
 import { useAuth } from '../../lib/auth';
 import {
-  profileCanCreate,
+  profileHasCreatorSide,
   profileIsCampaignManager,
   profileIsPlatformAdmin,
 } from '../../lib/active-mode';
+import { destinationForProfile } from '../../lib/profile';
 import { color } from '../../theme/tokens';
 import { color as v2 } from '../../theme/v2';
 
@@ -28,6 +29,10 @@ export default function AdminLayout() {
   if (!profile || !profile.onboarded) {
     return <Redirect href="/(onboarding)" />;
   }
+  // The manager side never opens without a company: every screen here reads one.
+  if (!profile.active_company_id) {
+    return <Redirect href={destinationForProfile(profile, true, platformAdmin ? 'platform' : 'creator')} />;
+  }
   // Pure campaign managers always stay here. Dual users leave only in creator
   // mode. Never bounce a non-dual campaign manager to creator (avoids
   // redirect loops / TestFlight hangs).
@@ -35,7 +40,7 @@ export default function AdminLayout() {
     if (!profileIsCampaignManager(profile)) {
       return <Redirect href="/(creator)/(tabs)" />;
     }
-    if (profileCanCreate(profile) && activeMode === 'creator') {
+    if (profileHasCreatorSide(profile) && activeMode === 'creator') {
       return <Redirect href="/(creator)/(tabs)" />;
     }
   }
@@ -61,6 +66,7 @@ export default function AdminLayout() {
       <Stack.Screen name="reference-brief" options={{ headerShown: false, presentation: 'fullScreenModal', animation: 'slide_from_bottom', animationDuration: 240 }} />
       <Stack.Screen name="brief-post/[id]" options={{ headerShown: false }} />
       <Stack.Screen name="review/[id]" options={{ title: 'Review' }} />
+      <Stack.Screen name="review/applicant/[creatorId]" options={{ title: 'Application', headerShown: false, contentStyle: { backgroundColor: v2.bg } }} />
       <Stack.Screen name="creators" options={{ title: 'Creators', headerShown: false }} />
       <Stack.Screen name="market/listing" options={{ title: 'Your campaign', headerShown: false }} />
       <Stack.Screen name="creator/[id]" options={{ title: 'Creator', headerShown: false }} />

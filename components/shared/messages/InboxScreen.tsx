@@ -20,6 +20,8 @@ export interface InboxScreenProps {
   onNew?: () => void;
   /** Above the title: the company switcher row. */
   top?: ReactNode;
+  /** The creator tabs open on the campaign bar, with no title under it. */
+  untitled?: boolean;
   /** The first load failed: Retry in place of skeletons. */
   error?: boolean;
   onRetry?: () => void;
@@ -34,7 +36,7 @@ const SEARCH_FROM = 7;
 const AVATAR = 52;
 
 /** Messages tab root: one list of every thread, unread first, then newest. Only the list scrolls. */
-export function InboxScreen({ data, refreshing = false, onRefresh, onOpenReview, onOpenDm, onOpenChannel, onNew, top, error, onRetry, firstRun }: InboxScreenProps) {
+export function InboxScreen({ data, refreshing = false, onRefresh, onOpenReview, onOpenDm, onOpenChannel, onNew, top, untitled = false, error, onRetry, firstRun }: InboxScreenProps) {
   const insets = useSafeAreaInsets();
   const barInset = useTabBarInset();
   const [q, setQ] = useState('');
@@ -63,7 +65,7 @@ export function InboxScreen({ data, refreshing = false, onRefresh, onOpenReview,
     <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
       <View style={{ paddingHorizontal: space.screen }}>
         {top}
-        <RootTitle title="Messages" right={onNew ? <IconButton name="edit" label="New message" onPress={onNew} /> : undefined} />
+        {untitled ? null : <RootTitle title="Messages" right={onNew ? <IconButton name="edit" label="New message" onPress={onNew} /> : undefined} />}
         {showSearch ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 44, paddingLeft: 14, paddingRight: 6, marginBottom: 12, borderRadius: radius.pill, backgroundColor: color.card, ...shadow.card }}>
             <Icon name="search" size={20} color={color.grey3} />

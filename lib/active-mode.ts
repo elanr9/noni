@@ -17,6 +17,17 @@ export function profileCanCreate(profile: Profile): boolean {
   return profile.role === 'creator' || profile.can_create === true;
 }
 
+/**
+ * The person has a creator side: they create in the company they are on, or they
+ * opened one (onboarding_answers.creator_side) and have no campaign yet. With no
+ * campaign the creator side is the new creator setup list.
+ */
+export function profileHasCreatorSide(profile: Profile): boolean {
+  if (profileCanCreate(profile)) return true;
+  const answers = profile.onboarding_answers;
+  return !!answers && typeof answers === 'object' && !Array.isArray(answers) && answers.creator_side === true;
+}
+
 /** PostgREST filter: pure creators + dual-role campaign managers. */
 export const CREATOR_PROFILE_OR = 'role.eq.creator,can_create.eq.true';
 
@@ -44,11 +55,13 @@ export function profileIsCompanyAdmin(profile: Profile): boolean {
 
 /** Dual campaign managers can flip; everyone else stays on their only mode. */
 export function modesForProfile(profile: Profile): AppMode[] {
+  // The manager side always belongs to a company: with none, it is not offered.
+  const hasCompany = !!profile.active_company_id;
   if (profileIsPlatformAdmin(profile)) {
-    return ['platform', 'admin', 'creator'];
+    return hasCompany ? ['platform', 'admin', 'creator'] : ['platform', 'creator'];
   }
-  if (profileIsCampaignManager(profile) && profileCanCreate(profile)) {
-    return ['admin', 'creator'];
+  if (profileIsCampaignManager(profile) && profileHasCreatorSide(profile)) {
+    return hasCompany ? ['admin', 'creator'] : ['creator'];
   }
   return [defaultMode(profile)];
 }

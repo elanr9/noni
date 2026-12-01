@@ -16,7 +16,8 @@ export function isDrawn(path: string): boolean {
   return (path.match(/L/g) ?? []).length >= 8;
 }
 
-export function SignaturePad({ value, onChange, onDrawing }: { value: string; onChange: (path: string) => void; onDrawing?: (drawing: boolean) => void }) {
+/** `bare` leaves the box, the placeholder and Clear to whatever holds the pad. */
+export function SignaturePad({ value, onChange, onDrawing, bare = false }: { value: string; onChange: (path: string) => void; onDrawing?: (drawing: boolean) => void; bare?: boolean }) {
   const [width, setWidth] = useState(0);
   const origin = useRef({ x: 0, y: 0 });
   // Moves can arrive faster than renders, so the growing path is kept here too.
@@ -35,13 +36,14 @@ export function SignaturePad({ value, onChange, onDrawing }: { value: string; on
     const { pageX, pageY, locationX, locationY } = e.nativeEvent;
     origin.current = { x: pageX - locationX, y: pageY - locationY };
     onDrawing?.(true);
-    push(`${path.current ? `${path.current} ` : ''}M${point(pageX, pageY)}`);
+    // Cleared from outside: the next stroke starts a new drawing.
+    push(`${value && path.current ? `${path.current} ` : ''}M${point(pageX, pageY)}`);
   };
   const move = (e: GestureResponderEvent) => push(`${path.current} L${point(e.nativeEvent.pageX, e.nativeEvent.pageY)}`);
   const end = () => onDrawing?.(false);
 
   return (
-    <View style={{ marginBottom: 12 }}>
+    <View style={{ marginBottom: bare ? 0 : 12 }}>
       <View
         onStartShouldSetResponder={() => true}
         onMoveShouldSetResponder={() => true}
@@ -52,19 +54,19 @@ export function SignaturePad({ value, onChange, onDrawing }: { value: string; on
         onResponderTerminate={end}
         onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
         accessibilityLabel="Draw your signature"
-        style={{ height: HEIGHT, borderRadius: radius.card, backgroundColor: color.card, borderWidth: 2, borderColor: value ? color.blue : color.grey2, overflow: 'hidden', justifyContent: 'center' }}
+        style={[{ height: HEIGHT, overflow: 'hidden', justifyContent: 'center' }, bare ? null : { borderRadius: radius.card, backgroundColor: color.card, borderWidth: 2, borderColor: value ? color.blue : color.grey2 }]}
       >
-        {value ? null : (
+        {value || bare ? null : (
           <Text pointerEvents="none" style={[text.body, { color: color.grey3, textAlign: 'center' }]}>
             Sign here
           </Text>
         )}
-        <View pointerEvents="none" style={{ position: 'absolute', left: 16, right: 16, bottom: 34, height: 1, backgroundColor: color.grey2 }} />
+        {bare ? null : <View pointerEvents="none" style={{ position: 'absolute', left: 16, right: 16, bottom: 34, height: 1, backgroundColor: color.grey2 }} />}
         <Svg pointerEvents="none" width="100%" height={HEIGHT} viewBox={`0 0 ${SIGNATURE_BOX.width} ${SIGNATURE_BOX.height}`} preserveAspectRatio="none" style={{ position: 'absolute', left: 0, top: 0 }}>
           <Path d={value || 'M0 0'} stroke={color.ink} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" fill="none" />
         </Svg>
       </View>
-      {value ? (
+      {value && !bare ? (
         <Press onPress={() => push('')} accessibilityRole="button" style={{ alignSelf: 'flex-end', paddingVertical: 8, paddingHorizontal: 4 }}>
           <Text style={[text.meta, { color: color.blue, fontWeight: '700' }]}>Clear</Text>
         </Press>

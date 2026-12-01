@@ -319,6 +319,9 @@ function mergeCompanyData(parts: CompanyData[]): CompanyData {
 
 /** A forced refresh requested while a load was in flight. */
 let queuedRefresh: string | null = null;
+// A plain load asked for mid-flight: it runs once the current one lands, so a
+// switch of side or company during a load is never left with nothing.
+let queuedLoad: string | null = null;
 
 export const useV2Data = create<DataState>((set, get) => ({
   companyId: null,
@@ -349,6 +352,7 @@ export const useV2Data = create<DataState>((set, get) => ({
     if (get().loading) {
       // A forced refresh asked for mid-flight runs once the current load lands.
       if (force) queuedRefresh = companyId;
+      else queuedLoad = companyId;
       return;
     }
     if (get().companyId === key && get().loaded && !force) return;
@@ -361,26 +365,38 @@ export const useV2Data = create<DataState>((set, get) => ({
       } else {
         data = await fetchCompanyData(companyId);
       }
-      if (get().companyId !== key) return;
-      if (__DEV__ && data.posts.length === 0 && !scope) {
+      // The side or company changed while this was loading: the answer is dropped,
+      // and loading is cleared so the load asked for since can run.
+      if (get().companyId !== key) {
+        set({ loading: false });
+      } else if (__DEV__ && data.posts.length === 0 && !scope) {
         // Dev builds only: a company with nothing posted yet shows sample posts, so the analytics screens have something to build against.
         const { sampleAnalytics } = await import('./v2-preview-data');
         const sample = sampleAnalytics();
         // The sample posts hang off the company's own briefs, unevenly, so the Briefs tab has use counts and views to show.
         const { data: lib } = await supabase.from('library_briefs').select('id').eq('company_id', companyId).order('id');
         const ids = (lib ?? []).map((r) => r.id);
-        if (get().companyId !== key) return;
-        if (ids.length) sample.posts.forEach((p, i) => (p.libraryBriefId = ids[Math.floor(Math.pow(((i * 7919) % 97) / 97, 2) * ids.length)]));
-        set({ ...sample, stripeConnected: true, salesConnected: true, loaded: true, loading: false });
+        if (get().companyId !== key) {
+          set({ loading: false });
+        } else {
+          if (ids.length) sample.posts.forEach((p, i) => (p.libraryBriefId = ids[Math.floor(Math.pow(((i * 7919) % 97) / 97, 2) * ids.length)]));
+          set({ ...sample, stripeConnected: true, salesConnected: true, loaded: true, loading: false });
+        }
       } else {
         set({ ...data, loaded: true, loading: false });
       }
     } catch (e) {
       set({ loading: false, loaded: true, error: e instanceof Error ? e.message : 'Could not load' });
+    } finally {
+      // Whatever path the load took, it is over: the flag can never be left on.
+      if (get().loading) set({ loading: false });
     }
     const next = queuedRefresh;
+    const again = queuedLoad;
     queuedRefresh = null;
+    queuedLoad = null;
     if (next !== null) await get().load(next, true);
+    else if (again !== null) await get().load(again);
   },
 
   seed(data) {

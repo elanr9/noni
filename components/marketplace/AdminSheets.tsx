@@ -18,6 +18,7 @@ import {
   dayLabel,
   experienceLabel,
   languageLabel,
+  socialAccounts,
   type CreatorFilters,
   type Experience,
   type Gender,
@@ -80,6 +81,7 @@ export function CreatorSheet({ creator, photo, listing, busy, onClose, onInvite,
     <Button label="Set up your campaign to reach out" variant="quiet" disabled />
   );
 
+  const socials = socialAccounts(c);
   const about = [
     experienceLabel(c.experience),
     c.campaigns_done ? `${c.campaigns_done} campaigns` : null,
@@ -120,9 +122,9 @@ export function CreatorSheet({ creator, photo, listing, busy, onClose, onInvite,
         </Block>
       ) : null}
 
-      {c.bio ? (
+      {c.bio?.trim() ? (
         <Block title="About">
-          <Text style={text.body}>{c.bio}</Text>
+          <Text style={text.body}>{c.bio.trim()}</Text>
         </Block>
       ) : null}
 
@@ -145,11 +147,11 @@ export function CreatorSheet({ creator, photo, listing, busy, onClose, onInvite,
         </Block>
       ) : null}
 
-      {c.tiktok || c.instagram || c.youtube ? (
+      {socials.length > 0 ? (
         <Block title="Socials">
-          {c.tiktok ? <LinkRow label={withFollowers(`TikTok @${c.tiktok}`, c.tiktok_followers)} url={`https://www.tiktok.com/@${c.tiktok}`} /> : null}
-          {c.instagram ? <LinkRow label={withFollowers(`Instagram @${c.instagram}`, c.instagram_followers)} url={`https://www.instagram.com/${c.instagram}`} /> : null}
-          {c.youtube ? <LinkRow label={withFollowers(`YouTube @${c.youtube}`, c.youtube_followers)} url={`https://www.youtube.com/@${c.youtube}`} /> : null}
+          {socials.map((a) => (
+            <LinkRow key={a.key} label={withFollowers(`${a.name} @${a.handle}`, a.followers)} url={a.url} />
+          ))}
         </Block>
       ) : null}
 

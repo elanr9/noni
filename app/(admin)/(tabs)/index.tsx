@@ -3,22 +3,16 @@ import { RefreshControl, ScrollView, Text, View, type ScrollViewInstance } from 
 import { useFocusEffect, useRouter, useScrollToTop } from 'expo-router';
 import Animated, { FadeInDown, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import * as Haptics from 'expo-haptics';
 
 import { AccountCard, ApplicantCard, CreatorQueueCard, MusicCard } from '../../../components/admin/v2/review/ReviewCards';
 import { ManagerSetup } from '../../../components/admin/v2/setup/ManagerSetup';
 import { LaneEmpty } from '../../../components/admin/v2/review/ReviewStates';
-import { CreatorSheet } from '../../../components/marketplace/AdminSheets';
-import { ThreadSheet } from '../../../components/marketplace/MessageThread';
 import { ElsewhereStrip } from '../../../components/shared';
 import { Icon as LineIcon } from '../../../components/ui/Icon';
 import { Chip, Press, Seg, Skeleton, TabPane, useTabBarInset } from '../../../components/v2';
-import { toast } from '../../../components/v2/Toast';
 import { useAuth } from '../../../lib/auth';
-import { firstName, groupByCreator, pendingAccounts, reviewTotal, useReviewQueue } from '../../../lib/admin-review-queue';
+import { groupByCreator, pendingAccounts, reviewTotal, useReviewQueue } from '../../../lib/admin-review-queue';
 import { useCompany } from '../../../lib/company-context';
-import { type MarketCreator } from '../../../lib/marketplace';
-import { decideApplication } from '../../../lib/marketplace-api';
 import { useShowManagerSetup } from '../../../lib/setup';
 import { color, radius, shadow, text } from '../../../theme/v2';
 
@@ -80,8 +74,6 @@ function ReviewScreen() {
   const music = useReviewQueue((s) => s.music);
   const accounts = useReviewQueue((s) => s.accounts);
   const applicants = useReviewQueue((s) => s.applicants);
-  const unread = useReviewQueue((s) => s.unread);
-  const brandColor = useReviewQueue((s) => s.brandColor);
   const avatars = useReviewQueue((s) => s.avatars);
   const queueCompany = useReviewQueue((s) => s.companyId);
   const load = useReviewQueue((s) => s.load);
@@ -89,8 +81,6 @@ function ReviewScreen() {
   const [lane, setLane] = useState<Lane>('posts');
   const [refreshing, setRefreshing] = useState(false);
   const [held, setHeld] = useState(true);
-  const [openApplicant, setOpenApplicant] = useState<MarketCreator | null>(null);
-  const [thread, setThread] = useState<MarketCreator | null>(null);
 
   const scrollRef = useRef<ScrollViewInstance>(null);
   useScrollToTop(scrollRef);
@@ -127,31 +117,6 @@ function ReviewScreen() {
     router.push({ pathname: '/(admin)/review/[id]', params: creatorId ? { id, creator: creatorId } : { id } });
   const openCreator = (creatorId: string) => router.push({ pathname: '/(admin)/review/creator/[creatorId]', params: { creatorId } });
 
-  /** Leaves the lane at once; comes back and says so if the server refuses. */
-  const decideApplicant = (c: MarketCreator, accept: boolean) => {
-    if (!c.application_id) return;
-    const restore = useReviewQueue.getState().removeApplicant(c.application_id);
-    setOpenApplicant(null);
-    const first = firstName(c.full_name?.trim() || 'Creator');
-    if (accept) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
-    void decideApplication(c.application_id, accept)
-      .then(() => {
-        if (!accept) return toast.show(`Declined ${first}`);
-        toast.success('Agreement sent');
-        if (companyId) void load(companyId, { quiet: true });
-      })
-      .catch((e: unknown) => {
-        restore();
-        toast.error(`Could not save: ${e instanceof Error ? e.message : 'try again'}`);
-      });
-  };
-
-  /** The profile sheet shuts first; two sheets never stack. */
-  const openThread = (c: MarketCreator) => {
-    setOpenApplicant(null);
-    setTimeout(() => setThread(c), openApplicant ? 340 : 0);
-  };
-
   const body = () => {
     if (loading && !failed) {
       return [0, 1, 2, 3].map((i) => <Skeleton key={i} h={76} />);
@@ -185,7 +150,7 @@ function ReviewScreen() {
       }
       return applicants.map((c, i) => (
         <Item key={c.application_id ?? c.creator_id} index={i}>
-          <ApplicantCard creator={c} photo={avatars[c.creator_id] ?? null} unread={!!c.application_id && (unread[c.application_id] ?? 0) > 0} onPress={() => setOpenApplicant(c)} onDecide={(accept) => decideApplicant(c, accept)} />
+          <ApplicantCard creator={c} photo={avatars[c.creator_id] ?? null} onPress={() => router.push({ pathname: '/(admin)/review/applicant/[creatorId]', params: { creatorId: c.creator_id } })} />
         </Item>
       ));
     }
@@ -234,23 +199,6 @@ function ReviewScreen() {
         ) : null}
         <TabPane k={loading ? 'loading' : lane}>{body()}</TabPane>
       </ScrollView>
-      <CreatorSheet
-        creator={openApplicant}
-        photo={openApplicant ? (avatars[openApplicant.creator_id] ?? null) : null}
-        listing={null}
-        onClose={() => setOpenApplicant(null)}
-        onInvite={() => undefined}
-        onDecide={decideApplicant}
-        onMessage={openThread}
-        unread={!!openApplicant?.application_id && (unread[openApplicant.application_id] ?? 0) > 0}
-      />
-      <ThreadSheet
-        applicationId={thread?.application_id ?? null}
-        title={thread?.full_name?.trim() || 'Creator'}
-        tint={brandColor}
-        onRead={() => thread?.application_id && useReviewQueue.getState().markRead(thread.application_id)}
-        onClose={() => setThread(null)}
-      />
     </View>
   );
 }

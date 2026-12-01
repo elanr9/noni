@@ -1,6 +1,7 @@
 // Dev only: the marketplace screens with sample data. ?view= picks one:
 // creator (default), listing, offered, sign, invite, applied, profile, admin, applicants, editor.
-// ?sheet=creator|filters|invite|thread opens a sheet on the admin and applied views.
+// ?sheet=creator|filters|invite|thread opens a sheet on the admin and applied views;
+// ?sheet=brief opens the example posts on a campaign page, ?sheet=apply the apply question; ?sheet=explore opens the creator's Explore filter.
 //
 // Creator list states: creator, incomplete, loading, failed, none (no campaigns),
 // mine (&seg=active|applied|past), mine-loading, mine-none.
@@ -13,12 +14,12 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { AdminMarketScreen, type MarketScope } from '../../components/marketplace/AdminMarketScreen';
 import { CreatorSheet, FiltersSheet, InviteSheet } from '../../components/marketplace/AdminSheets';
 import { CreatorMarketScreen } from '../../components/marketplace/CreatorMarketScreen';
-import { ListingEditor, type EditorTab } from '../../components/marketplace/ListingEditor';
+import { ListingEditor, type EditorPart } from '../../components/marketplace/ListingEditor';
 import { ListingScreen } from '../../components/marketplace/ListingScreen';
 import { ThreadSheet } from '../../components/marketplace/MessageThread';
 import { ResumeEditor, type Tab } from '../../components/marketplace/ResumeEditor';
 import { NO_FILTERS, matchesFilters, sortCreators, type CreatorFilters, type CreatorSort, type MarketCreator } from '../../lib/marketplace';
-import { PREVIEW_CAMPAIGNS, PREVIEW_CREATORS, PREVIEW_FEED, PREVIEW_LISTING, PREVIEW_MEMBER, PREVIEW_OFFER_CONTRACT, PREVIEW_RESUME, PREVIEW_TOP_POSTS, previewThread, previewTopPostThumb } from '../../lib/marketplace-preview';
+import { PREVIEW_CAMPAIGNS, PREVIEW_CREATORS, PREVIEW_BRIEFS, PREVIEW_FEED, PREVIEW_LISTING, PREVIEW_MEMBER, PREVIEW_OFFER_CONTRACT, PREVIEW_RESUME, PREVIEW_TOP_POSTS, previewThread, previewTopPostThumb } from '../../lib/marketplace-preview';
 
 export default function Preview() {
   const router = useRouter();
@@ -76,13 +77,16 @@ export default function Preview() {
         initialThread={sheet === 'thread'}
         topPosts={posts === '0' ? [] : PREVIEW_TOP_POSTS}
         topPostThumb={previewTopPostThumb}
+        briefs={sheet === 'nobriefs' ? [] : PREVIEW_BRIEFS}
+        initialBrief={sheet === 'brief'}
+        initialApply={sheet === 'apply'}
         onApply={async () => ({ status: accept ? 'offered' : 'applied', start_date: null })}
         onSign={async () => ({ status: 'accepted', start_date: new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10) })}
       />
     );
   }
-  if (view === 'profile') return <ResumeEditor resume={PREVIEW_RESUME} name="Maya Torres" startTab={(tab as Tab) ?? 'you'} onBack={() => router.back()} onSave={async () => undefined} />;
-  if (view === 'editor') return <ListingEditor listing={PREVIEW_LISTING} companyName="Inkbound AI" startTab={(tab as EditorTab) ?? 'card'} onBack={() => router.back()} onSave={async () => undefined} />;
+  if (view === 'profile') return <ResumeEditor resume={PREVIEW_RESUME} startTab={(tab as Tab) ?? 'you'} onBack={() => router.back()} onSave={async () => undefined} />;
+  if (view === 'editor') return <ListingEditor listing={PREVIEW_LISTING} companyName="Inkbound AI" startPart={tab as EditorPart | undefined} onBack={() => router.back()} onSave={async () => undefined} />;
 
   if (view === 'admin' || view === 'applicants' || view === 'empty') {
     const pool =
@@ -157,6 +161,7 @@ export default function Preview() {
       campaigns={view === 'mine-loading' || view === 'loading' || view === 'failed' ? null : view === 'mine-none' || view === 'none' ? [] : PREVIEW_CAMPAIGNS}
       messageUnread={{ 'a-glow': 1 }}
       initialTab={mineView ? 'mine' : undefined}
+      initialFilterOpen={sheet === 'explore'}
       initialMine={seg === 'applied' || seg === 'past' ? seg : undefined}
       onOpenCampaign={(c) => (c.kind === 'active' ? undefined : go('applied'))}
       onLeave={async () => undefined}

@@ -119,17 +119,58 @@ export function paidBetween(payouts: Payout[], from: Date, to: Date): number {
   }, 0);
 }
 
+/** Where the person's one bank setup stands, whatever companies they create for. */
+export type BankSetup = 'todo' | 'in_review' | 'done';
+
+/** The person's own bank setup row (creator_bank_setup, migration 193), as the app may read it. */
+export type PersonBank = { payout_ready: boolean; mercury_invite_sent_at: string | null };
+
+type PersonBankDb = {
+  from(table: 'creator_bank_setup'): {
+    select(columns: string): {
+      eq(column: 'creator_id', value: string): { maybeSingle(): PromiseLike<{ data: PersonBank | null; error: { code?: string; message?: string } | null }> };
+    };
+  };
+};
+
+/** The person's row, or null when there is none. A table that is not there yet reads as no row. */
+export async function loadPersonBank(creatorId: string): Promise<PersonBank | null> {
+  const { data, error } = await (supabase as unknown as PersonBankDb)
+    .from('creator_bank_setup')
+    .select('payout_ready, mercury_invite_sent_at')
+    .eq('creator_id', creatorId)
+    .maybeSingle();
+  if (error) {
+    if (error.code === '42P01' || error.code === 'PGRST205' || /does not exist|schema cache/i.test(error.message ?? '')) return null;
+    throw new Error(error.message ?? 'Could not load bank setup');
+  }
+  return data ?? null;
+}
+
+/** Done when the person's row or any wallet is ready, in review while a link is out, else to do. */
+export async function loadBankSetup(creatorId: string): Promise<BankSetup> {
+  const [person, wallets] = await Promise.all([
+    loadPersonBank(creatorId),
+    supabase.from('creator_wallets').select('payout_ready, mercury_invite_sent_at').eq('creator_id', creatorId),
+  ]);
+  if (wallets.error) throw wallets.error;
+  const rows = wallets.data ?? [];
+  if (person?.payout_ready || rows.some((w) => w.payout_ready)) return 'done';
+  if (person?.mercury_invite_sent_at || rows.some((w) => !!w.mercury_invite_sent_at)) return 'in_review';
+  return 'todo';
+}
+
 type PayoutSetupResponse = { success?: boolean; already_set_up?: boolean; ready?: boolean; message?: string; error?: string; code?: string };
 
-/** Why bank setup did not start: no campaign yet, legal details missing, or the bank side is down. */
-export type PayoutSetupCode = 'no_campaign' | 'legal_required' | 'unavailable' | 'rejected';
+/** Why bank setup did not start: legal details missing, or the bank side is down. */
+export type PayoutSetupCode = 'legal_required' | 'unavailable' | 'rejected';
 
 export class PayoutSetupError extends Error {
   readonly code: PayoutSetupCode | null;
   constructor(message: string, code?: string | null) {
     super(message);
     this.name = 'PayoutSetupError';
-    this.code = code === 'no_campaign' || code === 'legal_required' || code === 'unavailable' || code === 'rejected' ? code : null;
+    this.code = code === 'legal_required' || code === 'unavailable' || code === 'rejected' ? code : null;
   }
 }
 
@@ -148,7 +189,7 @@ async function invokePayoutFunction(name: 'mercury-create-invite' | 'mercury-ver
 /**
  * Starts bank setup: Mercury emails the creator a secure link to add their
  * bank and tax details. Safe to call again; it sends a fresh link. One setup
- * covers every company the creator works with.
+ * covers every company the creator works with, and needs none of them yet.
  * Resolves with whether the creator is already set up.
  */
 export async function startPayoutSetup(): Promise<{ alreadySetUp: boolean }> {

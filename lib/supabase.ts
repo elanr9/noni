@@ -4,6 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 import { fetch as expoFetch } from 'expo/fetch';
 import { AppState, Platform } from 'react-native';
 
+import { withTimeout } from './fetch-timeout';
 import type { Database } from './types';
 
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
@@ -26,9 +27,11 @@ export const supabase = createClient<Database>(
       // Expo Go / RN fetch can reject HTTPS with "Network request failed";
       // expo/fetch uses a WinterCG-compliant stack that works on device.
       // On web (verification builds only) expo/fetch is unavailable — use the browser's.
-      fetch: (Platform.OS === 'web'
+      // A request that never answers fails after a time limit, so no screen
+      // is left loading forever.
+      fetch: withTimeout((Platform.OS === 'web'
         ? fetch.bind(globalThis)
-        : expoFetch) as typeof fetch,
+        : expoFetch) as typeof fetch),
     },
     auth: {
       storage: AsyncStorage,

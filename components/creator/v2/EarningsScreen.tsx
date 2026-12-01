@@ -14,8 +14,8 @@ import { byViews, chartPoints, firstDate, periodFor, postsBetween, RANGES, scope
 import { TrendChart } from '../../admin/v2/analytics/TrendChart';
 import { LoadError } from './LoadError';
 import { PostFrame } from '../../admin/v2/posts/PostFrame';
-import { CompanyChips } from '../../shared';
-import { Card, Chip, Icon, PillTabs, Press, RootTitle, Row, Screen, Skeleton, TabPane, tap } from '../../v2';
+import { CreatorBar } from './HomeHeader';
+import { Card, Chip, Icon, PillTabs, Press, Row, Screen, Skeleton, TabPane, tap } from '../../v2';
 
 export interface EarningsScreenProps {
   /** Every post of this creator; the pane scopes to live ones. */
@@ -83,14 +83,13 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
 
   return (
     <Screen tabRoot>
+      <CreatorBar />
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 12 }}
         showsVerticalScrollIndicator={false}
         refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.grey4} /> : undefined}
       >
-        <RootTitle title="Earnings" />
-        <CompanyChips style={{ marginBottom: 12 }} />
         {!loaded ? (
           <>
             <Skeleton h={44} />

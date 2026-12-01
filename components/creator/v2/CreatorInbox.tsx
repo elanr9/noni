@@ -4,10 +4,11 @@ import { useFocusEffect, useRouter } from 'expo-router';
 
 import { useAuth } from '../../../lib/auth';
 import { space } from '../../../theme/v2';
+import { HomeHeader } from './HomeHeader';
 import { companyLogoUrl } from '../../../lib/companies-api';
 import { useCompany } from '../../../lib/company-context';
 import { loadCreatorInbox, type CreatorInbox as CreatorInboxData } from '../../../lib/creator-inbox-api';
-import { CompanyChips, inCreatorFilter } from '../../shared';
+import { inCreatorFilter } from '../../shared';
 import { InboxScreen, type InboxData, type InboxDm } from '../../shared/messages';
 import { Screen } from '../../v2';
 import { toast } from '../../v2/Toast';
@@ -22,7 +23,6 @@ export function CreatorInbox() {
   const { creatorCompanies, creatorFilter, enterCompany } = useCompany();
   const meId = profile?.id ?? null;
   const ids = creatorCompanies.map((c) => c.companyId).join(',');
-  const many = creatorCompanies.length > 1;
 
   const [inbox, setInbox] = useState<{ companyId: string; name: string; logo: string | null; inbox: CreatorInboxData }[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -75,21 +75,23 @@ export function CreatorInbox() {
     const dms: InboxDm[] = shown.flatMap(({ companyId, name, logo, inbox: box }) => [
       // The team thread wears the company's logo.
       { id: `team:${companyId}`, kind: 'team' as const, name: `${name} team`, photo: logo, tone: 'blue' as const, online: false, last: box.team.preview, lastAt: box.team.lastMessageAt, unread: box.team.unread },
-      ...box.dms.map((d): InboxDm => ({ id: `dm:${companyId}:${d.chatId}`, kind: 'team', name: many ? `${d.name}, ${name}` : d.name, photo: null, tone: 'pink', online: false, last: d.preview, lastAt: d.lastMessageAt, unread: d.unread })),
+      ...box.dms.map((d): InboxDm => ({ id: `dm:${companyId}:${d.chatId}`, kind: 'team', name: d.name, photo: null, tone: 'pink', online: false, last: d.preview, lastAt: d.lastMessageAt, unread: d.unread })),
     ]);
     return {
       review: null,
       dms: dms.sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? '')),
-      channels: shown.flatMap(({ companyId, name, inbox: box }) =>
-        box.channels.map((c) => ({ id: `${companyId}:${c.chatId}`, name: `${c.isGeneral ? '#general' : `#${c.name}`}${many ? ` ${name}` : ''}`, last: c.preview, lastAt: c.lastMessageAt, unread: c.unread })),
+      channels: shown.flatMap(({ companyId, inbox: box }) =>
+        box.channels.map((c) => ({ id: `${companyId}:${c.chatId}`, name: c.isGeneral ? '#general' : `#${c.name}`, last: c.preview, lastAt: c.lastMessageAt, unread: c.unread })),
       ),
     };
-  }, [inbox, creatorFilter, many]);
+  }, [inbox, creatorFilter]);
 
   if (failed && !inbox) {
     return (
-      <Screen title="Messages" tabRoot>
+      <Screen tabRoot>
         <View style={{ paddingHorizontal: space.screen }}>
+          <HomeHeader />
+          <View style={{ height: 12 }} />
           <LoadError
             title="Could not load messages"
             retrying={retrying}
@@ -122,7 +124,12 @@ export function CreatorInbox() {
         await enterCompany(companyId);
         router.push({ pathname: '/(creator)/channel/[chatId]', params: { chatId } });
       }}
-      top={<CompanyChips style={{ paddingTop: 6 }} />}
+      untitled
+      top={
+        <View style={{ paddingBottom: 12 }}>
+          <HomeHeader />
+        </View>
+      }
     />
   );
 }

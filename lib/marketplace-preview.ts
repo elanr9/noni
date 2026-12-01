@@ -1,5 +1,5 @@
 /** Sample marketplace data for the dev-preview routes. Never imported by a real screen. */
-import { DEFAULT_TERMS, type CreatorCampaign, type CreatorResume, type FeedListing, type Listing, type MarketCreator, type ThreadMessage, type TopPost } from './marketplace';
+import { DEFAULT_TERMS, type CreatorCampaign, type CreatorResume, type FeedListing, type Listing, type ListingBrief, type MarketCreator, type ThreadMessage, type TopPost } from './marketplace';
 
 const CONTRACT = `1. The work. The Creator makes short videos and posts for the Company from the briefs in Noni and posts them on the Creator's own accounts. The target is 2 to 3 posts a day. The first post is due within 3 days of signing.
 
@@ -75,6 +75,9 @@ export const PREVIEW_FEED: FeedListing[] = [
     id: 'l1',
     company_name: 'Inkbound AI',
     company_website: 'www.inkbound.ai',
+    company_tiktok: 'inkbound.ai',
+    company_instagram: 'inkboundai',
+    brief_count: 4,
     title: 'Study creators for Inkbound',
     tagline: 'Make videos about the app that turns your notes into essays you actually understand.',
     about: 'Inkbound is a writing app for students. You paste your notes, it helps you outline, draft and cite. 40,000 students use it every week.',
@@ -295,8 +298,18 @@ export const PREVIEW_LISTING: Listing = {
   contract_version: 1,
   opened_at: day(6),
   brand_color: '#6D4AE0',
+  website: 'www.inkbound.ai',
+  tiktok: 'inkbound.ai',
+  instagram: null,
   ...DEFAULT_TERMS,
 };
+
+/** The company's outlines, as the campaign page shows them. */
+export const PREVIEW_BRIEFS: ListingBrief[] = [
+  { title: 'The essay I wrote in one night', type: 'Talking Head', notes: 'Video on the night you wrote a whole essay and how you did it' },
+  { title: 'Three study apps I actually use', type: 'Slideshow', notes: 'Slideshow on the 3 study apps you open every day' },
+  { title: 'My notes before and after', type: 'Talking Head', notes: null },
+];
 
 function creator(over: Partial<MarketCreator> & Pick<MarketCreator, 'creator_id' | 'full_name'>): MarketCreator {
   return {

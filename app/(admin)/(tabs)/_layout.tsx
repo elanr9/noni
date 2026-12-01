@@ -1,19 +1,25 @@
 import { useCallback, useEffect, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Tabs, useFocusEffect, useRouter } from 'expo-router';
+import { AppState } from 'react-native';
 
 import { TabBar, type TabBarEntry } from '../../../components/v2';
-import { countWaitingForReview } from '../../../lib/admin-api';
 import { reviewTotal, useReviewQueue } from '../../../lib/admin-review-queue';
 import { useAuth } from '../../../lib/auth';
 import { useCompany } from '../../../lib/company-context';
 import { unreadDmCount } from '../../../lib/inbox-api';
+import { attachForegroundPush } from '../../../lib/notifications';
 import { useSetupGate, useShowManagerSetup } from '../../../lib/setup';
+import { supabase } from '../../../lib/supabase';
 import { color, screenTransition } from '../../../theme/v2';
 
 // v2 shell: Analytics, Briefs, the Create button, Review, Messages. Always the
 // same five, except Review: it is Setup until the manager's setup list is
 // done. Market stays in the folder, hidden from the bar.
 const POLL_MS = 45_000;
+
+/** The last Review count seen for a company, so the badge is there on the first frame of the next open. */
+const countKey = (companyId: string) => `review-count:${companyId}`;
 
 const ADMIN_ENTRIES: TabBarEntry[] = [
   { kind: 'route', name: 'analytics', icon: 'bar_chart', label: 'Analytics' },
@@ -32,24 +38,64 @@ export default function AdminTabsLayout() {
   const { elsewhereTotal } = useCompany();
   const router = useRouter();
   const [unreadCount, setUnreadCount] = useState(0);
-  const [polledWaiting, setPolledWaiting] = useState(0);
+  const [last, setLast] = useState<{ companyId: string; count: number } | null>(null);
 
   const companyId = profile?.active_company_id;
   const meId = profile?.id;
 
-  // The Review store is the truth once it has loaded this company (it drops
-  // approved items at once); the poll covers the time before that.
+  // The Review store is the one count: posts, songs, accounts and applicants.
+  // The tab bar loads it itself, so the badge never waits for the Review tab
+  // to be opened. Until the first read lands, the last count seen shows.
   const storeWaiting = useReviewQueue((s) => (s.companyId === companyId && s.status === 'ready' ? reviewTotal(s) : null));
-  const waitingCount = storeWaiting ?? polledWaiting;
+  const waitingCount = storeWaiting ?? (last && last.companyId === companyId ? last.count : 0);
+
+  useEffect(() => {
+    if (!companyId) return;
+    let live = true;
+    void AsyncStorage.getItem(countKey(companyId))
+      .then((raw) => {
+        if (live && raw) setLast((now) => (now?.companyId === companyId ? now : { companyId, count: Number(raw) || 0 }));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [companyId]);
+
+  useEffect(() => {
+    if (!companyId || storeWaiting === null) return;
+    void AsyncStorage.setItem(countKey(companyId), String(storeWaiting))
+      .catch(() => undefined)
+      .then(() => setLast({ companyId, count: storeWaiting }));
+  }, [companyId, storeWaiting]);
+
+  // Read on open, and again the moment anything changes: a row moves on the
+  // server (company_activity), a push lands, or the app comes back to the front.
+  useEffect(() => {
+    if (!companyId) return;
+    const reload = () => void useReviewQueue.getState().load(companyId, { quiet: true, again: true });
+    reload();
+    const channel = supabase
+      .channel(`review-badge-${companyId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'company_activity', filter: `company_id=eq.${companyId}` }, reload)
+      .subscribe();
+    const app = AppState.addEventListener('change', (state) => {
+      if (state === 'active') reload();
+    });
+    const detachPush = attachForegroundPush(reload);
+    return () => {
+      void supabase.removeChannel(channel);
+      app.remove();
+      detachPush();
+    };
+  }, [companyId]);
 
   useFocusEffect(
     useCallback(() => {
       if (companyId === undefined || meId === undefined) return;
       const read = () => {
         void unreadDmCount(companyId, meId).then(setUnreadCount).catch(() => undefined);
-        void countWaitingForReview(companyId).then(setPolledWaiting).catch(() => undefined);
-        const q = useReviewQueue.getState();
-        if (q.companyId === companyId && q.status === 'ready') void q.load(companyId, { quiet: true });
+        void useReviewQueue.getState().load(companyId, { quiet: true });
       };
       read();
       const timer = setInterval(read, POLL_MS);

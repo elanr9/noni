@@ -21,6 +21,7 @@ import {
   type MercuryInvite,
   type MercuryInviteList,
 } from '../_shared/mercury.ts';
+import { isMissingTable, mirrorBankSetup } from '../_shared/bank-setup.ts';
 import { sendMercuryReminderEmail } from '../_shared/mercury-emails.ts';
 
 const SWEEP_WEEKDAY = 'Sat';
@@ -32,11 +33,84 @@ const MAX_PAGES = 20;
 const PAGE_SIZE = 1000;
 
 type PendingWallet = {
-  id: string;
-  company_id: string;
+  /** Null when the invite is held on the person row (creator_bank_setup). */
+  id: string | null;
   creator_id: string;
   mercury_invite_id: string;
 };
+
+type DoneSetup = {
+  creator_id: string;
+  mercury_recipient_id: string;
+  mercury_w9_status: string | null;
+  mercury_onboarded_at: string | null;
+};
+
+/**
+ * A setup finished before joining covers every company joined since: give the
+ * wallet of each company the person creates for the same recipient, so the
+ * Sunday run pays them without the app being opened. Test companies are left
+ * to their placeholder.
+ */
+async function carryFinished(admin: ReturnType<typeof adminClient>): Promise<Record<string, unknown>> {
+  const { data: doneRows, error } = await admin
+    .from('creator_bank_setup')
+    .select('creator_id, mercury_recipient_id, mercury_w9_status, mercury_onboarded_at')
+    .eq('payout_ready', true)
+    .eq('payout_rail', 'mercury')
+    .not('mercury_recipient_id', 'is', null);
+  if (error) {
+    if (isMissingTable(error)) return { carried: 0 };
+    throw error;
+  }
+  const done = new Map(((doneRows ?? []) as DoneSetup[]).map((r) => [r.creator_id, r]));
+  if (done.size === 0) return { carried: 0 };
+  const ids = [...done.keys()];
+
+  const [members, wallets] = await Promise.all([
+    admin
+      .from('company_members')
+      .select('company_id, profile_id, role, can_create, companies!inner(payout_test_mode)')
+      .in('profile_id', ids)
+      .is('removed_at', null),
+    admin.from('creator_wallets').select('company_id, creator_id').in('creator_id', ids).eq('payout_ready', true),
+  ]);
+  if (members.error) throw members.error;
+  if (wallets.error) throw wallets.error;
+  const ready = new Set((wallets.data ?? []).map((w) => `${w.company_id}:${w.creator_id}`));
+
+  const rows = ((members.data ?? []) as unknown as {
+    company_id: string;
+    profile_id: string;
+    role: string;
+    can_create: boolean | null;
+    companies: { payout_test_mode: boolean | null } | { payout_test_mode: boolean | null }[] | null;
+  }[])
+    .filter((m) => m.role === 'creator' || m.can_create === true)
+    .filter((m) => {
+      const company = Array.isArray(m.companies) ? m.companies[0] : m.companies;
+      return company?.payout_test_mode !== true;
+    })
+    .filter((m) => !ready.has(`${m.company_id}:${m.profile_id}`))
+    .map((m) => {
+      const setup = done.get(m.profile_id) as DoneSetup;
+      return {
+        company_id: m.company_id,
+        creator_id: m.profile_id,
+        payout_ready: true,
+        payout_rail: 'mercury',
+        mercury_recipient_id: setup.mercury_recipient_id,
+        mercury_invite_status: 'completed',
+        mercury_w9_status: setup.mercury_w9_status ?? 'none',
+        mercury_onboarded_at: setup.mercury_onboarded_at ?? new Date().toISOString(),
+        mercury_onboarding_url: null,
+      };
+    });
+  if (rows.length === 0) return { carried: 0 };
+  const { error: upsertError } = await admin.from('creator_wallets').upsert(rows, { onConflict: 'company_id,creator_id' });
+  if (upsertError) throw upsertError;
+  return { carried: rows.length };
+}
 
 /**
  * Walk Mercury's completed invites and flip any wallet still marked 'created'.
@@ -50,14 +124,24 @@ async function sweepCompleted(
 ): Promise<Record<string, unknown>> {
   const { data: pendingRows, error } = await admin
     .from('creator_wallets')
-    .select('id, company_id, creator_id, mercury_invite_id')
+    .select('id, creator_id, mercury_invite_id')
     .eq('mercury_invite_status', 'created')
     .not('mercury_invite_id', 'is', null);
   if (error) throw error;
+  // Invites held on the person row: creators who set up before any campaign.
+  const { data: personRows, error: personError } = await admin
+    .from('creator_bank_setup')
+    .select('creator_id, mercury_invite_id')
+    .eq('mercury_invite_status', 'created')
+    .not('mercury_invite_id', 'is', null);
+  if (personError && !isMissingTable(personError)) throw personError;
 
   const pending = new Map<string, PendingWallet>();
   for (const w of (pendingRows ?? []) as PendingWallet[]) {
     pending.set(w.mercury_invite_id, w);
+  }
+  for (const p of (personRows ?? []) as { creator_id: string; mercury_invite_id: string }[]) {
+    pending.set(p.mercury_invite_id, { id: null, creator_id: p.creator_id, mercury_invite_id: p.mercury_invite_id });
   }
   if (pending.size === 0) {
     return { swept: 0, pending_before: 0, pages: 0, capped: false };
@@ -96,40 +180,42 @@ async function sweepCompleted(
   for (const invite of matched) {
     const wallet = pending.get(invite.id);
     if (!wallet) continue;
-    const { error: updateError } = await admin
-      .from('creator_wallets')
-      .update({
-        mercury_invite_status: 'completed',
-        mercury_recipient_id: invite.recipientId,
-        mercury_onboarded_at: new Date().toISOString(),
-        payout_ready: true,
-        payout_rail: 'mercury',
-        mercury_onboarding_url: null,
-      })
-      .eq('id', wallet.id)
-      // Do not clobber a wallet the app already verified between our read and
-      // this write.
-      .eq('mercury_invite_status', 'created');
+    const done = {
+      mercury_invite_status: 'completed',
+      mercury_recipient_id: invite.recipientId,
+      mercury_onboarded_at: new Date().toISOString(),
+      payout_ready: true,
+      payout_rail: 'mercury',
+      mercury_onboarding_url: null,
+    };
+    // Do not clobber a row the app already verified between our read and
+    // this write.
+    const { error: updateError } = wallet.id
+      ? await admin.from('creator_wallets').update(done).eq('id', wallet.id).eq('mercury_invite_status', 'created')
+      : await admin
+          .from('creator_bank_setup')
+          .update({ ...done, updated_at: done.mercury_onboarded_at })
+          .eq('creator_id', wallet.creator_id)
+          .eq('mercury_invite_status', 'created');
     if (updateError) {
       failures.push(`${wallet.creator_id}: ${updateError.message}`);
       continue;
     }
     swept += 1;
+    // A setup finished through a wallet is the person's too, for companies
+    // joined later.
+    if (wallet.id) {
+      try {
+        await mirrorBankSetup(admin, wallet.creator_id, done);
+      } catch (e) {
+        failures.push(`${wallet.creator_id} (person row): ${e instanceof Error ? e.message : ((e as { message?: string })?.message ?? 'failed')}`);
+      }
+    }
     // One bank account covers every company the creator works with: carry it
     // to their other wallets that are still waiting.
-    const { error: othersError } = await admin
-      .from('creator_wallets')
-      .update({
-        mercury_invite_status: 'completed',
-        mercury_recipient_id: invite.recipientId,
-        mercury_onboarded_at: new Date().toISOString(),
-        payout_ready: true,
-        payout_rail: 'mercury',
-        mercury_onboarding_url: null,
-      })
-      .eq('creator_id', wallet.creator_id)
-      .eq('payout_ready', false)
-      .neq('id', wallet.id);
+    let others = admin.from('creator_wallets').update(done).eq('creator_id', wallet.creator_id).eq('payout_ready', false);
+    if (wallet.id) others = others.neq('id', wallet.id);
+    const { error: othersError } = await others;
     if (othersError) failures.push(`${wallet.creator_id} (other companies): ${othersError.message}`);
   }
 
@@ -159,10 +245,23 @@ async function sendReminders(
     .is('mercury_invite_reminder_sent_at', null)
     .not('mercury_onboarding_url', 'is', null);
   if (error) throw error;
+  // The same nudge for an invite held on the person row.
+  const { data: stalePeople, error: peopleError } = await admin
+    .from('creator_bank_setup')
+    .select('creator_id, mercury_onboarding_url')
+    .eq('mercury_invite_status', 'created')
+    .lt('mercury_invite_sent_at', cutoff)
+    .is('mercury_invite_reminder_sent_at', null)
+    .not('mercury_onboarding_url', 'is', null);
+  if (peopleError && !isMissingTable(peopleError)) throw peopleError;
+  const candidates: { id: string | null; creator_id: string; mercury_onboarding_url: string }[] = [
+    ...((stale ?? []) as { id: string; creator_id: string; mercury_onboarding_url: string }[]),
+    ...((stalePeople ?? []) as { creator_id: string; mercury_onboarding_url: string }[]).map((p) => ({ id: null, ...p })),
+  ];
 
   let sent = 0;
   const failures: string[] = [];
-  for (const wallet of stale ?? []) {
+  for (const wallet of candidates) {
     try {
       const email = await getCreatorEmail(admin, wallet.creator_id as string);
       const { data: profile } = await admin
@@ -179,10 +278,10 @@ async function sendReminders(
 
       // Stamped only after a successful send, so a Resend outage retries next
       // week rather than silently burning the one reminder a creator gets.
-      const { error: stampError } = await admin
-        .from('creator_wallets')
-        .update({ mercury_invite_reminder_sent_at: new Date().toISOString() })
-        .eq('id', wallet.id);
+      const stamp = { mercury_invite_reminder_sent_at: new Date().toISOString() };
+      const { error: stampError } = wallet.id
+        ? await admin.from('creator_wallets').update(stamp).eq('id', wallet.id)
+        : await admin.from('creator_bank_setup').update(stamp).eq('creator_id', wallet.creator_id);
       if (stampError) throw stampError;
       sent += 1;
     } catch (e) {
@@ -192,7 +291,7 @@ async function sendReminders(
     }
   }
 
-  return { reminders_sent: sent, candidates: (stale ?? []).length, ...(failures.length ? { failures } : {}) };
+  return { reminders_sent: sent, candidates: candidates.length, ...(failures.length ? { failures } : {}) };
 }
 
 Deno.serve(async (req) => {
@@ -229,9 +328,19 @@ Deno.serve(async (req) => {
       sweep = { error: message };
     }
 
+    // After the sweep, so a setup it just finished is carried the same run.
+    let carry: Record<string, unknown>;
+    try {
+      carry = await carryFinished(admin);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : ((e as { message?: string } | null)?.message ?? 'carry failed');
+      console.error('mercury-onboarding-sweep carry', message);
+      carry = { error: message };
+    }
+
     const reminders = await sendReminders(admin);
 
-    return jsonResponse({ et_date: et.date, sweep, reminders });
+    return jsonResponse({ et_date: et.date, sweep, carry, reminders });
   } catch (e) {
     const message = e instanceof Error ? e.message : 'mercury-onboarding-sweep failed';
     console.error('mercury-onboarding-sweep', message);

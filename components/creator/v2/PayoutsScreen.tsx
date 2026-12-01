@@ -1,18 +1,18 @@
-// Payouts (behind the Earnings row): what may be paid out and when, the steps
-// to a connected bank, and the history of payouts and credits. One bank setup
-// covers every company the creator works with.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+// Payouts (behind the Earnings row), built like a wallet: the money that is
+// theirs, big, with when it lands; one button to connect a bank while there is
+// none; then every payout and credit. Steps that are done are never shown, and
+// connecting a bank is its own short flow (BankSetupScreen). One bank covers
+// every company the creator works with.
+import { useEffect, useRef, type ReactNode } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import Animated, { FadeIn } from 'react-native-reanimated';
-import * as WebBrowser from 'expo-web-browser';
 
-import { checkPayoutSetup, payoutStatus, payoutStatusLabel, PayoutSetupError, startPayoutSetup, type PayoutSummary } from '../../../lib/payouts-api';
+import { payoutStatus, payoutStatusLabel, type PayoutSummary } from '../../../lib/payouts-api';
 import { money, shortDate } from '../../../lib/v2-format';
 import { ledgerKindLabel, type WalletLedgerRow } from '../../../lib/wallet-api';
-import { color, editor, radius, shadow, space, text, tone as tones, type Tone } from '../../../theme/v2';
-import { Button, Chip, Icon, Label, Press, Screen, Skeleton, type IconName } from '../../v2';
-import { toast } from '../../v2/Toast';
+import { color, radius } from '../../../theme/v2';
+import { Icon, Press, Screen, Skeleton, type IconName } from '../../v2';
 import { LoadError } from './LoadError';
 
 export interface PayoutsScreenProps {
@@ -25,9 +25,10 @@ export interface PayoutsScreenProps {
   /** Legal details are on file (migration 181). Payout setup waits for them. */
   legalReady?: boolean;
   onLegal?: () => void;
-  /** Not in a campaign yet: the bank step opens once they are. */
+  /** Not in a campaign yet. Kept for callers; the screen reads the same either way. */
   noCampaign?: boolean;
-  onCampaigns?: () => void;
+  /** Opens the bank setup flow. */
+  onBank?: () => void;
   onBack: () => void;
 }
 
@@ -40,82 +41,36 @@ export function nextPayoutLabel(now = new Date()): string {
   return `${WEEKDAYS[d.getDay()]}, ${shortDate(d)}`;
 }
 
-function HeroStat({ label, value }: { label: string; value: string }) {
+/** One figure beside another under the balance. */
+function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <View style={{ flex: 1, minWidth: 0, borderRadius: 12, backgroundColor: editor.w16, paddingVertical: 10, paddingHorizontal: 12 }}>
-      <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, fontWeight: '600', color: color.white, opacity: 0.85 }}>{label}</Text>
-      <Text numberOfLines={1} style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: color.white, fontVariant: ['tabular-nums'] }}>{value}</Text>
+    <View style={{ flex: 1, minWidth: 0, borderRadius: 20, backgroundColor: color.grey1, paddingVertical: 16, paddingHorizontal: 18, gap: 4 }}>
+      <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: '600', color: color.grey4 }}>{label}</Text>
+      <Text numberOfLines={1} style={{ fontSize: 24, lineHeight: 29, fontWeight: '800', letterSpacing: -0.6, color: color.ink, fontVariant: ['tabular-nums'] }}>{value}</Text>
     </View>
   );
 }
 
-const TILE = 48;
-
-/** One step to a connected bank, drawn like the setup list: a picture, a title, one line, and what to do. */
-function Step({ icon, tone, title, body, state, action, onPress, children }: {
-  icon: IconName;
-  tone: Tone;
-  title: string;
-  body: string;
-  state: 'done' | 'next' | 'waiting' | 'locked';
-  /** The word on the blue pill of the step to do now. */
-  action?: string;
-  onPress?: () => void;
-  children?: ReactNode;
-}) {
-  const t = tones[tone];
-  const done = state === 'done';
-  const locked = state === 'locked';
+/** One payout or credit: what it was and when on the left, the amount on the right, its state under the amount when it is not simply paid. */
+function HistoryRow({ icon, title, date, amount, state, good, last }: { icon: IconName; title: string; date: string; amount: string; state?: ReactNode; good?: boolean; last: boolean }) {
   return (
-    <View style={{ marginBottom: space.cardGap, borderRadius: radius.card, backgroundColor: color.card, ...shadow.card }}>
-      <Press
-        accessibilityRole="button"
-        accessibilityLabel={`${title}, ${done ? 'done' : locked ? 'locked' : state === 'waiting' ? 'waiting' : 'to do'}`}
-        disabled={done || locked || !onPress}
-        onPress={onPress}
-        style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14 }}
-      >
-        <View style={{ width: TILE, height: TILE, borderRadius: 14, backgroundColor: done ? color.greenTint : locked ? color.grey1 : t.tint, alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name={done ? 'check' : icon} size={done ? 26 : 24} weight={done ? 700 : undefined} color={done ? color.green : locked ? color.grey3 : t.fg} />
-        </View>
-        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.2, color: locked || done ? color.grey4 : color.ink }}>{title}</Text>
-          <Text style={{ fontSize: 14, lineHeight: 19, fontWeight: '500', color: locked ? color.grey3 : color.grey4 }}>{done ? 'Done' : body}</Text>
-        </View>
-        {done ? null : locked ? (
-          <Icon name="lock" size={18} color={color.grey3} />
-        ) : state === 'waiting' ? (
-          <Icon name="mail" size={22} color={color.amber} />
-        ) : action ? (
-          <View style={{ height: 34, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ fontSize: 15, fontWeight: '700', color: color.white }}>{action}</Text>
-          </View>
-        ) : null}
-      </Press>
-      {children ? <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 14, paddingBottom: 14 }}>{children}</View> : null}
-    </View>
-  );
-}
-
-function HistoryRow({ icon, tone, title, date, amount, chip, last }: { icon: IconName; tone: Tone; title: string; date: string; amount: string; chip?: ReactNode; last: boolean }) {
-  const t = tones[tone];
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: last ? 0 : 1, borderBottomColor: color.grey1 }}>
-      <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: t.tint, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name={icon} size={20} color={t.fg} />
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 68, borderBottomWidth: last ? 0 : 1, borderBottomColor: color.grey1 }}>
+      <View style={{ width: 44, height: 44, borderRadius: radius.pill, backgroundColor: color.grey1, alignItems: 'center', justifyContent: 'center' }}>
+        <Icon name={icon} size={22} color={color.ink} />
       </View>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text numberOfLines={1} style={text.row}>{title}</Text>
-        {date ? <Text style={text.meta}>{date}</Text> : null}
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text numberOfLines={1} style={{ fontSize: 17, fontWeight: '700', letterSpacing: -0.2, color: color.ink }}>{title}</Text>
+        {date ? <Text style={{ fontSize: 14, fontWeight: '500', color: color.grey4 }}>{date}</Text> : null}
       </View>
-      {chip}
-      <Text style={[text.row, { fontWeight: '700', fontVariant: ['tabular-nums'], color: tone === 'green' && !chip ? color.green : color.ink }]}>{amount}</Text>
+      <View style={{ alignItems: 'flex-end', gap: 2 }}>
+        <Text style={{ fontSize: 17, fontWeight: '800', letterSpacing: -0.2, color: good ? color.green : color.ink, fontVariant: ['tabular-nums'] }}>{amount}</Text>
+        {state}
+      </View>
     </View>
   );
 }
 
-export function PayoutsScreen({ summary, ledger, failed = false, refreshing = false, onRefresh, legalReady = true, onLegal, noCampaign = false, onCampaigns, onBack }: PayoutsScreenProps) {
-  const [busy, setBusy] = useState<'start' | 'check' | null>(null);
+export function PayoutsScreen({ summary, ledger, failed = false, refreshing = false, onRefresh, legalReady = true, onLegal, onBank, onBack }: PayoutsScreenProps) {
   const wallet = summary?.wallet;
   const ready = !!wallet?.payout_ready;
   const linkSent = !!wallet && !ready && (!!wallet.mercury_invite_sent_at || !!wallet.mercury_onboarding_url);
@@ -128,57 +83,17 @@ export function PayoutsScreen({ summary, ledger, failed = false, refreshing = fa
     wasReady.current = ready;
   }, [summary, ready]);
 
-  // Mercury emails the creator a secure link; the app starts it and confirms it.
-  const start = async () => {
-    setBusy('start');
-    try {
-      const { alreadySetUp } = await startPayoutSetup();
-      toast.success(alreadySetUp ? 'Bank connected' : 'Link sent to your email');
-      onRefresh?.();
-    } catch (e) {
-      const code = e instanceof PayoutSetupError ? e.code : null;
-      if (code === 'legal_required' && onLegal) onLegal();
-      else if (code === 'no_campaign' && onCampaigns) onCampaigns();
-      else toast.error(e instanceof Error && e.message ? e.message : 'Could not start bank setup', { label: 'Retry', onPress: () => void start() });
-    } finally {
-      setBusy(null);
-    }
-  };
-  const openLink = async () => {
-    const url = wallet?.mercury_onboarding_url;
-    if (!url) return void start();
-    try {
-      await WebBrowser.openBrowserAsync(url);
-    } catch {
-      toast.error('Could not open bank setup', { label: 'Retry', onPress: () => void openLink() });
-    }
-  };
-  const check = async () => {
-    setBusy('check');
-    try {
-      const res = await checkPayoutSetup();
-      if (res.ready) toast.success('Bank connected');
-      else toast.show(res.message);
-      onRefresh?.();
-    } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : 'Could not check your setup', { label: 'Retry', onPress: () => void check() });
-    } finally {
-      setBusy(null);
-    }
-  };
-
   const credits = ledger.filter((r) => r.amount_cents > 0 && !r.kind.startsWith('payout')).slice(0, 10);
   const payouts = summary?.payouts ?? [];
   const rows = payouts.length + credits.length;
-  // The steps in order; the first one not done is the one to do now.
-  const bankOpen = legalReady && !noCampaign;
-  const stepsDone = (legalReady ? 1 : 0) + (noCampaign ? 0 : 1);
+  // One thing to do while there is no bank: legal details first when they are missing, else straight into the bank flow.
+  const connect = legalReady ? onBank : onLegal;
 
   return (
-    <Screen back={onBack} title="Payouts">
+    <Screen back={onBack} title="Payouts" white>
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 24 }}
+        contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 4, paddingBottom: 32 }}
         showsVerticalScrollIndicator={false}
         alwaysBounceVertical={!!onRefresh}
         refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.grey4} /> : undefined}
@@ -193,109 +108,56 @@ export function PayoutsScreen({ summary, ledger, failed = false, refreshing = fa
           </>
         ) : (
           <Animated.View entering={FadeIn.duration(220)}>
-            <View style={{ borderRadius: radius.card, backgroundColor: color.blue, padding: 16, marginBottom: space.cardGap }}>
-              <Text style={{ fontSize: 13, lineHeight: 18, fontWeight: '600', color: color.white, opacity: 0.85 }}>Payout allowed</Text>
-              <Text style={{ fontSize: 48, lineHeight: 54, fontWeight: '800', letterSpacing: -1.5, color: color.white, fontVariant: ['tabular-nums'] }}>{money(summary.wallet.available_cents)}</Text>
-              <View style={{ flexDirection: 'row', gap: 8, marginTop: 14 }}>
-                <HeroStat label="Next payout" value={nextPayoutLabel()} />
-                <HeroStat label="On the way" value={money(summary.wallet.pending_cents)} />
-                <HeroStat label="Paid out" value={money(summary.paidCents)} />
+            <View style={{ alignItems: 'center', paddingTop: 20, paddingBottom: 28 }}>
+              <Text style={{ fontSize: 16, fontWeight: '600', color: color.grey4 }}>Ready to pay out</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit style={{ marginTop: 4, fontSize: 72, lineHeight: 80, fontWeight: '800', letterSpacing: -3, color: color.ink, fontVariant: ['tabular-nums'] }}>{money(summary.wallet.available_cents)}</Text>
+              <View style={{ marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 6, height: 36, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: ready ? color.greenTint : color.grey1 }}>
+                <Icon name={ready ? 'check_circle' : 'schedule'} size={18} color={ready ? color.green : color.grey4} />
+                <Text style={{ fontSize: 15, fontWeight: '700', letterSpacing: -0.2, color: ready ? color.green : color.grey4 }}>{`Next payout ${nextPayoutLabel()}`}</Text>
               </View>
             </View>
 
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Stat label="On the way" value={money(summary.wallet.pending_cents)} />
+              <Stat label="Paid out" value={money(summary.paidCents)} />
+            </View>
+
             {ready ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14, marginBottom: space.cardGap, borderRadius: radius.card, backgroundColor: color.card, ...shadow.card }}>
-                <View style={{ width: TILE, height: TILE, borderRadius: 14, backgroundColor: color.greenTint, alignItems: 'center', justifyContent: 'center' }}>
-                  <Icon name="check" size={26} weight={700} color={color.green} />
-                </View>
-                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                  <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.2, color: color.ink }}>Bank connected</Text>
-                  <Text style={{ fontSize: 14, lineHeight: 19, fontWeight: '500', color: color.grey4 }}>Paid every Sunday</Text>
-                </View>
-                <Chip tone="green" label="Ready" style={{ alignSelf: 'center' }} />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, height: 72, marginTop: 10, paddingHorizontal: 18, borderRadius: 20, backgroundColor: color.grey1 }}>
+                <Icon name="account_balance" size={26} color={color.ink} />
+                <Text style={{ flex: 1, fontSize: 17, fontWeight: '700', letterSpacing: -0.2, color: color.ink }}>Bank connected</Text>
+                <Icon name="check_circle" size={24} color={color.green} />
               </View>
             ) : (
-              <>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8, marginBottom: 8, marginLeft: 4 }}>
-                  <Label>Get paid</Label>
-                  <Chip small label={`${stepsDone} of 3`} />
-                </View>
-                <Step
-                  icon="badge"
-                  tone="amber"
-                  title="Add legal details"
-                  body="Asked once, so you can be paid"
-                  state={legalReady ? 'done' : 'next'}
-                  action="Start"
-                  onPress={onLegal}
-                />
-                <Step
-                  icon="storefront"
-                  tone="blue"
-                  title={noCampaign ? 'Apply for your first campaign' : 'Join a campaign'}
-                  body="Pick a brand you like"
-                  state={!noCampaign ? 'done' : legalReady ? 'next' : 'locked'}
-                  action="Browse"
-                  onPress={onCampaigns}
-                />
-                <Step
-                  icon="payments"
-                  tone="green"
-                  title="Connect your bank"
-                  body={linkSent ? 'Open the link in your email' : 'Where your pay is sent'}
-                  state={!bankOpen ? 'locked' : linkSent ? 'waiting' : 'next'}
-                  action={busy === 'start' ? 'Sending' : 'Start'}
-                  onPress={busy || (linkSent && !wallet?.mercury_onboarding_url) ? undefined : () => void (linkSent ? openLink() : start())}
-                >
-                  {bankOpen && linkSent ? (
-                    <>
-                      <Button variant="quiet" label={busy === 'start' ? 'Sending' : 'Send again'} onPress={() => void start()} disabled={busy !== null} />
-                      <Button label={busy === 'check' ? 'Checking' : 'I finished'} onPress={() => void check()} disabled={busy !== null} />
-                    </>
-                  ) : null}
-                </Step>
-              </>
+              <Press accessibilityRole="button" accessibilityLabel={linkSent ? 'Finish bank setup' : 'Connect your bank'} onPress={connect} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, height: 60, marginTop: 14, borderRadius: 20, backgroundColor: color.blue }}>
+                <Icon name="account_balance" size={22} color={color.white} />
+                <Text style={{ fontSize: 18, fontWeight: '700', letterSpacing: -0.3, color: color.white }}>{linkSent ? 'Finish bank setup' : 'Connect your bank'}</Text>
+              </Press>
             )}
 
-            <Label style={{ marginTop: 8, marginBottom: 8, marginLeft: 4 }}>History</Label>
-            {rows === 0 ? (
-              <View style={{ alignItems: 'center', gap: 10, paddingVertical: 28, borderRadius: radius.card, backgroundColor: color.card, ...shadow.card }}>
-                <View style={{ width: TILE, height: TILE, borderRadius: 14, backgroundColor: color.grey1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Icon name="schedule" size={24} color={color.grey3} />
-                </View>
-                <Text style={[text.row, { color: color.grey4 }]}>No payouts yet</Text>
-              </View>
-            ) : (
-              <View style={{ paddingVertical: 4, paddingHorizontal: 14, borderRadius: radius.card, backgroundColor: color.card, ...shadow.card }}>
+            {rows > 0 ? (
+              <>
+                <Text style={{ marginTop: 32, marginBottom: 4, fontSize: 22, fontWeight: '800', letterSpacing: -0.5, color: color.ink }}>History</Text>
                 {payouts.map((p, i) => {
                   const s = payoutStatus(p);
                   const at = p.completed_at ?? p.created_at;
                   return (
                     <HistoryRow
                       key={p.id}
-                      icon="payments"
-                      tone={s === 'paid' ? 'green' : s === 'failed' ? 'amber' : 'blue'}
+                      icon="account_balance"
                       title="Payout"
                       date={at ? shortDate(new Date(at)) : ''}
                       amount={money(p.amount_cents)}
-                      chip={<Chip tone={s === 'paid' ? 'green' : s === 'failed' ? 'amber' : 'blue'} small label={payoutStatusLabel(s)} style={{ alignSelf: 'center' }} />}
+                      state={s === 'paid' ? undefined : <Text style={{ fontSize: 13, fontWeight: '700', color: s === 'failed' ? color.amber : color.blueDeep }}>{payoutStatusLabel(s)}</Text>}
                       last={i === rows - 1}
                     />
                   );
                 })}
                 {credits.map((r, i) => (
-                  <HistoryRow
-                    key={r.id}
-                    icon="paid"
-                    tone="green"
-                    title={r.note?.trim() || ledgerKindLabel(r.kind)}
-                    date={r.created_at ? shortDate(new Date(r.created_at)) : ''}
-                    amount={`+${money(r.amount_cents)}`}
-                    last={payouts.length + i === rows - 1}
-                  />
+                  <HistoryRow key={r.id} icon="paid" title={r.note?.trim() || ledgerKindLabel(r.kind)} date={r.created_at ? shortDate(new Date(r.created_at)) : ''} amount={`+${money(r.amount_cents)}`} good last={payouts.length + i === rows - 1} />
                 ))}
-              </View>
-            )}
+              </>
+            ) : null}
           </Animated.View>
         )}
       </ScrollView>

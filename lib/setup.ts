@@ -1,3 +1,4 @@
+import { loadBankSetup } from './payouts-api';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
 import { create } from 'zustand';
@@ -56,11 +57,17 @@ export type SetupState = {
   agreement: SetupStepStatus | null;
   /** The campaign the agreement belongs to, for the signing screen. */
   listingId: string | null;
-  /** Step 1: creator_accounts row exists (handles + screenshots saved). */
+  /** The call with the Noni team, booked once for every campaign. */
+  call: SetupStepStatus;
+  /** They made this campaign's new accounts (their word for it, from the guide). */
+  made: SetupStepStatus;
+  /** They warmed those accounts up (their word for it, from the guide). */
+  warmed: SetupStepStatus;
+  /** A creator_accounts row exists: something was sent, or an older draft was saved. */
   accounts: SetupStepStatus;
-  /** Step 2: both socials linked through Upload-Post. */
+  /** Both socials linked through Upload-Post. */
   connect: SetupStepStatus;
-  /** Step 3: warm-up proof; pending = in review, approved = done. */
+  /** The screen recordings: pending = in review, approved = done. */
   warmup: SetupStepStatus;
   /** The bank account pay goes to: set up once the wallet says payouts are ready, waiting while the secure link is out. Never holds posting back. */
   bank: SetupStepStatus;
@@ -76,6 +83,7 @@ export function deriveSetupState(
   social: SocialConnectStatus | null,
   campaign: CampaignSetup = NO_CAMPAIGN_SETUP,
   wallet: Pick<CreatorWallet, 'payout_ready' | 'mercury_onboarding_url' | 'mercury_invite_sent_at'> | null = null,
+  said: SetupSaid = NOTHING_SAID,
 ): SetupState {
   const socialAccounts = social?.social_accounts ?? {};
   const instagramConnected = parseSocialAccount(socialAccounts.instagram).connected;
@@ -97,12 +105,18 @@ export function deriveSetupState(
     !campaign.full || campaign.agreement === 'none' ? null : campaign.agreement === 'signed' ? 'done' : 'todo';
   const paperwork = profile === 'done' && legal === 'done' && agreement !== 'todo';
 
+  // Accounts already sent for review are past the call and both guides.
+  const sent = account?.status === 'pending' || account?.status === 'approved';
+
   return {
     full: campaign.full,
     profile,
     legal,
     agreement,
     listingId: campaign.listingId,
+    call: !campaign.full || said.call || sent ? 'done' : 'todo',
+    made: said.made || account !== null ? 'done' : 'todo',
+    warmed: said.warmed || sent ? 'done' : 'todo',
     accounts: account !== null ? 'done' : 'todo',
     connect: bothConnected ? 'done' : 'todo',
     warmup,
@@ -111,6 +125,22 @@ export function deriveSetupState(
     instagramConnected,
     tiktokConnected,
     complete: account?.status === 'approved' && bothConnected && paperwork,
+  };
+}
+
+/** What the creator has told the app themselves: nothing on the server can check these. */
+export type SetupSaid = { call: boolean; made: boolean; warmed: boolean };
+const NOTHING_SAID: SetupSaid = { call: false, made: false, warmed: false };
+
+const CALL_BOOKED_KEY = 'creator_call_booked';
+const ACCOUNTS_MADE_KEY = 'creator_accounts_made';
+const ACCOUNTS_WARMED_KEY = 'creator_accounts_warmed';
+
+export function setupSaid(answers: Json | null, companyId: string): SetupSaid {
+  return {
+    call: answersRecord(answers)[CALL_BOOKED_KEY] === true,
+    made: hasCompanyFlag(answers, ACCOUNTS_MADE_KEY, companyId),
+    warmed: hasCompanyFlag(answers, ACCOUNTS_WARMED_KEY, companyId),
   };
 }
 
@@ -185,6 +215,32 @@ function getSnapshot(): SetupSnapshot {
   return snapshot;
 }
 
+/**
+ * One campaign's setup, read fresh and kept out of the shared snapshot: Home
+ * reads every campaign the creator is in at once.
+ */
+export async function loadSetupState(companyId: string, creatorId: string): Promise<SetupState> {
+  const [account, social, campaign, wallet, bank, answers] = await Promise.all([
+    getCreatorAccount(companyId, creatorId).catch(() => null),
+    getSocialConnectStatus().catch(() => null),
+    loadCampaignSetup(companyId).catch(() => null),
+    getOrCreateWallet(companyId, creatorId).catch(() => null),
+    // The bank belongs to the person: one connected before this campaign counts here too.
+    loadBankSetup(creatorId).catch(() => null),
+    supabase.from('profiles').select('onboarding_answers').eq('id', creatorId).maybeSingle().then((r) => r.data?.onboarding_answers ?? null, () => null),
+  ]);
+  // A read that failed keeps what this campaign last said, so a step never flips back on a bad connection.
+  const known = campaign ?? (campaignCache.get(`${companyId}:${creatorId}`) ?? NO_CAMPAIGN_SETUP);
+  if (campaign) campaignCache.set(`${companyId}:${creatorId}`, campaign);
+  const state = deriveSetupState(account, social, known, wallet, setupSaid(answers, companyId));
+  return bank && bank !== 'todo' && state.bank !== 'done' ? { ...state, bank } : state;
+}
+
+/** The once-only part of setup: the profile and legal details. Everything after it belongs to a campaign. */
+export function personReady(state: SetupState): boolean {
+  return state.profile === 'done' && state.legal === 'done';
+}
+
 export async function refreshSetupState(
   companyId: string,
   creatorId: string,
@@ -198,16 +254,7 @@ export async function refreshSetupState(
     state: sameKey ? snapshot.state : null,
     loading: true,
   });
-  const [account, social, campaign, wallet] = await Promise.all([
-    getCreatorAccount(companyId, creatorId).catch(() => null),
-    getSocialConnectStatus().catch(() => null),
-    loadCampaignSetup(companyId).catch(() => null),
-    getOrCreateWallet(companyId, creatorId).catch(() => null),
-  ]);
-  // A read that failed keeps what this campaign last said, so a step never flips back on a bad connection.
-  const known = campaign ?? (campaignCache.get(`${companyId}:${creatorId}`) ?? NO_CAMPAIGN_SETUP);
-  if (campaign) campaignCache.set(`${companyId}:${creatorId}`, campaign);
-  const state = deriveSetupState(account, social, known, wallet);
+  const state = await loadSetupState(companyId, creatorId);
   // The creator switched company while this was loading: the newer request
   // owns the snapshot.
   if (snapshot.creatorId !== creatorId || snapshot.companyId !== companyId) {
@@ -286,12 +333,35 @@ export function creatorIntroSeen(answers: Json | null): boolean {
   return answersRecord(answers).creator_intro_seen === true;
 }
 
+/** The closing moment of the new creator setup list, shown once. */
+export async function markCreatorReadySeen(creatorId: string): Promise<void> {
+  await mergeOnboardingAnswers(creatorId, { creator_ready_seen: true });
+}
+export function creatorReadySeen(answers: Json | null): boolean {
+  return answersRecord(answers).creator_ready_seen === true;
+}
+
 /** The creator has been through their profile themselves: what the sign-up chat filled in does not count as done. */
 export async function markProfileConfirmed(creatorId: string): Promise<void> {
   await mergeOnboardingAnswers(creatorId, { profile_confirmed: true });
 }
 export function profileConfirmed(answers: Json | null): boolean {
   return answersRecord(answers).profile_confirmed === true;
+}
+
+/** The call with the Noni team is booked: asked once, whatever campaigns come after. */
+export async function markCallBooked(creatorId: string): Promise<void> {
+  await mergeOnboardingAnswers(creatorId, { [CALL_BOOKED_KEY]: true });
+}
+
+/** They made the new accounts this campaign asks for. */
+export async function markAccountsMade(creatorId: string, companyId: string): Promise<void> {
+  await markCompanyFlag(creatorId, ACCOUNTS_MADE_KEY, companyId);
+}
+
+/** They warmed this campaign's accounts up. */
+export async function markAccountsWarmed(creatorId: string, companyId: string): Promise<void> {
+  await markCompanyFlag(creatorId, ACCOUNTS_WARMED_KEY, companyId);
 }
 
 export async function markWarmupTutorialSeen(creatorId: string): Promise<void> {

@@ -225,7 +225,7 @@ type MetricSnapshot = {
   fetched_at: string | null;
 };
 
-type PostRow = {
+export type PostRow = {
   id: string;
   platform: string | null;
   post_url: string | null;
@@ -251,7 +251,7 @@ type PostRow = {
   post_metrics: MetricSnapshot[];
 };
 
-type ConversionRow = {
+export type ConversionRow = {
   creator_id: string | null;
   day: string;
   new_accounts: number;
@@ -448,12 +448,43 @@ export async function fetchCompanyAnalytics(
   if (payoutsRes.error) throw payoutsRes.error;
   if (campaignsRes.error) throw campaignsRes.error;
 
+  // The connect date is a courtesy read: a failure hides sales, never the views.
+  return buildCompanyAnalytics(companyId, {
+    postRows,
+    conversionRows,
+    ledgerRows,
+    payouts: payoutsRes.data ?? [],
+    campaigns: campaignsRes.data ?? [],
+    salesConnected: !connectedRes.error && !!connectedRes.data,
+    signupTracking: !trackingRes.error && trackingRes.data === true,
+  });
+}
+
+/** What fetchCompanyAnalytics reads, before any of it is added up. */
+export type AnalyticsRows = {
+  postRows: PostRow[];
+  conversionRows: ConversionRow[];
+  ledgerRows: { post_id: string | null; amount_cents: number }[];
+  payouts: { amount_cents: number; created_at: string | null; completed_at: string | null }[];
+  campaigns: { starts_on: string | null; created_at: string | null }[];
+  salesConnected: boolean;
+  signupTracking: boolean;
+};
+
+/**
+ * Every figure on the Analytics tab, from the raw rows. Pure, so the numbers
+ * can be checked against a known set of readings: a post's views are the
+ * most each platform has shown, and the views of every day add up to the
+ * views of every post.
+ */
+export function buildCompanyAnalytics(companyId: string, raw: AnalyticsRows, now = new Date()): CompanyAnalytics {
+  const { postRows, conversionRows, ledgerRows } = raw;
   const rows = postRows.filter(
     (r) => (r.assignments?.company_id ?? r.content_tasks?.company_id) === companyId,
   );
 
   // Sign-ups and sales only count from the day the first post went live.
-  const firstPostDay = firstPostDayOf(rows) ?? firstCampaignDayOf(campaignsRes.data ?? []);
+  const firstPostDay = firstPostDayOf(rows) ?? firstCampaignDayOf(raw.campaigns);
   const counted = conversionRows.filter((r) => firstPostDay !== null && r.day >= firstPostDay);
   const conversions = counted.filter((r) => r.creator_id === null);
   const creatorConversions = counted.filter((r) => r.creator_id !== null);
@@ -528,7 +559,9 @@ export async function fetchCompanyAnalytics(
 
       const last = snaps[snaps.length - 1];
       const target = row.platform === 'instagram' ? instagram : tiktok;
-      target.views += last?.views ?? 0;
+      // The most the platform has shown, the same running high the day feed
+      // adds up, so a post's views always equal the sum of its days.
+      target.views += snapshots.reduce((high, s) => Math.max(high, s.views), 0);
       target.likes += last?.likes ?? 0;
       target.saves += last?.saves ?? 0;
       target.comments += last?.comments ?? 0;
@@ -591,7 +624,7 @@ export async function fetchCompanyAnalytics(
   // history rather than a fixed window.
   const gained = viewsGainedByDay(posts);
   const gainedInstagram = viewsGainedByDay([{ series: instagramSeries }]);
-  const todayStart = new Date();
+  const todayStart = new Date(now);
   todayStart.setHours(0, 0, 0, 0);
   const windowStart = new Date(todayStart);
   windowStart.setDate(windowStart.getDate() - (WINDOW_DAYS - 1));
@@ -621,7 +654,7 @@ export async function fetchCompanyAnalytics(
     list.reduce((n, d) => n + pick(d), 0);
   const last30 = days.slice(-30);
   const prev30 = days.slice(-60, -30);
-  const weekAgo = localDayKey(new Date(Date.now() - 6 * DAY_MS));
+  const weekAgo = localDayKey(new Date(now.getTime() - 6 * DAY_MS));
 
   const totals: AnalyticsTotals = {
     views: posts.reduce((n, p) => n + p.views, 0),
@@ -638,17 +671,16 @@ export async function fetchCompanyAnalytics(
     postsThisWeek: posts.filter((p) => p.day >= weekAgo).length,
   };
 
-  const payouts: PayoutDay[] = (payoutsRes.data ?? [])
+  const payouts: PayoutDay[] = raw.payouts
     .map((p) => ({
       day: localDayKey(new Date(p.completed_at ?? p.created_at ?? '')),
       amountCents: p.amount_cents,
     }))
     .sort((a, b) => (a.day < b.day ? -1 : 1));
 
-  // The connect date is a courtesy read: a failure hides sales, never the views.
   // Either source counts: Stripe linked on the web, or the company's own app
   // reporting sign-ups.
-  const salesConnected = !connectedRes.error && !!connectedRes.data;
-  const stripeConnected = salesConnected || (!trackingRes.error && trackingRes.data === true);
+  const salesConnected = raw.salesConnected;
+  const stripeConnected = salesConnected || raw.signupTracking;
   return { posts, days, totals, payouts, stripeConnected, salesConnected, creatorSales };
 }

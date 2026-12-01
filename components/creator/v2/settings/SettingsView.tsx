@@ -1,4 +1,4 @@
-// Creator Settings, in the shape of the manager's: an identity card, short
+// Creator Settings, in the shape of the manager's: who is signed in, short
 // rows grouped in cards with the state on the right, one Notifications switch,
 // everything deeper in a sheet. Takes its data as props so the dev preview
 // renders it with no session.
@@ -41,8 +41,6 @@ export interface CreatorSettingsViewProps {
   /** Account setup by company id; null while it loads. */
   accounts: Record<string, CreatorAccountsView> | null;
   accountsFailed?: boolean;
-  /** null while it loads. */
-  legalDone: boolean | null;
   /** "Ready", "Setting up" or "Not set up"; null while it loads. */
   payouts: string | null;
   prefs: NotificationPrefs | null;
@@ -55,11 +53,9 @@ export interface CreatorSettingsViewProps {
   switching?: boolean;
   onSwitchToManager: () => void;
   blockedCount: number;
-  onProfile: () => void;
   /** Opens one company's account setup at the step that is next. */
   onAccounts: (companyId: string, next: AccountsStatus['next']) => void;
   onRetryAccounts?: () => void;
-  onLegal: () => void;
   onPayouts: () => void;
   onSupport: () => void;
   signOut: () => Promise<void>;
@@ -98,7 +94,7 @@ export function CreatorSettingsView(p: CreatorSettingsViewProps) {
   const allOn = on === CREATOR_CATEGORIES.length;
   const blockedByPhone = p.pushGranted === false;
   // With every row showing (several companies, manager access, someone blocked) the cards sit closer so the page still fits a phone without scrolling.
-  const rows = (p.companies.length > 0 ? 3 : 1) + 1 + (p.canManage ? 1 : 0) + 2 + (p.blockedCount > 0 ? 1 : 0) + 2;
+  const rows = (p.companies.length > 0 ? 2 : 0) + 1 + (p.canManage ? 1 : 0) + 2 + (p.blockedCount > 0 ? 1 : 0) + 2;
   const gap = rows >= 10 ? 0 : space[2];
 
   return (
@@ -106,12 +102,7 @@ export function CreatorSettingsView(p: CreatorSettingsViewProps) {
       <Screen back title="Settings">
         <ScrollView alwaysBounceVertical={false} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: space[4], paddingTop: space[2], paddingBottom: insets.bottom + space[2], gap }}>
           <Animated.View entering={FadeInDown.duration(260)} style={{ marginBottom: space[3] - gap / 2 }}>
-            <Press
-              accessibilityRole="button"
-              accessibilityLabel="Edit profile"
-              onPress={p.onProfile}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, backgroundColor: color.card, borderRadius: radius.card, ...shadow.card }}
-            >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, backgroundColor: color.card, borderRadius: radius.card, ...shadow.card }}>
               <Avatar name={p.name ?? undefined} photo={p.photo} size={44} ring={false} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text numberOfLines={1} style={[text.row, { fontWeight: '700', color: p.name ? color.ink : color.grey4 }]}>
@@ -123,28 +114,20 @@ export function CreatorSettingsView(p: CreatorSettingsViewProps) {
                   </Text>
                 ) : null}
               </View>
-              <Icon name="chevron_right" size={22} color={color.grey3} />
-            </Press>
+            </View>
           </Animated.View>
 
+          {p.companies.length > 0 ? (
           <SettingsCard>
-            {p.companies.length > 0 ? (
               <SettingsRow
                 icon="link"
                 label="Accounts"
                 right={<State label={p.accountsFailed ? 'Retry' : all ? all.label : null} todo={p.accountsFailed || (all ? all.tone === 'amber' : false)} />}
                 onPress={openAccounts}
               />
-            ) : null}
-            <SettingsRow
-              icon="badge"
-              label="Legal details"
-              last={p.companies.length === 0}
-              right={<State label={p.legalDone === null ? null : p.legalDone ? 'Done' : 'To do'} todo={p.legalDone === false} />}
-              onPress={p.onLegal}
-            />
-            {p.companies.length > 0 ? <SettingsRow icon="payments" label="Payouts" last right={<State label={p.payouts} todo={p.payouts !== null && p.payouts !== 'Ready'} />} onPress={p.onPayouts} /> : null}
+            <SettingsRow icon="payments" label="Payouts" last right={<State label={p.payouts} todo={p.payouts !== null && p.payouts !== 'Ready'} />} onPress={p.onPayouts} />
           </SettingsCard>
+          ) : null}
 
           <SettingsCard>
             <SettingsRow

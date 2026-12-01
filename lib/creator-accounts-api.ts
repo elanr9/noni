@@ -153,8 +153,8 @@ export async function submitCreatorAccount(params: {
   instagramHandle: string;
   instagramRecordingPath: string;
   tiktokRecordingPath: string;
-  instagramScreenshotPath: string;
-  tiktokScreenshotPath: string;
+  instagramScreenshotPath: string | null;
+  tiktokScreenshotPath: string | null;
 }): Promise<void> {
   const { data, error } = await supabase
     .from('creator_accounts')

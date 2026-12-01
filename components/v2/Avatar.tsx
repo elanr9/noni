@@ -18,6 +18,8 @@ export function Avatar({ name, photo, tone = 'blue', size = 48, ring = true, onl
   const [broken, setBroken] = useState(false);
   const t = tones[tone];
   const ringW = size > 40 ? 3 : 2;
+  // A logo is often a transparent PNG: it always sits on white, never on the tone tint.
+  const showPhoto = !!photo && !broken;
   return (
     <View style={{ width: size, height: size, flexShrink: 0 }}>
       {ring ? (
@@ -26,8 +28,8 @@ export function Avatar({ name, photo, tone = 'blue', size = 48, ring = true, onl
           style={{ position: 'absolute', top: -ringW, left: -ringW, right: -ringW, bottom: -ringW, borderRadius: radius.pill, borderWidth: ringW, borderColor: t.fg }}
         />
       ) : null}
-      <View style={{ width: size, height: size, borderRadius: radius.pill, overflow: 'hidden', backgroundColor: t.tint, alignItems: 'center', justifyContent: 'center' }}>
-        {photo && !broken ? (
+      <View style={{ width: size, height: size, borderRadius: radius.pill, overflow: 'hidden', backgroundColor: showPhoto ? color.white : t.tint, alignItems: 'center', justifyContent: 'center' }}>
+        {showPhoto ? (
           <Image source={{ uri: photo }} onError={() => setBroken(true)} resizeMode="cover" style={{ width: size, height: size }} />
         ) : (
           <Text allowFontScaling={false} style={{ fontSize: Math.round(size * 0.4), fontWeight: '700', color: t.fg }}>
