@@ -9,6 +9,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { useFocusEffect, useRouter } from 'expo-router';
 import Animated, { Easing, FadeIn, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 
+import { DoneScreen } from '../../../components/creator/v2/campaign/DoneScreen';
 import { PlatformBadge } from '../../../components/creator/v2/setup/PlatformBadge';
 import { Button, Icon, Press, Screen, Sheet, Skeleton, tap } from '../../../components/v2';
 import { toast } from '../../../components/v2/Toast';
@@ -120,6 +121,9 @@ export default function ConnectAccountsScreen() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<Platform | null>(null);
   const [cheer, setCheer] = useState<Platform | null>(null);
+  // An account was linked on this visit: Done ends on the celebration, not straight back.
+  const [linkedHere, setLinkedHere] = useState(false);
+  const [finale, setFinale] = useState(false);
   const [proOpen, setProOpen] = useState(false);
   const [changing, setChanging] = useState<Platform | null>(null);
   const [unlinkOpen, setUnlinkOpen] = useState(false);
@@ -175,6 +179,7 @@ export default function ConnectAccountsScreen() {
 
   const celebrate = (platform: Platform) => {
     tap();
+    setLinkedHere(true);
     setCheer(platform);
     setTimeout(() => {
       if (alive.current) setCheer((c) => (c === platform ? null : c));
@@ -242,12 +247,19 @@ export default function ConnectAccountsScreen() {
     }
   };
 
+  // Both linked on this visit: leaving (Done or back) plays the celebration first.
+  const leave = () => (allConnected && linkedHere ? setFinale(true) : router.back());
+
+  if (finale) {
+    return <DoneScreen title="Your accounts are connected!" label="Next" onDone={() => router.back()} />;
+  }
+
   const anyConnected = accounts.tiktok.connected || accounts.instagram.connected;
   const changingLabel = changing === 'tiktok' ? 'TikTok' : 'Instagram';
 
   return (
     <>
-      <Screen back footer={allConnected ? <Button label="Done" onPress={() => router.back()} /> : undefined}>
+      <Screen back={leave} footer={allConnected ? <Button label="Done" onPress={leave} /> : undefined}>
         <View style={{ flex: 1, paddingHorizontal: space.screen }}>
           <Text style={[text.title, { marginTop: 8, marginBottom: 24 }]}>{allConnected ? 'Your accounts' : 'Connect your accounts'}</Text>
           {PLATFORMS.map((p) => (

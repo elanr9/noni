@@ -27,7 +27,7 @@ function Piece({ i }: { i: number }) {
 }
 
 /** `children`: what was just done, under the title (the linked handles). */
-export function DoneScreen({ title, children, onDone }: { title: string; children?: ReactNode; onDone: () => void }) {
+export function DoneScreen({ title, children, label = 'Done', onDone }: { title: string; children?: ReactNode; label?: string; onDone: () => void }) {
   const insets = useSafeAreaInsets();
   const show = useSharedValue(0);
   useEffect(() => {
@@ -48,7 +48,7 @@ export function DoneScreen({ title, children, onDone }: { title: string; childre
         <Piece key={i} i={i} />
       ))}
       <Animated.View style={[{ flexDirection: 'row', paddingHorizontal: 20 }, rise]}>
-        <Button label="Done" onPress={onDone} style={{ borderRadius: radius.pill }} />
+        <Button label={label} onPress={onDone} style={{ borderRadius: radius.pill }} />
       </Animated.View>
     </View>
   );
