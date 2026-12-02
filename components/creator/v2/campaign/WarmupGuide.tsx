@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
-import { useVideoPlayer, VideoView } from 'expo-video';
+import { useVideoPlayer, VideoView, type VideoPlayer } from 'expo-video';
 
 import { color, radius, shadow, space } from '../../../../theme/v2';
 import { Button, Icon, Press, Screen } from '../../../v2';
@@ -34,18 +34,26 @@ export interface WarmupGuideProps {
 
 const PAGES = 5;
 
-/** A phone-shaped video that plays once; `onEnd` when it reaches the end. A tap replays it. */
-function PhoneVideo({ source, aspect, height, onEnd }: { source: number; aspect: number; height: number; onEnd: () => void }) {
+/** Loaded when the guide opens and held until it closes, so a video page never waits on a load. */
+function useGuidePlayer(source: number): VideoPlayer {
+  return useVideoPlayer(source, (p) => {
+    p.loop = false;
+    p.muted = true;
+    p.timeUpdateEventInterval = 0.1;
+  });
+}
+
+/** A phone-shaped video that plays once from the start when its page opens; `onEnd` when it reaches the end. A tap replays it. */
+function PhoneVideo({ player, aspect, height, onEnd }: { player: VideoPlayer; aspect: number; height: number; onEnd: () => void }) {
   const [progress, setProgress] = useState(0);
   const [ended, setEnded] = useState(false);
   const endRef = useRef(onEnd);
   endRef.current = onEnd;
-  const player = useVideoPlayer(source, (p) => {
-    p.loop = false;
-    p.muted = true;
-    p.timeUpdateEventInterval = 0.1;
-    p.play();
-  });
+  useEffect(() => {
+    player.currentTime = 0;
+    player.play();
+    return () => player.pause();
+  }, [player]);
   useEffect(() => {
     const time = player.addListener('timeUpdate', (e) => {
       if (player.duration > 0) setProgress(Math.min(1, e.currentTime / player.duration));
@@ -72,7 +80,7 @@ function PhoneVideo({ source, aspect, height, onEnd }: { source: number; aspect:
     <View style={[styles.case, { width: screenW + BEZEL * 2, height }]}>
       <View style={styles.sideButton} />
       <Press onPress={ended ? replay : undefined} disabled={!ended} accessibilityRole="button" accessibilityLabel={ended ? 'Watch again' : 'Video'} style={[styles.screen, { width: screenW, height: screenH }]}>
-        <VideoView player={player} nativeControls={false} contentFit="contain" allowsPictureInPicture={false} style={{ width: screenW, height: screenH }} />
+        <VideoView player={player} nativeControls={false} contentFit="contain" allowsPictureInPicture={false} style={{ width: screenW, height: screenH, backgroundColor: color.white }} />
         <View style={styles.track}>
           <View style={[styles.fill, { width: `${progress * 100}%` }]} />
         </View>
@@ -100,6 +108,9 @@ function Title({ children, meta, oneLine = false }: { children: string; meta?: s
 export function WarmupGuide({ niche, onBack, onDone, busy = false, startPage = 0 }: WarmupGuideProps) {
   const { height } = useWindowDimensions();
   const [i, setI] = useState(Math.min(startPage, PAGES - 1));
+  const searchPlayer = useGuidePlayer(SEARCH_VIDEO);
+  const engagePlayer = useGuidePlayer(ENGAGE_VIDEO);
+  const followPlayer = useGuidePlayer(FOLLOW_VIDEO);
   // Which videos were watched to the end; going back to one never locks it again.
   const [watched, setWatched] = useState<Record<number, boolean>>({});
   const last = i === PAGES - 1;
@@ -116,7 +127,7 @@ export function WarmupGuide({ niche, onBack, onDone, busy = false, startPage = 0
       center={<Dots count={PAGES} at={i} />}
       footer={<Button label={label} disabled={busy || locked} onPress={() => (last ? onDone() : setI(i + 1))} />}
     >
-      <Animated.View key={i} entering={FadeIn.duration(220)} style={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: space.screen, paddingBottom: 12 }}>
+      <Animated.View key={i} entering={video ? undefined : FadeIn.duration(220)} style={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: space.screen, paddingBottom: 12 }}>
         {i === 0 ? (
           <>
             <View style={[styles.badge, { backgroundColor: color.amberTint }]}>
@@ -128,17 +139,17 @@ export function WarmupGuide({ niche, onBack, onDone, busy = false, startPage = 0
           </>
         ) : i === 1 ? (
           <>
-            <PhoneVideo source={SEARCH_VIDEO} aspect={SEARCH_ASPECT} height={videoH} onEnd={() => setWatched((w) => ({ ...w, 1: true }))} />
+            <PhoneVideo player={searchPlayer} aspect={SEARCH_ASPECT} height={videoH} onEnd={() => setWatched((w) => ({ ...w, 1: true }))} />
             <Title>{`Search ${topic.replace(/\s+(topics?|content)$/i, '')} topics`}</Title>
           </>
         ) : i === 2 ? (
           <>
-            <PhoneVideo source={ENGAGE_VIDEO} aspect={ENGAGE_ASPECT} height={videoH} onEnd={() => setWatched((w) => ({ ...w, 2: true }))} />
+            <PhoneVideo player={engagePlayer} aspect={ENGAGE_ASPECT} height={videoH} onEnd={() => setWatched((w) => ({ ...w, 2: true }))} />
             <Title meta="5 to 10 minutes, a few times a day">Scroll, like, comment, save</Title>
           </>
         ) : i === 3 ? (
           <>
-            <PhoneVideo source={FOLLOW_VIDEO} aspect={FOLLOW_ASPECT} height={videoH} onEnd={() => setWatched((w) => ({ ...w, 3: true }))} />
+            <PhoneVideo player={followPlayer} aspect={FOLLOW_ASPECT} height={videoH} onEnd={() => setWatched((w) => ({ ...w, 3: true }))} />
             <Title>Follow accounts in your niche</Title>
           </>
         ) : (
