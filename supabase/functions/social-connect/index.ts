@@ -396,6 +396,10 @@ Deno.serve(async (req) => {
           // One platform when the app asks for it (a Connect button per account).
           platforms: one ? [one] : ['tiktok', 'instagram'],
           show_calendar: false,
+          // Back to the app when they finish (the app also closes the page once the account shows linked).
+          redirect_url: 'noni://social-connected',
+          redirect_button_text: 'Back to Noni',
+          connect_theme: 'light',
           connect_title: one ? `Connect ${one === 'tiktok' ? 'TikTok' : 'Instagram'}` : 'Connect your accounts',
           connect_description: one
             ? 'Approved posts publish to this account.'

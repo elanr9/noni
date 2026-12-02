@@ -12,7 +12,7 @@ import { getNotificationPrefs, setNotificationPref, type NotificationCategory, t
 import { modesForProfile } from '../../lib/active-mode';
 import { useAuth } from '../../lib/auth';
 import { useCompany } from '../../lib/company-context';
-import { loadCreatorAccountsAll, signedAvatarUrl, type CreatorAccountsView } from '../../lib/creator-settings-api';
+import { accountsStatus, loadCreatorAccountsAll, signedAvatarUrl, type CreatorAccountsView } from '../../lib/creator-settings-api';
 import { useBlocks } from '../../lib/moderation';
 import { registerPushToken } from '../../lib/notifications';
 import { loadPayoutSummaryAll, payoutSetupLabel } from '../../lib/payouts-api';
@@ -186,7 +186,9 @@ export default function CreatorSettingsScreen() {
       onAccounts={async (companyId, next) => {
         try {
           await enterCompany(companyId);
-          router.push(next === 'connect' ? '/(creator)/setup/connect' : '/(creator)/account-setup');
+          // A manager sent the accounts back: fix them where they were sent. Otherwise the connect screen, to link, reconnect or change an account.
+          const sentBack = accounts?.[companyId] ? accountsStatus(accounts[companyId]).changes : false;
+          router.push(sentBack ? '/(creator)/setup/submit' : '/(creator)/setup/connect');
         } catch {
           toast.error('Could not open that campaign. Try again.');
         }

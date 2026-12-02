@@ -1,20 +1,22 @@
-// Connect the creator's TikTok and Instagram: one card each with its own
-// Connect button, the handle and a green check once linked, and Accounts
-// connected! when both are in. Linking runs through Upload-Post.
+// Connect the creator's TikTok and Instagram, and change them later (Settings,
+// Accounts opens this screen). One card each: a Connect button until linked,
+// then the linked profile (photo, name, @name). Linking runs on Upload-Post's
+// page; the app watches while it is open and closes it the moment the account
+// shows linked, then the card says "TikTok connected!" with a little confetti.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Text, View } from 'react-native';
+import { AppState, Image, Text, View } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import { useFocusEffect, useRouter } from 'expo-router';
+import Animated, { Easing, FadeIn, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 
-import { DoneScreen } from '../../../components/creator/v2/campaign/DoneScreen';
 import { PlatformBadge } from '../../../components/creator/v2/setup/PlatformBadge';
-import { Button, Icon, Press, Screen, Sheet, Skeleton } from '../../../components/v2';
+import { Button, Icon, Press, Screen, Sheet, Skeleton, tap } from '../../../components/v2';
 import { toast } from '../../../components/v2/Toast';
 import { disconnectSocialAccounts, getSocialConnectStatus, getSocialConnectUrl, type SocialConnectStatus } from '../../../lib/admin-api';
 import { useAuth } from '../../../lib/auth';
 import { confirmOwnAccounts, refreshSetupState } from '../../../lib/setup';
 import { formatHandle, parseSocialAccount, type SocialAccountInfo } from '../../../lib/social-accounts';
-import { color, radius, shadow, space, text } from '../../../theme/v2';
+import { briefs, color, radius, shadow, space, text } from '../../../theme/v2';
 
 type Platform = 'tiktok' | 'instagram';
 
@@ -23,17 +25,14 @@ const PLATFORMS: { key: Platform; label: string }[] = [
   { key: 'instagram', label: 'Instagram' },
 ];
 
-// Upload-Post finishes the handshake a beat after the browser closes, so the
-// screen re-checks a few times instead of asking the creator to pull to refresh.
-const POLL_ATTEMPTS = 6;
-const POLL_INTERVAL_MS = 1500;
-
-/**
- * Instagram's consent page lives on www.instagram.com, which the Instagram app
- * claims as a universal link; ASWebAuthenticationSession keeps it in the
- * browser, so the consent screen loads where it belongs.
- */
 const RETURN_URL = 'noni://social-connected';
+// While Upload-Post's page is open: look every 1.5 s, for up to 5 minutes.
+const WATCH_MS = 1500;
+const WATCH_MAX = 200;
+// After the page closes, Upload-Post can take a beat to report the link.
+const AFTER_CLOSE = 5;
+
+const CONFETTI = briefs.confetti.map((c) => (c === '#FFFFFF' ? color.blue : c));
 
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -44,29 +43,72 @@ function accountsOf(status: SocialConnectStatus | null): Record<Platform, Social
   return { instagram: parseSocialAccount(raw.instagram), tiktok: parseSocialAccount(raw.tiktok) };
 }
 
-function PlatformCard({ platform, label, info, loading, busy, disabled, onConnect }: { platform: Platform; label: string; info: SocialAccountInfo; loading: boolean; busy: boolean; disabled: boolean; onConnect: () => void }) {
-  const done = info.connected;
+/** A small burst out of the check, once. */
+function Spark({ i }: { i: number }) {
+  const t = useSharedValue(0);
+  const angle = (i / 10) * Math.PI * 2;
+  useEffect(() => {
+    t.set(withDelay(60, withTiming(1, { duration: 900, easing: Easing.out(Easing.cubic) })));
+  }, [t]);
+  const a = useAnimatedStyle(() => ({
+    opacity: t.get() === 0 ? 0 : 1 - t.get(),
+    transform: [{ translateX: Math.cos(angle) * 34 * t.get() }, { translateY: Math.sin(angle) * 34 * t.get() }, { rotate: `${i * 40 * t.get()}deg` }],
+  }));
+  return <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 14, top: 14, width: i % 2 ? 6 : 8, height: i % 2 ? 6 : 8, borderRadius: i % 3 ? 2 : 999, backgroundColor: CONFETTI[i % 5] }, a]} />;
+}
+
+function Photo({ platform, info }: { platform: Platform; info: SocialAccountInfo }) {
+  const [broken, setBroken] = useState(false);
+  if (!info.connected || !info.avatar || broken) return <PlatformBadge platform={platform} size={52} />;
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, height: 88, paddingHorizontal: 16, marginBottom: space.cardGap, borderRadius: 24, backgroundColor: color.card, ...shadow.card }}>
-      <PlatformBadge platform={platform} size={52} />
+    <View style={{ width: 52, height: 52 }}>
+      <Image source={{ uri: info.avatar }} onError={() => setBroken(true)} style={{ width: 52, height: 52, borderRadius: radius.pill, backgroundColor: color.grey1 }} />
+      <View style={{ position: 'absolute', right: -3, bottom: -3, borderRadius: radius.pill, borderWidth: 2, borderColor: color.card }}>
+        <PlatformBadge platform={platform} size={20} />
+      </View>
+    </View>
+  );
+}
+
+export function PlatformCard({ platform, label, info, loading, busy, cheer, onConnect }: { platform: Platform; label: string; info: SocialAccountInfo; loading: boolean; busy: boolean; cheer: boolean; onConnect: () => void }) {
+  const done = info.connected;
+  const name = info.displayName ?? info.atName ?? info.handle;
+  const sub = cheer ? `${label} connected!` : info.atName && info.atName !== name ? formatHandle(info.atName) : label;
+  const body = (
+    <>
+      <Photo platform={platform} info={info} />
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={{ fontSize: 19, lineHeight: 24, fontWeight: '800', letterSpacing: -0.3, color: color.ink }}>{label}</Text>
-        {done && info.handle ? (
-          <Text numberOfLines={1} style={{ marginTop: 2, fontSize: 15, fontWeight: '500', color: color.grey4 }}>
-            {formatHandle(info.handle)}
+        <Text numberOfLines={1} style={{ fontSize: 18, lineHeight: 23, fontWeight: '800', letterSpacing: -0.3, color: color.ink }}>
+          {done && name ? name : label}
+        </Text>
+        {done ? (
+          <Text numberOfLines={1} style={{ marginTop: 2, fontSize: 15, fontWeight: cheer ? '700' : '500', color: cheer ? color.green : color.grey4 }}>
+            {sub}
           </Text>
         ) : null}
       </View>
       {loading ? (
         <Skeleton w={96} h={36} r={18} style={{ marginBottom: 0, backgroundColor: color.grey1, boxShadow: 'none' }} />
       ) : done ? (
-        <View accessibilityLabel={`${label} connected`} style={{ width: 36, height: 36, borderRadius: radius.pill, backgroundColor: color.green, alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="check" size={22} weight={700} color={color.white} />
+        <View style={{ width: 36, height: 36 }}>
+          {cheer ? Array.from({ length: 10 }, (_, i) => <Spark key={i} i={i} />) : null}
+          <Animated.View entering={FadeIn.duration(220)} style={{ width: 36, height: 36, borderRadius: radius.pill, backgroundColor: color.green, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="check" size={22} weight={700} color={color.white} />
+          </Animated.View>
         </View>
       ) : (
-        <Button pill label={busy ? 'Opening' : 'Connect'} disabled={disabled} onPress={onConnect} />
+        <Button pill label={busy ? 'Connecting' : 'Connect'} onPress={onConnect} />
       )}
-    </View>
+    </>
+  );
+  const card = { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 14, height: 88, paddingHorizontal: 16, marginBottom: space.cardGap, borderRadius: 24, backgroundColor: color.card, ...shadow.card };
+  // Linked: the whole card changes the account.
+  return done && !loading ? (
+    <Press onPress={onConnect} accessibilityRole="button" accessibilityLabel={`${label}, ${name ?? 'connected'}. Change account`} style={card}>
+      {body}
+    </Press>
+  ) : (
+    <View style={card}>{body}</View>
   );
 }
 
@@ -77,18 +119,21 @@ export default function ConnectAccountsScreen() {
   const [status, setStatus] = useState<SocialConnectStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<Platform | null>(null);
-  const [celebrating, setCelebrating] = useState(false);
-  const [attempted, setAttempted] = useState(false);
+  const [cheer, setCheer] = useState<Platform | null>(null);
   const [proOpen, setProOpen] = useState(false);
+  const [changing, setChanging] = useState<Platform | null>(null);
   const [unlinkOpen, setUnlinkOpen] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
 
   const alive = useRef(true);
-  const celebrated = useRef(false);
+  // The connect running now; a newer tap or leaving the screen ends the older one.
+  const run = useRef(0);
+  const approved = useRef(false);
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
+      run.current += 1;
     };
   }, []);
 
@@ -106,53 +151,76 @@ export default function ConnectAccountsScreen() {
     }, [load]),
   );
 
+  // Back in the app from anywhere (the Instagram app, Settings): read again.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') void load();
+    });
+    return () => sub.remove();
+  }, [load]);
+
   const accounts = accountsOf(status);
   const allConnected = accounts.tiktok.connected && accounts.instagram.connected;
 
+  // Both linked: setup is told, and for a creator the company brought in the server approves the accounts (false for anyone who applied).
   useEffect(() => {
-    if (!allConnected || celebrated.current) return;
-    if (profile !== null) {
-      const companyId = profile.active_company_id;
-      // Brought in by the company: linking both is the last step, so the server approves the accounts (false for anyone who applied).
-      void confirmOwnAccounts(companyId, { tiktok: accounts.tiktok.handle, instagram: accounts.instagram.handle })
-        .catch(() => false)
-        .then(() => refreshSetupState(companyId, profile.id))
-        .catch(() => undefined);
-    }
-    // Only a link that just happened gets the celebration; arriving already connected does not replay it.
-    celebrated.current = true;
-    if (attempted) setCelebrating(true);
-  }, [allConnected, attempted, profile, accounts.tiktok.handle, accounts.instagram.handle]);
+    if (!allConnected || approved.current || profile === null) return;
+    approved.current = true;
+    const companyId = profile.active_company_id;
+    void confirmOwnAccounts(companyId, { tiktok: accounts.tiktok.atName ?? accounts.tiktok.handle, instagram: accounts.instagram.atName ?? accounts.instagram.handle })
+      .catch(() => false)
+      .then(() => refreshSetupState(companyId, profile.id))
+      .catch(() => undefined);
+  }, [allConnected, profile, accounts.tiktok.atName, accounts.tiktok.handle, accounts.instagram.atName, accounts.instagram.handle]);
 
-  /** Re-reads until this platform shows linked, or gives up. */
-  const pollFor = useCallback(
-    async (platform: Platform): Promise<boolean> => {
-      for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt += 1) {
-        const next = await load();
-        if (!alive.current) return false;
-        if (accountsOf(next)[platform].connected) return true;
-        await wait(POLL_INTERVAL_MS);
-        if (!alive.current) return false;
-      }
-      return false;
-    },
-    [load],
-  );
+  const celebrate = (platform: Platform) => {
+    tap();
+    setCheer(platform);
+    setTimeout(() => {
+      if (alive.current) setCheer((c) => (c === platform ? null : c));
+    }, 2400);
+  };
 
   const connect = async (platform: Platform) => {
-    if (busy) return;
+    const mine = ++run.current;
+    const current = () => alive.current && run.current === mine;
+    // A page still open from an earlier tap is closed first, so a stuck button always starts over.
+    WebBrowser.dismissAuthSession();
     setBusy(platform);
+    const wasLinked = accountsOf(status)[platform].connected;
     try {
       const url = await getSocialConnectUrl(platform);
-      setAttempted(true);
-      const result = await WebBrowser.openAuthSessionAsync(url, RETURN_URL);
-      const linked = await pollFor(platform);
-      // Instagram only links a professional account: say how, once they have tried and it did not take.
-      if (!linked && platform === 'instagram' && result.type !== 'cancel' && alive.current) setProOpen(true);
+      if (!current()) return;
+      let closed = false;
+      let linked = false;
+      const session = WebBrowser.openAuthSessionAsync(url, RETURN_URL).finally(() => {
+        closed = true;
+      });
+      // While the page is open: the moment the account shows linked, close it for them.
+      for (let i = 0; i < WATCH_MAX && !closed && current(); i += 1) {
+        await wait(WATCH_MS);
+        if (closed || !current()) break;
+        const next = await load();
+        if (!wasLinked && accountsOf(next)[platform].connected) {
+          linked = true;
+          WebBrowser.dismissAuthSession();
+          break;
+        }
+      }
+      const result = await session.catch(() => null);
+      for (let i = 0; i < AFTER_CLOSE && !linked && current(); i += 1) {
+        const next = await load();
+        if (accountsOf(next)[platform].connected && (!wasLinked || result?.type === 'success')) linked = true;
+        else await wait(WATCH_MS);
+      }
+      if (!current()) return;
+      if (linked && !wasLinked) celebrate(platform);
+      // Instagram links only a professional account: say how, once they tried and it did not take.
+      else if (!linked && platform === 'instagram' && result?.type !== 'cancel') setProOpen(true);
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : 'Could not open that. Try again.');
+      if (current()) toast.error(e instanceof Error && e.message ? e.message : 'Could not open that. Try again.');
     } finally {
-      if (alive.current) setBusy(null);
+      if (current()) setBusy(null);
     }
   };
 
@@ -164,8 +232,7 @@ export default function ConnectAccountsScreen() {
       if (!alive.current) return;
       setUnlinkOpen(false);
       toast.success('Accounts unlinked');
-      celebrated.current = false;
-      setAttempted(false);
+      approved.current = false;
       setStatus({ profile: null, social_accounts: {} });
       if (profile !== null) void refreshSetupState(profile.active_company_id, profile.id).catch(() => undefined);
     } catch (e) {
@@ -175,26 +242,14 @@ export default function ConnectAccountsScreen() {
     }
   };
 
-  if (celebrating) {
-    return (
-      <DoneScreen title="Accounts connected!" onDone={() => router.back()}>
-        <Text style={{ marginTop: 10, fontSize: 17, fontWeight: '600', color: color.grey4, textAlign: 'center' }}>
-          {[accounts.tiktok.handle, accounts.instagram.handle]
-            .filter((h): h is string => !!h)
-            .map(formatHandle)
-            .join('  ·  ')}
-        </Text>
-      </DoneScreen>
-    );
-  }
-
   const anyConnected = accounts.tiktok.connected || accounts.instagram.connected;
+  const changingLabel = changing === 'tiktok' ? 'TikTok' : 'Instagram';
 
   return (
     <>
       <Screen back footer={allConnected ? <Button label="Done" onPress={() => router.back()} /> : undefined}>
         <View style={{ flex: 1, paddingHorizontal: space.screen }}>
-          <Text style={[text.title, { marginTop: 8, marginBottom: 24 }]}>Connect your accounts</Text>
+          <Text style={[text.title, { marginTop: 8, marginBottom: 24 }]}>{allConnected ? 'Your accounts' : 'Connect your accounts'}</Text>
           {PLATFORMS.map((p) => (
             <PlatformCard
               key={p.key}
@@ -203,8 +258,8 @@ export default function ConnectAccountsScreen() {
               info={accounts[p.key]}
               loading={loading}
               busy={busy === p.key}
-              disabled={busy !== null}
-              onConnect={() => void connect(p.key)}
+              cheer={cheer === p.key}
+              onConnect={() => (accounts[p.key].connected ? setChanging(p.key) : void connect(p.key))}
             />
           ))}
           <View style={{ flex: 1 }} />
@@ -215,6 +270,24 @@ export default function ConnectAccountsScreen() {
           ) : null}
         </View>
       </Screen>
+
+      <Sheet
+        open={changing !== null}
+        onClose={() => setChanging(null)}
+        title={`Change ${changingLabel}`}
+        footer={
+          <Button
+            label={`Reconnect ${changingLabel}`}
+            onPress={() => {
+              const p = changing;
+              setChanging(null);
+              if (p) void connect(p);
+            }}
+          />
+        }
+      >
+        {null}
+      </Sheet>
 
       <Sheet
         open={proOpen}

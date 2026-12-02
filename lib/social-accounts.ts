@@ -9,6 +9,12 @@ export type SocialAccountInfo = {
   connected: boolean;
   handle: string | null;
   followers: number | null;
+  /** The name on the profile ("Elan College Recruiting"). */
+  displayName?: string | null;
+  /** The public @name, never TikTok's internal id. */
+  atName?: string | null;
+  /** Profile photo URL (Upload-Post's social_images). */
+  avatar?: string | null;
 };
 
 export const DISCONNECTED: SocialAccountInfo = {
@@ -16,6 +22,8 @@ export const DISCONNECTED: SocialAccountInfo = {
   handle: null,
   followers: null,
 };
+
+const str = (v: unknown): string | null => (typeof v === 'string' && v.trim().length > 0 ? v.trim() : null);
 
 export function parseSocialAccount(value: unknown): SocialAccountInfo {
   if (!value) return DISCONNECTED;
@@ -35,7 +43,12 @@ export function parseSocialAccount(value: unknown): SocialAccountInfo {
     const raw = obj.followers ?? obj.follower_count;
     const followers =
       typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : null;
-    return { connected: true, handle, followers };
+    // Upload-Post: `handle` is the public @name; `username` is the platform id (an open_id on TikTok, so only trusted when it reads like a name).
+    const username = str(obj.username);
+    const atName = str(obj.handle) ?? (username && /^[A-Za-z0-9._]{1,30}$/.test(username) ? username : null);
+    const image = Array.isArray(obj.social_images) ? obj.social_images[0] : obj.social_images ?? obj.avatar ?? obj.profile_picture;
+    const avatar = str(image)?.startsWith('http') ? str(image) : null;
+    return { connected: true, handle, followers, displayName: str(obj.display_name), atName, avatar };
   }
   return { connected: true, handle: null, followers: null };
 }
