@@ -2,7 +2,7 @@ import { describe, it } from 'jsr:@std/testing@1/bdd';
 import { expect } from 'jsr:@std/expect@1';
 
 import { assertStrictSchema } from './llm.ts';
-import { adHits, CAPTION_SCHEMA, captionBody, captionClashes, captionInput, captionIssue, joinCaption, pickHashtags, writeCaption, type CaptionMaterial } from './postCaption.ts';
+import { adHits, CAPTION_SCHEMA, captionBody, captionClashes, captionInput, captionIssue, joinCaption, namesProduct, pickHashtags, writeCaption, type CaptionMaterial } from './postCaption.ts';
 
 const M: CaptionMaterial = {
   productName: 'Fern',
@@ -55,6 +55,15 @@ describe('captionIssue', () => {
   it('needs the search phrase first and a caption nobody else has', () => {
     expect(captionIssue('Fern taught me how to keep a fern alive. finally', { ...M, phrase: 'keep a fern alive at home' })).toMatch(/search phrase/);
     expect(captionIssue('how to keep a fern alive when you forget to water it, Fern reminds me', M)).toBe('too close to another caption');
+  });
+});
+
+describe('namesProduct', () => {
+  it('takes the name as people say it', () => {
+    expect(namesProduct('inkbound sorted my whole recruiting list', 'Inkbound AI')).toBe(true);
+    expect(namesProduct('inkbound ai sorted it', 'Inkbound AI')).toBe(true);
+    expect(namesProduct('this app sorted my whole recruiting list', 'Inkbound AI')).toBe(false);
+    expect(namesProduct('ferns are hard to keep alive', 'Fern App')).toBe(false);
   });
 });
 

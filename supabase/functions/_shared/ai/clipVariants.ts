@@ -15,6 +15,8 @@ import { ANY_DASH, EMOJI, HYPHEN_PUNCT, fixedTokens, numbers, words } from './lo
 /** Copies asked for and kept per text, and the fewest that need no second call. */
 export const COPIES_TARGET = 8;
 export const COPIES_MIN = 4;
+/** The most copies one text ever holds, after a brief ran out of versions and its pool was grown. */
+export const COPIES_MAX = 24;
 /** On-screen texts one brief sends to the model. More than this is not a post. */
 const MAX_TEXTS = 40;
 
@@ -301,22 +303,27 @@ type ModelOut = { movable: unknown; texts: unknown };
  * asking) from "the model was down" (ask again later).
  */
 export async function writeClipVariants(
-  input: { title: string; productName: string; clips: unknown; companyId: string | null },
+  input: { title: string; productName: string; clips: unknown; companyId: string | null; /** A pool to add to: more creators opened the brief than it has versions. The order it settled stays. */ grow?: { movable: string[]; texts: Record<string, string[]> } },
   deps: { generate?: Generate; now?: () => number } = {},
 ): Promise<{ movable: string[]; texts: Record<string, string[]>; answered: boolean }> {
   const gen = deps.generate ?? generate;
   const now = deps.now ?? (() => Date.now());
   const { clips, texts } = readClips(input.clips);
+  const grow = input.grow ?? null;
   const pool: Record<string, string[]> = {};
-  let movable: string[] = [];
+  if (grow) for (const t of texts) if (grow.texts[t.key]?.length) pool[t.key] = grow.texts[t.key].slice(0, COPIES_MAX);
+  let movable: string[] = grow ? grow.movable : [];
+  const cap = grow ? COPIES_MAX : COPIES_TARGET;
+  // Growing asks for a few more of every text than it holds; a first pool only tops up the short ones.
+  const wanted = new Map(texts.map((t) => [t.key, grow ? Math.min(cap, (pool[t.key]?.length ?? 0) + COPIES_MIN) : COPIES_MIN]));
   // Nothing on screen to reword and nothing to judge the order by.
   if (clips.length < 2 || texts.length === 0) return { movable, texts: pool, answered: true };
 
   const brief = { title: input.title, productName: input.productName, clips };
   const deadline = now() + 110_000;
-  let answered = false;
+  let answered = !!grow;
   for (let round = 0; round < 2; round += 1) {
-    const short = texts.filter((t) => (pool[t.key]?.length ?? 0) < COPIES_MIN);
+    const short = texts.filter((t) => (pool[t.key]?.length ?? 0) < (wanted.get(t.key) ?? COPIES_MIN));
     if (short.length === 0) break;
     const left = deadline - now();
     if (left < 20_000) break;
@@ -336,13 +343,13 @@ export async function writeClipVariants(
         timeoutMs: Math.min(70_000, left),
         safety: true,
       });
-      if (!answered) movable = acceptMovable(data.movable, clips);
+      if (!answered && !grow) movable = acceptMovable(data.movable, clips);
       answered = true;
       for (const entry of Array.isArray(data.texts) ? (data.texts as { key?: unknown; copies?: unknown }[]) : []) {
         const t = asked.find((x) => x.key === entry?.key);
         if (!t) continue;
         const kept = pool[t.key] ?? [];
-        const next = [...kept, ...acceptClipCopies(t.body, entry.copies, input.productName, kept)].slice(0, COPIES_TARGET);
+        const next = [...kept, ...acceptClipCopies(t.body, entry.copies, input.productName, kept)].slice(0, cap);
         if (next.length) pool[t.key] = next;
       }
     } catch (e) {

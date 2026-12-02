@@ -13,7 +13,7 @@ import { profileCanCreate } from './active-mode';
 import { useAuth } from './auth';
 import type { Brief, BriefClip } from './brief-library';
 import { ensureClipVariants, libFind, refreshBrief, useLibStore } from './brief-library-api';
-import { liveVariants } from './long-text';
+import { liveVariants, longTextMaster } from './long-text';
 import { livePool, nudgeClips, offlineSlot, variantClips, variantLongText } from './post-variant';
 import { supabase } from './supabase';
 import type { Database, Json } from './types';
@@ -31,6 +31,8 @@ const POOL_WAIT_MS = 25_000;
 const POLL_MS = 3_000;
 /** A claim or save that takes longer than this counts as offline. */
 const RPC_WAIT_MS = 10_000;
+/** How soon the hook looks again for a version that was not ready. */
+const RETRY_MS = 5_000;
 
 const KEY = (creatorId: string, briefId: string) => `noni.variant.${creatorId}.${briefId}`;
 const memKey = (creatorId: string, briefId: string) => `${creatorId}:${briefId}`;
@@ -88,13 +90,82 @@ async function claim(briefId: string): Promise<Row | null> {
   return res && !res.error && res.data ? (res.data as Row) : null;
 }
 
-/** Hands the server the version this creator was shown. The row that comes back wins: another phone may have saved first. */
-async function freeze(b: Brief, v: CreatorVersion): Promise<CreatorVersion | null> {
-  const args = isLongText(b)
-    ? { p_library_brief_id: b.id, p_long_text: v.longText ?? '' }
-    : { p_library_brief_id: b.id, p_clips: v.clips as unknown as Json };
-  const res = await within(supabase.rpc('save_post_variant', args), RPC_WAIT_MS);
+/**
+ * Hands the server the version this creator was shown. The row that comes
+ * back wins: another phone may have saved first. 'taken' means another
+ * creator on the brief already holds these exact words in this order
+ * (migration 212), so a different version has to be picked. `force` saves it
+ * anyway, for a brief with no other version left. Null: out of reach.
+ */
+async function freeze(b: Brief, v: CreatorVersion, force = false): Promise<CreatorVersion | 'taken' | null> {
+  const args = {
+    p_library_brief_id: b.id,
+    ...(isLongText(b) ? { p_long_text: v.longText ?? '' } : { p_clips: v.clips as unknown as Json }),
+    ...(force ? { p_force: true } : {}),
+  };
+  const rpc = supabase.rpc as unknown as (fn: string, a: Record<string, unknown>) => PromiseLike<{ data: unknown; error: { message: string } | null }>;
+  const res = await within(rpc.call(supabase, 'save_post_variant', args), RPC_WAIT_MS);
+  if (res?.error && /version taken/i.test(res.error.message)) return 'taken';
   return res && !res.error && res.data ? frozenOf(res.data as Row, b) : null;
+}
+
+/** Thrown while a brief that needs its own wording per creator has none to give yet. The hook tries again. */
+export class VersionNotReady extends Error {}
+
+/** Other places in the brief's versions to look when a creator's own is taken. */
+const RETRIES = 6;
+const STEP = 7919;
+
+/** True when the brief's pool is there to draw from (even an empty one: the server found nothing to vary). */
+function hasPool(b: Brief): boolean {
+  return isLongText(b) ? liveVariants(b).length > 0 : !!livePool(b);
+}
+
+/** The brief with more copies in its pool: every version it had is in use. Waits for the new ones; never throws. */
+async function grown(b: Brief): Promise<Brief> {
+  const until = Date.now() + POOL_WAIT_MS * 2;
+  if (isLongText(b)) {
+    await within(supabase.functions.invoke('long-text-variants', { body: { brief_id: b.id, min: liveVariants(b).length + 8 }, timeout: 150_000 }), POOL_WAIT_MS * 2);
+  } else {
+    await within(supabase.functions.invoke('clip-variants', { body: { brief_id: b.id, grow: true }, timeout: 150_000 }), POOL_WAIT_MS * 2);
+  }
+  let fresh = (await within(refreshBrief(b.id), Math.max(1_000, until - Date.now()))) ?? libFind(b.id) ?? b;
+  while (!hasPool(fresh) && Date.now() + POLL_MS < until) {
+    await sleep(POLL_MS);
+    fresh = (await within(refreshBrief(b.id), until - Date.now())) ?? fresh;
+  }
+  return fresh;
+}
+
+/**
+ * Freezes a version nobody else on the brief holds. When the creator's own is
+ * taken it looks further along the brief's versions, then asks for a bigger
+ * pool and looks again. Only a brief that truly has nothing else to give
+ * (its pool is written and used up) saves a version someone else has.
+ */
+async function freezeOwn(b: Brief, slot: number, first: CreatorVersion): Promise<{ version: CreatorVersion; saved: boolean }> {
+  let cur = b;
+  let mine = first;
+  let res = await freeze(cur, mine);
+  for (let round = 0; round < 2 && res === 'taken'; round += 1) {
+    for (let k = 1; k <= RETRIES && res === 'taken'; k += 1) {
+      mine = compute(cur, slot + (round * RETRIES + k) * STEP);
+      res = await freeze(cur, mine);
+    }
+    if (res === 'taken' && round === 0) cur = await grown(cur);
+  }
+  if (res === 'taken') {
+    // No pool at all means the copies are still being written, not that the brief ran out.
+    if (!hasPool(cur) && wantsPool(cur)) throw new VersionNotReady();
+    res = await freeze(cur, mine, true);
+  }
+  return res && res !== 'taken' ? { version: res, saved: true } : { version: mine, saved: false };
+}
+
+/** A brief whose words the server can vary: a Long Text long enough to reword, or clips with text after the hook. */
+function wantsPool(b: Brief): boolean {
+  if (isLongText(b)) return longTextMaster(b).split(/\s+/).filter(Boolean).length >= 8;
+  return (b.clips ?? []).slice(1).some((c) => (c.doc?.texts?.some((t) => /\S/.test(t.text ?? '')) ?? false) || /\S/.test(c.onScreen ?? ''));
 }
 
 function compute(b: Brief, slot: number): CreatorVersion {
@@ -164,13 +235,15 @@ async function load(brief: Brief, creatorId: string): Promise<CreatorVersion> {
     mine = cached;
   } else {
     const fresh = isLongText(brief) ? await withLongTextPool(brief, row.slot) : await withClipPool(brief);
-    // A Long Text with no copies at all is the master, the same for everyone: show it, keep nothing, try again next time.
-    if (isLongText(fresh) && liveVariants(fresh).length === 0) return compute(fresh, row.slot);
+        if (isLongText(fresh) && liveVariants(fresh).length === 0) {
+      // Long enough to reword but no copies yet: they are still being written. A short one has only the one wording.
+      if (wantsPool(fresh)) throw new VersionNotReady();
+      return compute(fresh, row.slot);
+    }
     mine = compute(fresh, row.slot);
   }
-  const saved = await freeze(brief, mine);
-  const out = saved ?? mine;
-  store(creatorId, brief.id, { clips: out.clips, longText: out.longText, frozen: !!saved });
+  const { version: out, saved } = await freezeOwn(libFind(brief.id) ?? brief, row.slot, mine);
+  store(creatorId, brief.id, { clips: out.clips, longText: out.longText, frozen: saved });
   return out;
 }
 
@@ -178,7 +251,9 @@ async function load(brief: Brief, creatorId: string): Promise<CreatorVersion> {
  * This creator's version of a guided brief: the clips to record from and, for
  * a Long Text, the text. Frozen on the server the first time it is shown and
  * read back from there (or from this device) ever after. One load per creator
- * and brief at a time. Never throws.
+ * and brief at a time. Throws only VersionNotReady: the brief's copies are
+ * still being written and showing the manager's own words would put the same
+ * post on two accounts.
  */
 export function loadCreatorVersion(brief: Brief, creatorId: string): Promise<CreatorVersion> {
   const k = memKey(creatorId, brief.id);
@@ -187,7 +262,10 @@ export function loadCreatorVersion(brief: Brief, creatorId: string): Promise<Cre
   const running = runs.get(k);
   if (running) return running;
   const run = load(brief, creatorId)
-    .catch((): CreatorVersion => mem.get(k) ?? compute(libFind(brief.id) ?? brief, offlineSlot(creatorId, brief.id)))
+    .catch((e): CreatorVersion => {
+      if (e instanceof VersionNotReady) throw e;
+      return mem.get(k) ?? compute(libFind(brief.id) ?? brief, offlineSlot(creatorId, brief.id));
+    })
     .finally(() => runs.delete(k));
   runs.set(k, run);
   return run;
@@ -207,19 +285,28 @@ export function useCreatorBrief(briefId: string | null | undefined): { brief: Br
   const needs = !!brief && !!creatorId && brief.kind === 'Guided' && !!brief.clips?.length;
   const key = needs && creatorId && brief ? memKey(creatorId, brief.id) : null;
   const [got, setGot] = useState<{ key: string; version: CreatorVersion } | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!key || !creatorId || !briefId) return;
     const b = libFind(briefId);
     if (!b) return;
     let live = true;
-    void loadCreatorVersion(b, creatorId).then((version) => {
-      if (live) setGot({ key, version });
-    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    void loadCreatorVersion(b, creatorId).then(
+      (version) => {
+        if (live) setGot({ key, version });
+      },
+      // Their version is not ready: keep the loading state and look again shortly.
+      () => {
+        if (live) timer = setTimeout(() => setAttempt((n) => n + 1), RETRY_MS);
+      },
+    );
     return () => {
       live = false;
+      if (timer) clearTimeout(timer);
     };
-  }, [key, creatorId, briefId]);
+  }, [key, creatorId, briefId, attempt]);
 
   // A version already frozen this session is there on the first render.
   const frozen = key ? mem.get(key) : undefined;

@@ -7,7 +7,9 @@
 // a brief has no pool for its current clips. The clips are always read from
 // the saved brief, never from the request.
 //
-// Body: { brief_id, company_id? }   company_id only from cron
+// Body: { brief_id, company_id?, grow? }   company_id only from cron
+//   grow   add copies to a pool that is already written: more creators opened
+//          the brief than it has versions
 // Reply: { ok: true, ready: true }    a pool for the saved clips exists
 //        { ok: true, pending: true }  a run is writing it; ask again shortly
 //        { ok: true, ready: false }   nothing to vary on this brief
@@ -23,10 +25,16 @@ const PENDING_MS = 150_000;
 const COLUMNS = 'id, company_id, type, kind, title, clips, clip_variants';
 type Row = { id: string; company_id: string; type: string; kind: string; title: string | null; clips: unknown; clip_variants: unknown };
 
-function poolOf(value: unknown): { for: string; at: string; pending: boolean } | null {
-  const p = value && typeof value === 'object' ? (value as { for?: unknown; at?: unknown; pending?: unknown }) : null;
+type Have = { for: string; at: string; pending: boolean; movable: string[]; texts: Record<string, string[]> };
+
+function poolOf(value: unknown): Have | null {
+  const p = value && typeof value === 'object' ? (value as { for?: unknown; at?: unknown; pending?: unknown; movable?: unknown; texts?: unknown }) : null;
   if (!p || typeof p.for !== 'string') return null;
-  return { for: p.for, at: typeof p.at === 'string' ? p.at : '', pending: p.pending === true };
+  const texts: Record<string, string[]> = {};
+  if (p.texts && typeof p.texts === 'object' && !Array.isArray(p.texts)) {
+    for (const [key, copies] of Object.entries(p.texts as Record<string, unknown>)) if (Array.isArray(copies)) texts[key] = copies.filter((t): t is string => typeof t === 'string');
+  }
+  return { for: p.for, at: typeof p.at === 'string' ? p.at : '', pending: p.pending === true, movable: Array.isArray(p.movable) ? p.movable.filter((id): id is string => typeof id === 'string') : [], texts };
 }
 
 /** The clips to vary, or null when this brief has none: only Guided video and slideshow posts of two clips or more. */
@@ -41,7 +49,7 @@ Deno.serve(async (req) => {
   const admin = adminClient();
   const caller = await authenticate(req, admin);
   if (!caller) return jsonResponse({ error: 'unauthorized' }, 401);
-  const body = ((await req.json().catch(() => null)) ?? {}) as { brief_id?: unknown; company_id?: unknown };
+  const body = ((await req.json().catch(() => null)) ?? {}) as { brief_id?: unknown; company_id?: unknown; grow?: unknown };
   const briefId = typeof body.brief_id === 'string' ? body.brief_id.slice(0, 80) : '';
   if (!briefId) return jsonResponse({ error: 'brief_id is required' }, 400);
 
@@ -57,16 +65,18 @@ Deno.serve(async (req) => {
   const print = clipsFingerprint(clips);
   const have = poolOf(row.clip_variants);
   if (have && have.for === print) {
-    if (!have.pending) return jsonResponse({ ok: true, ready: true });
+    if (!have.pending && body.grow !== true) return jsonResponse({ ok: true, ready: true });
     if (Date.now() - new Date(have.at).getTime() < PENDING_MS) return jsonResponse({ ok: true, pending: true });
   }
 
-  const mark: ClipVariantPool = { for: print, at: new Date().toISOString(), pending: true, movable: [], texts: {} };
+  // A pool being grown stays usable while the new copies are written.
+  const grow = have && have.for === print && !have.pending && body.grow === true ? { movable: have.movable, texts: have.texts } : null;
+  const mark: ClipVariantPool = { for: print, at: new Date().toISOString(), pending: true, movable: grow?.movable ?? [], texts: grow?.texts ?? {} };
   await admin.from('library_briefs').update({ clip_variants: mark }).eq('id', row.id);
   const { data: company } = await admin.from('companies').select('name, settings').eq('id', row.company_id).maybeSingle<{ name: string | null; settings: unknown }>();
   const settings = company?.settings && typeof company.settings === 'object' ? (company.settings as { product_name?: unknown }) : null;
   const productName = (typeof settings?.product_name === 'string' && settings.product_name.trim()) || company?.name || '';
-  const made = await writeClipVariants({ title: row.title ?? '', productName, clips, companyId: row.company_id });
+  const made = await writeClipVariants({ title: row.title ?? '', productName, clips, companyId: row.company_id, ...(grow ? { grow } : {}) });
   // The model never answered. The marker stays and runs out, so the next ask after that tries again.
   if (!made.answered) return jsonResponse({ ok: true, pending: true });
 

@@ -236,3 +236,30 @@ describe('writeClipVariants', () => {
     expect(called).toBe(0);
   });
 });
+
+describe('writeClipVariants grow', () => {
+  it('adds copies to the pool it was given and keeps its order', async () => {
+    const clips = [
+      { id: 'h', text: '', onScreen: '3 tips', cta: false, doc: null },
+      { id: 'a', text: '', onScreen: 'Put your best clips first', cta: false, doc: null },
+      { id: 'b', text: '', onScreen: 'Keep it under a minute', cta: false, doc: null },
+    ];
+    const have = { movable: ['a', 'b'], texts: { 'a/_': ['Lead with your best clips'], 'b/_': ['Stay under a minute'] } };
+    const inputs: string[] = [];
+    const generate = ((req: { input: string }) => {
+      inputs.push(req.input);
+      return Promise.resolve({ data: { movable: [], texts: [
+        { key: 'a/_', copies: ['Lead with your best clips', 'Open with your best clips', 'Start with your best clips', 'Your best clips go first', 'Show your best clips first'] },
+        { key: 'b/_', copies: ['Keep it below a minute', 'Hold it under a minute', 'Keep it to under a minute', 'Make it under a minute'] },
+      ] } });
+    }) as never;
+    const out = await writeClipVariants({ title: '3 tips', productName: '', clips, companyId: null, grow: have }, { generate });
+    expect(out.answered).toBe(true);
+    expect(out.movable).toEqual(['a', 'b']);
+    expect(out.texts['a/_'][0]).toBe('Lead with your best clips');
+    expect(out.texts['a/_'].length).toBeGreaterThanOrEqual(5);
+    expect(new Set(out.texts['a/_']).size).toBe(out.texts['a/_'].length);
+    expect(out.texts['b/_'].length).toBeGreaterThanOrEqual(5);
+    expect(inputs[0]).toContain('These copies already exist');
+  });
+});

@@ -100,6 +100,20 @@ export function materialText(m: CaptionMaterial): string {
 }
 
 /**
+ * True when the text names the product. A company called "Inkbound AI" or
+ * "Fern App" is "Inkbound" and "Fern" when a person talks about it, so the
+ * name without that kind of ending counts too.
+ */
+export function namesProduct(text: string, productName: string): boolean {
+  const low = text.toLowerCase();
+  const full = productName.trim().toLowerCase();
+  if (!full) return true;
+  if (low.includes(full)) return true;
+  const short = full.replace(/[\s,.]+(?:ai|app|apps|inc|llc|co|hq|labs|io)\.?$/i, '').trim();
+  return short.length > 2 && short !== full && new RegExp(`(^|[^\\p{L}\\p{N}])${short.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u').test(low);
+}
+
+/**
  * Why a candidate cannot be this post's caption, or null when it can. Every
  * check is certain; none of them judges taste.
  */
@@ -128,7 +142,7 @@ export function captionIssue(candidate: string, m: CaptionMaterial): string | nu
   if (made.length) return `a number the post does not have: ${made.join(', ')}`;
 
   const name = m.productName.trim();
-  if (name.length > 1 && !low.includes(name.toLowerCase())) return `does not name ${name}`;
+  if (name.length > 1 && !namesProduct(low, name)) return `does not name ${name}`;
   if (m.phrase.trim() && !phraseInFirstSentence(v, m.phrase)) return 'search phrase missing from the first sentence';
 
   const close = collisions(v, m.taken.map(captionBody).filter(Boolean), { maxJaccard: MAX_JACCARD, ignorePhrase: m.phrase || null });
