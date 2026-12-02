@@ -126,7 +126,8 @@ export function CampaignSetupHome() {
   const onStep = async (key: SetupStepKey) => {
     if (busy || !companyId) return;
     if (key === 'call') return router.push('/(creator)/setup/call' as Href);
-    if (key === 'made') return router.push('/(creator)/setup/accounts' as Href);
+    // Made already: what is left of the step is connecting them.
+    if (key === 'made') return router.push((state?.made === 'done' ? '/(creator)/setup/connect' : '/(creator)/setup/accounts') as Href);
     if (key === 'warmed') return router.push('/(creator)/setup/warmup' as Href);
     if (key === 'submit') return router.push('/(creator)/setup/submit' as Href);
     if (key === 'connect') return router.push('/(creator)/setup/connect' as Href);

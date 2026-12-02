@@ -38,9 +38,9 @@ const STEP = {
   agreement: { key: 'agreement', icon: 'description', tone: 'blue', title: 'Sign your agreement', body: 'What you make and what you earn', cta: 'Sign' },
   campaign: { key: 'campaign', icon: 'storefront', tone: 'blue', title: 'Apply for your first campaign', body: 'Pick a brand you like' },
   call: { key: 'call', icon: 'calendar_today', tone: 'purple', title: 'Book a call', body: 'Meet the Noni team', cta: 'Pick a time' },
-  made: { key: 'made', icon: 'person_add', tone: 'pink', title: 'Make your accounts', body: 'A new TikTok and Instagram', cta: 'Start' },
+  made: { key: 'made', icon: 'person_add', tone: 'pink', title: 'Make and connect your accounts', body: 'A new TikTok and Instagram', cta: 'Start' },
   warmed: { key: 'warmed', icon: 'local_fire_department', tone: 'amber', title: 'Warm them up', body: 'Get them ready for your first post', cta: 'Start' },
-  submit: { key: 'submit', icon: 'send', tone: 'green', title: 'Send your accounts', body: 'Connect them and add a screen recording', cta: 'Start' },
+  submit: { key: 'submit', icon: 'send', tone: 'green', title: 'Send your accounts', body: 'Add a screen recording of each', cta: 'Start' },
   connect: { key: 'connect', icon: 'link', tone: 'blue', title: 'Connect your accounts', body: 'Your TikTok and Instagram', cta: 'Connect' },
   bank: { key: 'bank', icon: 'payments', tone: 'green', title: 'Connect your bank', body: 'Where your pay is sent' },
 } as const satisfies Record<SetupStepKey, Omit<SetupStep, 'done'>>;
@@ -69,7 +69,8 @@ export function campaignSteps(state: SetupState, submitting = false): SetupStep[
   // Signed stays on the path, ticked, with the call beside it.
   if (state.agreement !== null) steps.push({ ...STEP.agreement, done: state.agreement === 'done' });
   if (state.full || state.agreement !== null) steps.push({ ...STEP.call, done: state.call === 'done' });
-  steps.push({ ...STEP.made, done: state.made === 'done' });
+  // Ticked once both are linked, not when the guide is closed.
+  steps.push({ ...STEP.made, done: state.made === 'done' && state.connect === 'done' });
   steps.push({ ...STEP.warmed, done: state.warmed === 'done' });
   // While the recordings are still uploading there is no review yet, so the step would read as open.
   const proof = submitting ? 'in_review' : state.warmup;
