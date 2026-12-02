@@ -8,6 +8,7 @@ import { create } from 'zustand';
 
 import { fetchAllRows, fetchCompanyAnalytics, type AnalyticsDay, type AnalyticsPost, type PlatformStats, type PostDay } from './analytics-api';
 import { BRIEF_TYPES, type Brief, type BriefType } from './brief-library';
+import { loadWarmingCreators } from './setup';
 import { supabase } from './supabase';
 import { parseDayKey, today } from './v2-format';
 import type { Tone } from '../theme/v2';
@@ -62,6 +63,8 @@ export type V2Creator = {
   /** Sign-ups and sales on the creator's code. */
   signups: number;
   salesCents: number;
+  /** Inside the 48 hour warm up: when it ends. Null otherwise. */
+  warmupEndsAt?: string | null;
 };
 
 const TONES: Tone[] = ['blue', 'purple', 'green', 'amber', 'pink'];
@@ -143,7 +146,7 @@ type CompanyData = { posts: V2Post[]; creators: V2Creator[]; days: AnalyticsDay[
 
 /** Posts, roster and daily views for one company. */
 async function fetchCompanyData(companyId: string): Promise<CompanyData> {
-  const [analytics, assignmentRows, rosterRes, accountsRes, ledgerRes, codesRes, briefsRes] = await Promise.all([
+  const [analytics, assignmentRows, rosterRes, accountsRes, ledgerRes, codesRes, briefsRes, warming] = await Promise.all([
       fetchCompanyAnalytics(companyId),
     fetchAllRows<AssignmentRow>((from, to) =>
       supabase
@@ -159,6 +162,7 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
     supabase.from('wallet_ledger').select('creator_id, amount_cents').eq('company_id', companyId).gt('amount_cents', 0),
     supabase.from('attribution_links').select('creator_id, code').eq('company_id', companyId).not('creator_id', 'is', null).is('task_id', null).is('assignment_id', null),
     supabase.from('library_briefs').select('id, type, title').eq('company_id', companyId),
+    loadWarmingCreators(companyId),
   ]);
   if (rosterRes.error) throw rosterRes.error;
 
@@ -270,6 +274,7 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
         code: codes.get(r.id) ?? null,
         signups: analytics.creatorSales.get(r.id)?.signups ?? 0,
         salesCents: analytics.creatorSales.get(r.id)?.salesCents ?? 0,
+        warmupEndsAt: warming.get(r.id) ?? null,
       };
     });
 

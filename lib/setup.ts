@@ -567,3 +567,26 @@ export function warmupLeftLabel(endsAt: string, now = Date.now()): string {
   const mins = Math.max(1, Math.ceil((Date.parse(endsAt) - now) / 60000));
   return mins >= 60 ? `Ready in ${Math.ceil(mins / 60)}h` : `Ready in ${mins}m`;
 }
+
+type WarmupListDb = {
+  from(t: 'creator_warmups'): {
+    select(cols: 'creator_id, ends_at'): {
+      eq(c: 'company_id', v: string): { gt(c: 'ends_at', v: string): PromiseLike<{ data: { creator_id: string; ends_at: string }[] | null; error: unknown }> };
+    };
+  };
+};
+
+/** A company's creators inside their 48 hour warm up, by id, with when it ends (managers read this, migration 215). */
+export async function loadWarmingCreators(companyId: string): Promise<Map<string, string>> {
+  try {
+    const { data } = await (supabase as unknown as WarmupListDb).from('creator_warmups').select('creator_id, ends_at').eq('company_id', companyId).gt('ends_at', new Date().toISOString());
+    return new Map((data ?? []).map((r) => [r.creator_id, r.ends_at] as const));
+  } catch {
+    return new Map();
+  }
+}
+
+/** "Warming up, 31h left" for a manager's list. */
+export function warmingLabel(endsAt: string, now = Date.now()): string {
+  return `Warming up · ${warmupLeftLabel(endsAt, now).replace('Ready in ', '')} left`;
+}

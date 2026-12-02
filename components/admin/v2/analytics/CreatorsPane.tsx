@@ -8,7 +8,8 @@ import { useScrollToTop } from 'expo-router';
 import { creditLine, fmt, sales, type SalesView } from '../../../../lib/v2-format';
 import type { V2Creator } from '../../../../lib/v2-posts';
 import { color, radius, shadow, text } from '../../../../theme/v2';
-import { Avatar, Icon, Label, Press, Seg } from '../../../v2';
+import { warmingLabel } from '../../../../lib/setup';
+import { Avatar, Chip, Icon, Label, Press, Seg } from '../../../v2';
 import { CreatorsButton } from './CreatorsButton';
 
 type Sort = 'views' | 'sales' | 'posts';
@@ -58,19 +59,26 @@ export function CreatorsPane({ creators, onCreator, onManage, view = { sales: fa
             <Text numberOfLines={1} style={{ fontSize: 16, lineHeight: 20, fontWeight: '700', color: color.ink }}>
               {c.name}
             </Text>
-            <Text numberOfLines={1} style={text.meta}>
-              {sort === 'posts' ? `${fmt(c.views)} views` : `${c.posts} ${c.posts === 1 ? 'post' : 'posts'}`}
-            </Text>
-            {credit(c) ? (
+            {c.warmupEndsAt ? (
+              // Inside the 48 hour warm up: that is the news, not their numbers.
+              <Chip small tone="amber" icon="local_fire_department" label={warmingLabel(c.warmupEndsAt)} style={{ alignSelf: 'flex-start', marginTop: 4 }} />
+            ) : (
+              <Text numberOfLines={1} style={text.meta}>
+                {sort === 'posts' ? `${fmt(c.views)} views` : `${c.posts} ${c.posts === 1 ? 'post' : 'posts'}`}
+              </Text>
+            )}
+            {!c.warmupEndsAt && credit(c) ? (
               <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, fontWeight: '600', color: color.green }}>
                 {credit(c)}
               </Text>
             ) : null}
           </View>
-          <View style={{ alignItems: 'flex-end', gap: 1 }}>
-            <Text style={{ fontSize: 16, lineHeight: 20, fontWeight: '700', letterSpacing: -0.2, color: color.ink }}>{stat.show(c)}</Text>
-            <Text style={{ fontSize: 12, lineHeight: 14, fontWeight: '500', color: color.grey4 }}>{stat.unit(c)}</Text>
-          </View>
+          {c.warmupEndsAt ? null : (
+            <View style={{ alignItems: 'flex-end', gap: 1 }}>
+              <Text style={{ fontSize: 16, lineHeight: 20, fontWeight: '700', letterSpacing: -0.2, color: color.ink }}>{stat.show(c)}</Text>
+              <Text style={{ fontSize: 12, lineHeight: 14, fontWeight: '500', color: color.grey4 }}>{stat.unit(c)}</Text>
+            </View>
+          )}
           <Icon name="chevron_right" size={20} color={color.grey3} />
         </Press>
       ))}
