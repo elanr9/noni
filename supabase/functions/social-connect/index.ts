@@ -9,6 +9,8 @@ type Body = {
     | 'team_status'
     | 'cleanup_profiles';
   creator_id?: string;
+  /** connect_url: just this account. */
+  platform?: string;
 };
 
 const ACTIONS: Body['action'][] = [
@@ -377,6 +379,10 @@ Deno.serve(async (req) => {
       target.upload_post_profile,
     );
 
+    const one =
+      body.platform === 'tiktok' || body.platform === 'instagram'
+        ? body.platform
+        : null;
     const jwtRes = await fetch(
       'https://api.upload-post.com/api/uploadposts/users/generate-jwt',
       {
@@ -387,11 +393,13 @@ Deno.serve(async (req) => {
         },
         body: JSON.stringify({
           username: profileUser,
-          platforms: ['tiktok', 'instagram'],
+          // One platform when the app asks for it (a Connect button per account).
+          platforms: one ? [one] : ['tiktok', 'instagram'],
           show_calendar: false,
-          connect_title: 'Connect your accounts',
-          connect_description:
-            'Link TikTok and Instagram so approved content can post to your accounts.',
+          connect_title: one ? `Connect ${one === 'tiktok' ? 'TikTok' : 'Instagram'}` : 'Connect your accounts',
+          connect_description: one
+            ? 'Approved posts publish to this account.'
+            : 'Link TikTok and Instagram so approved content can post to your accounts.',
         }),
       },
     );

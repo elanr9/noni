@@ -387,6 +387,7 @@ export type CreatorSocialStatus = {
 // non-2xx status code" and hides the JSON body; pull the real message out.
 async function invokeSocialConnect(body: {
   action: 'status' | 'connect_url' | 'disconnect' | 'team_status';
+  platform?: 'tiktok' | 'instagram';
 }): Promise<unknown> {
   const { data, error, response } = await supabase.functions.invoke(
     'social-connect',
@@ -409,8 +410,9 @@ export async function getSocialConnectStatus(): Promise<SocialConnectStatus> {
   return data as SocialConnectStatus;
 }
 
-export async function getSocialConnectUrl(): Promise<string> {
-  const data = await invokeSocialConnect({ action: 'connect_url' });
+/** The Upload-Post connect page; `platform` limits it to that one account. */
+export async function getSocialConnectUrl(platform?: 'tiktok' | 'instagram'): Promise<string> {
+  const data = await invokeSocialConnect(platform ? { action: 'connect_url', platform } : { action: 'connect_url' });
   const payload = data as { access_url?: string; error?: string };
   if (payload.error) throw new Error(payload.error);
   if (!payload.access_url) throw new Error('No connect URL returned');

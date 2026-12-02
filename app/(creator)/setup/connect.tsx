@@ -1,3 +1,6 @@
+// Connect the creator's TikTok and Instagram: one card each with its own
+// Connect button, the handle and a green check once linked, and Accounts
+// connected! when both are in. Linking runs through Upload-Post.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
@@ -5,21 +8,17 @@ import { useFocusEffect, useRouter } from 'expo-router';
 
 import { DoneScreen } from '../../../components/creator/v2/campaign/DoneScreen';
 import { PlatformBadge } from '../../../components/creator/v2/setup/PlatformBadge';
-import { Notice } from '../../../components/creator/v2/setup/SetupParts';
 import { Button, Icon, Press, Screen, Sheet, Skeleton } from '../../../components/v2';
 import { toast } from '../../../components/v2/Toast';
-import {
-  disconnectSocialAccounts,
-  getSocialConnectStatus,
-  getSocialConnectUrl,
-  type SocialConnectStatus,
-} from '../../../lib/admin-api';
+import { disconnectSocialAccounts, getSocialConnectStatus, getSocialConnectUrl, type SocialConnectStatus } from '../../../lib/admin-api';
 import { useAuth } from '../../../lib/auth';
 import { confirmOwnAccounts, refreshSetupState } from '../../../lib/setup';
 import { formatHandle, parseSocialAccount, type SocialAccountInfo } from '../../../lib/social-accounts';
 import { color, radius, shadow, space, text } from '../../../theme/v2';
 
-const PLATFORMS: { key: 'instagram' | 'tiktok'; label: string }[] = [
+type Platform = 'tiktok' | 'instagram';
+
+const PLATFORMS: { key: Platform; label: string }[] = [
   { key: 'tiktok', label: 'TikTok' },
   { key: 'instagram', label: 'Instagram' },
 ];
@@ -31,12 +30,8 @@ const POLL_INTERVAL_MS = 1500;
 
 /**
  * Instagram's consent page lives on www.instagram.com, which the Instagram app
- * claims as a universal link. SFSafariViewController (openBrowserAsync) honours
- * that claim, so the OAuth URL was being handed to the Instagram app, which
- * cannot render it and shows "Something went wrong". ASWebAuthenticationSession
- * keeps universal links inside the session, so the consent screen loads in the
- * browser where it belongs. TikTok never hit this because the TikTok app does
- * not claim its authorize path.
+ * claims as a universal link; ASWebAuthenticationSession keeps it in the
+ * browser, so the consent screen loads where it belongs.
  */
 const RETURN_URL = 'noni://social-connected';
 
@@ -44,41 +39,33 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function accountsOf(
-  status: SocialConnectStatus | null,
-): Record<'instagram' | 'tiktok', SocialAccountInfo> {
+function accountsOf(status: SocialConnectStatus | null): Record<Platform, SocialAccountInfo> {
   const raw = status?.social_accounts ?? {};
-  return {
-    instagram: parseSocialAccount(raw.instagram),
-    tiktok: parseSocialAccount(raw.tiktok),
-  };
+  return { instagram: parseSocialAccount(raw.instagram), tiktok: parseSocialAccount(raw.tiktok) };
 }
 
-/** One platform: its badge and name, then the linked handle with a green check, or Not connected. */
-function PlatformCard({ platform, label, info, loading, onHow }: { platform: 'instagram' | 'tiktok'; label: string; info: SocialAccountInfo; loading: boolean; onHow?: () => void }) {
+function PlatformCard({ platform, label, info, loading, busy, disabled, onConnect }: { platform: Platform; label: string; info: SocialAccountInfo; loading: boolean; busy: boolean; disabled: boolean; onConnect: () => void }) {
   const done = info.connected;
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 20, paddingHorizontal: 18, marginBottom: space.cardGap, borderRadius: 24, backgroundColor: color.card, ...shadow.card }}>
-      <PlatformBadge platform={platform} size={56} />
-      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-        <Text style={{ fontSize: 20, lineHeight: 25, fontWeight: '800', letterSpacing: -0.3, color: color.ink }}>{label}</Text>
-        {loading ? (
-          <Skeleton w={110} h={14} r={7} style={{ marginBottom: 0, backgroundColor: color.grey1, boxShadow: 'none' }} />
-        ) : done ? (
-          <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: '600', color: color.green }}>{info.handle ? formatHandle(info.handle) : 'Connected'}</Text>
-        ) : onHow ? (
-          <Press onPress={onHow} accessibilityRole="button" accessibilityLabel="Needs a professional account, how" hitSlop={8}>
-            <Text style={{ fontSize: 15, fontWeight: '600', color: color.amber }}>Needs a professional account</Text>
-          </Press>
-        ) : (
-          <Text style={{ fontSize: 15, fontWeight: '500', color: color.grey4 }}>Not connected</Text>
-        )}
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, height: 88, paddingHorizontal: 16, marginBottom: space.cardGap, borderRadius: 24, backgroundColor: color.card, ...shadow.card }}>
+      <PlatformBadge platform={platform} size={52} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={{ fontSize: 19, lineHeight: 24, fontWeight: '800', letterSpacing: -0.3, color: color.ink }}>{label}</Text>
+        {done && info.handle ? (
+          <Text numberOfLines={1} style={{ marginTop: 2, fontSize: 15, fontWeight: '500', color: color.grey4 }}>
+            {formatHandle(info.handle)}
+          </Text>
+        ) : null}
       </View>
-      {!loading && done ? (
-        <View style={{ width: 32, height: 32, borderRadius: radius.pill, backgroundColor: color.green, alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="check" size={20} weight={700} color={color.white} />
+      {loading ? (
+        <Skeleton w={96} h={36} r={18} style={{ marginBottom: 0, backgroundColor: color.grey1, boxShadow: 'none' }} />
+      ) : done ? (
+        <View accessibilityLabel={`${label} connected`} style={{ width: 36, height: 36, borderRadius: radius.pill, backgroundColor: color.green, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="check" size={22} weight={700} color={color.white} />
         </View>
-      ) : null}
+      ) : (
+        <Button pill label={busy ? 'Opening' : 'Connect'} disabled={disabled} onPress={onConnect} />
+      )}
     </View>
   );
 }
@@ -89,16 +76,15 @@ export default function ConnectAccountsScreen() {
 
   const [status, setStatus] = useState<SocialConnectStatus | null>(null);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [checking, setChecking] = useState(false);
+  const [busy, setBusy] = useState<Platform | null>(null);
   const [celebrating, setCelebrating] = useState(false);
   const [attempted, setAttempted] = useState(false);
+  const [proOpen, setProOpen] = useState(false);
   const [unlinkOpen, setUnlinkOpen] = useState(false);
-  const [howOpen, setHowOpen] = useState(false);
+  const [unlinking, setUnlinking] = useState(false);
 
   const alive = useRef(true);
   const celebrated = useRef(false);
-
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -121,8 +107,7 @@ export default function ConnectAccountsScreen() {
   );
 
   const accounts = accountsOf(status);
-  const connectedCount = PLATFORMS.filter((p) => accounts[p.key].connected).length;
-  const allConnected = connectedCount === PLATFORMS.length;
+  const allConnected = accounts.tiktok.connected && accounts.instagram.connected;
 
   useEffect(() => {
     if (!allConnected || celebrated.current) return;
@@ -134,46 +119,46 @@ export default function ConnectAccountsScreen() {
         .then(() => refreshSetupState(companyId, profile.id))
         .catch(() => undefined);
     }
-    // Only a link that just happened deserves the celebration; arriving here
-    // already connected should not replay it.
+    // Only a link that just happened gets the celebration; arriving already connected does not replay it.
     celebrated.current = true;
     if (attempted) setCelebrating(true);
   }, [allConnected, attempted, profile, accounts.tiktok.handle, accounts.instagram.handle]);
 
-  const pollUntilLinked = useCallback(async () => {
-    setChecking(true);
-    try {
+  /** Re-reads until this platform shows linked, or gives up. */
+  const pollFor = useCallback(
+    async (platform: Platform): Promise<boolean> => {
       for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt += 1) {
         const next = await load();
-        if (!alive.current) return;
-        const parsed = accountsOf(next);
-        if (parsed.instagram.connected && parsed.tiktok.connected) return;
+        if (!alive.current) return false;
+        if (accountsOf(next)[platform].connected) return true;
         await wait(POLL_INTERVAL_MS);
-        if (!alive.current) return;
+        if (!alive.current) return false;
       }
-    } finally {
-      if (alive.current) setChecking(false);
-    }
-  }, [load]);
+      return false;
+    },
+    [load],
+  );
 
-  const connect = async () => {
+  const connect = async (platform: Platform) => {
     if (busy) return;
-    setBusy(true);
+    setBusy(platform);
     try {
-      const url = await getSocialConnectUrl();
+      const url = await getSocialConnectUrl(platform);
       setAttempted(true);
-      await WebBrowser.openAuthSessionAsync(url, RETURN_URL);
-      await pollUntilLinked();
+      const result = await WebBrowser.openAuthSessionAsync(url, RETURN_URL);
+      const linked = await pollFor(platform);
+      // Instagram only links a professional account: say how, once they have tried and it did not take.
+      if (!linked && platform === 'instagram' && result.type !== 'cancel' && alive.current) setProOpen(true);
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : 'We could not open the link screen. Try again in a moment.');
+      toast.error(e instanceof Error && e.message ? e.message : 'Could not open that. Try again.');
     } finally {
-      if (alive.current) setBusy(false);
+      if (alive.current) setBusy(null);
     }
   };
 
   const disconnect = async () => {
-    if (busy) return;
-    setBusy(true);
+    if (unlinking) return;
+    setUnlinking(true);
     try {
       await disconnectSocialAccounts();
       if (!alive.current) return;
@@ -182,96 +167,85 @@ export default function ConnectAccountsScreen() {
       celebrated.current = false;
       setAttempted(false);
       setStatus({ profile: null, social_accounts: {} });
-      if (profile !== null) {
-        void refreshSetupState(profile.active_company_id, profile.id).catch(() => undefined);
-      }
+      if (profile !== null) void refreshSetupState(profile.active_company_id, profile.id).catch(() => undefined);
     } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : 'We could not unlink your accounts. Try again in a moment.');
+      toast.error(e instanceof Error && e.message ? e.message : 'Could not unlink. Try again.');
     } finally {
-      if (alive.current) setBusy(false);
+      if (alive.current) setUnlinking(false);
     }
   };
 
-  const finishCelebration = () => {
-    setCelebrating(false);
-    router.back();
-  };
-
-  const primaryLabel = busy ? 'Opening' : connectedCount === 1 ? 'Connect the other' : 'Connect';
-
   if (celebrating) {
     return (
-      <DoneScreen title="Accounts connected!" onDone={finishCelebration}>
+      <DoneScreen title="Accounts connected!" onDone={() => router.back()}>
         <Text style={{ marginTop: 10, fontSize: 17, fontWeight: '600', color: color.grey4, textAlign: 'center' }}>
-          {[accounts.tiktok.handle, accounts.instagram.handle].filter((h): h is string => !!h).map(formatHandle).join('  ·  ')}
+          {[accounts.tiktok.handle, accounts.instagram.handle]
+            .filter((h): h is string => !!h)
+            .map(formatHandle)
+            .join('  ·  ')}
         </Text>
       </DoneScreen>
     );
   }
 
-  const footer = (
-    <View style={{ flex: 1, gap: 4 }}>
-      <View style={{ flexDirection: 'row' }}>
-        {allConnected ? (
-          <Button label="Done" onPress={() => router.back()} />
-        ) : (
-          <Button icon="link" label={primaryLabel} disabled={busy || checking} onPress={() => void connect()} />
-        )}
-      </View>
-      {!allConnected && attempted && !checking ? <LinkButton label="Check again" onPress={() => void pollUntilLinked()} /> : null}
-      {allConnected && !checking ? <LinkButton label="Unlink accounts" danger disabled={busy} onPress={() => setUnlinkOpen(true)} /> : null}
-    </View>
-  );
+  const anyConnected = accounts.tiktok.connected || accounts.instagram.connected;
 
   return (
     <>
-      <Screen back title="Connect accounts" footer={footer}>
-        <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: space.screen }}>
-          {PLATFORMS.map((platform) => (
+      <Screen back footer={allConnected ? <Button label="Done" onPress={() => router.back()} /> : undefined}>
+        <View style={{ flex: 1, paddingHorizontal: space.screen }}>
+          <Text style={[text.title, { marginTop: 8, marginBottom: 24 }]}>Connect your accounts</Text>
+          {PLATFORMS.map((p) => (
             <PlatformCard
-              key={platform.key}
-              platform={platform.key}
-              label={platform.label}
-              info={accounts[platform.key]}
+              key={p.key}
+              platform={p.key}
+              label={p.label}
+              info={accounts[p.key]}
               loading={loading}
-              onHow={platform.key === 'instagram' ? () => setHowOpen(true) : undefined}
+              busy={busy === p.key}
+              disabled={busy !== null}
+              onConnect={() => void connect(p.key)}
             />
           ))}
-          {checking ? <Notice tone="blue" icon="schedule" title="Checking your accounts" /> : null}
+          <View style={{ flex: 1 }} />
+          {anyConnected ? (
+            <Press accessibilityRole="button" accessibilityLabel="Unlink accounts" onPress={() => setUnlinkOpen(true)} hitSlop={8} style={{ alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 }}>
+              <Text style={[text.meta, { fontSize: 14, fontWeight: '600', color: color.grey4 }]}>Unlink accounts</Text>
+            </Press>
+          ) : null}
         </View>
       </Screen>
 
-      <Sheet open={howOpen} onClose={() => setHowOpen(false)} title="Professional account" footer={<Button label="Got it" onPress={() => setHowOpen(false)} />}>
-        <Text style={[text.body, { color: color.grey4 }]}>In Instagram open Settings, then Account type and tools, then Switch to professional account and pick Creator.</Text>
+      <Sheet
+        open={proOpen}
+        onClose={() => setProOpen(false)}
+        title="Switch to a professional account"
+        footer={
+          <Button
+            label="Try again"
+            onPress={() => {
+              setProOpen(false);
+              void connect('instagram');
+            }}
+          />
+        }
+      >
+        <Text style={[text.body, { color: color.grey4 }]}>In Instagram: Settings, Account type and tools, Switch to professional account, Creator.</Text>
       </Sheet>
 
       <Sheet
         open={unlinkOpen}
-        onClose={busy ? () => undefined : () => setUnlinkOpen(false)}
+        onClose={unlinking ? () => undefined : () => setUnlinkOpen(false)}
         title="Unlink your accounts?"
         footer={
           <>
-            <Button variant="quiet" label="Keep linked" disabled={busy} onPress={() => setUnlinkOpen(false)} />
-            <Button variant="ink" label={busy ? 'Unlinking' : 'Unlink'} disabled={busy} onPress={() => void disconnect()} />
+            <Button variant="quiet" label="Keep linked" disabled={unlinking} onPress={() => setUnlinkOpen(false)} />
+            <Button variant="ink" label={unlinking ? 'Unlinking' : 'Unlink'} disabled={unlinking} onPress={() => void disconnect()} />
           </>
         }
       >
         <Text style={[text.body, { color: color.grey4 }]}>Posts stop publishing until you connect again.</Text>
       </Sheet>
     </>
-  );
-}
-
-function LinkButton({ label, onPress, danger, disabled }: { label: string; onPress: () => void; danger?: boolean; disabled?: boolean }) {
-  return (
-    <Press
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      disabled={disabled}
-      onPress={onPress}
-      style={{ alignSelf: 'center', minHeight: 40, justifyContent: 'center', paddingHorizontal: 16, opacity: disabled ? 0.4 : 1 }}
-    >
-      <Text style={[text.meta, { fontWeight: '700', color: danger ? color.pink : color.grey4 }]}>{label}</Text>
-    </Press>
   );
 }
