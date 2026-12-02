@@ -867,14 +867,24 @@ export function buildOverlayGraph(params: {
 }
 
 /**
+ * Encoder flags for a still. A posted slide is a JPEG: TikTok's photo API
+ * takes JPEG and WebP only and Instagram's takes JPEG, so a PNG would be
+ * converted by someone else on the way. Top quality with full chroma keeps
+ * coloured text edges sharp through the platform's own recompression.
+ */
+export function stillEncodeFlags(extension: 'png' | 'jpg'): string {
+  return extension === 'jpg' ? ' -q:v 2 -pix_fmt yuvj444p' : '';
+}
+
+/**
  * full_command baking one slideshow slide: the photo (input 0) with its inset
  * picture and text boxes burnt in, out as a single frame.
  */
-export function slideCommand(params: { inputCount: number }): string {
+export function slideCommand(params: { inputCount: number; extension?: 'png' | 'jpg' }): string {
   const inputs = Array.from({ length: params.inputCount }, (_v, i) => `-i {input${i}}`).join(' ');
   return (
     `ffmpeg -y -hide_banner ${inputs} -filter_complex_script {graph} ` +
-    `-map "[outv]" -frames:v 1 -update 1 {output}`
+    `-map "[outv]" -frames:v 1 -update 1${stillEncodeFlags(params.extension ?? 'png')} {output}`
   );
 }
 

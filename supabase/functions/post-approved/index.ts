@@ -18,6 +18,9 @@ type PostApprovedBody = {
 
 const SUPPORTED_PLATFORMS = ['tiktok', 'instagram'];
 
+/** Most items Instagram's publishing API takes in one carousel. */
+const INSTAGRAM_CAROUSEL_MAX = 10;
+
 /** null means the cron caller: no tenant restriction. */
 type ManagerCaller = { userId: string; platformAdmin: boolean } | null;
 
@@ -36,6 +39,8 @@ type PostTarget = {
   briefId: string | null;
   /** Photo carousel briefs post their slides via upload_photos, not video. */
   isSlideshow: boolean;
+  /** Which publish try this is (publish-due counts them); part of the idempotency key. */
+  attempt: number;
 };
 
 type PlatformResult = {
@@ -214,7 +219,7 @@ async function resolveTarget(
     const { data: assignment } = await admin
       .from('assignments')
       .select(
-        'id, company_id, creator_id, brief_id, status, submission_id, task_id, caption, publish_at, publish_claimed_at',
+        'id, company_id, creator_id, brief_id, status, submission_id, task_id, caption, publish_at, publish_claimed_at, publish_attempts',
       )
       .eq('id', body.assignment_id)
       .maybeSingle();
@@ -298,6 +303,7 @@ async function resolveTarget(
       taskId: (assignment.task_id ?? null) as string | null,
       briefId: assignment.brief_id as string,
       isSlideshow,
+      attempt: (assignment.publish_attempts ?? 0) as number,
     };
   }
 
@@ -336,6 +342,7 @@ async function resolveTarget(
     taskId: task.id as string,
     briefId: null,
     isSlideshow: false,
+    attempt: 0,
   };
 }
 
@@ -476,9 +483,13 @@ Deno.serve(async (req) => {
     const { data: priorRows } = await admin
       .from('posts')
       .select('platform, status')
-      .eq('submission_id', submission.id)
-      .in('status', ['posted', 'pending']);
-    const alreadyPosted = new Set((priorRows ?? []).map((r) => r.platform as string));
+      .eq('submission_id', submission.id);
+    const alreadyPosted = new Set(
+      (priorRows ?? [])
+        .filter((r) => r.status === 'posted' || r.status === 'pending')
+        .map((r) => r.platform as string),
+    );
+    const failedBefore = (priorRows ?? []).filter((r) => r.status === 'failed').length;
     const platforms = target.platforms.filter((p) => !alreadyPosted.has(p));
     if (platforms.length === 0) {
       return jsonResponse(
@@ -589,7 +600,9 @@ Deno.serve(async (req) => {
         return data.signedUrl;
       };
       try {
-        for (const path of slidePaths) form.append('photos[]', await signSlide(path));
+        const sharedUrls: string[] = [];
+        for (const path of slidePaths) sharedUrls.push(await signSlide(path));
+        for (const url of sharedUrls) form.append('photos[]', url);
         if (platforms.includes('instagram')) {
           // Instagram feed carousels are 4:5: every 9:16 slide posts its
           // 1080x1350 copy, rendered now if the bake never made one. TikTok
@@ -598,6 +611,13 @@ Deno.serve(async (req) => {
           if (igPaths.some((p, i) => p !== slidePaths[i])) {
             instagramPhotoUrls = [];
             for (const path of igPaths) instagramPhotoUrls.push(await signSlide(path));
+          }
+          // Instagram's publishing API stops a carousel at ten items (the app
+          // allows twenty). A longer slideshow posts its first ten there
+          // instead of failing; TikTok takes up to 35.
+          if (slidePaths.length > INSTAGRAM_CAROUSEL_MAX) {
+            instagramPhotoUrls = (instagramPhotoUrls ?? sharedUrls).slice(0, INSTAGRAM_CAROUSEL_MAX);
+            overlayWarning = `Instagram got the first ${INSTAGRAM_CAROUSEL_MAX} of ${slidePaths.length} slides`;
           }
         }
       } catch (slideError) {
@@ -682,7 +702,20 @@ Deno.serve(async (req) => {
 
       const uploadRes = await fetch(uploadUrl, {
         method: 'POST',
-        headers: { Authorization: `Apikey ${apiKey}` },
+        headers: {
+          Authorization: `Apikey ${apiKey}`,
+          // Two calls for the same try (a double tap, a cron tick racing a
+          // manager) reach Upload-Post as one job, so the account never gets
+          // the same post twice. A later try, or a repost after a failure,
+          // carries a new key and goes through.
+          'Idempotency-Key': [
+            'noni',
+            submission.id,
+            [...group.platforms].sort().join('+'),
+            target.attempt,
+            failedBefore,
+          ].join(':'),
+        },
         body: groupForm,
       });
       const uploadJson = (await uploadRes.json()) as {

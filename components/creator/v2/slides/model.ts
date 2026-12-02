@@ -8,7 +8,7 @@ import { toTextOverlay } from '../../../../lib/brief-template-doc';
 import type { SlideImage } from '../../../../lib/edit-document';
 import type { OverlayBox } from '../../../../lib/overlay-boxes';
 import type { PickedPhoto, SlideshowSlideInput } from '../../../../lib/submissions';
-import { centeredCrop, type PhotoCrop } from '../../slides/photo-crop';
+import { centeredCrop, refitCrop, type PhotoCrop } from '../../slides/photo-crop';
 
 /** Zoom and pan as the crop step holds them: scale about the centre, then a translate in percent of the frame. */
 export type SlideCrop = { z: number; x: number; y: number };
@@ -73,13 +73,13 @@ export function cropWindow(crop: SlideCrop | null, source: { width: number; heig
   return { x: Math.max(0, Math.min(1 - w, x)), y: Math.max(0, Math.min(1 - h, y)), width: w, height: h };
 }
 
-/** Photos ready for submitAssignmentPhotos: the TikTok cut from the crop step, Instagram centred on the same window. */
+/** Photos ready to submit: the TikTok cut from the crop step, and the same centre and zoom refit to 4:5 for Instagram. */
 export function photosForSubmit(slides: Slide[]): PickedPhoto[] {
   return slides.flatMap((s) => {
     if (!s.photo) return [];
     if (!s.photo.source) return [s.photo];
     const crop = cropWindow(s.crop, s.photo.source);
-    return [{ ...s.photo, crop, cropInstagram: s.photo.cropInstagram ?? centeredCrop(s.photo.source, 4 / 5) }];
+    return [{ ...s.photo, crop, cropInstagram: s.photo.cropInstagram ?? refitCrop(crop, s.photo.source, 4 / 5) }];
   });
 }
 

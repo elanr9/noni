@@ -29,6 +29,7 @@ import {
   signBriefAssets,
   signVideoUrls,
   slideFrame,
+  stillExtension,
   stageJobId,
   uploadPostKey,
   VIDEO_CODEC,
@@ -67,6 +68,7 @@ import {
   type TimelineText,
 } from './renderTimeline.ts';
 import { buildOverlayGraph, slideCommand } from './ffmpegOverlay.ts';
+import { boxesForFrame, instagramCropFor } from './slideInstagram.ts';
 import { fontUrl } from './renderAdapter.ts';
 import { subtitleLines, transcribeClip, type SubtitleLine, type TranscriptWord } from './cues.ts';
 
@@ -655,9 +657,9 @@ async function compositeSlideImages(params: {
       baseFilters: conform,
       baseInput: 1,
     }),
-    fullCommand: slideCommand({ inputCount: 2 + imageUrls.length }),
+    fullCommand: slideCommand({ inputCount: 2 + imageUrls.length, extension: stillExtension(outputPath) }),
     outputPath,
-    outputExtension: 'png',
+    outputExtension: stillExtension(outputPath),
     label: `${label} pictures`,
   });
 }
@@ -749,7 +751,7 @@ export async function assembleDocumentSlideshow(
   const finalPaths = await mapWithConcurrency(doc.slides, 2, async (slide, i) => {
     const photoPath = storagePathOf(doc, slide.assetId);
     const boxes = slide.boxes.map(slideBoxToBakeBox);
-    const outPath = `${folder}/${version}-slide-${i + 1}-final.png`;
+    const outPath = `${folder}/${version}-slide-${i + 1}-final.jpg`;
     const crop = slideCropFilter(slide.crop);
     await bakeDocumentSlide({
       admin,
@@ -762,11 +764,22 @@ export async function assembleDocumentSlideshow(
       ...(crop ? { preFilters: [crop] } : {}),
     });
     if (letterboxForInstagram) {
-      const igCrop = slideCropFilter(slide.instagramCrop);
+      const igFrame = slideFrame('4:5');
+      const asset = doc.assets.find((a) => a.id === slide.assetId);
+      const igCrop = slideCropFilter(
+        instagramCropFor({
+          crop: slide.crop,
+          instagramCrop: slide.instagramCrop,
+          source: asset?.width && asset?.height ? { width: asset.width, height: asset.height } : null,
+          aspect: igFrame.width / igFrame.height,
+        }),
+      );
       if (igCrop) {
-        // The creator placed text for Instagram separately; the 9:16 spots
-        // would land under the 4:5 feed chrome.
-        const igBoxes = (slide.instagramBoxes ?? slide.boxes).map(slideBoxToBakeBox);
+        // Text the creator placed for Instagram posts where they put it; the
+        // 9:16 boxes are laid out again for the shorter frame.
+        const igBoxes = slide.instagramBoxes
+          ? slide.instagramBoxes.map(slideBoxToBakeBox)
+          : boxesForFrame(boxes, igFrame);
         await bakeDocumentSlide({
           admin,
           photoPath,
@@ -774,7 +787,7 @@ export async function assembleDocumentSlideshow(
           images: await slidePictures(admin, slide, true, folder, pictureCache),
           outputPath: instagramSlidePath(outPath),
           label: `slide ${i + 1} instagram`,
-          frame: slideFrame('4:5'),
+          frame: igFrame,
           preFilters: [igCrop],
         });
       } else {

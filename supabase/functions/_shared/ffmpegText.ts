@@ -16,7 +16,7 @@ import {
   SUBTITLE_Y,
 } from './renderAdapter.ts';
 import { wrapCaptionLines, wrapOverlayLines, type OverlayFont } from './overlayTextMetrics.ts';
-import { readFontMetrics, type FontMetrics } from './ffmpegOverlay.ts';
+import { readFontMetrics, stillEncodeFlags, type FontMetrics } from './ffmpegOverlay.ts';
 
 /** Characters Upload-Post rejects anywhere in full_command. */
 const FORBIDDEN_IN_COMMAND = /[;|&$`]/;
@@ -264,13 +264,13 @@ export function textVideoCommand(params: { vf: string; fps: number }): string {
 }
 
 /**
- * full_command burning the drawtext chain onto a still, out as one PNG
- * frame. Input 0 is the one second quota anchor (Upload-Post bills a still
+ * full_command burning the drawtext chain onto a still, out as one frame
+ * (a PNG unless `extension` says JPEG). Input 0 is the one second quota anchor (Upload-Post bills a still
  * as 60 seconds when the first input has no duration), input 1 the picture.
  */
-export function textImageCommand(params: { vf: string }): string {
+export function textImageCommand(params: { vf: string; extension?: 'png' | 'jpg' }): string {
   return (
     `ffmpeg -y -hide_banner -i {input0} -i {input1} -filter_complex "[1:v]${params.vf}[outv]" ` +
-    `-map "[outv]" -frames:v 1 -update 1 {output}`
+    `-map "[outv]" -frames:v 1 -update 1${stillEncodeFlags(params.extension ?? 'png')} {output}`
   );
 }

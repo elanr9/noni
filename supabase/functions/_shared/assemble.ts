@@ -23,7 +23,7 @@ import {
 } from './renderTimeline.ts';
 import { renderGreenScreenClip, awaitRender, startOverlayRender } from './renderAdapter.ts';
 import { removeBackground } from './backgroundRemoval.ts';
-import { buildOverlayGraph, buildShapeAss, overlayCommand, readFontMetrics, slideCommand, type FontMetrics } from './ffmpegOverlay.ts';
+import { buildOverlayGraph, buildShapeAss, overlayCommand, readFontMetrics, slideCommand, stillEncodeFlags, type FontMetrics } from './ffmpegOverlay.ts';
 import { measureOverlayLine, wrapOverlayLines, type OverlayFont } from './overlayTextMetrics.ts';
 import {
   buildDrawtextChain,
@@ -488,7 +488,8 @@ export function buildSpanDrawtext(params: {
 }
 
 // Bake one slideshow slide on Upload-Post ffmpeg: the photo conformed to the
-// frame, the admin's inset picture and text boxes burnt in, stored as a PNG.
+// frame, the admin's inset picture and text boxes burnt in, stored in the
+// format the output path names (a posted slide is a JPEG; see stillEncodeFlags).
 // A slide with an inset or a bubble runs the composite graph first (one job),
 // then the drawtext pass (one job); bare text is a single job.
 export async function renderSlideWithFfmpeg(params: {
@@ -505,6 +506,7 @@ export async function renderSlideWithFfmpeg(params: {
 }): Promise<void> {
   const { admin, photoPath, boxes, inset, outputPath, label, frame } = params;
   const apiKey = uploadPostKey();
+  const extension = stillExtension(outputPath);
   const conform = [...(params.preFilters ?? []), conformFilter(frame.width, frame.height)].join(',');
   const timeline: RenderTimeline = {
     width: frame.width,
@@ -601,9 +603,9 @@ export async function renderSlideWithFfmpeg(params: {
       admin,
       apiKey,
       files: [anchorUrl, baseUrl, fontUrl(OVERLAY_TEXT_SPEC.condensed.file), ...textUrls],
-      fullCommand: textImageCommand({ vf }),
+      fullCommand: textImageCommand({ vf, extension }),
       outputPath,
-      outputExtension: 'png',
+      outputExtension: extension,
       label,
     });
   } finally {
@@ -611,12 +613,19 @@ export async function renderSlideWithFfmpeg(params: {
   }
 }
 
-/** Instagram feed carousels are 4:5 at most; a 9:16 slide gets cropped. */
-export const INSTAGRAM_SLIDE_SUFFIX = '-ig.png';
+/** Instagram feed carousels are 4:5 at most; a 9:16 slide gets its own copy. */
+export const INSTAGRAM_SLIDE_SUFFIX = '-ig.jpg';
+/** Copies baked before slides went out as JPEG. */
+const LEGACY_INSTAGRAM_SLIDE_SUFFIX = '-ig.png';
 
 /** Storage path of the 4:5 Instagram copy that sits next to a 9:16 slide. */
 export function instagramSlidePath(slidePath: string): string {
   return slidePath.replace(/\.[a-z0-9]+$/i, INSTAGRAM_SLIDE_SUFFIX);
+}
+
+/** The still format a slide path asks for: JPEG unless it names a PNG. */
+export function stillExtension(path: string): 'png' | 'jpg' {
+  return /\.png$/i.test(path) ? 'png' : 'jpg';
 }
 
 export type SlideFrame = { width: number; height: number };
@@ -664,7 +673,7 @@ async function renderLetterboxedSlide(params: {
     filterGraph: graph,
     fullCommand:
       'ffmpeg -y -hide_banner -i {input0} -i {input1} -filter_complex_script {graph} ' +
-      '-map "[outv]" -frames:v 1 -update 1 -q:v 2 {output}',
+      `-map "[outv]" -frames:v 1 -update 1${stillEncodeFlags(outputExtension)} {output}`,
     outputPath,
     outputExtension,
     label,
@@ -679,7 +688,7 @@ export async function renderInstagramSlide(admin: AdminClient, slidePath: string
     outputPath,
     width: 1080,
     height: 1350,
-    outputExtension: 'png',
+    outputExtension: 'jpg',
     label,
   });
   return outputPath;
@@ -698,8 +707,11 @@ export async function ensureInstagramSlides(
   if (slideFrame(slideAspect).height !== 1920) return slidePaths;
   return mapWithConcurrency(slidePaths, 2, async (path, i) => {
     const igPath = instagramSlidePath(path);
-    const { data } = await admin.storage.from('videos').createSignedUrl(igPath, 60);
-    if (data?.signedUrl) return igPath;
+    const legacyPath = path.replace(/\.[a-z0-9]+$/i, LEGACY_INSTAGRAM_SLIDE_SUFFIX);
+    for (const candidate of [igPath, legacyPath]) {
+      const { data } = await admin.storage.from('videos').createSignedUrl(candidate, 60);
+      if (data?.signedUrl) return candidate;
+    }
     return renderInstagramSlide(admin, path, `slide ${i + 1} instagram`);
   });
 }
@@ -1546,8 +1558,8 @@ async function originalSlidePath(admin: AdminClient, path: string): Promise<stri
 
 /**
  * Photo carousel edit pass: for each submitted photo, bake the matching
- * slide's text boxes and inset picture into a final 1080x1920 JPEG. Slides
- * without any overlay pass through untouched. segment_paths ends up holding
+ * slide's text boxes and inset picture into a final JPEG at the exact frame
+ * size, slides with no overlay included. segment_paths ends up holding
  * the exact files post-approved sends to Upload-Post.
  */
 async function runSlideshowAssembly(params: {
@@ -1624,21 +1636,14 @@ async function runSlideshowAssembly(params: {
         }
         await renderInstagramSlide(admin, finalPath, label);
       };
-      if (!segment) {
-        await renderInstagram(rawPath, []);
-        return rawPath;
-      }
-      const boxes = segment.show_on_screen ? segmentBoxes(segment) : [];
+      // Every slide bakes, text or not: the creator's own cut can be twice
+      // the frame, a pixel off 9:16 or a WebP, and one odd file in a set is
+      // what makes a carousel crop or letterbox on the platform.
+      const boxes = segment?.show_on_screen ? segmentBoxes(segment) : [];
       const insetPath =
-        segment.screenshot_url && !isVideoFile(segment.screenshot_url)
+        segment?.screenshot_url && !isVideoFile(segment.screenshot_url)
           ? segment.screenshot_url
           : null;
-      // A 9:16 slide with nothing to burn in posts as the creator cut it; other
-      // aspects still bake so the file is exactly frame sized for both feeds.
-      if (boxes.length === 0 && !insetPath && letterboxForInstagram) {
-        await renderInstagram(rawPath, []);
-        return rawPath;
-      }
 
       let inset: { path: string; x: number; y: number; width: number } | undefined;
       if (insetPath) {
@@ -1646,13 +1651,14 @@ async function runSlideshowAssembly(params: {
         // it bakes exactly there. Only an unplaced inset gets moved clear of
         // the text, from the same defaults the app draws (SLIDE_INSET_DEFAULTS).
         const placedByHuman =
+          segment != null &&
           segment.screenshot_x !== null &&
           segment.screenshot_y !== null &&
           segment.screenshot_width !== null;
         const stored = {
-          x: segment.screenshot_x ?? 0.5,
-          y: segment.screenshot_y ?? 0.62,
-          width: segment.screenshot_width ?? 0.85,
+          x: segment?.screenshot_x ?? 0.5,
+          y: segment?.screenshot_y ?? 0.62,
+          width: segment?.screenshot_width ?? 0.85,
         };
         if (placedByHuman) {
           inset = { path: insetPath, ...stored };
@@ -1666,7 +1672,7 @@ async function runSlideshowAssembly(params: {
           inset = { path: insetPath, ...placed };
         }
       }
-      const outPath = `${companyId}/${targetId}/${version}-slide-${i + 1}-final.png`;
+      const outPath = `${companyId}/${targetId}/${version}-slide-${i + 1}-final.jpg`;
       await renderSlideWithFfmpeg({
         admin,
         photoPath: rawPath,
