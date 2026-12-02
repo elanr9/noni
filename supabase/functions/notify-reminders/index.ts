@@ -690,10 +690,10 @@ async function sendStayActive(
 
 /** The 48 hour warm up's pushes, in turn: short, the owner's voice, first name and a "!". */
 const WARMUP_PINGS: { title: (n: string) => string; body: string }[] = [
-  { title: (n) => `${n}, warm up time!`, body: 'Spend 5 to 10 minutes on TikTok. Scroll, like, comment and save.' },
-  { title: (n) => `Quick warm up, ${n}!`, body: 'Open Instagram for 5 to 10 minutes and like, comment and save a few posts.' },
+  { title: (n) => `${n}, warm up time!`, body: 'Spend 15 to 20 minutes on TikTok. Watch videos all the way through, like, comment and save.' },
+  { title: (n) => `Quick warm up, ${n}!`, body: 'Open Instagram for 15 to 20 minutes. Watch reels all the way through, like, comment and save.' },
   { title: (n) => `${n}, follow a few accounts!`, body: 'Follow accounts in your niche on TikTok and Instagram.' },
-  { title: (n) => `Warm up break, ${n}!`, body: 'Scroll your For You page for 5 to 10 minutes. More views, more pay!' },
+  { title: (n) => `Warm up break, ${n}!`, body: 'Scroll your For You page for 15 to 20 minutes. More views, more pay!' },
 ];
 
 /**

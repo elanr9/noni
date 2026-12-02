@@ -145,7 +145,7 @@ export function WarmupGuide({ niche, onBack, onDone, busy = false, startPage = 0
         ) : i === 2 ? (
           <>
             <PhoneVideo player={engagePlayer} aspect={ENGAGE_ASPECT} height={videoH} onEnd={() => setWatched((w) => ({ ...w, 2: true }))} />
-            <Title meta="5 to 10 minutes, a few times a day">Scroll, like, comment, save</Title>
+            <Title meta={'Watch each video all the way through.\n15 to 20 minutes, a few times a day'}>Scroll, like, comment, save</Title>
           </>
         ) : i === 3 ? (
           <>
@@ -157,7 +157,7 @@ export function WarmupGuide({ niche, onBack, onDone, busy = false, startPage = 0
             <View style={[styles.badge, { backgroundColor: color.amberTint }]}>
               <Text style={styles.hours}>48h</Text>
             </View>
-            <Title meta={'5 to 10 minutes, a few times a day.\nThen send your accounts and start posting!'}>Warm up for 2 days</Title>
+            <Title meta={'15 to 20 minutes, a few times a day.\nThen send your accounts and start posting!'}>Warm up for 2 days</Title>
           </>
         )}
       </Animated.View>
