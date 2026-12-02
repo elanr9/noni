@@ -59,8 +59,9 @@ export function personSteps(state: SetupState): SetupStep[] {
 /** What a campaign asks for before the first post in it, in the order it is done. */
 export function campaignSteps(state: SetupState, submitting = false): SetupStep[] {
   const steps: SetupStep[] = [];
-  if (state.full && state.agreement !== null) steps.push({ ...STEP.agreement, done: state.agreement === 'done' });
-  if (state.full) steps.push({ ...STEP.call, done: state.call === 'done' });
+  // Signed stays on the path, ticked, with the call beside it.
+  if (state.agreement !== null) steps.push({ ...STEP.agreement, done: state.agreement === 'done' });
+  if (state.full || state.agreement !== null) steps.push({ ...STEP.call, done: state.call === 'done' });
   steps.push({ ...STEP.made, done: state.made === 'done' });
   steps.push({ ...STEP.warmed, done: state.warmed === 'done' });
   // While the recordings are still uploading there is no review yet, so the step would read as open.

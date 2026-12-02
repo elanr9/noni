@@ -101,8 +101,9 @@ export function deriveSetupState(
 
   const profile: SetupStepStatus = !campaign.full || campaign.profileReady ? 'done' : 'todo';
   const legal: SetupStepStatus = !campaign.full || campaign.legalReady ? 'done' : 'todo';
+  // A manager who signed (migration 208) sees it signed; one who has not owes none.
   const agreement: SetupStepStatus | null =
-    !campaign.full || campaign.agreement === 'none' ? null : campaign.agreement === 'signed' ? 'done' : 'todo';
+    campaign.agreement === 'signed' ? 'done' : !campaign.full || campaign.agreement === 'none' ? null : 'todo';
   const paperwork = profile === 'done' && legal === 'done' && agreement !== 'todo';
 
   // Accounts already sent for review are past the call and both guides.
