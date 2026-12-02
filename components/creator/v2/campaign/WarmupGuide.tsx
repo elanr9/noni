@@ -117,7 +117,7 @@ export function WarmupGuide({ niche, phrases, onCopy, onBack, onDone, busy = fal
               <Icon name="local_fire_department" size={60} color={color.amber} />
             </View>
             <Title oneLine meta={'Warm accounts get far more views.\nMore views = more $'}>
-              Time to warm up your accounts
+              Time to warm up your accounts!
             </Title>
           </>
         ) : i === 1 ? (
