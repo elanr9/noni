@@ -1,14 +1,20 @@
-// Warming the new accounts up, shown instead of told: search the company's
-// topics, engage with what comes up, then scroll. One page each, each with a
-// phone doing it.
-import { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+// Warming the new accounts up, one page at a time: why it matters, then two
+// short videos of a real phone doing it (search the company's niche; scroll,
+// like, comment, save, follow), each to be watched to the end before Next
+// opens, then when the accounts are ready and what comes after.
+import { useEffect, useRef, useState } from 'react';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
+import { useVideoPlayer, VideoView } from 'expo-video';
 
 import { color, radius, shadow, space } from '../../../../theme/v2';
 import { Button, Icon, Press, Screen } from '../../../v2';
-import { Dots, GuideTitle } from './GuideParts';
-import { EngageScene, ScrollScene, SearchScene } from './WarmupScenes';
+import { Dots } from './GuideParts';
+
+const SEARCH_VIDEO = require('../../../../assets/warmup/search.mp4') as number;
+const ENGAGE_VIDEO = require('../../../../assets/warmup/engage.mp4') as number;
+/** Both videos are 640 x 1174. */
+const ASPECT = 640 / 1174;
 
 export interface WarmupGuideProps {
   /** What the feed should be about, e.g. "college soccer recruiting"; null when the company has not said. */
@@ -23,57 +29,140 @@ export interface WarmupGuideProps {
   startPage?: number;
 }
 
-const PAGES = 3;
+const PAGES = 4;
+
+/** A phone-shaped video that plays once; `onEnd` when it reaches the end. A tap replays it. */
+function PhoneVideo({ source, height, onEnd }: { source: number; height: number; onEnd: () => void }) {
+  const [progress, setProgress] = useState(0);
+  const [ended, setEnded] = useState(false);
+  const endRef = useRef(onEnd);
+  endRef.current = onEnd;
+  const player = useVideoPlayer(source, (p) => {
+    p.loop = false;
+    p.muted = true;
+    p.timeUpdateEventInterval = 0.1;
+    p.play();
+  });
+  useEffect(() => {
+    const time = player.addListener('timeUpdate', (e) => {
+      if (player.duration > 0) setProgress(Math.min(1, e.currentTime / player.duration));
+    });
+    const end = player.addListener('playToEnd', () => {
+      setProgress(1);
+      setEnded(true);
+      endRef.current();
+    });
+    return () => {
+      time.remove();
+      end.remove();
+    };
+  }, [player]);
+  const replay = () => {
+    player.currentTime = 0;
+    setEnded(false);
+    player.play();
+  };
+  const width = Math.round(height * ASPECT);
+  return (
+    <Press onPress={ended ? replay : undefined} disabled={!ended} accessibilityRole="button" accessibilityLabel={ended ? 'Watch again' : 'Video'} style={[styles.phone, { width, height }]}>
+      <VideoView player={player} nativeControls={false} contentFit="cover" allowsPictureInPicture={false} style={{ width, height }} />
+      <View style={styles.track}>
+        <View style={[styles.fill, { width: `${progress * 100}%` }]} />
+      </View>
+      {ended ? (
+        <Animated.View entering={FadeIn.duration(200)} style={styles.replay}>
+          <Icon name="replay" size={26} color={color.white} />
+        </Animated.View>
+      ) : null}
+    </Press>
+  );
+}
+
+function Title({ children, meta }: { children: string; meta?: string }) {
+  return (
+    <View style={{ marginTop: 20, alignItems: 'center' }}>
+      <Text style={styles.title}>{children}</Text>
+      {meta ? <Text style={styles.meta}>{meta}</Text> : null}
+    </View>
+  );
+}
 
 export function WarmupGuide({ niche, phrases, onCopy, onBack, onDone, busy = false, startPage = 0 }: WarmupGuideProps) {
+  const { height } = useWindowDimensions();
   const [i, setI] = useState(Math.min(startPage, PAGES - 1));
+  // Which videos were watched to the end; going back to one never locks it again.
+  const [watched, setWatched] = useState<Record<number, boolean>>({});
   const [copied, setCopied] = useState<string | null>(null);
   const last = i === PAGES - 1;
+  const video = i === 1 || i === 2;
+  const locked = video && !watched[i];
+  const topic = niche?.trim() || 'your niche';
+  // The video takes what the title, header and button leave.
+  const videoH = Math.round(Math.min(height * 0.5, 460));
+  const phrase = phrases[0] ?? null;
+
+  const label = i === 0 ? 'Start' : last ? (busy ? 'Saving' : 'Got it') : 'Next';
   return (
     <Screen
       back={() => (i === 0 ? onBack() : setI(i - 1))}
       center={<Dots count={PAGES} at={i} />}
-      footer={<Button label={last ? (busy ? 'Saving' : 'I warmed them up') : 'Next'} icon={last ? 'check' : undefined} disabled={busy} onPress={() => (last ? onDone() : setI(i + 1))} />}
+      footer={<Button label={label} disabled={busy || locked} onPress={() => (last ? onDone() : setI(i + 1))} />}
     >
-      <ScrollView showsVerticalScrollIndicator={false} alwaysBounceVertical={false} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', paddingHorizontal: space.screen, paddingTop: 12, paddingBottom: 24 }}>
-        <Animated.View key={i} entering={FadeIn.duration(220)}>
-          <View style={{ alignItems: 'center' }}>{i === 0 ? <SearchScene phrases={phrases} /> : i === 1 ? <EngageScene /> : <ScrollScene />}</View>
-          {i === 0 ? (
-            <>
-              <GuideTitle center meta="On TikTok and on Instagram">Search these</GuideTitle>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8 }}>
-                {phrases.map((p) => {
-                  const on = copied === p;
-                  return (
-                    <Press
-                      key={p}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Copy ${p}`}
-                      onPress={() => {
-                        setCopied(p);
-                        onCopy(p);
-                      }}
-                      style={[styles.phrase, on ? { backgroundColor: color.green } : null]}
-                    >
-                      <Icon name={on ? 'check' : 'search'} size={16} weight={on ? 700 : 500} color={on ? color.white : color.blue} />
-                      <Text style={[styles.phraseLabel, on ? { color: color.white } : null]}>{p}</Text>
-                    </Press>
-                  );
-                })}
-              </View>
-            </>
-          ) : i === 1 ? (
-            <GuideTitle center meta={niche ? `On every ${niche} video you see` : 'On every video about your topics'}>Like, comment, save, repost</GuideTitle>
-          ) : (
-            <GuideTitle center meta="A few times, on both apps">Scroll 5 to 10 minutes</GuideTitle>
-          )}
-        </Animated.View>
-      </ScrollView>
+      <Animated.View key={i} entering={FadeIn.duration(220)} style={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: space.screen, paddingBottom: 12 }}>
+        {i === 0 ? (
+          <>
+            <View style={[styles.badge, { backgroundColor: color.amberTint }]}>
+              <Icon name="local_fire_department" size={60} color={color.amber} />
+            </View>
+            <Title meta="Warm accounts get far more views. More views, more pay.">Time to warm up!</Title>
+          </>
+        ) : i === 1 ? (
+          <>
+            <PhoneVideo source={SEARCH_VIDEO} height={videoH} onEnd={() => setWatched((w) => ({ ...w, 1: true }))} />
+            <Title>{phrase ? 'Search this on both apps' : `Search ${topic}`}</Title>
+            {phrase ? (
+              <Press
+                accessibilityRole="button"
+                accessibilityLabel={`Copy ${phrase}`}
+                onPress={() => {
+                  setCopied(phrase);
+                  onCopy(phrase);
+                }}
+                style={[styles.phrase, copied === phrase ? { backgroundColor: color.green } : null]}
+              >
+                <Icon name={copied === phrase ? 'check' : 'content_copy'} size={16} weight={copied === phrase ? 700 : 500} color={copied === phrase ? color.white : color.blue} />
+                <Text numberOfLines={1} style={[styles.phraseLabel, copied === phrase ? { color: color.white } : null]}>
+                  {phrase}
+                </Text>
+              </Press>
+            ) : null}
+          </>
+        ) : i === 2 ? (
+          <>
+            <PhoneVideo source={ENGAGE_VIDEO} height={videoH} onEnd={() => setWatched((w) => ({ ...w, 2: true }))} />
+            <Title meta="5 to 10 minutes, a few times a day">Scroll, like, comment, save, follow</Title>
+          </>
+        ) : (
+          <>
+            <View style={[styles.badge, { backgroundColor: color.greenTint }]}>
+              <Icon name="check" size={60} weight={700} color={color.green} />
+            </View>
+            <Title meta="Next, record your For You page on both apps and you can start posting!">{`Ready when your For You page is all ${topic}`}</Title>
+          </>
+        )}
+      </Animated.View>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  phrase: { minHeight: 40, maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 9, paddingLeft: 12, paddingRight: 14, borderRadius: radius.pill, backgroundColor: color.card, ...shadow.card },
+  phone: { borderRadius: 28, overflow: 'hidden', backgroundColor: color.ink, ...shadow.card },
+  track: { position: 'absolute', left: 14, right: 14, bottom: 12, height: 4, borderRadius: radius.pill, backgroundColor: 'rgba(255,255,255,0.35)', overflow: 'hidden' },
+  fill: { height: 4, borderRadius: radius.pill, backgroundColor: color.white },
+  replay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.35)' },
+  badge: { width: 128, height: 128, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  title: { fontSize: 26, lineHeight: 32, fontWeight: '800', letterSpacing: -0.6, color: color.ink, textAlign: 'center' },
+  meta: { marginTop: 8, fontSize: 16, lineHeight: 22, fontWeight: '500', color: color.grey4, textAlign: 'center' },
+  phrase: { marginTop: 14, minHeight: 40, maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 9, paddingLeft: 12, paddingRight: 14, borderRadius: radius.pill, backgroundColor: color.card, ...shadow.card },
   phraseLabel: { flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.ink },
 });
