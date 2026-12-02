@@ -78,10 +78,12 @@ function PhoneVideo({ source, height, onEnd }: { source: number; height: number;
   );
 }
 
-function Title({ children, meta }: { children: string; meta?: string }) {
+function Title({ children, meta, oneLine = false }: { children: string; meta?: string; oneLine?: boolean }) {
   return (
     <View style={{ marginTop: 20, alignItems: 'center' }}>
-      <Text style={styles.title}>{children}</Text>
+      <Text style={styles.title} numberOfLines={oneLine ? 1 : undefined} adjustsFontSizeToFit={oneLine} minimumFontScale={0.7}>
+        {children}
+      </Text>
       {meta ? <Text style={styles.meta}>{meta}</Text> : null}
     </View>
   );
@@ -114,7 +116,9 @@ export function WarmupGuide({ niche, phrases, onCopy, onBack, onDone, busy = fal
             <View style={[styles.badge, { backgroundColor: color.amberTint }]}>
               <Icon name="local_fire_department" size={60} color={color.amber} />
             </View>
-            <Title meta="Warm accounts get far more views. More views, more pay.">Time to warm up!</Title>
+            <Title oneLine meta={'Warm accounts get far more views.\nMore views = more $'}>
+              Time to warm up your accounts
+            </Title>
           </>
         ) : i === 1 ? (
           <>
