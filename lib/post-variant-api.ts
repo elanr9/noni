@@ -125,7 +125,7 @@ function hasPool(b: Brief): boolean {
 async function grown(b: Brief): Promise<Brief> {
   const until = Date.now() + POOL_WAIT_MS * 2;
   if (isLongText(b)) {
-    await within(supabase.functions.invoke('long-text-variants', { body: { brief_id: b.id, min: liveVariants(b).length + 8 }, timeout: 150_000 }), POOL_WAIT_MS * 2);
+    await within(supabase.functions.invoke('long-text-variants', { body: { brief_id: b.id, min: liveVariants(b).length + COPY_BATCH }, timeout: 150_000 }), POOL_WAIT_MS * 2);
   } else {
     await within(supabase.functions.invoke('clip-variants', { body: { brief_id: b.id, grow: true }, timeout: 150_000 }), POOL_WAIT_MS * 2);
   }
@@ -157,6 +157,8 @@ async function freezeOwn(b: Brief, slot: number, first: CreatorVersion): Promise
   if (res === 'taken') {
     // No pool at all means the copies are still being written, not that the brief ran out.
     if (!hasPool(cur) && wantsPool(cur)) throw new VersionNotReady();
+    // A Long Text is one text on screen: the same one on two accounts is a ban. It waits for a new copy, however long.
+    if (isLongText(cur)) throw new VersionNotReady();
     res = await freeze(cur, mine, true);
   }
   return res && res !== 'taken' ? { version: res, saved: true } : { version: mine, saved: false };
@@ -164,7 +166,7 @@ async function freezeOwn(b: Brief, slot: number, first: CreatorVersion): Promise
 
 /** A brief whose words the server can vary: a Long Text long enough to reword, or clips with text after the hook. */
 function wantsPool(b: Brief): boolean {
-  if (isLongText(b)) return longTextMaster(b).split(/\s+/).filter(Boolean).length >= 8;
+  if (isLongText(b)) return /\S/.test(longTextMaster(b));
   return (b.clips ?? []).slice(1).some((c) => (c.doc?.texts?.some((t) => /\S/.test(t.text ?? '')) ?? false) || /\S/.test(c.onScreen ?? ''));
 }
 
@@ -191,11 +193,19 @@ async function withClipPool(b: Brief): Promise<Brief> {
   return libFind(b.id) ?? b;
 }
 
-/** The brief with enough copies of its text for this slot. One top up is asked for; a shorter pool is used as it is. */
+/** Written copies are asked for this many at a time: one model call covers the next sixteen creators, never one call each. */
+const COPY_BATCH = 16;
+
+/**
+ * The brief with a written copy of its text for this slot. One top up is
+ * asked for, a whole batch at a time; a shorter pool is used as it is, and
+ * the slots past it take a copy with a typed difference (variantLongText).
+ */
 async function withLongTextPool(b: Brief, slot: number): Promise<Brief> {
   if (liveVariants(b).length > slot) return b;
   const until = Date.now() + POOL_WAIT_MS;
-  const res = await within(supabase.functions.invoke<{ pending?: boolean }>('long-text-variants', { body: { brief_id: b.id, min: slot + 1 }, timeout: 150_000 }), POOL_WAIT_MS);
+  const min = Math.ceil((slot + 1) / COPY_BATCH) * COPY_BATCH;
+  const res = await within(supabase.functions.invoke<{ pending?: boolean }>('long-text-variants', { body: { brief_id: b.id, min }, timeout: 150_000 }), POOL_WAIT_MS);
   let fresh = (await within(refreshBrief(b.id), Math.max(1_000, until - Date.now()))) ?? libFind(b.id) ?? b;
   // Another run holds the brief: its copies are worth a short wait.
   while (res?.data?.pending && liveVariants(fresh).length <= slot && Date.now() + POLL_MS < until) {
@@ -215,6 +225,8 @@ async function load(brief: Brief, creatorId: string): Promise<CreatorVersion> {
   const row = await claim(brief.id);
   if (!row) {
     // Out of reach: the version this device already picked, else one from a slot of its own.
+    // Only the server can promise a Long Text nobody else has, so it is never picked offline.
+    if (isLongText(brief)) throw new VersionNotReady();
     if (cached) return cached;
     const now = libFind(brief.id) ?? brief;
     const local = compute(now, offlineSlot(creatorId, brief.id));
@@ -231,15 +243,12 @@ async function load(brief: Brief, creatorId: string): Promise<CreatorVersion> {
 
   // The server has no version yet: one this device showed while offline is the one the creator knows.
   let mine: CreatorVersion;
-  if (cached) {
+  // A Long Text this device picked on its own is not kept: the server's slot decides, so no two creators match.
+  if (cached && !isLongText(brief)) {
     mine = cached;
   } else {
     const fresh = isLongText(brief) ? await withLongTextPool(brief, row.slot) : await withClipPool(brief);
-        if (isLongText(fresh) && liveVariants(fresh).length === 0) {
-      // Long enough to reword but no copies yet: they are still being written. A short one has only the one wording.
-      if (wantsPool(fresh)) throw new VersionNotReady();
-      return compute(fresh, row.slot);
-    }
+        // A Long Text with no written copies yet still gets its own typed version of the text, never the text as it stands.
     mine = compute(fresh, row.slot);
   }
   const { version: out, saved } = await freezeOwn(libFind(brief.id) ?? brief, row.slot, mine);

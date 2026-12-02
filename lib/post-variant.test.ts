@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { stText, type Brief, type BriefClip, type ClipPool } from './brief-library';
-import { NUMBER_MARKER, clipsFingerprint, markerNumber, livePool, nudgeClips, offlineSlot, parseClipPool, scrambleSlot, unrankPermutation, variantClips, variantLongText } from './post-variant';
+import { NUMBER_MARKER, clipsFingerprint, markerNumber, livePool, nudgeClips, offlineSlot, parseClipPool, scrambleSlot, unrankPermutation, variantClips, variantLongText, longTextVersions } from './post-variant';
+import { typedVersions } from './long-text';
 
 const clip = (id: string, onScreen: string, o: Partial<BriefClip> = {}): BriefClip => ({ id, text: '', onScreen, cta: false, green: false, gs: null, doc: null, ...o });
 
@@ -354,14 +355,39 @@ describe('variantClips', () => {
 describe('variantLongText', () => {
   const master = 'nothing is more humbling than the gym';
   const base = { title: 'Gym', lt: null, clips: [clip('c', master)] };
-  it('gives the master until copies exist', () => {
-    expect(variantLongText({ ...base, variants: null }, 4)).toBe(master);
-    expect(variantLongText({ ...base, variants: { for: 'older text', texts: ['old'] } }, 4)).toBe(master);
+  it('never gives the master as it stands, even before copies exist', () => {
+    for (const variants of [null, { for: 'older text', texts: ['old'] }]) {
+      const got = [0, 1, 2, 3, 4].map((s) => variantLongText({ ...base, variants }, s));
+      expect(got).not.toContain(master);
+      expect(new Set(got).size).toBe(5);
+      for (const g of got) expect(g.toLowerCase().replace(/[^a-z]+/g, ' ').trim()).toBe(master);
+    }
   });
-  it('gives each slot its own copy and wraps past the pool', () => {
-    const texts = ['copy 0', 'copy 1', 'copy 2'];
+  it('gives each slot its own copy, then each copy again with a typed difference', () => {
+    const texts = ['the gym humbles me every time', 'nothing humbles you like the gym does', 'the gym is the most humbling place'];
     const b = { ...base, variants: { for: master, texts } };
-    expect([0, 1, 2, 3].map((s) => variantLongText(b, s))).toEqual(['copy 0', 'copy 1', 'copy 2', 'copy 0']);
+    expect([0, 1, 2].map((s) => variantLongText(b, s))).toEqual(texts);
+    const many = Array.from({ length: longTextVersions(b) }, (_, s) => variantLongText(b, s));
+    expect(many.length).toBeGreaterThanOrEqual(30);
+    expect(new Set(many).size).toBe(many.length);
+    expect(many).not.toContain(master);
+  });
+});
+
+describe('typedVersions', () => {
+  it('starts with the text itself and never changes a word', () => {
+    const t = 'POV: you finally got recruited';
+    const all = typedVersions(t);
+    expect(all[0]).toBe(t);
+    expect(new Set(all).size).toBe(all.length);
+    expect(all.length).toBeGreaterThanOrEqual(6);
+    for (const v of all) expect(v.replace(/[\n.]+/g, ' ').replace(/\s+/g, ' ').trim()).toBe(t);
+  });
+  it('leaves a question, an exclamation and a short text readable', () => {
+    expect(typedVersions('why is this so hard?').every((v) => v.endsWith('?'))).toBe(true);
+    expect(typedVersions('gym day').length).toBeGreaterThanOrEqual(3);
+    expect(typedVersions('I love this')).not.toContain('i love this');
+    expect(typedVersions('')).toEqual(['']);
   });
 });
 

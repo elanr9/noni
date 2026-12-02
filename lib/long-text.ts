@@ -107,3 +107,52 @@ export function creatorLongText(b: Pick<Brief, 'id' | 'clips' | 'lt' | 'title' |
   if (!pool.length) return longTextMaster(b) || b.title;
   return pool[hash(`${creatorId ?? ''}:${b.id}`) % pool.length];
 }
+
+/**
+ * Small typed differences one text can carry without changing a word: how it
+ * ends, where it breaks into two lines, whether it opens with a capital. The
+ * first is the text as it is. Ten creators filming under the same words is
+ * what gets accounts banned, so when a brief has more creators than written
+ * copies each copy is used again with one of these, and no two creators ever
+ * get the same characters. Fewest changes first.
+ */
+export function typedVersions(text: string): string[] {
+  const t = text.trim();
+  if (!t) return [t];
+  const end = /(\.\.\.|…|\.)$/.exec(t)?.[0] ?? '';
+  const stem = end ? t.slice(0, t.length - end.length).trimEnd() : t;
+  // A question, an exclamation, an emoji or a link at the end stays as typed.
+  const plainEnd = end !== '' || /[\p{L}\p{N}]$/u.test(t);
+  const ends = !plainEnd ? [null] : end === '' ? ['', '.', '...'] : end === '.' ? ['.', '', '...'] : ['...', '.', ''];
+
+  const words = stem.split(' ');
+  const mid = Math.floor(words.length / 2);
+  const breaks: (number | null)[] = [null];
+  if (!stem.includes('\n') && words.length >= 4) for (const at of [mid, mid + 1, mid - 1]) if (at >= 2 && at <= words.length - 2 && !breaks.includes(at)) breaks.push(at);
+
+  const first = /^[^\p{L}]*\p{L}/u.exec(stem)?.[0] ?? '';
+  const opener = stem.split(/\s/)[0] ?? '';
+  // "POV:" and "I" keep their capitals; so does anything that is a name by being all capitals.
+  const flips = first && !(opener.length > 1 && opener === opener.toUpperCase() && /\p{L}{2}/u.test(opener)) && !/^I\b/.test(opener) ? [false, true] : [false];
+
+  const out: { text: string; changes: number; order: number }[] = [];
+  let order = 0;
+  for (const flip of flips) {
+    for (const at of breaks) {
+      for (const e of ends) {
+        let body = at === null ? stem : `${words.slice(0, at).join(' ')}\n${words.slice(at).join(' ')}`;
+        if (flip) {
+          const ch = first.slice(-1);
+          body = first.slice(0, -1) + (ch === ch.toUpperCase() ? ch.toLowerCase() : ch.toUpperCase()) + body.slice(first.length);
+        }
+        const made = e === null ? (at === null && !flip ? t : body + t.slice(stem.length)) : body + e;
+        out.push({ text: made, changes: (flip ? 1 : 0) + (at === null ? 0 : 1) + (e === null || e === end ? 0 : 1), order: (order += 1) });
+      }
+    }
+  }
+  const seen = new Set<string>();
+  return out
+    .sort((a, b) => a.changes - b.changes || a.order - b.order)
+    .map((v) => v.text)
+    .filter((v) => (seen.has(v) ? false : (seen.add(v), true)));
+}

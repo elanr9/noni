@@ -10,10 +10,34 @@
 import { adminClient, authenticate, handleCors, jsonResponse } from '../_shared/wp8.ts';
 import { aiCompany } from '../_shared/ai/spend.ts';
 import { isMemberOf } from '../_shared/membership.ts';
-import { VARIANT_MAX, VARIANT_MIN, VARIANT_TARGET, plainLongText, writeVariants, type VariantPool } from '../_shared/ai/longText.ts';
+import { splitMarker, writeClipVariants } from '../_shared/ai/clipVariants.ts';
+import { VARIANT_MAX, VARIANT_MIN, VARIANT_TARGET, plainLongText, words, writeVariants, type VariantPool } from '../_shared/ai/longText.ts';
 
 /** A run this recent is still writing; a second caller waits for it. */
 const PENDING_MS = 150_000;
+/** How long a text that gave no new copy is left alone. */
+const DRY_MS = 24 * 60 * 60 * 1000;
+
+/** A text too short for the long text writer (it needs room to move words around). */
+const isShort = (master: string): boolean => words(master).length < 8;
+
+/**
+ * Copies of a short text: a few words on screen, where the only honest change
+ * is a word or two. The clip writer already does exactly this for on-screen
+ * lines, with the same checks, so the text goes through it as a one line post.
+ * A number typed in front of the text is put back on every copy.
+ */
+async function shortCopies(master: string, productName: string, companyId: string, kept: string[]): Promise<string[]> {
+  const { marker, body } = splitMarker(master);
+  const strip = (t: string) => (marker && t.startsWith(marker) ? t.slice(marker.length).trim() : t);
+  const clips = [
+    { id: 'h', text: '', onScreen: '', cta: false },
+    { id: 't', text: '', onScreen: body, cta: false },
+  ];
+  const have = kept.map(strip).filter(Boolean);
+  const made = await writeClipVariants({ title: '', productName, clips, companyId, ...(have.length ? { grow: { movable: [], texts: { 't/_': have } } } : {}) });
+  return (made.texts['t/_'] ?? []).map((t) => `${marker}${t}`).filter((t) => !kept.includes(t));
+}
 
 type Row = { id: string; company_id: string; type: string; kind: string; clips: unknown; lt: unknown; variants: unknown };
 
@@ -27,7 +51,7 @@ function masterOf(row: Row): string {
 function poolOf(value: unknown): VariantPool | null {
   const p = value && typeof value === 'object' ? (value as Partial<VariantPool>) : null;
   if (!p || typeof p.for !== 'string') return null;
-  return { for: p.for, texts: Array.isArray(p.texts) ? p.texts.filter((t): t is string => typeof t === 'string') : [], at: typeof p.at === 'string' ? p.at : '', pending: p.pending === true };
+  return { for: p.for, texts: Array.isArray(p.texts) ? p.texts.filter((t): t is string => typeof t === 'string') : [], at: typeof p.at === 'string' ? p.at : '', pending: p.pending === true, ...((p as { dry?: unknown }).dry === true ? { dry: true } : {}) };
 }
 
 Deno.serve(async (req) => {
@@ -56,11 +80,15 @@ Deno.serve(async (req) => {
   const kept = have && have.for === master ? have.texts : [];
   if (kept.length >= Math.max(VARIANT_MIN, min)) return jsonResponse({ for: master, texts: kept });
   if (have && have.for === master && have.pending && Date.now() - new Date(have.at).getTime() < PENDING_MS) return jsonResponse({ for: master, texts: kept, pending: true });
+  // The last run could not write one more copy of this text. Asking again on every creator's visit only spends money: once a day is enough.
+  if (have && have.for === master && have.dry && Date.now() - new Date(have.at).getTime() < DRY_MS) return jsonResponse({ for: master, texts: kept });
 
   const mark: VariantPool = { for: master, texts: kept, at: new Date().toISOString(), pending: true };
   await admin.from('library_briefs').update({ variants: mark }).eq('id', row.id);
   const { data: company } = await admin.from('companies').select('name').eq('id', row.company_id).maybeSingle<{ name: string | null }>();
-  const fresh = await writeVariants({ master, productName: company?.name ?? '', companyId: row.company_id, taken: kept, ...(min > VARIANT_TARGET || kept.length ? { target: Math.max(VARIANT_TARGET, min) } : {}) });
+  const fresh = isShort(master)
+    ? await shortCopies(master, company?.name ?? '', row.company_id, kept)
+    : await writeVariants({ master, productName: company?.name ?? '', companyId: row.company_id, taken: kept, ...(min > VARIANT_TARGET || kept.length ? { target: Math.max(VARIANT_TARGET, min) } : {}) });
 
   // The manager may have saved a new text while this ran: only a pool for the text still saved is kept.
   const { data: now } = await admin.from('library_briefs').select('id, company_id, type, kind, clips, lt, variants').eq('id', row.id).maybeSingle<Row>();
@@ -69,7 +97,7 @@ Deno.serve(async (req) => {
   const stored = poolOf(now.variants);
   const base = stored && stored.for === master ? stored.texts : [];
   const texts = [...base, ...fresh.filter((t) => !base.includes(t))].slice(0, VARIANT_MAX);
-  const pool: VariantPool = { for: master, texts, at: new Date().toISOString() };
+  const pool: VariantPool = { for: master, texts, at: new Date().toISOString(), ...(fresh.length === 0 ? { dry: true } : {}) };
   await admin.from('library_briefs').update({ variants: pool }).eq('id', row.id);
   return jsonResponse({ for: master, texts });
 });

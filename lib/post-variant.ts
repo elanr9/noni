@@ -14,7 +14,7 @@
  */
 import type { Brief, BriefClip, ClipPool, StText } from './brief-library';
 import { slideOnScreen } from './brief-template-slides';
-import { hash, liveVariants, longTextMaster } from './long-text';
+import { hash, liveVariants, longTextMaster, typedVersions } from './long-text';
 
 /**
  * A number typed in front of a text: "1. ", "#1 ", "1) ", "Tip 2: ". Group 2
@@ -315,11 +315,32 @@ export function nudgeClips(clips: BriefClip[], briefId: string, slot: number): B
   });
 }
 
-/** This creator's Long Text: the pool's copy at their slot, the master until copies exist. */
+/**
+ * This creator's Long Text. Never the manager's text as it stands, and never
+ * the same characters for two slots until every version is used: the written
+ * copies first, one per creator, then each copy again with a small typed
+ * difference (typedVersions). With no copies yet the manager's text itself
+ * takes the typed differences, so even then no creator films the original.
+ */
 export function variantLongText(brief: Pick<Brief, 'clips' | 'lt' | 'title' | 'variants'>, slot: number): string {
   const pool = liveVariants(brief);
-  if (!pool.length) return longTextMaster(brief) || brief.title;
-  return pool[Math.max(0, Math.floor(slot)) % pool.length];
+  const n = Math.max(0, Math.floor(Number.isFinite(slot) ? slot : 0));
+  if (!pool.length) {
+    const typed = typedVersions(longTextMaster(brief) || brief.title).slice(1);
+    return typed.length ? typed[n % typed.length] : longTextMaster(brief) || brief.title;
+  }
+  const copy = pool[n % pool.length];
+  const lap = Math.floor(n / pool.length);
+  if (lap === 0) return copy;
+  const typed = typedVersions(copy);
+  return typed[lap % typed.length];
+}
+
+/** How many different Long Texts the brief can hand out before one repeats. */
+export function longTextVersions(brief: Pick<Brief, 'clips' | 'lt' | 'title' | 'variants'>): number {
+  const pool = liveVariants(brief);
+  if (!pool.length) return Math.max(1, typedVersions(longTextMaster(brief) || brief.title).length - 1);
+  return pool.length * Math.min(...pool.map((c) => typedVersions(c).length));
 }
 
 /** The slot a device falls back to when it cannot reach the server: steady per creator and brief. */

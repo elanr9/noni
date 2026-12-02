@@ -18,7 +18,7 @@ export const VARIANT_MAX = 200;
 /** Copies asked for in one call: more than this and the answer runs long and the copies start to repeat. */
 const VARIANT_BATCH = VARIANT_TARGET + 2;
 
-export type VariantPool = { for: string; texts: string[]; at: string; pending?: boolean };
+export type VariantPool = { for: string; texts: string[]; at: string; pending?: boolean; /** The last run added no copy: the text is left alone for a day. */ dry?: boolean };
 
 export const ANY_DASH = /[‒–—―−]/;
 /** A hyphen used as punctuation: between spaces, doubled, or opening a line. */
