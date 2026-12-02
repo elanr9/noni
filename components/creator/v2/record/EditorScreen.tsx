@@ -16,6 +16,7 @@ import { loadProject } from '../../../../lib/projects-api';
 import { clearDraft } from '../../../../lib/recording-drafts';
 import { flushProjectSave, onVideo, saveProjectNow, useProjectAutosave, useStudioStore } from '../../../../lib/studio-store';
 import { useStudioUploads } from '../../../../lib/studio-uploads';
+import { captionHints } from '../../../../lib/post-caption';
 import { submitProject } from '../../../../lib/submissions';
 import { getAssignment, type AssignmentWithBrief } from '../../../../lib/tasks-api';
 import { useV2Data } from '../../../../lib/v2-posts';
@@ -29,6 +30,7 @@ import { SentOverlay } from '../SentOverlay';
 import { clearRecordDraft, loadEditHandoff, saveEditHandoff, type EditHandoff } from './model';
 import { missingTarget } from './send';
 import { SendSheet, type SendPhase } from './SendSheet';
+import { CaptionCard } from '../CaptionCard';
 
 type LoadState = 'loading' | 'ready' | 'missing' | 'error';
 
@@ -70,6 +72,9 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
   const [slow, setSlow] = useState(false);
   /** One send at a time, whatever the sheet is doing. */
   const sending = useRef(false);
+  /** The caption as the send sheet shows it, typed or written; null until the sheet has one. */
+  const captionText = useRef<string | null>(null);
+  const hintsNow = useCallback(() => captionHints(useStudioStore.getState().document, handoff?.scripts), [handoff]);
   useProjectAutosave(scope);
   const uploads = useStudioUploads(scope);
 
@@ -137,7 +142,9 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
       const pid = await saveProjectNow(scope);
       setPhase('sending');
       const fresh = (await getAssignment(scope.companyId, assignmentId)) ?? assignment;
-      await submitProject({ assignment: fresh, companyId: scope.companyId, creatorId: scope.creatorId, projectId: pid, document: current });
+      // Words still being typed when Send is tapped are the caption.
+      const typed = captionText.current?.trim();
+      await submitProject({ assignment: fresh, companyId: scope.companyId, creatorId: scope.creatorId, projectId: pid, document: current, ...(typed ? { caption: typed } : {}) });
       // What the creator changed after the edit plan teaches the planner.
       logEditPlanDelta(assignmentId, current);
       await clearDraft(scope.companyId, assignmentId).catch(() => undefined);
@@ -399,6 +406,22 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
         onRetryUploads={() => uploads.retry()}
         onStop={() => setPhase('idle')}
         slow={slow}
+        caption={
+          sendOpen && assignment ? (
+            <CaptionCard
+              assignmentId={assignmentId}
+              companyId={scope.companyId}
+              caption={assignment.caption}
+              onChange={(v) => setAssignment((a) => (a ? { ...a, caption: v || null } : a))}
+              editable
+              auto
+              hints={hintsNow}
+              onText={(v) => {
+                captionText.current = v;
+              }}
+            />
+          ) : null
+        }
       />
       <Sheet open={tiktok !== null} onClose={() => undefined} title="Add the sound on TikTok">
         {tiktok ? (

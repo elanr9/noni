@@ -334,6 +334,7 @@ export async function writeClipVariants(
         maxTokens: Math.min(16_000, 4_000 + asked.length * 600),
         companyId: input.companyId,
         timeoutMs: Math.min(70_000, left),
+        safety: true,
       });
       if (!answered) movable = acceptMovable(data.movable, clips);
       answered = true;

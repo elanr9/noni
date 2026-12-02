@@ -13,6 +13,7 @@ import { useAuth } from '../../../lib/auth';
 import { useLibStore } from '../../../lib/brief-library-api';
 import { useCreatorBrief } from '../../../lib/post-variant-api';
 import { ensureCreatorPost, getOpenCreatorPost } from '../../../lib/creator-posts-api';
+import { writePostCaption } from '../../../lib/post-caption';
 import { submitSlideshow } from '../../../lib/submissions';
 import { creatorById, useV2Data } from '../../../lib/v2-posts';
 import { color, text } from '../../../theme/v2';
@@ -61,6 +62,8 @@ export default function SlidesRoute() {
         const resumed = post ? await getOpenCreatorPost(companyId, profile.id, post) : null;
         const assignment = resumed ?? (await ensureCreatorPost({ companyId, creatorId: profile.id, title: brief.title, format: 'photo_carousel', libraryBriefId: brief.id }));
         await submitSlideshow({ assignment, companyId, creatorId: profile.id, slides: slidesForSubmit(slides), onProgress });
+        // Written now so the team reviews the post with its caption; the post screen shows it to the creator.
+        void writePostCaption(assignment.id, { hints: { onScreen: slides.map((s) => s.text).filter(Boolean) } }).catch(() => undefined);
         void useV2Data.getState().load(companyId, true);
       }}
       onSent={() => router.dismissTo('/(creator)/(tabs)')}

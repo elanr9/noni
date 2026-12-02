@@ -1,0 +1,125 @@
+import { describe, it } from 'jsr:@std/testing@1/bdd';
+import { expect } from 'jsr:@std/expect@1';
+
+import { assertStrictSchema } from './llm.ts';
+import { adHits, CAPTION_SCHEMA, captionBody, captionClashes, captionInput, captionIssue, joinCaption, pickHashtags, writeCaption, type CaptionMaterial } from './postCaption.ts';
+
+const M: CaptionMaterial = {
+  productName: 'Fern',
+  sells: 'Fern is an app that reminds you when to water each plant.',
+  audience: 'People who keep killing their houseplants.',
+  title: '3 rules for keeping a fern alive',
+  notes: '',
+  onScreen: ['3 rules for keeping a fern alive', '1. Water on a schedule', '2. Keep it out of direct sun'],
+  said: '',
+  master: 'how to keep a fern alive when you forget to water it. Fern reminds me.',
+  phrase: 'how to keep a fern alive',
+  taken: ['how to keep a fern alive when you forget to water it. Fern reminds me. #plants #fern'],
+};
+const free: CaptionMaterial = { ...M, master: '', phrase: '', taken: [], title: '', onScreen: [] };
+
+describe('captionIssue', () => {
+  it('passes a plain caption that names the product', () => {
+    expect(captionIssue('how to keep a fern alive, honestly Fern does the remembering for me', M)).toBeNull();
+    expect(captionIssue('my plants stopped dying once I let Fern tell me when to water', free)).toBeNull();
+  });
+  it('rejects ad wording', () => {
+    for (const bad of [
+      'Fern is so good, link in bio',
+      'get Fern with code PLANT10',
+      'Fern is 20% off right now',
+      'download Fern now and thank me later',
+      'check out Fern if your plants keep dying',
+      'Fern is only $5 and my plants are alive',
+      'go to fern.app if your plants keep dying',
+      'follow for more plant tips, I use Fern',
+      'sponsored by Fern but I mean it',
+    ]) {
+      expect(captionIssue(bad, free)).toMatch(/reads like an ad/);
+    }
+  });
+  it('lets through what the company caption already says', () => {
+    expect(adHits('Fern keeps them alive, link in bio', 'my plants live now. link in bio')).toEqual([]);
+  });
+  it('rejects hashtags, dashes, emoji, hype, invented numbers and a missing name', () => {
+    expect(captionIssue('Fern keeps my plants alive #plants', free)).toBe('hashtags in the text');
+    expect(captionIssue('Fern keeps my plants alive — finally', free)).toBe('dash');
+    expect(captionIssue('Fern keeps my plants alive 🌱', free)).toBe('emoji');
+    expect(captionIssue('Fern is a game changer for my plants', free)).toBe('"game changer"');
+    expect(captionIssue('Fern saved 12 of my plants this year', free)).toMatch(/a number/);
+    expect(captionIssue('this app keeps every plant I own alive', free)).toBe('does not name Fern');
+  });
+  it('keeps a number the post already shows', () => {
+    expect(captionIssue('how to keep a fern alive, these 3 rules plus Fern did it for me', M)).toBeNull();
+  });
+  it('needs the search phrase first and a caption nobody else has', () => {
+    expect(captionIssue('Fern taught me how to keep a fern alive. finally', { ...M, phrase: 'keep a fern alive at home' })).toMatch(/search phrase/);
+    expect(captionIssue('how to keep a fern alive when you forget to water it, Fern reminds me', M)).toBe('too close to another caption');
+  });
+});
+
+describe('captionClashes', () => {
+  it('finds the same caption whatever the tags and case', () => {
+    expect(captionClashes('Fern reminds me to water. #a #b', ['fern reminds me to water #c'])).toBe(true);
+    expect(captionClashes('Fern reminds me to water.', ['my plants are alive because of Fern'])).toBe(false);
+  });
+});
+
+describe('pickHashtags', () => {
+  const bank = ['plants', 'fern', 'houseplants', 'planttok', 'plantcare', 'indoorplants', 'greenthumb'];
+  it('gives three to five allowed tags, steady per seed', () => {
+    const a = pickHashtags(bank, 'post-1');
+    expect(a.length).toBeGreaterThanOrEqual(3);
+    expect(a.length).toBeLessThanOrEqual(5);
+    expect(a.every((t) => bank.includes(t.slice(1)))).toBe(true);
+    expect(pickHashtags(bank, 'post-1')).toEqual(a);
+  });
+  it('gives different posts different tag blocks', () => {
+    const blocks = new Set(Array.from({ length: 20 }, (_, i) => pickHashtags(bank, `post-${i}`).join(' ')));
+    expect(blocks.size).toBeGreaterThan(12);
+  });
+  it('keeps a disclosure tag first and uses no tags when none are allowed', () => {
+    expect(pickHashtags(bank, 'x', 'love it #ad #plants')[0]).toBe('#ad');
+    expect(pickHashtags(bank, 'x', 'love it #fernpartner')[0]).toBe('#fernpartner');
+    expect(pickHashtags([], 'x')).toEqual([]);
+  });
+  it('joins words and tags', () => {
+    expect(joinCaption('hello Fern', ['#a', '#b'])).toBe('hello Fern #a #b');
+    expect(captionBody('hello Fern #a #b')).toBe('hello Fern');
+  });
+});
+
+describe('writeCaption', () => {
+  it('has a strict schema and shows the model the post', () => {
+    assertStrictSchema(CAPTION_SCHEMA);
+    const input = captionInput(M);
+    expect(input).toContain('The product is called Fern.');
+    expect(input).toContain('- 1. Water on a schedule');
+    expect(input).toContain('Captions already used');
+  });
+  it('returns the first candidate that passes', async () => {
+    const generate = (() => Promise.resolve({ data: { captions: ['Buy Fern now, link in bio', 'my plants stopped dying once Fern started reminding me'] } })) as never;
+    const out = await writeCaption(free, { companyId: null }, { generate });
+    expect(out.body).toBe('my plants stopped dying once Fern started reminding me');
+    expect(out.rejected.length).toBe(1);
+  });
+  it('asks once more with what was wrong, then gives up', async () => {
+    const inputs: string[] = [];
+    const generate = ((req: { input: string }) => {
+      inputs.push(req.input);
+      return Promise.resolve({ data: { captions: ['Fern is 50% off today'] } });
+    }) as never;
+    const out = await writeCaption(free, { companyId: null }, { generate });
+    expect(out.body).toBeNull();
+    expect(inputs.length).toBe(2);
+    expect(inputs[1]).toContain('These were thrown away');
+  });
+  it('survives a failed call', async () => {
+    let n = 0;
+    const generate = (() => {
+      n += 1;
+      return n === 1 ? Promise.reject(new Error('down')) : Promise.resolve({ data: { captions: ['Fern is how I remember to water anything'] } });
+    }) as never;
+    expect((await writeCaption(free, { companyId: null }, { generate })).body).toBe('Fern is how I remember to water anything');
+  });
+});

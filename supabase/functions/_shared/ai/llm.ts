@@ -183,6 +183,13 @@ export type LlmRequest = {
   maxTokens?: number;
   companyId?: string | null;
   timeoutMs?: number;
+  /**
+   * A call that keeps creators' accounts from being banned: each creator's own
+   * wording of a brief and each post's own caption. It is still counted
+   * against the company's month, but the cap never turns it away, because
+   * the alternative is every creator posting the same words.
+   */
+  safety?: boolean;
 };
 
 export type LlmDeps = {
@@ -301,7 +308,7 @@ function logClientFrom(deps: LlmDeps): Pick<SupabaseClient, 'from'> | null {
   return defaultLogClient;
 }
 
-type RunInfo = { task: string; tier: Tier; model: string; companyId?: string | null; timeoutMs: number };
+type RunInfo = { task: string; tier: Tier; model: string; companyId?: string | null; timeoutMs: number; safety?: boolean };
 
 /** One logical call (one or more requests): accumulates usage and what ai_runs needs. */
 class Run {
@@ -377,7 +384,7 @@ async function withRun<R>(info: RunInfo, deps: LlmDeps, fn: (run: Run) => Promis
   let run: Run | undefined;
   let error: LlmError | undefined;
   try {
-    await assertUnderAiCap(info.companyId, deps.spend);
+    if (!info.safety) await assertUnderAiCap(info.companyId, deps.spend);
     run = new Run(info, clientFrom(deps));
     return { ...(await fn(run)), ...run.meta() };
   } catch (err) {
@@ -419,9 +426,9 @@ function logRun(deps: LlmDeps, row: Record<string, unknown>): void {
   (globalThis as { EdgeRuntime?: { waitUntil?(p: Promise<unknown>): void } }).EdgeRuntime?.waitUntil?.(write);
 }
 
-function runInfo(req: Pick<LlmRequest, 'task' | 'companyId' | 'timeoutMs'>, tier: Tier, timeoutMs: number): RunInfo {
+function runInfo(req: Pick<LlmRequest, 'task' | 'companyId' | 'timeoutMs' | 'safety'>, tier: Tier, timeoutMs: number): RunInfo {
   // The company named on the call, else the one the request handler named (spend.ts).
-  return { task: req.task, tier, model: modelFor(tier), companyId: aiCompanyFor(req.companyId), timeoutMs: req.timeoutMs ?? timeoutMs };
+  return { task: req.task, tier, model: modelFor(tier), companyId: aiCompanyFor(req.companyId), timeoutMs: req.timeoutMs ?? timeoutMs, ...(req.safety ? { safety: true } : {}) };
 }
 
 function textOf(message: Message): string {

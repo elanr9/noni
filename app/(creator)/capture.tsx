@@ -35,6 +35,7 @@ import { loadProject, saveProject } from '../../lib/projects-api';
 import { loadDraftSegments, saveDraftSegment } from '../../lib/recording-drafts';
 import { onVideo, saveProjectNow, useStudioStore } from '../../lib/studio-store';
 import { supabase } from '../../lib/supabase';
+import { captionHints, writePostCaption } from '../../lib/post-caption';
 import { draftClipPath, submitProject, uploadClip } from '../../lib/submissions';
 import type { Assignment } from '../../lib/tasks';
 import { color } from '../../theme/v2';
@@ -249,6 +250,8 @@ export default function CaptureRoute() {
       }
       await saveProject({ companyId, creatorId, assignmentId: a.id, document: doc });
       await submitProject({ assignment: a, companyId, creatorId, projectId, document: doc });
+      // Written now so the team reviews the post with its caption; the post screen shows it to the creator.
+      void writePostCaption(a.id, { hints: captionHints(doc) }).catch(() => undefined);
       clearRecordDraft(draftKey);
     },
     [companyId, creatorId, ensure, brief, draftKey],

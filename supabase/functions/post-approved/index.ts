@@ -158,18 +158,9 @@ function renderStale(row: {
 
 const NO_DISTINCT_CAPTION = 'No distinct caption could be written for this creator';
 
-/**
- * Asks vary-copy for this creator's own caption and reads back whatever it
- * wrote. Null means the brief still has no distinct wording for this creator.
- */
-async function requestDistinctCaption(
-  admin: AdminClient,
-  assignmentId: string,
-  briefId: string,
-  companyId: string,
-): Promise<string | null> {
+async function callFunction(name: string, body: Record<string, unknown>): Promise<void> {
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-  await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/vary-copy`, {
+  await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/${name}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -177,16 +168,41 @@ async function requestDistinctCaption(
       apikey: serviceKey,
       Authorization: `Bearer ${serviceKey}`,
     },
-    body: JSON.stringify({ brief_id: briefId, assignment_ids: [assignmentId] }),
-  }).catch((e) => console.error('post-approved vary-copy error:', assignmentId, e));
-  const { data } = await admin
-    .from('assignments')
-    .select('caption')
-    .eq('id', assignmentId)
-    .eq('company_id', companyId)
-    .maybeSingle();
-  const caption = (data?.caption ?? null) as string | null;
-  return caption && caption.trim().length > 0 ? caption : null;
+    body: JSON.stringify(body),
+  })
+    .then((res) => (res.ok ? undefined : console.error(`post-approved ${name} returned`, res.status, body.assignment_id)))
+    .catch((e) => console.error(`post-approved ${name} error:`, body.assignment_id, e));
+}
+
+/**
+ * The caption this post goes out with. post-caption keeps the one the post
+ * has when no other creator's post carries it, and writes a new one when the
+ * post has none or it matches someone else's: the same caption on two
+ * accounts gets both held back. vary-copy is the older writer and is asked
+ * only when post-caption left the post with nothing. Null means the post
+ * still has no caption of its own.
+ */
+async function requestDistinctCaption(
+  admin: AdminClient,
+  assignmentId: string,
+  briefId: string,
+  companyId: string,
+): Promise<string | null> {
+  const read = async (): Promise<string | null> => {
+    const { data } = await admin
+      .from('assignments')
+      .select('caption')
+      .eq('id', assignmentId)
+      .eq('company_id', companyId)
+      .maybeSingle();
+    const caption = (data?.caption ?? null) as string | null;
+    return caption && caption.trim().length > 0 ? caption : null;
+  };
+  await callFunction('post-caption', { assignment_id: assignmentId, check: true });
+  const caption = await read();
+  if (caption !== null) return caption;
+  await callFunction('vary-copy', { brief_id: briefId, assignment_ids: [assignmentId] });
+  return read();
 }
 
 async function resolveTarget(
@@ -235,14 +251,18 @@ async function resolveTarget(
       }
     }
     const companyId = assignment.company_id as string;
+    // Checked on every publish, not only when the post has none: a caption a
+    // creator typed or a manager pasted can match another account's. A repost
+    // keeps the caption that already went out.
     let caption = (assignment.caption ?? null) as string | null;
-    if (caption === null) {
-      caption = await requestDistinctCaption(
-        admin,
-        assignment.id as string,
-        assignment.brief_id as string,
-        companyId,
-      );
+    if (caption === null || repostPlatforms === null) {
+      caption =
+        (await requestDistinctCaption(
+          admin,
+          assignment.id as string,
+          assignment.brief_id as string,
+          companyId,
+        )) ?? caption;
       if (caption === null) {
         await admin
           .from('assignments')

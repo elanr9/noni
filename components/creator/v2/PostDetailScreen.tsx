@@ -16,6 +16,7 @@ import { color, motion, radius, stateTone, text, tone, type Tone } from '../../.
 import { AudioCover } from '../../admin/v2/audio/AudioCover';
 import { TikTokSoundCard } from '../../admin/v2/audio/TikTokSoundCard';
 import { Button, Card, Chip, Icon, Label, Press, Screen, Sheet, Skeleton, tap, type IconName } from '../../v2';
+import { CaptionCard } from './CaptionCard';
 
 const STATE_BY_STATUS: Record<string, PostState> = {
   assigned: 'Recording',
@@ -281,6 +282,9 @@ export function PostDetailScreen({ detail, error, refreshing, onRefresh, onRetry
         <Animated.View entering={FadeInDown.delay(120).duration(240).easing(motion.tabEase)}>
           <StatusCard state={state} detail={detail} />
           {state === 'Changes requested' ? <NotesCard detail={detail} /> : null}
+          {detail.submission ? (
+            <CaptionCard assignmentId={detail.assignment.id} companyId={detail.assignment.company_id} caption={detail.assignment.caption} editable={state === 'Waiting' || state === 'Changes requested' || state === 'Recording'} auto />
+          ) : null}
           {audio ? (
             <>
               <Label style={{ marginTop: 8, marginBottom: 8, marginLeft: 4 }}>Sound</Label>

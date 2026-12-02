@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { stText, type Brief, type BriefClip, type ClipPool } from './brief-library';
-import { NUMBER_MARKER, clipsFingerprint, markerNumber, livePool, offlineSlot, parseClipPool, scrambleSlot, unrankPermutation, variantClips, variantLongText } from './post-variant';
+import { NUMBER_MARKER, clipsFingerprint, markerNumber, livePool, nudgeClips, offlineSlot, parseClipPool, scrambleSlot, unrankPermutation, variantClips, variantLongText } from './post-variant';
 
 const clip = (id: string, onScreen: string, o: Partial<BriefClip> = {}): BriefClip => ({ id, text: '', onScreen, cta: false, green: false, gs: null, doc: null, ...o });
 
@@ -369,5 +369,31 @@ describe('offlineSlot', () => {
   it('is steady per creator and brief', () => {
     expect(offlineSlot('u1', 'b1')).toBe(offlineSlot('u1', 'b1'));
     expect(offlineSlot('u1', 'b1')).not.toBe(offlineSlot('u2', 'b1'));
+  });
+});
+
+describe('nudgeClips', () => {
+  const shot = { id: 'o1', src: 'shots/a.png', label: 'App', x: 50, y: 60, w: 40 };
+  const clips = [docClip('h', 'The hook'), clip('plain', 'no document'), { ...docClip('p', 'A point'), doc: { texts: [stText('A point', { id: 'pt' })], overlays: [shot] } }];
+
+  it('moves every placed text and picture a hair and changes nothing else', () => {
+    const out = nudgeClips(clips, 'brief-1', 3);
+    expect(out[1]).toBe(clips[1]);
+    expect(out.map((c) => c.id)).toEqual(['h', 'plain', 'p']);
+    const t = out[2].doc!.texts[0];
+    const o = out[2].doc!.overlays[0];
+    expect(t.text).toBe('A point');
+    expect(Math.abs(t.x - 50)).toBeLessThanOrEqual(1.5);
+    expect(Math.abs(t.y - 17)).toBeLessThanOrEqual(1.5);
+    expect(Math.abs(o.x - 50)).toBeLessThanOrEqual(1.5);
+    expect(Math.abs(o.w - 40)).toBeLessThanOrEqual(1.3);
+    expect(o.src).toBe(shot.src);
+    expect(clips[2].doc!.overlays[0]).toEqual(shot);
+  });
+
+  it('is steady for one creator and different between creators', () => {
+    expect(nudgeClips(clips, 'brief-1', 3)).toEqual(nudgeClips(clips, 'brief-1', 3));
+    const places = new Set(Array.from({ length: 30 }, (_, slot) => JSON.stringify(nudgeClips(clips, 'brief-1', slot)[2].doc)));
+    expect(places.size).toBeGreaterThan(27);
   });
 });

@@ -2,7 +2,7 @@
 // still uploading finish first (a real count and bar), then the edit saves
 // and the post goes to review. While clips upload the creator can stop and
 // go back to the edit; a failed upload offers a retry and loses nothing.
-import { useEffect } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
@@ -32,6 +32,8 @@ export interface SendSheetProps {
   onStop: () => void;
   /** A save or send that has run long enough that the sheet may be put away; it finishes on its own. */
   slow?: boolean;
+  /** The post's caption, under the name. */
+  caption?: ReactNode;
 }
 
 function Bar({ value }: { value: number }) {
@@ -47,7 +49,7 @@ function Bar({ value }: { value: number }) {
   );
 }
 
-export function SendSheet({ open, onClose, nameable, name, onName, phase, uploaded, total, failed, error, onSend, onRetryUploads, onStop, slow = false }: SendSheetProps) {
+export function SendSheet({ open, onClose, nameable, name, onName, phase, uploaded, total, failed, error, onSend, onRetryUploads, onStop, slow = false, caption }: SendSheetProps) {
   const busy = phase !== 'idle';
   const uploading = phase === 'uploading';
   const nameOk = !nameable || name.trim().length > 0;
@@ -90,6 +92,7 @@ export function SendSheet({ open, onClose, nameable, name, onName, phase, upload
           {nameable ? (
             <Field value={name} onChange={onName} placeholder="Post name" maxLength={120} autoFocus={!name} returnKeyType="send" onSubmitEditing={() => nameOk && onSend()} />
           ) : null}
+          {caption}
           {error ? (
             <Animated.View entering={FadeIn.duration(160)} style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start', padding: 12, borderRadius: radius.option, backgroundColor: color.pinkTint }}>
               <Icon name="error" size={18} color={color.pink} />

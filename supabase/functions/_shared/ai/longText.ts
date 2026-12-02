@@ -199,6 +199,7 @@ export async function writeVariants(
         maxTokens: 12_000,
         companyId: input.companyId,
         timeoutMs: Math.min(70_000, left),
+        safety: true,
       });
       pool = [...pool, ...acceptVariants(master, data.copies, input.productName, [...taken, ...pool])].slice(0, need);
     } catch (e) {

@@ -1,0 +1,188 @@
+// The caption for one creator's post. Every post gets its own: written from
+// what that post says, checked against every other caption in the company,
+// never an ad (see _shared/ai/postCaption.ts). Works for a post made from a
+// guided brief, from an outline, or from nothing but the creator's own video.
+//
+// Called by the creator's app when a post is ready to send and when they ask
+// for a new one, by a manager, and by post-approved before anything is
+// published: a post never goes out with no caption or with someone else's.
+//
+// Body: { assignment_id, again?, check?, said?, on_screen? }
+//   again      write a new one even when the post has one
+//   check      keep the caption the post has unless it matches another creator's
+//   said, on_screen   what the post says, from the app, when it is not saved yet
+// Reply: { caption }  |  { error }
+import { adminClient, authenticate, handleCors, jsonResponse } from '../_shared/wp8.ts';
+import { aiCompany } from '../_shared/ai/spend.ts';
+import { LlmSpendCapError } from '../_shared/ai/llm.ts';
+import { loadCompanySnapshot } from '../_shared/ai/brain.ts';
+import { isManagerOf } from '../_shared/membership.ts';
+import { extractHashtags } from '../_shared/copyVariance.ts';
+import { captionBody, captionClashes, joinCaption, pickHashtags, writeCaption, type CaptionMaterial } from '../_shared/ai/postCaption.ts';
+
+type Admin = ReturnType<typeof adminClient>;
+type Rec = Record<string, unknown>;
+
+const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
+const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+/** A creator may still change the caption until the post is approved. */
+const OPEN = ['assigned', 'recorded', 'submitted', 'changes_requested'];
+/** Captions of other posts the new one is checked against. */
+const TAKEN_LIMIT = 80;
+
+/** The words on screen in a saved edit: text overlays on a video, text boxes on each slide. */
+function documentTexts(doc: unknown): string[] {
+  if (!isRec(doc)) return [];
+  const out: string[] = [];
+  for (const o of list(doc.overlays)) if (isRec(o) && o.kind === 'text' && str(o.text)) out.push(str(o.text));
+  for (const s of list(doc.slides)) if (isRec(s)) for (const b of list(s.boxes)) if (isRec(b) && str(b.text)) out.push(str(b.text));
+  return out;
+}
+
+/** What the creator said, when Edit my video heard it: every take's words in order. */
+function documentWords(doc: unknown): string {
+  const words = isRec(doc) && isRec(doc.autoEdit) && isRec(doc.autoEdit.words) ? doc.autoEdit.words : null;
+  if (!words) return '';
+  return Object.values(words)
+    .flatMap((take) => list(take).map((w) => (Array.isArray(w) && typeof w[0] === 'string' ? w[0] : '')))
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** A brief's clips as what is on screen and what is said. */
+function clipTexts(clips: unknown): { onScreen: string[]; said: string } {
+  const onScreen: string[] = [];
+  const said: string[] = [];
+  for (const c of list(clips)) {
+    if (!isRec(c)) continue;
+    const texts = isRec(c.doc) ? list(c.doc.texts).map((t) => (isRec(t) ? str(t.text) : '')).filter(Boolean) : [];
+    if (texts.length) onScreen.push(...texts);
+    else if (str(c.onScreen)) onScreen.push(str(c.onScreen));
+    if (str(c.text)) said.push(str(c.text));
+  }
+  return { onScreen, said: said.join(' ') };
+}
+
+async function material(admin: Admin, a: Rec, hints: { said: string; onScreen: string[] }): Promise<{ m: CaptionMaterial; allowedTags: string[]; masterCaption: string }> {
+  const companyId = a.company_id as string;
+  const libraryId = str(a.library_brief_id);
+  const [briefRes, libRes, variantRes, projectRes, companyRes, profileRes, snapshot, takenRes] = await Promise.all([
+    admin.from('briefs').select('title, caption, hashtags, search_phrase, created_by').eq('id', a.brief_id).eq('company_id', companyId).maybeSingle(),
+    libraryId ? admin.from('library_briefs').select('id, kind, type, title, notes, caption, tags, clips, g, from_id').eq('id', libraryId).eq('company_id', companyId).maybeSingle() : Promise.resolve({ data: null }),
+    libraryId ? admin.from('post_variants').select('clips, long_text').eq('library_brief_id', libraryId).eq('creator_id', a.creator_id).maybeSingle() : Promise.resolve({ data: null }),
+    admin.from('creator_projects').select('document').eq('assignment_id', a.id).eq('company_id', companyId).maybeSingle(),
+    admin.from('companies').select('name, settings').eq('id', companyId).maybeSingle(),
+    admin.from('brand_profiles').select('hashtag_bank').eq('company_id', companyId).maybeSingle(),
+    loadCompanySnapshot(admin, companyId).catch(() => null),
+    admin.from('assignments').select('id, caption').eq('company_id', companyId).neq('id', a.id).not('caption', 'is', null).order('created_at', { ascending: false }).limit(TAKEN_LIMIT),
+  ]);
+  const brief = (briefRes.data ?? {}) as Rec;
+  const lib = (libRes.data ?? null) as Rec | null;
+  const variant = (variantRes.data ?? null) as Rec | null;
+  const doc = (projectRes.data as Rec | null)?.document;
+  const company = (companyRes.data ?? {}) as Rec;
+  const settings = isRec(company.settings) ? company.settings : {};
+  const productName = str(settings.product_name) || str(company.name);
+
+  // An outline carries no clips of its own; the guided post it was saved with says what the idea is.
+  let parent: Rec | null = null;
+  if (lib && str(lib.from_id)) {
+    const { data } = await admin.from('library_briefs').select('title, notes, caption, tags, clips, g').eq('id', lib.from_id).eq('company_id', companyId).maybeSingle();
+    parent = (data ?? null) as Rec | null;
+  }
+
+  // What this creator's post says: their saved edit first, then their own version of the brief, then the brief.
+  const mine = clipTexts(variant?.clips);
+  const master = clipTexts(lib?.clips);
+  const outline = lib ? str(lib.kind) === 'Outline' : false;
+  const saved = documentTexts(doc);
+  const onScreen = hints.onScreen.length ? hints.onScreen : saved.length ? saved : str(variant?.long_text) ? [str(variant?.long_text)] : mine.onScreen.length ? mine.onScreen : outline ? [] : master.onScreen;
+  const said = hints.said || documentWords(doc) || (outline ? '' : mine.said || master.said);
+
+  const g = isRec(lib?.g) ? (lib!.g as Rec) : isRec(parent?.g) ? (parent!.g as Rec) : {};
+  const masterCaption = str(brief.caption) || str(lib?.caption) || str(parent?.caption);
+  const title = str(brief.title);
+  const allowedTags = [
+    ...list((profileRes.data as Rec | null)?.hashtag_bank),
+    ...list(brief.hashtags),
+    ...list(lib?.tags),
+    ...list(parent?.tags),
+    ...extractHashtags(masterCaption),
+  ].filter((t): t is string => typeof t === 'string');
+
+  const m: CaptionMaterial = {
+    productName,
+    sells: snapshot?.sells?.text ?? '',
+    audience: snapshot?.audience?.text ?? '',
+    // "New post" is the placeholder a creator's own post starts with: it says nothing about the post.
+    title: /^new post$/i.test(title) ? '' : title || str(lib?.title),
+    notes: str(lib?.notes) || str(g.outlineNote) || str(g.angle) || str(parent?.notes),
+    onScreen,
+    said,
+    master: captionBody(masterCaption),
+    phrase: str(brief.search_phrase),
+    taken: [masterCaption, ...list(takenRes.data).map((r) => (isRec(r) ? str(r.caption) : ''))].filter(Boolean),
+  };
+  return { m, allowedTags, masterCaption };
+}
+
+Deno.serve(async (req) => {
+  const pre = handleCors(req);
+  if (pre) return pre;
+  const admin = adminClient();
+  const caller = await authenticate(req, admin);
+  if (!caller) return jsonResponse({ error: 'unauthorized' }, 401);
+  const body = ((await req.json().catch(() => null)) ?? {}) as Rec;
+  const assignmentId = str(body.assignment_id).slice(0, 80);
+  if (!assignmentId) return jsonResponse({ error: 'assignment_id is required' }, 400);
+
+  const { data: row } = await admin.from('assignments').select('id, company_id, creator_id, brief_id, library_brief_id, caption, status').eq('id', assignmentId).maybeSingle();
+  if (!row) return jsonResponse({ error: 'not found' }, 404);
+  const a = row as Rec;
+  const companyId = a.company_id as string;
+  const own = caller.kind === 'user' && caller.userId === a.creator_id;
+  const manager = caller.kind === 'cron' || (caller.kind === 'user' && (await isManagerOf(admin, caller.userId, companyId, caller.platformAdmin)));
+  if (!own && !manager) return jsonResponse({ error: 'not found' }, 404);
+
+  const current = str(a.caption);
+  const again = body.again === true;
+  const check = body.check === true;
+  if (again && !manager && !OPEN.includes(str(a.status))) return jsonResponse({ error: 'This post is already approved' }, 409);
+  if (current && !again && !check) return jsonResponse({ caption: current });
+
+  try {
+    aiCompany(companyId);
+    const hints = {
+      said: str(body.said).slice(0, 2000),
+      onScreen: list(body.on_screen).filter((t): t is string => typeof t === 'string' && t.trim().length > 0).slice(0, 20).map((t) => t.slice(0, 400)),
+    };
+    const { m, allowedTags, masterCaption } = await material(admin, a, hints);
+    // A caption nobody else has stays as it is: the creator or the manager wrote or approved it.
+    if (current && check && !again && !captionClashes(current, m.taken, m.phrase)) return jsonResponse({ caption: current });
+    if (current) m.taken.unshift(current);
+
+    const { body: words, rejected } = await writeCaption(m, { companyId });
+    if (!words) {
+      console.error('post-caption: nothing passed', assignmentId, rejected.map((r) => r.why));
+      return jsonResponse({ error: 'No caption could be written. Try again.' }, 502);
+    }
+    // A new seed each time, so asking again also changes the tags.
+    const caption = joinCaption(words, pickHashtags(allowedTags, `${assignmentId}:${again || check ? words : ''}`, masterCaption));
+    let update = admin.from('assignments').update({ caption }).eq('id', assignmentId).eq('company_id', companyId);
+    // Two calls at once for a post with no caption: the first one in wins and both show the same.
+    if (!current) update = update.is('caption', null);
+    const { data: saved, error } = await update.select('caption');
+    if (error) throw new Error(error.message);
+    if (!saved?.length) {
+      const { data: now } = await admin.from('assignments').select('caption').eq('id', assignmentId).maybeSingle();
+      return jsonResponse({ caption: str((now as Rec | null)?.caption) || caption });
+    }
+    return jsonResponse({ caption });
+  } catch (e) {
+    if (e instanceof LlmSpendCapError) return jsonResponse({ error: e.message, code: 'ai_cap' }, 402);
+    console.error('post-caption error:', assignmentId, e);
+    return jsonResponse({ error: e instanceof Error ? e.message : 'post-caption failed' }, 500);
+  }
+});

@@ -14,7 +14,7 @@ import { useAuth } from './auth';
 import type { Brief, BriefClip } from './brief-library';
 import { ensureClipVariants, libFind, refreshBrief, useLibStore } from './brief-library-api';
 import { liveVariants } from './long-text';
-import { livePool, offlineSlot, variantClips, variantLongText } from './post-variant';
+import { livePool, nudgeClips, offlineSlot, variantClips, variantLongText } from './post-variant';
 import { supabase } from './supabase';
 import type { Database, Json } from './types';
 
@@ -100,9 +100,10 @@ async function freeze(b: Brief, v: CreatorVersion): Promise<CreatorVersion | nul
 function compute(b: Brief, slot: number): CreatorVersion {
   if (isLongText(b)) {
     const words = variantLongText(b, slot);
-    return { clips: longTextClips(b, words), longText: words };
+    return { clips: nudgeClips(longTextClips(b, words), b.id, slot), longText: words };
   }
-  return { clips: variantClips(b, slot), longText: null };
+  // Their own order and wording, then every text and picture placed a hair differently.
+  return { clips: nudgeClips(variantClips(b, slot), b.id, slot), longText: null };
 }
 
 /** The brief with a live pool of orders and rewordings, waiting a while for the server to write one. */

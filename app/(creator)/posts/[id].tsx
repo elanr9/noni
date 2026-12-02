@@ -6,6 +6,7 @@ import { ActivityIndicator, Linking, RefreshControl, ScrollView, Text, View, use
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
+import { CaptionCard } from '../../../components/creator/v2/CaptionCard';
 import { EmptyHero, SlidesHero, VideoHero } from '../../../components/creator/v2/PostDetailScreen';
 import { AudioCover } from '../../../components/admin/v2/audio/AudioCover';
 import { TikTokSoundCard } from '../../../components/admin/v2/audio/TikTokSoundCard';
@@ -315,6 +316,8 @@ export default function CreatorLivePostScreen() {
               </Card>
             </>
           ) : null}
+
+          <CaptionCard assignmentId={a.id} companyId={a.company_id} caption={a.caption} editable={false} />
 
           <Label style={{ marginTop: 8, marginBottom: 8, marginLeft: 4 }}>Open</Label>
           <Card pad={0} style={{ paddingHorizontal: 16, paddingVertical: 4 }}>

@@ -275,6 +275,46 @@ export function variantClips(brief: VariantBrief, slot: number): BriefClip[] {
   });
 }
 
+/** A steady number in [-1, 1] for one creator, brief and thing. */
+function sway(briefId: string, slot: number, key: string): number {
+  return (hash(`${briefId}:${slot}:${key}`) % 2001) / 1000 - 1;
+}
+
+const within = (n: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, n));
+const round1 = (n: number): number => Math.round(n * 10) / 10;
+
+/** How far a text or picture may sit from where the manager put it, in percent of the frame. */
+const NUDGE = 1.5;
+/** How much wider or narrower a picture may be, as a share of its width. */
+const NUDGE_WIDTH = 0.03;
+
+/**
+ * The same clips with every placed text and picture moved a hair, a different
+ * hair per creator. The words and the screenshots of a brief are the same
+ * files for everyone, so two creators' frames would otherwise carry them in
+ * the same pixels; this is too small to see and enough to make every post's
+ * frames its own. Clips with no text document are left as they are. The
+ * input is never changed.
+ */
+export function nudgeClips(clips: BriefClip[], briefId: string, slot: number): BriefClip[] {
+  return clips.map((c) => {
+    if (!c.doc || (!c.doc.texts.length && !c.doc.overlays.length)) return c;
+    const texts = c.doc.texts.map((t) => ({
+      ...t,
+      // 46 was the old default, a little left of centre; default placed text is centred (see clipTexts).
+      x: round1(within((t.x === 46 && t.align === 'center' ? 50 : t.x) + sway(briefId, slot, `${c.id}/${t.id}/x`) * NUDGE, 0, 100)),
+      y: round1(within(t.y + sway(briefId, slot, `${c.id}/${t.id}/y`) * NUDGE, 0, 100)),
+    }));
+    const overlays = c.doc.overlays.map((o) => ({
+      ...o,
+      x: round1(within(o.x + sway(briefId, slot, `${c.id}/${o.id}/x`) * NUDGE, 0, 100)),
+      y: round1(within(o.y + sway(briefId, slot, `${c.id}/${o.id}/y`) * NUDGE, 0, 100)),
+      w: round1(within(o.w * (1 + sway(briefId, slot, `${c.id}/${o.id}/w`) * NUDGE_WIDTH), 1, 100)),
+    }));
+    return { ...c, doc: { ...c.doc, texts, overlays } };
+  });
+}
+
 /** This creator's Long Text: the pool's copy at their slot, the master until copies exist. */
 export function variantLongText(brief: Pick<Brief, 'clips' | 'lt' | 'title' | 'variants'>, slot: number): string {
   const pool = liveVariants(brief);

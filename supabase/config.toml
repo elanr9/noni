@@ -523,3 +523,17 @@ verify_jwt = false
 # Authenticates itself (user token, or the cron secret when it calls itself to write a post).
 [functions.brief-import]
 verify_jwt = false
+
+# Called by post-approved and by the library_briefs save trigger with the cron
+# secret, which is not a JWT; each checks the caller itself (authenticate).
+[functions.post-caption]
+verify_jwt = false
+
+[functions.vary-copy]
+verify_jwt = false
+
+[functions.clip-variants]
+verify_jwt = false
+
+[functions.long-text-variants]
+verify_jwt = false
