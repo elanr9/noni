@@ -9,6 +9,7 @@ import { useFocusEffect, useRouter, type Href } from 'expo-router';
 
 import { retryAccountSubmission, useAccountSubmission } from '../../../../lib/account-submission';
 import { useAuth } from '../../../../lib/auth';
+import { CalendlyPreload } from './CallView';
 import type { CreatorCampaign } from '../../../../lib/marketplace';
 import { loadMyCampaigns } from '../../../../lib/marketplace-api';
 import { markAgreementShown } from '../../../../lib/pending-agreement';
@@ -156,6 +157,7 @@ export function CampaignSetupHome() {
         onStep={(key) => void onStep(key)}
         notice={submission.status === 'failed' ? { title: 'Your accounts did not send', body: submission.error ?? 'Tap to try again.', onPress: retryAccountSubmission } : null}
       />
+      {state?.full && state.call !== 'done' ? <CalendlyPreload /> : null}
     </Screen>
   );
 }

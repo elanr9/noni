@@ -7,6 +7,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 
 import { useAuth } from '../../../../lib/auth';
+import { CalendlyPreload } from '../campaign/CallView';
 import { useCompany } from '../../../../lib/company-context';
 import { useMyAvatar } from '../../../../lib/my-avatar';
 import { callBooked, creatorReadySeen, markCreatorReadySeen, profileConfirmed, useSetupState } from '../../../../lib/setup';
@@ -181,6 +182,7 @@ export function StarterChecklist() {
         }}
         onStep={onStep}
       />
+      {booked ? null : <CalendlyPreload />}
     </Screen>
       <Modal visible={readyOpen} animationType="fade" statusBarTranslucent onRequestClose={closeReady}>
         <View style={{ flex: 1 }}>{readyOpen ? <Celebration big title="Congrats, all done!" sub="" action={{ label: 'Apply for your first campaign', onPress: closeReady }} /> : null}</View>

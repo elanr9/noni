@@ -1,11 +1,12 @@
 // Book the call with the Noni team: the team's Calendly, right on the screen.
 // Booking a time swaps it for a Call booked! moment with confetti.
-import { useEffect } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo } from 'react';
+import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 
+import { useAuth } from '../../../../lib/auth';
 import { briefs, color, radius, space } from '../../../../theme/v2';
 import { Button, Icon, Screen } from '../../../v2';
 
@@ -71,6 +72,28 @@ export function calendlyUrl(who: { name?: string; email?: string }): string {
   return u.toString();
 }
 
+/** The Calendly link for whoever is signed in. */
+export function useCalendlyUrl(): string {
+  const { profile, session } = useAuth();
+  const name = profile?.full_name?.trim();
+  const email = session?.user.email;
+  return useMemo(() => calendlyUrl({ name, email }), [name, email]);
+}
+
+/**
+ * Calendly loaded out of sight on the screens that offer the call, so the web
+ * view has started and Calendly's files are cached by the time Book a call opens.
+ */
+export function CalendlyPreload() {
+  const url = useCalendlyUrl();
+  if (Platform.OS === 'web') return null;
+  return (
+    <View pointerEvents="none" style={styles.preload}>
+      <WebView source={{ uri: url }} style={{ flex: 1 }} />
+    </View>
+  );
+}
+
 // In embed mode Calendly posts calendly.event_scheduled to its parent, which is
 // the page itself here. The confirmation path is the fallback signal.
 const LISTEN = `
@@ -117,6 +140,7 @@ export function CallView({ state, url, onBooked, onDone }: { state: CallState; u
 }
 
 const styles = StyleSheet.create({
+  preload: { position: 'absolute', left: 0, top: 0, width: 1, height: 1, opacity: 0 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.screen, paddingBottom: 24 },
   check: { width: 112, height: 112, borderRadius: radius.pill, backgroundColor: color.green, alignItems: 'center', justifyContent: 'center' },
   title: { marginTop: 32, fontSize: 34, lineHeight: 40, fontWeight: '800', letterSpacing: -0.7, color: color.ink, textAlign: 'center' },

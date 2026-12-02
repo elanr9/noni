@@ -1,9 +1,9 @@
 // Book the call with the Noni team: the team's Calendly sits right on the
 // screen, and booking a time marks the call done, so nobody has to say they did it.
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'expo-router';
 
-import { CallView, calendlyUrl, type CallState } from '../../../components/creator/v2/campaign/CallView';
+import { CallView, useCalendlyUrl, type CallState } from '../../../components/creator/v2/campaign/CallView';
 import { tap } from '../../../components/v2';
 import { toast } from '../../../components/v2/Toast';
 import { useAuth } from '../../../lib/auth';
@@ -11,9 +11,9 @@ import { markCallBooked, refreshSetupState } from '../../../lib/setup';
 
 export default function CallScreen() {
   const router = useRouter();
-  const { profile, session, refreshProfile } = useAuth();
+  const { profile, refreshProfile } = useAuth();
   const [state, setState] = useState<CallState>('todo');
-  const url = useMemo(() => calendlyUrl({ name: profile?.full_name?.trim(), email: session?.user.email }), [profile?.full_name, session?.user.email]);
+  const url = useCalendlyUrl();
 
   const booked = async () => {
     if (!profile || state === 'booked') return;
