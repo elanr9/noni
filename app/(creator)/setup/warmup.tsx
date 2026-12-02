@@ -1,7 +1,6 @@
 // Warm up the new accounts: the guide with this company's searches. The proof
 // (a screen recording of each feed) is the next step: see setup/submit.
 import { useState } from 'react';
-import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 
 import { WarmupGuide } from '../../../components/creator/v2/campaign/WarmupGuide';
@@ -37,11 +36,6 @@ export default function WarmupScreen() {
   return (
     <WarmupGuide
       niche={company.niche}
-      phrases={company.searchPhrases}
-      onCopy={(value) => {
-        tap();
-        void Clipboard.setStringAsync(value).then(() => toast.success('Copied'));
-      }}
       onBack={() => router.back()}
       onDone={() => void done()}
       busy={busy}

@@ -70,7 +70,8 @@ export function handleToken(raw: string): string {
 }
 
 export function resolveCompanyNiche(src: NicheSources): CompanyNiche {
-  const niche = clean(src.templateNiche) ?? clean(src.researchNiche);
+  // Only what a person typed on the account template: the research note is written by a model ("... recruitment automation") and never shown to creators.
+  const niche = clean(src.templateNiche);
   const list = (xs: string[] | null | undefined) =>
     (xs ?? []).map((x) => clean(x)).filter((x): x is string => x !== null);
   const fromTemplate = list(src.templateSearches);

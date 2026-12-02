@@ -49,7 +49,7 @@ export default function Preview() {
       />
     );
   }
-  if (v === 'warmup') return <WarmupGuide niche="college soccer recruiting" phrases={PHRASES} onCopy={none} onBack={none} onDone={none} startPage={page} />;
+  if (v === 'warmup') return <WarmupGuide niche="college soccer recruiting" onBack={none} onDone={none} startPage={page} />;
   if (v === 'submit') {
     const connected = s !== undefined;
     const filled = s === 'ready' || s === 'pending';
