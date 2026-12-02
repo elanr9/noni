@@ -13,7 +13,7 @@ import { CalendlyPreload } from './CallView';
 import type { CreatorCampaign } from '../../../../lib/marketplace';
 import { loadMyCampaigns } from '../../../../lib/marketplace-api';
 import { markAgreementShown } from '../../../../lib/pending-agreement';
-import { callBooked, profileConfirmed, startCampaignAgreement, useSetupState } from '../../../../lib/setup';
+import { callBooked, loadFeedCount, profileConfirmed, startCampaignAgreement, useSetupState } from '../../../../lib/setup';
 import { useStarter } from '../../../../lib/starter';
 import { Screen } from '../../../v2';
 import { toast } from '../../../v2/Toast';
@@ -25,6 +25,8 @@ import { WaitingHome } from './WaitingHome';
 
 const POLL_MS = 20_000;
 const seenKey = (applicationId: string) => `noni.accepted.${applicationId}`;
+
+const warmedKey = (companyId: string, creatorId: string) => `noni.warmed.${companyId}.${creatorId}`;
 
 const asCompany = (c: CreatorCampaign): PathCompany => ({ id: c.company_id, name: c.company_name, logoPath: c.logo_path });
 
@@ -66,6 +68,18 @@ export function FirstCampaignHome() {
   const offered = campaigns?.find((c) => c.kind === 'offered' || c.kind === 'invited') ?? null;
   const applied = (campaigns ?? []).filter((c) => c.kind === 'applied');
   const offerId = offered?.application_id ?? offered?.listing_id ?? null;
+  const offeredCompanyId = offered?.company_id ?? null;
+  const [feeds, setFeeds] = useState(2);
+  useEffect(() => {
+    if (!offeredCompanyId) return;
+    let live = true;
+    void loadFeedCount(offeredCompanyId).then((n) => {
+      if (live) setFeeds(n);
+    });
+    return () => {
+      live = false;
+    };
+  }, [offeredCompanyId]);
 
   // The celebration plays the first time the yes is seen, on this phone.
   useEffect(() => {
@@ -96,7 +110,7 @@ export function FirstCampaignHome() {
     <Screen>
       <CreatorBar chips={false} />
       {offered ? (
-        <CampaignPath company={asCompany(offered)} steps={offeredSteps(offered.kind === 'invited')} onStep={sign} />
+        <CampaignPath company={asCompany(offered)} steps={offeredSteps(offered.kind === 'invited', feeds)} onStep={sign} />
       ) : campaigns === null ? null : (
         <WaitingHome applied={applied.map(asCompany)} onBrowse={() => router.navigate('/(creator)/(tabs)/market')} />
       )}
@@ -115,13 +129,48 @@ export function CampaignSetupHome() {
   const submission = useAccountSubmission();
   const [busy, setBusy] = useState(false);
   const companyId = profile?.active_company_id ?? null;
+  const meId = profile?.id ?? null;
+  const [warmedUp, setWarmedUp] = useState(false);
 
-  // Back from a step, or a review that came in: the path is read again.
+  // Back from a step, the app opened again, or a review that came in: the path is read again.
   useFocusEffect(
     useCallback(() => {
       void refresh().catch(() => undefined);
+      const sub = AppState.addEventListener('change', (s) => {
+        if (s === 'active') void refresh().catch(() => undefined);
+      });
+      return () => sub.remove();
     }, [refresh]),
   );
+
+  // The 48 hours can end with this screen up: the path is read again the moment they do.
+  const endsAt = state?.warmed === 'in_review' ? state.warmupEndsAt : null;
+  useEffect(() => {
+    if (!endsAt) return;
+    const timer = setTimeout(() => void refresh().catch(() => undefined), Math.min(Math.max(Date.parse(endsAt) - Date.now(), 0) + 1000, 2_000_000_000));
+    return () => clearTimeout(timer);
+  }, [endsAt, refresh]);
+
+  // The 48 hour warm up just ended and the feeds are still to upload: the celebration, once on this phone.
+  const justWarmed = !!state && !state.invited && state.warmed === 'done' && state.warmupEndsAt !== null && state.warmup === 'todo';
+  useEffect(() => {
+    if (!justWarmed || !companyId || !meId) return;
+    let live = true;
+    void AsyncStorage.getItem(warmedKey(companyId, meId))
+      .then((seen) => {
+        if (live && seen === null) setWarmedUp(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [justWarmed, companyId, meId]);
+
+  const closeWarmedUp = () => {
+    setWarmedUp(false);
+    if (companyId && meId) void AsyncStorage.setItem(warmedKey(companyId, meId), '1').catch(() => undefined);
+    router.push('/(creator)/setup/submit' as Href);
+  };
 
   const onStep = async (key: SetupStepKey) => {
     if (busy || !companyId) return;
@@ -160,6 +209,18 @@ export function CampaignSetupHome() {
         notice={submission.status === 'failed' ? { title: 'Your accounts did not send', body: submission.error ?? 'Tap to try again.', onPress: retryAccountSubmission } : null}
       />
       {state?.full && state.call !== 'done' ? <CalendlyPreload /> : null}
+      <Modal visible={warmedUp && justWarmed} animationType="fade" statusBarTranslucent onRequestClose={closeWarmedUp}>
+        <View style={{ flex: 1 }}>
+          {warmedUp && justWarmed ? (
+            <Accepted
+              company={{ id: companyId, name: activeCompany?.name ?? 'Your campaign', logoPath: activeCompany?.logoPath ?? null }}
+              title="All warmed up!"
+              sub={state?.feeds === 1 ? 'Time to upload your fyp!' : "Time to upload your fyp's!"}
+              onStart={closeWarmedUp}
+            />
+          ) : null}
+        </View>
+      </Modal>
     </Screen>
   );
 }

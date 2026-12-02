@@ -1,5 +1,5 @@
 // Warm up the new accounts: the guide, then a 48 hour warm up (start_warmup,
-// migration 214) with reminders through the day. Send your accounts (setup/submit)
+// migration 214) with reminders through the day. Upload your feeds (setup/submit)
 // opens when it ends.
 import { useRouter } from 'expo-router';
 

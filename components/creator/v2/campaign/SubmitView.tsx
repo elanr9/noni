@@ -63,7 +63,7 @@ export function SubmitView({ loading = false, accounts, status, reason, sent = f
     <Screen back footer={footer}>
       <ScrollView showsVerticalScrollIndicator={false} alwaysBounceVertical={false} contentContainerStyle={{ paddingHorizontal: space.screen, paddingBottom: 24 }}>
         <View style={{ marginTop: -16 }}>
-          <GuideTitle>{status === 'pending' ? 'In review' : status === 'approved' ? 'Accounts approved' : connected ? 'Add your recordings' : 'Connect your accounts'}</GuideTitle>
+          <GuideTitle>{status === 'pending' ? 'In review' : status === 'approved' ? 'Accounts approved' : connected ? (accounts.length === 1 ? 'Upload your feed' : 'Upload your feeds') : 'Connect your accounts'}</GuideTitle>
         </View>
         {loading ? (
           <>

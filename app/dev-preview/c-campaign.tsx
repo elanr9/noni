@@ -20,7 +20,7 @@ const COMPANY = { id: 'inkbound', name: 'Inkbound AI', logoPath: null };
 const PHRASES = ['college soccer recruiting', 'how to go d1 soccer', 'd1 soccer', 'college soccer', 'how to email college coach', 'soccer highlight video'];
 
 // Dev only: a first campaign from applying to posting.
-// ?v=waiting | accepted | path (&done=N, &review=1) | call (&s=tried|booked) | accounts (&p=N) | warmup (&p=N) | submit (&s=connected|ready|pending|sent)
+// ?v=waiting | accepted | warmed | path (&done=N, &review=1) | call (&s=tried|booked) | accounts (&p=N) | warmup (&p=N) | submit (&s=connected|ready|pending|sent)
 export default function Preview() {
   const { v = 'path', done, review, s, p } = useLocalSearchParams<{ v?: string; done?: string; review?: string; s?: string; p?: string }>();
   const [n, setN] = useState(Number(done ?? 1));
@@ -28,6 +28,7 @@ export default function Preview() {
   const none = () => undefined;
 
   if (v === 'picks') return <PicksHome preview={s === 'none' ? [] : PREVIEW_FEED} />;
+  if (v === 'warmed') return <Accepted company={COMPANY} title="All warmed up!" sub="Time to upload your fyp's!" onStart={none} />;
   if (v === 'accepted') return <Accepted company={COMPANY} onStart={none} />;
   if (v === 'call') return <CallView state={s === 'booked' ? 'booked' : 'todo'} url={calendlyUrl({ name: 'Elan' })} onBooked={none} onDone={none} />;
   if (v === 'accounts') {

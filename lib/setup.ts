@@ -69,6 +69,8 @@ export type SetupState = {
   warmed: SetupStepStatus;
   /** When the 48 hour warm up ends; null before it starts. */
   warmupEndsAt: string | null;
+  /** How many platforms the campaign posts on: one feed to upload, or two. */
+  feeds: number;
   /** A creator_accounts row exists: something was sent, or an older draft was saved. */
   accounts: SetupStepStatus;
   /** Both socials linked through Upload-Post. */
@@ -129,6 +131,7 @@ export function deriveSetupState(
     // Older creators who said they warmed up keep it; everyone else waits out the 48 hours.
     warmed: said.warmed || sent || (warmupEndsAt !== null && Date.parse(warmupEndsAt) <= now) ? 'done' : warmupEndsAt !== null ? 'in_review' : 'todo',
     warmupEndsAt,
+    feeds: 2,
     accounts: account !== null ? 'done' : 'todo',
     connect: bothConnected ? 'done' : 'todo',
     warmup,
@@ -233,7 +236,7 @@ function getSnapshot(): SetupSnapshot {
  * reads every campaign the creator is in at once.
  */
 export async function loadSetupState(companyId: string, creatorId: string): Promise<SetupState> {
-  const [account, social, campaign, wallet, bank, answers, warmupEndsAt] = await Promise.all([
+  const [account, social, campaign, wallet, bank, answers, warmupEndsAt, feeds] = await Promise.all([
     getCreatorAccount(companyId, creatorId).catch(() => null),
     getSocialConnectStatus().catch(() => null),
     loadCampaignSetup(companyId).catch(() => null),
@@ -242,11 +245,12 @@ export async function loadSetupState(companyId: string, creatorId: string): Prom
     loadBankSetup(creatorId).catch(() => null),
     supabase.from('profiles').select('onboarding_answers').eq('id', creatorId).maybeSingle().then((r) => r.data?.onboarding_answers ?? null, () => null),
     loadWarmupEnd(companyId, creatorId),
+    loadFeedCount(companyId),
   ]);
   // A read that failed keeps what this campaign last said, so a step never flips back on a bad connection.
   const known = campaign ?? (campaignCache.get(`${companyId}:${creatorId}`) ?? NO_CAMPAIGN_SETUP);
   if (campaign) campaignCache.set(`${companyId}:${creatorId}`, campaign);
-  const state = deriveSetupState(account, social, known, wallet, setupSaid(answers, companyId), warmupEndsAt);
+  const state = { ...deriveSetupState(account, social, known, wallet, setupSaid(answers, companyId), warmupEndsAt), feeds };
   return bank && bank !== 'todo' && state.bank !== 'done' ? { ...state, bank } : state;
 }
 
@@ -552,6 +556,24 @@ async function loadWarmupEnd(companyId: string, creatorId: string): Promise<stri
     return data?.ends_at ?? null;
   } catch {
     return null;
+  }
+}
+
+type ListingDb = {
+  from(t: 'marketplace_listings'): {
+    select(c: string): { eq(k: string, v: string): PromiseLike<{ data: { status: string | null; platforms: string[] | null }[] | null }> };
+  };
+};
+
+/** How many platforms the company's campaign posts on (two when it does not say, or on a failed read). */
+export async function loadFeedCount(companyId: string): Promise<number> {
+  try {
+    const { data } = await (supabase as unknown as ListingDb).from('marketplace_listings').select('status, platforms').eq('company_id', companyId);
+    const rows = data ?? [];
+    const listing = rows.find((r) => r.status === 'open') ?? rows[0];
+    return listing?.platforms?.length === 1 ? 1 : 2;
+  } catch {
+    return 2;
   }
 }
 

@@ -32,6 +32,9 @@ export type SetupStep = {
   cta?: string;
 };
 
+/** The last step, worded for a campaign on one platform or two. */
+const submitStep = (feeds: number) => (feeds === 1 ? { ...STEP.submit, title: 'Upload your feed', body: 'Add a screen recording' } : STEP.submit);
+
 const STEP = {
   profile: { key: 'profile', icon: 'person', tone: 'purple', title: 'Complete your profile', body: 'Brands see it before they pick you' },
   legal: { key: 'legal', icon: 'badge', tone: 'amber', title: 'Add legal details', body: 'Asked once, so you can be paid' },
@@ -40,7 +43,7 @@ const STEP = {
   call: { key: 'call', icon: 'calendar_today', tone: 'purple', title: 'Book a call', body: 'Meet the Noni team', cta: 'Pick a time' },
   made: { key: 'made', icon: 'person_add', tone: 'pink', title: 'Make and connect your accounts', body: 'A new TikTok and Instagram', cta: 'Start' },
   warmed: { key: 'warmed', icon: 'local_fire_department', tone: 'amber', title: 'Warm them up', body: 'Get them ready for your first post', cta: 'Start' },
-  submit: { key: 'submit', icon: 'send', tone: 'green', title: 'Send your accounts', body: 'Add a screen recording of each', cta: 'Start' },
+  submit: { key: 'submit', icon: 'send', tone: 'green', title: 'Upload your feeds', body: 'Add a screen recording of each', cta: 'Start' },
   connect: { key: 'connect', icon: 'link', tone: 'blue', title: 'Connect your accounts', body: 'Your TikTok and Instagram', cta: 'Connect' },
   bank: { key: 'bank', icon: 'payments', tone: 'green', title: 'Connect your bank', body: 'Where your pay is sent' },
 } as const satisfies Record<SetupStepKey, Omit<SetupStep, 'done'>>;
@@ -71,17 +74,17 @@ export function campaignSteps(state: SetupState, submitting = false): SetupStep[
   if (state.full || state.agreement !== null) steps.push({ ...STEP.call, done: state.call === 'done' });
   // Ticked once both are linked, not when the guide is closed.
   steps.push({ ...STEP.made, done: state.made === 'done' && state.connect === 'done' });
-  // Through the 48 hours the step waits with what is left; Send your accounts stays locked behind it.
+  // Through the 48 hours the step waits with what is left; Upload your feeds stays locked behind it.
   steps.push({ ...STEP.warmed, done: state.warmed === 'done', waiting: state.warmed === 'in_review', waitingLabel: state.warmupEndsAt ? warmupLeftLabel(state.warmupEndsAt) : undefined });
   // While the recordings are still uploading there is no review yet, so the step would read as open.
   const proof = submitting ? 'in_review' : state.warmup;
-  steps.push({ ...STEP.submit, done: proof === 'done', waiting: proof === 'in_review' });
+  steps.push({ ...submitStep(state.feeds), done: proof === 'done', waiting: proof === 'in_review' });
   return steps;
 }
 
 /** The same path before the agreement is signed: only signing is open. A company's invite skips to connecting. */
-export function offeredSteps(invited = false): SetupStep[] {
-  const path = invited ? [STEP.agreement, STEP.connect] : [STEP.agreement, STEP.call, STEP.made, STEP.warmed, STEP.submit];
+export function offeredSteps(invited = false, feeds = 2): SetupStep[] {
+  const path = invited ? [STEP.agreement, STEP.connect] : [STEP.agreement, STEP.call, STEP.made, STEP.warmed, submitStep(feeds)];
   return path.map((s) => ({ ...s, done: false }));
 }
 
