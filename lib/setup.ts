@@ -248,6 +248,22 @@ export function personReady(state: SetupState): boolean {
   return state.profile === 'done' && state.legal === 'done';
 }
 
+/**
+ * Steps the creator just finished whose save is still in flight. They show done
+ * at once and stay done through any refresh that lands before the save does.
+ */
+const finishing = new Map<string, Partial<SetupState>>();
+
+/** Shows a step done now (the save runs behind); `settle` once it is saved or failed. */
+export function finishStepLocally(companyId: string, creatorId: string, patch: Partial<SetupState>): { settle: () => void } {
+  const key = `${companyId}:${creatorId}`;
+  finishing.set(key, { ...finishing.get(key), ...patch });
+  if (snapshot.creatorId === creatorId && snapshot.companyId === companyId && snapshot.state) {
+    setSnapshot({ ...snapshot, state: { ...snapshot.state, ...patch } });
+  }
+  return { settle: () => finishing.delete(key) };
+}
+
 export async function refreshSetupState(
   companyId: string,
   creatorId: string,
@@ -261,7 +277,9 @@ export async function refreshSetupState(
     state: sameKey ? snapshot.state : null,
     loading: true,
   });
-  const state = await loadSetupState(companyId, creatorId);
+  const loaded = await loadSetupState(companyId, creatorId);
+  const pending = finishing.get(`${companyId}:${creatorId}`);
+  const state = pending ? { ...loaded, ...pending } : loaded;
   // The creator switched company while this was loading: the newer request
   // owns the snapshot.
   if (snapshot.creatorId !== creatorId || snapshot.companyId !== companyId) {

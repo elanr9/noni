@@ -1,6 +1,5 @@
 // Warm up the new accounts: the guide with this company's searches. The proof
 // (a screen recording of each feed) is the next step: see setup/submit.
-import { useState } from 'react';
 import { useRouter } from 'expo-router';
 
 import { WarmupGuide } from '../../../components/creator/v2/campaign/WarmupGuide';
@@ -8,37 +7,42 @@ import { tap } from '../../../components/v2';
 import { toast } from '../../../components/v2/Toast';
 import { useAuth } from '../../../lib/auth';
 import { useCompanyNiche } from '../../../lib/company-copy-api';
-import { markAccountsWarmed, markWarmupTutorialSeen, refreshSetupState } from '../../../lib/setup';
+import { finishStepLocally, markAccountsWarmed, markWarmupTutorialSeen, refreshSetupState } from '../../../lib/setup';
 
 export default function WarmupScreen() {
   const router = useRouter();
   const { profile, refreshProfile } = useAuth();
   const company = useCompanyNiche();
-  const [busy, setBusy] = useState(false);
 
-  const done = async () => {
-    const companyId = profile?.active_company_id;
-    if (!profile || !companyId || busy) return;
-    setBusy(true);
+  // Closes at once; the save and the path's refresh run behind it, and only a failure says anything.
+  const save = async (meId: string, companyId: string): Promise<void> => {
+    // The path shows Warm them up ticked the moment this screen closes.
+    const local = finishStepLocally(companyId, meId, { warmed: 'done' });
     try {
-      await markAccountsWarmed(profile.id, companyId);
-      void markWarmupTutorialSeen(profile.id).catch(() => undefined);
-      await Promise.all([refreshProfile(), refreshSetupState(companyId, profile.id)]);
-      tap();
-      router.back();
+      await markAccountsWarmed(meId, companyId);
+      local.settle();
+      void markWarmupTutorialSeen(meId).catch(() => undefined);
+      await Promise.all([refreshProfile(), refreshSetupState(companyId, meId)]);
     } catch {
-      toast.error('Could not save that. Try again.');
-    } finally {
-      setBusy(false);
+      local.settle();
+      void refreshSetupState(companyId, meId).catch(() => undefined);
+      toast.error('Could not save that. Try again.', { label: 'Retry', onPress: () => void save(meId, companyId) });
     }
+  };
+
+  const done = () => {
+    const companyId = profile?.active_company_id;
+    if (!profile || !companyId) return;
+    tap();
+    void save(profile.id, companyId);
+    router.back();
   };
 
   return (
     <WarmupGuide
       niche={company.niche}
       onBack={() => router.back()}
-      onDone={() => void done()}
-      busy={busy}
+      onDone={done}
     />
   );
 }

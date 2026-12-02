@@ -14,7 +14,7 @@ import { getAccountTemplate, suggestAccountNames, type AccountTemplate } from '.
 import { useAuth } from '../../../lib/auth';
 import { useCompanyNiche } from '../../../lib/company-copy-api';
 import { signedVerificationUrl } from '../../../lib/creator-accounts-api';
-import { markAccountsMade, refreshSetupState } from '../../../lib/setup';
+import { finishStepLocally, markAccountsMade, refreshSetupState } from '../../../lib/setup';
 
 export default function AccountsScreen() {
   const router = useRouter();
@@ -26,7 +26,6 @@ export default function AccountsScreen() {
   const [exampleUrl, setExampleUrl] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!companyId) return;
@@ -70,19 +69,23 @@ export default function AccountsScreen() {
     }
   };
 
-  const done = async () => {
-    if (!profile || !companyId || busy) return;
-    setBusy(true);
+  // Made both: Connect opens at once; the save runs behind it and only a failure says anything.
+  const saveMade = async (meId: string, id: string): Promise<void> => {
+    const local = finishStepLocally(id, meId, { made: 'done' });
     try {
-      await markAccountsMade(profile.id, companyId);
-      void Promise.all([refreshProfile(), refreshSetupState(companyId, profile.id)]).catch(() => undefined);
-      // Made both: connecting them is the next thing, on its own screen.
-      router.replace('/(creator)/setup/connect');
+      await markAccountsMade(meId, id);
+      local.settle();
+      await Promise.all([refreshProfile(), refreshSetupState(id, meId)]);
     } catch {
-      toast.error('Could not save that. Try again.');
-    } finally {
-      setBusy(false);
+      local.settle();
+      toast.error('Could not save that. Try again.', { label: 'Retry', onPress: () => void saveMade(meId, id) });
     }
+  };
+
+  const done = () => {
+    if (!profile || !companyId) return;
+    void saveMade(profile.id, companyId);
+    router.replace('/(creator)/setup/connect');
   };
 
   return (
@@ -106,8 +109,7 @@ export default function AccountsScreen() {
       savingPhoto={saving}
       photoSaved={saved}
       onBack={() => router.back()}
-      onDone={() => void done()}
-      busy={busy}
+      onDone={done}
     />
   );
 }
