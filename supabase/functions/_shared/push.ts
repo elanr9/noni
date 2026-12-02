@@ -105,6 +105,7 @@ export const PREF_CATEGORY: Partial<Record<string, string>> = {
   afternoon_nudge: 'reminders',
   posts_ready: 'reminders',
   account_warmup: 'reminders',
+  stay_active: 'reminders',
 };
 
 /**

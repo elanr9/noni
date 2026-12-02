@@ -6,6 +6,7 @@
 //   12  sign_agreement       accepted or invited, agreement still unsigned
 //   13  fix_post             a post was sent back and is still waiting
 //   18  daily_posts_evening  still short of today's posts
+//   20  stay_active          every other day, accounts approved: scroll, like, comment
 //
 // Posts a manager scheduled ahead (assignments with a campaign_id) keep the
 // older reminders: due-today at 8–9, one per slot, a 4pm nudge. Account warm-up pushes fire in hour 14
@@ -561,6 +562,123 @@ async function sendDailyPosts(
   return { daily_claimed: claimed, daily_pushes: pushes };
 }
 
+/**
+ * Stay active: creators already posting (accounts approved) get a friendly
+ * nudge at 8pm Eastern every other day to scroll, like, comment, save and
+ * search on their accounts, because active accounts get their videos shown
+ * to more people. Lines rotate per creator so two sends in a row differ.
+ */
+const ACTIVE_HOUR = 20;
+const ACTIVE_START = '2026-12-02';
+
+type ActiveLine = { title: (name: string) => string; body: (search: string | null) => string };
+
+const ACTIVE_LINES: ActiveLine[] = [
+  {
+    title: (n) => `${n}, your For You page misses you!`,
+    body: () => 'Scroll, like and comment for 10 minutes so your next video gets more views!',
+  },
+  {
+    title: (n) => `Quick scroll time, ${n}!`,
+    body: (q) =>
+      q
+        ? `Search ${q} and like a few posts. Active accounts get shown to more people!`
+        : 'Like a few posts and leave a comment. Active accounts get shown to more people!',
+  },
+  {
+    title: (n) => `${n}, keep your accounts warm!`,
+    body: () => '10 minutes of scrolling, liking and saving means more views and more money!',
+  },
+  {
+    title: (n) => `Your accounts want some love, ${n}!`,
+    body: () => 'Like, comment and save a few posts. The more active you are, the more your videos get seen!',
+  },
+  {
+    title: (n) => `${n}, time for a 10 minute scroll!`,
+    body: (q) =>
+      q
+        ? `Search ${q}, save a couple posts and leave a comment. More views, more pay!`
+        : 'Save a couple posts and leave a comment. More views, more pay!',
+  },
+  {
+    title: (n) => `Don't let your accounts go quiet, ${n}!`,
+    body: () => 'A quick scroll on TikTok and Instagram today helps your videos get pushed out!',
+  },
+];
+
+function dayIndex(day: string, start: string): number {
+  const [sy, sm, sd] = start.split('-').map(Number);
+  const [y, m, d] = day.split('-').map(Number);
+  return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(sy, sm - 1, sd)) / 86_400_000);
+}
+
+function hashId(id: string): number {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return h;
+}
+
+export function activeLine(creatorId: string, day: string): ActiveLine {
+  const send = Math.floor(dayIndex(day, ACTIVE_START) / 2);
+  return ACTIVE_LINES[(hashId(creatorId) + send) % ACTIVE_LINES.length];
+}
+
+async function sendStayActive(
+  admin: Admin,
+  force: boolean,
+): Promise<{ active_skipped?: boolean; active_claimed: number; active_pushes: number }> {
+  const today = todayInTz('America/New_York');
+  const index = dayIndex(today, ACTIVE_START);
+  if (!force && (index < 0 || index % 2 !== 0)) {
+    return { active_skipped: true, active_claimed: 0, active_pushes: 0 };
+  }
+
+  const ready = new Set(
+    (
+      await fetchAll<{ company_id: string; creator_id: string }>((from, to) =>
+        admin.from('creator_accounts').select('company_id, creator_id').eq('status', 'approved').range(from, to),
+      )
+    ).map((r) => `${r.company_id}:${r.creator_id}`),
+  );
+  if (ready.size === 0) return { active_claimed: 0, active_pushes: 0 };
+
+  const creators = await fetchAll<{ id: string; company_id: string; expo_push_token: string | null; full_name: string | null }>(
+    (from, to) =>
+      admin
+        .from('company_roster')
+        .select('id, company_id, expo_push_token, full_name')
+        .eq('member_role', 'creator')
+        .range(from, to),
+  );
+
+  // One push per person, even when they create for several companies.
+  const picked = new Map<string, (typeof creators)[number]>();
+  for (const c of creators) {
+    if (!ready.has(`${c.company_id}:${c.id}`) || picked.has(c.id)) continue;
+    picked.set(c.id, c);
+  }
+
+  const niches = await loadNiches(admin, [...new Set([...picked.values()].map((c) => c.company_id))]);
+  let claimed = 0;
+  let pushes = 0;
+  for (const creator of picked.values()) {
+    if (!(await claimReminder(admin, creator.company_id, creator.id, 'stay_active', today))) continue;
+    claimed += 1;
+    const phrase = niches.get(creator.company_id)?.searchPhrases[0];
+    const line = activeLine(creator.id, today);
+    pushes += await sendPush(admin, [{ profileId: creator.id, token: creator.expo_push_token }], {
+      title: line.title(firstName(creator.full_name)),
+      body: line.body(phrase ? `"${phrase}"` : null),
+      data: {
+        event: 'stay_active',
+        company_id: creator.company_id,
+        deep_link: creatorLink(creator.company_id, 'home'),
+      },
+    });
+  }
+  return { active_claimed: claimed, active_pushes: pushes };
+}
+
 /** A post sent back at least 12 hours ago and still not redone. Stops after 5 days. */
 async function sendFixPost(admin: Admin): Promise<{ fix_claimed: number; fix_pushes: number }> {
   const today = todayInTz('America/New_York');
@@ -680,7 +798,7 @@ Deno.serve(async (req) => {
   let force = false;
   let warmupForce = false;
   let ready = false;
-  // Manual run of one campaign reminder, whatever the hour: daily | evening | sign | fix.
+  // Manual run of one campaign reminder, whatever the hour: daily | evening | sign | fix | active.
   let run: string | null = null;
   try {
     const body = (await req.json()) as { force?: boolean; warmup?: boolean; ready?: boolean; run?: string };
@@ -708,6 +826,7 @@ Deno.serve(async (req) => {
       ...(nyHour === EVENING_HOUR || run === 'evening' ? await sendDailyPosts(admin, true) : {}),
       ...(nyHour === SIGN_HOUR || run === 'sign' ? await sendSignAgreement(admin) : {}),
       ...(nyHour === FIX_HOUR || run === 'fix' ? await sendFixPost(admin) : {}),
+      ...(nyHour === ACTIVE_HOUR || run === 'active' ? await sendStayActive(admin, run === 'active') : {}),
     };
 
     const warmupResult =
