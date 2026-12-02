@@ -1,90 +1,179 @@
-import { useCallback, useRef } from 'react';
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+// The bell's list: only what belongs to the side the app is on (creator or
+// manager), newest first, one page at a time (no scrolling). Each row leads
+// with who it is about (their photo) or what kind of news it is (an icon),
+// then the news in bold and one quiet line under it, the time on the right.
+// Push wording is untouched; "Click here to ..." only makes sense in a push,
+// so the row drops it.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Image, Pressable, Text, View, useWindowDimensions } from 'react-native';
 
+import { creatorAvatars } from '../../lib/admin-review-queue';
 import type { CompanyNotification } from '../../lib/companies-api';
 import { useCompany } from '../../lib/company-context';
-import { color, radiusAdmin, space } from '../../theme/tokens';
+import { color, radius, text, tone as tones, type Tone } from '../../theme/v2';
 import { Sheet } from '../admin/shared/Sheet';
-import { Icon } from '../ui/Icon';
-import { CompanyMark } from './CompanyMark';
-import { WAIT_RED } from './WaitBadge';
+import { Icon, type IconName } from '../v2/Icon';
 
-const MESSAGE_EVENTS = new Set(['message', 'manager_message', 'marketplace_message']);
+const ROW = 72;
 
-/** Titles carry the news ("$10 earned", "Inkbound accepted you"), so the row shows both. */
-function rowText(n: CompanyNotification): string {
-  if (!n.title || !n.body || n.title === n.body) return n.body || n.title;
-  if (MESSAGE_EVENTS.has(n.event)) return `${n.title}: ${n.body}`;
-  return `${n.title}. ${n.body}`;
+/** What kind of news, as an icon and colour. */
+function kindOf(event: string): { icon: IconName; tone: Tone } {
+  if (/message/.test(event)) return { icon: 'chat_bubble', tone: 'blue' };
+  if (/applic|applied/.test(event)) return { icon: 'person_add', tone: 'blue' };
+  if (/signed/.test(event)) return { icon: 'description', tone: 'green' };
+  if (/accepted/.test(event)) return { icon: 'check_circle', tone: 'green' };
+  if (/live|posted/.test(event)) return { icon: 'rocket_launch', tone: 'green' };
+  if (/milestone|views/.test(event)) return { icon: 'trending_up', tone: 'purple' };
+  if (/earn|paid|payout|invoice/.test(event)) return { icon: 'paid', tone: 'green' };
+  if (/due|remind/.test(event)) return { icon: 'schedule', tone: 'amber' };
+  if (/account|warmup/.test(event)) return { icon: 'person', tone: 'pink' };
+  if (/brief/.test(event)) return { icon: 'auto_awesome', tone: 'purple' };
+  return { icon: 'notifications', tone: 'blue' };
+}
+
+/** The creator a manager row is about, from its link (…/creator/<id>, …/market/<id>). */
+function creatorIn(link: string): string | null {
+  const m = /^noni:\/\/manager\/[0-9a-f-]+\/(?:creator|market)\/([0-9a-f-]{36})/.exec(link);
+  return m ? m[1] : null;
+}
+
+/** Push copy tidied for a list: no "Click here to …", no "!." joins. */
+function clean(s: string): string {
+  return s
+    .replace(/\s*Click here[^.!]*[.!]?/gi, '')
+    .replace(/([!?])\./g, '$1')
+    .trim();
+}
+
+function lines(n: CompanyNotification): { head: string; sub: string | null } {
+  const title = clean(n.title ?? '');
+  const body = clean(n.body ?? '');
+  if (!title) return { head: body, sub: null };
+  if (!body || body === title) return { head: title, sub: null };
+  return { head: title, sub: body };
 }
 
 function whenLabel(iso: string, now = new Date()): string {
   const at = new Date(iso);
-  const sameDay = at.toDateString() === now.toDateString();
-  if (sameDay) {
-    return at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-  }
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
-  if (at.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  const days = (now.getTime() - at.getTime()) / 86_400_000;
-  if (days < 7) return at.toLocaleDateString(undefined, { weekday: 'short' });
+  const mins = Math.max(0, Math.round((now.getTime() - at.getTime()) / 60000));
+  if (mins < 1) return 'Now';
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.round(hours / 24);
+  if (days < 7) return `${days}d`;
   return at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-type RowProps = {
-  n: CompanyNotification;
-  here: boolean;
-  last: boolean;
-  onPress: () => void;
-};
+function Lead({ n, photo }: { n: CompanyNotification; photo: string | null }) {
+  const [broken, setBroken] = useState(false);
+  const kind = kindOf(n.event);
+  const t = tones[kind.tone];
+  if (photo && !broken) {
+    return (
+      <View style={{ width: 44, height: 44 }}>
+        <Image source={{ uri: photo }} onError={() => setBroken(true)} style={{ width: 44, height: 44, borderRadius: radius.pill, backgroundColor: color.grey1 }} />
+        <View style={{ position: 'absolute', right: -3, bottom: -3, width: 22, height: 22, borderRadius: radius.pill, backgroundColor: t.fg, borderWidth: 2, borderColor: color.card, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name={kind.icon} size={12} color={color.white} />
+        </View>
+      </View>
+    );
+  }
+  return (
+    <View style={{ width: 44, height: 44, borderRadius: radius.pill, backgroundColor: t.tint, alignItems: 'center', justifyContent: 'center' }}>
+      <Icon name={kind.icon} size={22} color={t.fg} />
+    </View>
+  );
+}
 
-function NotificationRow({ n, here, last, onPress }: RowProps) {
-  const quiet = n.readAt !== null;
-  const meta = `${n.companyName}${here ? '' : ' · switches you there'} · ${whenLabel(n.createdAt)}`;
+export function NotificationRowV2({ n, photo, company, onPress }: { n: CompanyNotification; photo: string | null; company: string | null; onPress: () => void }) {
+  const unread = n.readAt === null;
+  const { head, sub } = lines(n);
+  const quiet = [sub, company].filter(Boolean).join(' · ');
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${rowText(n)}. ${meta}`}
+      accessibilityLabel={`${head}${sub ? `. ${sub}` : ''}. ${whenLabel(n.createdAt)}`}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, !last && styles.rowBorder, pressed && styles.rowPressed]}
+      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, height: ROW, paddingHorizontal: 4, opacity: pressed ? 0.6 : 1 })}
     >
-      <View style={styles.markWrap}>
-        <CompanyMark
-          companyId={n.companyId}
-          name={n.companyName}
-          logoPath={n.companyLogoPath}
-          size={36}
-        />
-        {!quiet && <View style={styles.markDot} />}
-      </View>
-      <View style={styles.text}>
-        <Text style={[styles.body, quiet && styles.bodyQuiet]} numberOfLines={2}>
-          {rowText(n)}
+      <Lead n={n} photo={photo} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text numberOfLines={1} style={{ fontSize: 16, lineHeight: 21, fontWeight: unread ? '700' : '500', color: color.ink }}>
+          {head}
         </Text>
-        <Text style={styles.meta} numberOfLines={1}>
-          {meta}
-        </Text>
+        {quiet ? (
+          <Text numberOfLines={1} style={[text.meta, { fontSize: 14, marginTop: 2 }]}>
+            {quiet}
+          </Text>
+        ) : null}
       </View>
-      <Icon name="chevron-right" size={16} color={color.slate300} />
+      <View style={{ alignItems: 'flex-end', gap: 6 }}>
+        <Text style={{ fontSize: 13, fontWeight: '500', color: color.grey4, fontVariant: ['tabular-nums'] }}>{whenLabel(n.createdAt)}</Text>
+        <View style={{ width: 9, height: 9, borderRadius: radius.pill, backgroundColor: unread ? color.blue : 'transparent' }} />
+      </View>
     </Pressable>
   );
 }
 
-/** Every row is stamped with its company. Tapping switches and opens the item. */
+function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (p: number) => void }) {
+  const btn = (label: string, to: number, on: boolean) => (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={!on} onPress={() => onPage(to)} hitSlop={8} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, opacity: on ? 1 : 0.3 }}>
+      <Text style={{ fontSize: 15, fontWeight: '700', color: color.blue }}>{label}</Text>
+    </Pressable>
+  );
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
+      {btn('Newer', page - 1, page > 0)}
+      <Text style={{ fontSize: 13, fontWeight: '600', color: color.grey4, fontVariant: ['tabular-nums'] }}>{`${page + 1} of ${pages}`}</Text>
+      {btn('Earlier', page + 1, page < pages - 1)}
+    </View>
+  );
+}
+
+/** Tapping a row closes the sheet, then opens the item (switching company if it is in another). */
 export function NotificationsSheet() {
   const { height } = useWindowDimensions();
-  const {
-    active,
-    notifications,
-    notificationsOpen,
-    closeNotifications,
-    openNotification,
-    markAllRead,
-  } = useCompany();
-  const anyUnread = notifications.some((n) => n.readAt === null);
+  const { active, companies, notifications, notificationsOpen, closeNotifications, openNotification, markAllRead } = useCompany();
   const pending = useRef<CompanyNotification | null>(null);
-  const activeId = active?.companyId ?? null;
+  const [page, setPage] = useState(0);
+  const [photos, setPhotos] = useState<Record<string, string | null>>({});
+  const several = new Set(notifications.map((n) => n.companyId)).size > 1 || companies.length > 1;
+
+  // As many rows as the sheet holds without scrolling.
+  const top = Math.round(height * 0.18);
+  const perPage = Math.max(3, Math.floor((height - top - 210) / ROW));
+  const pages = Math.max(1, Math.ceil(notifications.length / perPage));
+  const shown = notifications.slice(page * perPage, page * perPage + perPage);
+  const anyUnread = notifications.some((n) => n.readAt === null);
+
+  useEffect(() => {
+    if (!notificationsOpen) setPage(0);
+  }, [notificationsOpen]);
+  useEffect(() => {
+    if (page > pages - 1) setPage(pages - 1);
+  }, [page, pages]);
+
+  // Photos of the creators on this page, per company.
+  const wanted = useMemo(() => {
+    const by: Record<string, string[]> = {};
+    for (const n of shown) {
+      const id = creatorIn(n.deepLink);
+      if (id && !(id in photos)) (by[n.companyId] ??= []).push(id);
+    }
+    return by;
+  }, [shown, photos]);
+  useEffect(() => {
+    const entries = Object.entries(wanted);
+    if (!notificationsOpen || entries.length === 0) return;
+    let live = true;
+    void Promise.all(entries.map(([companyId, ids]) => creatorAvatars(companyId, [...new Set(ids)]).catch(() => ({}) as Record<string, string | null>))).then((maps) => {
+      if (live) setPhotos((prev) => Object.assign({}, prev, ...maps));
+    });
+    return () => {
+      live = false;
+    };
+  }, [wanted, notificationsOpen]);
 
   const pick = useCallback(
     (n: CompanyNotification) => {
@@ -93,7 +182,6 @@ export function NotificationsSheet() {
     },
     [closeNotifications],
   );
-
   const onClosed = useCallback(() => {
     const next = pending.current;
     pending.current = null;
@@ -105,150 +193,34 @@ export function NotificationsSheet() {
       visible={notificationsOpen}
       onClose={closeNotifications}
       onClosed={onClosed}
-      pinnedTop={Math.round(height * 0.28)}
+      pinnedTop={top}
       header={
-        <View style={styles.header}>
-          <View style={styles.headerText}>
-            <Text style={styles.title}>Notifications</Text>
-          </View>
-          {anyUnread && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Mark all notifications read"
-              hitSlop={6}
-              onPress={() => void markAllRead()}
-              style={styles.readAll}
-            >
-              <Text style={styles.readAllText}>Read all</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', paddingTop: 14, paddingBottom: 8, paddingHorizontal: 20 }}>
+          <Text style={{ flex: 1, fontSize: 24, fontWeight: '800', letterSpacing: -0.5, color: color.ink }}>Notifications</Text>
+          {anyUnread ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Mark all read" hitSlop={8} onPress={() => void markAllRead()} style={{ height: 34, paddingHorizontal: 12, marginRight: 8, borderRadius: radius.pill, backgroundColor: color.grey1, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ fontSize: 13, fontWeight: '700', color: color.ink }}>Read all</Text>
             </Pressable>
-          )}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Close"
-            hitSlop={6}
-            onPress={closeNotifications}
-            style={styles.close}
-          >
-            <Icon name="x" size={18} color={color.slate500} />
+          ) : null}
+          <Pressable accessibilityRole="button" accessibilityLabel="Close" hitSlop={8} onPress={closeNotifications} style={{ width: 34, height: 34, borderRadius: radius.pill, backgroundColor: color.grey1, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="close" size={18} color={color.grey4} />
           </Pressable>
         </View>
       }
     >
-      {notifications.length > 0 && (
-        <View style={styles.card}>
-          {notifications.map((n, i) => (
-            <NotificationRow
-              key={n.id}
-              n={n}
-              here={n.companyId === activeId}
-              last={i === notifications.length - 1}
-              onPress={() => pick(n)}
-            />
-          ))}
+      {notifications.length === 0 ? (
+        <View style={{ alignItems: 'center', paddingVertical: 48 }}>
+          <Text style={[text.row, { color: color.grey4 }]}>Nothing new</Text>
+        </View>
+      ) : (
+        <View>
+          {shown.map((n) => {
+            const id = creatorIn(n.deepLink);
+            return <NotificationRowV2 key={n.id} n={n} photo={id ? (photos[id] ?? null) : null} company={several && n.companyId !== active?.companyId ? n.companyName : null} onPress={() => pick(n)} />;
+          })}
+          {pages > 1 ? <Pager page={page} pages={pages} onPage={setPage} /> : null}
         </View>
       )}
     </Sheet>
   );
 }
-
-const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    paddingTop: 14,
-    paddingBottom: 10,
-    paddingHorizontal: space.gutter,
-  },
-  headerText: {
-    flex: 1,
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: '700',
-    letterSpacing: -0.4,
-    color: color.ink,
-  },
-  subtitle: {
-    marginTop: 4,
-    fontSize: 14,
-    color: color.slate500,
-  },
-  readAll: {
-    height: 34,
-    paddingHorizontal: 12,
-    marginRight: 8,
-    borderRadius: 17,
-    backgroundColor: color.fillQuiet,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  readAllText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: color.ink,
-  },
-  close: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: color.fillQuiet,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  card: {
-    borderWidth: 1,
-    borderColor: color.line,
-    borderRadius: radiusAdmin.lg,
-    backgroundColor: color.white,
-    overflow: 'hidden',
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 12,
-    paddingVertical: 13,
-    paddingHorizontal: 14,
-  },
-  rowBorder: {
-    borderBottomWidth: 1,
-    borderBottomColor: color.line,
-  },
-  rowPressed: {
-    backgroundColor: color.fillQuiet,
-  },
-  markWrap: {
-    position: 'relative',
-    marginTop: 1,
-  },
-  markDot: {
-    position: 'absolute',
-    top: -3,
-    right: -3,
-    width: 11,
-    height: 11,
-    borderRadius: 6,
-    backgroundColor: WAIT_RED,
-    borderWidth: 2,
-    borderColor: color.white,
-  },
-  text: {
-    flex: 1,
-    minWidth: 0,
-    gap: 3,
-  },
-  body: {
-    fontSize: 14.5,
-    lineHeight: 14.5 * 1.3,
-    fontWeight: '700',
-    letterSpacing: -0.1,
-    color: color.ink,
-  },
-  bodyQuiet: {
-    fontWeight: '500',
-  },
-  meta: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: color.slate400,
-  },
-});

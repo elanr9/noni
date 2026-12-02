@@ -480,9 +480,16 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
 
   const anyWaiting = useMemo(() => summaryRows.some((s) => s.waiting > 0), [summaryRows]);
 
+  // The bell shows only the side the app is on: a creator never sees "applied to your campaign", a manager never sees "due today".
+  const sideNotifications = useMemo(() => {
+    const mine = activeSide === 'creator' ? 'noni://creator/' : 'noni://manager/';
+    const other = activeSide === 'creator' ? 'noni://manager/' : 'noni://creator/';
+    return notifications.filter((n) => n.deepLink.startsWith(mine) || !n.deepLink.startsWith(other));
+  }, [notifications, activeSide]);
+
   const unreadNotifications = useMemo(
-    () => notifications.filter((n) => n.readAt === null).length,
-    [notifications],
+    () => sideNotifications.filter((n) => n.readAt === null).length,
+    [sideNotifications],
   );
 
   const openSwitcher = useCallback(() => setSwitcherOpen(true), []);
@@ -509,7 +516,7 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
       elsewhere,
       elsewhereTotal,
       anyWaiting,
-      notifications,
+      notifications: sideNotifications,
       unreadNotifications,
       switching,
       toast,
@@ -542,7 +549,7 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
       elsewhere,
       elsewhereTotal,
       anyWaiting,
-      notifications,
+      sideNotifications,
       unreadNotifications,
       switching,
       toast,
