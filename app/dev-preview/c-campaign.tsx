@@ -4,7 +4,7 @@ import { useLocalSearchParams } from 'expo-router';
 
 import { Accepted } from '../../components/creator/v2/campaign/Accepted';
 import { AccountsGuide } from '../../components/creator/v2/campaign/AccountsGuide';
-import { CallView } from '../../components/creator/v2/campaign/CallView';
+import { CallView, calendlyUrl } from '../../components/creator/v2/campaign/CallView';
 import { CampaignPath } from '../../components/creator/v2/campaign/CampaignPath';
 import { SubmitView } from '../../components/creator/v2/campaign/SubmitView';
 import { WaitingHome } from '../../components/creator/v2/campaign/WaitingHome';
@@ -26,7 +26,7 @@ export default function Preview() {
   const none = () => undefined;
 
   if (v === 'accepted') return <Accepted company={COMPANY} onStart={none} />;
-  if (v === 'call') return <CallView state={s === 'booked' ? 'booked' : s === 'tried' ? 'tried' : 'todo'} onPick={none} onAlready={none} onDone={none} />;
+  if (v === 'call') return <CallView state={s === 'booked' ? 'booked' : 'todo'} url={calendlyUrl({ name: 'Elan' })} onBooked={none} onDone={none} />;
   if (v === 'accounts') {
     return (
       <AccountsGuide
