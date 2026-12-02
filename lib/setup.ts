@@ -65,8 +65,10 @@ export type SetupState = {
   call: SetupStepStatus;
   /** They made this campaign's new accounts (their word for it, from the guide). */
   made: SetupStepStatus;
-  /** They warmed those accounts up (their word for it, from the guide). */
+  /** Warming up: todo until the guide is done, in_review through the 48 hours, done after (migration 214). */
   warmed: SetupStepStatus;
+  /** When the 48 hour warm up ends; null before it starts. */
+  warmupEndsAt: string | null;
   /** A creator_accounts row exists: something was sent, or an older draft was saved. */
   accounts: SetupStepStatus;
   /** Both socials linked through Upload-Post. */
@@ -88,6 +90,8 @@ export function deriveSetupState(
   campaign: CampaignSetup = NO_CAMPAIGN_SETUP,
   wallet: Pick<CreatorWallet, 'payout_ready' | 'mercury_onboarding_url' | 'mercury_invite_sent_at'> | null = null,
   said: SetupSaid = NOTHING_SAID,
+  warmupEndsAt: string | null = null,
+  now: number = Date.now(),
 ): SetupState {
   const socialAccounts = social?.social_accounts ?? {};
   const instagramConnected = parseSocialAccount(socialAccounts.instagram).connected;
@@ -122,7 +126,9 @@ export function deriveSetupState(
     listingId: campaign.listingId,
     call: !campaign.full || said.call || sent ? 'done' : 'todo',
     made: said.made || account !== null ? 'done' : 'todo',
-    warmed: said.warmed || sent ? 'done' : 'todo',
+    // Older creators who said they warmed up keep it; everyone else waits out the 48 hours.
+    warmed: said.warmed || sent || (warmupEndsAt !== null && Date.parse(warmupEndsAt) <= now) ? 'done' : warmupEndsAt !== null ? 'in_review' : 'todo',
+    warmupEndsAt,
     accounts: account !== null ? 'done' : 'todo',
     connect: bothConnected ? 'done' : 'todo',
     warmup,
@@ -227,7 +233,7 @@ function getSnapshot(): SetupSnapshot {
  * reads every campaign the creator is in at once.
  */
 export async function loadSetupState(companyId: string, creatorId: string): Promise<SetupState> {
-  const [account, social, campaign, wallet, bank, answers] = await Promise.all([
+  const [account, social, campaign, wallet, bank, answers, warmupEndsAt] = await Promise.all([
     getCreatorAccount(companyId, creatorId).catch(() => null),
     getSocialConnectStatus().catch(() => null),
     loadCampaignSetup(companyId).catch(() => null),
@@ -235,11 +241,12 @@ export async function loadSetupState(companyId: string, creatorId: string): Prom
     // The bank belongs to the person: one connected before this campaign counts here too.
     loadBankSetup(creatorId).catch(() => null),
     supabase.from('profiles').select('onboarding_answers').eq('id', creatorId).maybeSingle().then((r) => r.data?.onboarding_answers ?? null, () => null),
+    loadWarmupEnd(companyId, creatorId),
   ]);
   // A read that failed keeps what this campaign last said, so a step never flips back on a bad connection.
   const known = campaign ?? (campaignCache.get(`${companyId}:${creatorId}`) ?? NO_CAMPAIGN_SETUP);
   if (campaign) campaignCache.set(`${companyId}:${creatorId}`, campaign);
-  const state = deriveSetupState(account, social, known, wallet, setupSaid(answers, companyId));
+  const state = deriveSetupState(account, social, known, wallet, setupSaid(answers, companyId), warmupEndsAt);
   return bank && bank !== 'todo' && state.bank !== 'done' ? { ...state, bank } : state;
 }
 
@@ -528,4 +535,35 @@ export async function confirmOwnAccounts(companyId: string, handles: { tiktok: s
   });
   if (error) throw new Error(error.message);
   return data === true;
+}
+
+type WarmupDb = {
+  from(t: 'creator_warmups'): {
+    select(cols: 'ends_at'): {
+      eq(c: 'company_id', v: string): { eq(c: 'creator_id', v: string): { maybeSingle(): PromiseLike<{ data: { ends_at: string } | null; error: unknown }> } };
+    };
+  };
+};
+
+/** When this creator's 48 hour warm up for the company ends; null before it starts (or on a failed read). */
+async function loadWarmupEnd(companyId: string, creatorId: string): Promise<string | null> {
+  try {
+    const { data } = await (supabase as unknown as WarmupDb).from('creator_warmups').select('ends_at').eq('company_id', companyId).eq('creator_id', creatorId).maybeSingle();
+    return data?.ends_at ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Starts the 48 hour warm up (a second call keeps the clock already running); returns when it ends. */
+export async function startWarmup(companyId: string): Promise<string> {
+  const { data, error } = await setupDb.rpc('start_warmup', { p_company_id: companyId });
+  if (error || typeof data !== 'string') throw new Error(error?.message ?? 'Could not start the warm up');
+  return data;
+}
+
+/** "Ready in 31h", or "Ready in 40m" in the last hour. */
+export function warmupLeftLabel(endsAt: string, now = Date.now()): string {
+  const mins = Math.max(1, Math.ceil((Date.parse(endsAt) - now) / 60000));
+  return mins >= 60 ? `Ready in ${Math.ceil(mins / 60)}h` : `Ready in ${mins}m`;
 }

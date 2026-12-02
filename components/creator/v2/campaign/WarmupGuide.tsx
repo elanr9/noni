@@ -13,9 +13,11 @@ import { Dots } from './GuideParts';
 
 const SEARCH_VIDEO = require('../../../../assets/warmup/search.mp4') as number;
 const ENGAGE_VIDEO = require('../../../../assets/warmup/engage.mp4') as number;
+const FOLLOW_VIDEO = require('../../../../assets/warmup/follow.mp4') as number;
 /** Width over height of each recording, so neither is cropped. */
 const SEARCH_ASPECT = 640 / 1306;
 const ENGAGE_ASPECT = 640 / 1174;
+const FOLLOW_ASPECT = 640 / 1306;
 /** The phone case around the recording. */
 const BEZEL = 7;
 const CASE_RADIUS = 40;
@@ -30,7 +32,7 @@ export interface WarmupGuideProps {
   startPage?: number;
 }
 
-const PAGES = 4;
+const PAGES = 5;
 
 /** A phone-shaped video that plays once; `onEnd` when it reaches the end. A tap replays it. */
 function PhoneVideo({ source, aspect, height, onEnd }: { source: number; aspect: number; height: number; onEnd: () => void }) {
@@ -101,13 +103,13 @@ export function WarmupGuide({ niche, onBack, onDone, busy = false, startPage = 0
   // Which videos were watched to the end; going back to one never locks it again.
   const [watched, setWatched] = useState<Record<number, boolean>>({});
   const last = i === PAGES - 1;
-  const video = i === 1 || i === 2;
+  const video = i >= 1 && i <= 3;
   const locked = video && !watched[i];
   const topic = niche?.trim() || 'your niche';
   // The video takes what the title, header and button leave.
   const videoH = Math.round(Math.min(height * 0.58, 540));
 
-  const label = i === 0 ? 'Start' : last ? (busy ? 'Saving' : 'Got it') : 'Next';
+  const label = i === 0 ? 'Start' : last ? 'Start warming up' : 'Next';
   return (
     <Screen
       back={() => (i === 0 ? onBack() : setI(i - 1))}
@@ -132,14 +134,19 @@ export function WarmupGuide({ niche, onBack, onDone, busy = false, startPage = 0
         ) : i === 2 ? (
           <>
             <PhoneVideo source={ENGAGE_VIDEO} aspect={ENGAGE_ASPECT} height={videoH} onEnd={() => setWatched((w) => ({ ...w, 2: true }))} />
-            <Title meta="5 to 10 minutes, a few times a day">Scroll, like, comment, save, follow</Title>
+            <Title meta="5 to 10 minutes, a few times a day">Scroll, like, comment, save</Title>
+          </>
+        ) : i === 3 ? (
+          <>
+            <PhoneVideo source={FOLLOW_VIDEO} aspect={FOLLOW_ASPECT} height={videoH} onEnd={() => setWatched((w) => ({ ...w, 3: true }))} />
+            <Title>Follow accounts in your niche</Title>
           </>
         ) : (
           <>
-            <View style={[styles.badge, { backgroundColor: color.greenTint }]}>
-              <Icon name="check" size={60} weight={700} color={color.green} />
+            <View style={[styles.badge, { backgroundColor: color.amberTint }]}>
+              <Text style={styles.hours}>48h</Text>
             </View>
-            <Title meta="Next, record your For You page on both apps and you can start posting!">{`Ready when your For You page is all ${topic}`}</Title>
+            <Title meta={'5 to 10 minutes, a few times a day.\nThen send your accounts and start posting!'}>Warm up for 2 days</Title>
           </>
         )}
       </Animated.View>
@@ -154,6 +161,7 @@ const styles = StyleSheet.create({
   track: { position: 'absolute', left: 14, right: 14, bottom: 12, height: 4, borderRadius: radius.pill, backgroundColor: 'rgba(255,255,255,0.35)', overflow: 'hidden' },
   fill: { height: 4, borderRadius: radius.pill, backgroundColor: color.white },
   replay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.35)' },
+  hours: { fontSize: 40, lineHeight: 46, fontWeight: '800', letterSpacing: -1, color: color.amber, fontVariant: ['tabular-nums'] },
   badge: { width: 128, height: 128, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: 26, lineHeight: 32, fontWeight: '800', letterSpacing: -0.6, color: color.ink, textAlign: 'center' },
   meta: { marginTop: 8, fontSize: 16, lineHeight: 22, fontWeight: '500', color: color.grey4, textAlign: 'center' },

@@ -7,7 +7,7 @@ import { ScrollView, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
-import type { SetupState } from '../../../../lib/setup';
+import { warmupLeftLabel, type SetupState } from '../../../../lib/setup';
 import { color, radius, shadow, space, text, tone as tones, type Tone } from '../../../../theme/v2';
 import { CountChip, Progress } from '../../../admin/v2/setup/ManagerSetup';
 import { Chip, Icon, Press, Skeleton, useTabBarInset, type IconName } from '../../../v2';
@@ -71,7 +71,8 @@ export function campaignSteps(state: SetupState, submitting = false): SetupStep[
   if (state.full || state.agreement !== null) steps.push({ ...STEP.call, done: state.call === 'done' });
   // Ticked once both are linked, not when the guide is closed.
   steps.push({ ...STEP.made, done: state.made === 'done' && state.connect === 'done' });
-  steps.push({ ...STEP.warmed, done: state.warmed === 'done' });
+  // Through the 48 hours the step waits with what is left; Send your accounts stays locked behind it.
+  steps.push({ ...STEP.warmed, done: state.warmed === 'done', waiting: state.warmed === 'in_review', waitingLabel: state.warmupEndsAt ? warmupLeftLabel(state.warmupEndsAt) : undefined });
   // While the recordings are still uploading there is no review yet, so the step would read as open.
   const proof = submitting ? 'in_review' : state.warmup;
   steps.push({ ...STEP.submit, done: proof === 'done', waiting: proof === 'in_review' });

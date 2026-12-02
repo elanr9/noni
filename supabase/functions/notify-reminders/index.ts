@@ -97,6 +97,15 @@ async function sendAccountWarmup(
     if (!data || data.length < pageSize) break;
   }
 
+  // Creators inside their 48 hour warm up get its own pushes (sendWarmupPings), not this one too.
+  const { data: running } = await admin
+    .from('creator_warmups')
+    .select('company_id, creator_id')
+    .gt('ends_at', new Date().toISOString());
+  for (const r of (running ?? []) as { company_id: string; creator_id: string }[]) {
+    doneWarmup.add(`${r.company_id}:${r.creator_id}`);
+  }
+
   const claimed = new Map<string, { profileId: string; token: string | null }[]>();
   let warmupClaimed = 0;
   for (const creator of creators) {
@@ -679,6 +688,83 @@ async function sendStayActive(
   return { active_claimed: claimed, active_pushes: pushes };
 }
 
+/** The 48 hour warm up's pushes, in turn: short, the owner's voice, first name and a "!". */
+const WARMUP_PINGS: { title: (n: string) => string; body: string }[] = [
+  { title: (n) => `${n}, warm up time!`, body: 'Spend 5 to 10 minutes on TikTok. Scroll, like, comment and save.' },
+  { title: (n) => `Quick warm up, ${n}!`, body: 'Open Instagram for 5 to 10 minutes and like, comment and save a few posts.' },
+  { title: (n) => `${n}, follow a few accounts!`, body: 'Follow accounts in your niche on TikTok and Instagram.' },
+  { title: (n) => `Warm up break, ${n}!`, body: 'Scroll your For You page for 5 to 10 minutes. More views, more pay!' },
+];
+
+/**
+ * Creators in their 48 hour warm up (migration 214): each run sends one push
+ * when the next of their random daytime moments has passed, and one when the
+ * 48 hours are up. Each is claimed on the row first, so two runs never both send.
+ */
+async function sendWarmupPings(admin: Admin): Promise<{ warmup_pings: number; warmup_done: number }> {
+  const now = new Date();
+  const { data, error } = await admin
+    .from('creator_warmups')
+    .select('company_id, creator_id, ends_at, ping_times, pings_sent, done_sent')
+    .eq('done_sent', false);
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []) as { company_id: string; creator_id: string; ends_at: string; ping_times: string[]; pings_sent: number; done_sent: boolean }[];
+  if (rows.length === 0) return { warmup_pings: 0, warmup_done: 0 };
+
+  const roster = await fetchAll<{ id: string; company_id: string; expo_push_token: string | null; full_name: string | null }>((from, to) =>
+    admin
+      .from('company_roster')
+      .select('id, company_id, expo_push_token, full_name')
+      .in('id', [...new Set(rows.map((r) => r.creator_id))])
+      .range(from, to),
+  );
+  const who = new Map(roster.map((r) => [`${r.company_id}:${r.id}`, r] as const));
+
+  let pings = 0;
+  let done = 0;
+  for (const row of rows) {
+    const person = who.get(`${row.company_id}:${row.creator_id}`);
+    const name = firstName(person?.full_name ?? null);
+    const to = [{ profileId: row.creator_id, token: person?.expo_push_token ?? null }];
+    const link = creatorLink(row.company_id, 'home');
+
+    if (Date.parse(row.ends_at) <= now.getTime()) {
+      const { data: claimed } = await admin
+        .from('creator_warmups')
+        .update({ done_sent: true })
+        .eq('company_id', row.company_id)
+        .eq('creator_id', row.creator_id)
+        .eq('done_sent', false)
+        .select('creator_id');
+      if (!claimed || claimed.length === 0) continue;
+      done += await sendPush(admin, to, {
+        title: `You're warmed up, ${name}!`,
+        body: 'Send your accounts and start posting!',
+        data: { event: 'warmup_done', company_id: row.company_id, deep_link: link },
+      });
+      continue;
+    }
+
+    const due = (row.ping_times ?? []).filter((t) => Date.parse(t) <= now.getTime()).length;
+    if (due <= row.pings_sent) continue;
+    const { data: claimed } = await admin
+      .from('creator_warmups')
+      .update({ pings_sent: due })
+      .eq('company_id', row.company_id)
+      .eq('creator_id', row.creator_id)
+      .eq('pings_sent', row.pings_sent)
+      .select('creator_id');
+    if (!claimed || claimed.length === 0) continue;
+    const line = WARMUP_PINGS[row.pings_sent % WARMUP_PINGS.length];
+    pings += await sendPush(admin, to, {
+      title: line.title(name),
+      body: line.body,
+      data: { event: 'account_warmup', company_id: row.company_id, deep_link: link },
+    });
+  }
+  return { warmup_pings: pings, warmup_done: done };
+}
+
 /** A post sent back at least 12 hours ago and still not redone. Stops after 5 days. */
 async function sendFixPost(admin: Admin): Promise<{ fix_claimed: number; fix_pushes: number }> {
   const today = todayInTz('America/New_York');
@@ -827,6 +913,8 @@ Deno.serve(async (req) => {
       ...(nyHour === SIGN_HOUR || run === 'sign' ? await sendSignAgreement(admin) : {}),
       ...(nyHour === FIX_HOUR || run === 'fix' ? await sendFixPost(admin) : {}),
       ...(nyHour === ACTIVE_HOUR || run === 'active' ? await sendStayActive(admin, run === 'active') : {}),
+      // Every run: the 48 hour warm ups carry their own random times.
+      ...(await sendWarmupPings(admin)),
     };
 
     const warmupResult =
