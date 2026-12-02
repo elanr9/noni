@@ -127,7 +127,7 @@ export function AccountsGuide({ company, loading = false, usernames, names, inst
     <Screen
       back={() => (i === 0 ? onBack() : setI(0))}
       center={<Dots count={2} at={i} />}
-      footer={<Button label={last ? (busy ? 'Saving' : 'I made both') : 'Next'} icon={last ? 'check' : undefined} disabled={busy || loading} onPress={() => (last ? onDone() : setI(1))} />}
+      footer={<Button label={last ? (busy ? 'Opening' : 'Connect my accounts') : 'Next'} icon={last ? 'link' : undefined} disabled={busy || loading} onPress={() => (last ? onDone() : setI(1))} />}
     >
       <ScrollView showsVerticalScrollIndicator={false} alwaysBounceVertical={false} contentContainerStyle={{ paddingHorizontal: space.screen, paddingTop: 4, paddingBottom: 8 }}>
         {loading ? (

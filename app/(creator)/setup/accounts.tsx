@@ -1,6 +1,6 @@
 // Make the new accounts a campaign asks for: the guide with this company's
 // username ideas, bio, photo and example account. Nothing is typed or uploaded
-// here: the accounts are read when they are connected, in the last step.
+// here: the last button marks them made and opens Connect, which reads them.
 import { useEffect, useState } from 'react';
 import * as Clipboard from 'expo-clipboard';
 import { Directory, File, Paths } from 'expo-file-system';
@@ -75,9 +75,9 @@ export default function AccountsScreen() {
     setBusy(true);
     try {
       await markAccountsMade(profile.id, companyId);
-      await Promise.all([refreshProfile(), refreshSetupState(companyId, profile.id)]);
-      tap();
-      router.back();
+      void Promise.all([refreshProfile(), refreshSetupState(companyId, profile.id)]).catch(() => undefined);
+      // Made both: connecting them is the next thing, on its own screen.
+      router.replace('/(creator)/setup/connect');
     } catch {
       toast.error('Could not save that. Try again.');
     } finally {

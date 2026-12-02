@@ -2,12 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import { useFocusEffect, useRouter } from 'expo-router';
-import Animated, { FadeInDown } from 'react-native-reanimated';
 
-import { ConnectedSheet } from '../../../components/creator/v2/setup/ConnectedSheet';
+import { DoneScreen } from '../../../components/creator/v2/campaign/DoneScreen';
 import { PlatformBadge } from '../../../components/creator/v2/setup/PlatformBadge';
 import { Notice } from '../../../components/creator/v2/setup/SetupParts';
-import { Button, Chip, Press, Screen, Sheet, Skeleton } from '../../../components/v2';
+import { Button, Icon, Press, Screen, Sheet, Skeleton } from '../../../components/v2';
 import { toast } from '../../../components/v2/Toast';
 import {
   disconnectSocialAccounts,
@@ -17,16 +16,12 @@ import {
 } from '../../../lib/admin-api';
 import { useAuth } from '../../../lib/auth';
 import { refreshSetupState } from '../../../lib/setup';
-import {
-  parseSocialAccount,
-  socialAccountSummary,
-  type SocialAccountInfo,
-} from '../../../lib/social-accounts';
+import { formatHandle, parseSocialAccount, type SocialAccountInfo } from '../../../lib/social-accounts';
 import { color, radius, shadow, space, text } from '../../../theme/v2';
 
 const PLATFORMS: { key: 'instagram' | 'tiktok'; label: string }[] = [
-  { key: 'instagram', label: 'Instagram' },
   { key: 'tiktok', label: 'TikTok' },
+  { key: 'instagram', label: 'Instagram' },
 ];
 
 // Upload-Post finishes the handshake a beat after the browser closes, so the
@@ -59,38 +54,32 @@ function accountsOf(
   };
 }
 
-function PlatformCard({
-  platform,
-  label,
-  info,
-  loading,
-  index,
-}: {
-  platform: 'instagram' | 'tiktok';
-  label: string;
-  info: SocialAccountInfo;
-  loading: boolean;
-  index: number;
-}) {
+/** One platform: its badge and name, then the linked handle with a green check, or Not connected. */
+function PlatformCard({ platform, label, info, loading, onHow }: { platform: 'instagram' | 'tiktok'; label: string; info: SocialAccountInfo; loading: boolean; onHow?: () => void }) {
   const done = info.connected;
   return (
-    <Animated.View
-      entering={FadeInDown.duration(260).delay(index * 60)}
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, marginBottom: space.cardGap, borderRadius: radius.card, backgroundColor: color.card, ...shadow.card }}
-    >
-      <PlatformBadge platform={platform} size={44} />
-      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-        <Text style={text.row}>{label}</Text>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 20, paddingHorizontal: 18, marginBottom: space.cardGap, borderRadius: 24, backgroundColor: color.card, ...shadow.card }}>
+      <PlatformBadge platform={platform} size={56} />
+      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+        <Text style={{ fontSize: 20, lineHeight: 25, fontWeight: '800', letterSpacing: -0.3, color: color.ink }}>{label}</Text>
         {loading ? (
-          <Skeleton w={120} h={14} r={7} style={{ marginBottom: 0, backgroundColor: color.grey1, boxShadow: 'none' }} />
+          <Skeleton w={110} h={14} r={7} style={{ marginBottom: 0, backgroundColor: color.grey1, boxShadow: 'none' }} />
+        ) : done ? (
+          <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: '600', color: color.green }}>{info.handle ? formatHandle(info.handle) : 'Connected'}</Text>
+        ) : onHow ? (
+          <Press onPress={onHow} accessibilityRole="button" accessibilityLabel="Needs a professional account, how" hitSlop={8}>
+            <Text style={{ fontSize: 15, fontWeight: '600', color: color.amber }}>Needs a professional account</Text>
+          </Press>
         ) : (
-          <Text numberOfLines={1} style={text.meta}>
-            {socialAccountSummary(info)}
-          </Text>
+          <Text style={{ fontSize: 15, fontWeight: '500', color: color.grey4 }}>Not connected</Text>
         )}
       </View>
-      {loading ? null : done ? <Chip small tone="green" icon="check" label="Linked" /> : <Chip small tone="blue" label="To do" />}
-    </Animated.View>
+      {!loading && done ? (
+        <View style={{ width: 32, height: 32, borderRadius: radius.pill, backgroundColor: color.green, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="check" size={20} weight={700} color={color.white} />
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -105,6 +94,7 @@ export default function ConnectAccountsScreen() {
   const [celebrating, setCelebrating] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const [unlinkOpen, setUnlinkOpen] = useState(false);
+  const [howOpen, setHowOpen] = useState(false);
 
   const alive = useRef(true);
   const celebrated = useRef(false);
@@ -202,48 +192,53 @@ export default function ConnectAccountsScreen() {
     router.back();
   };
 
-  const primaryLabel = busy
-    ? 'Opening'
-    : allConnected
-      ? 'Change accounts'
-      : connectedCount === 1
-        ? 'Connect the other'
-        : 'Connect accounts';
+  const primaryLabel = busy ? 'Opening' : connectedCount === 1 ? 'Connect the other' : 'Connect';
+
+  if (celebrating) {
+    return (
+      <DoneScreen title="Accounts connected!" onDone={finishCelebration}>
+        <Text style={{ marginTop: 10, fontSize: 17, fontWeight: '600', color: color.grey4, textAlign: 'center' }}>
+          {[accounts.tiktok.handle, accounts.instagram.handle].filter((h): h is string => !!h).map(formatHandle).join('  ·  ')}
+        </Text>
+      </DoneScreen>
+    );
+  }
 
   const footer = (
     <View style={{ flex: 1, gap: 4 }}>
       <View style={{ flexDirection: 'row' }}>
-        <Button icon={allConnected ? 'swap_horiz' : 'link'} label={primaryLabel} disabled={busy || checking} onPress={() => void connect()} />
+        {allConnected ? (
+          <Button label="Done" onPress={() => router.back()} />
+        ) : (
+          <Button icon="link" label={primaryLabel} disabled={busy || checking} onPress={() => void connect()} />
+        )}
       </View>
-      {!allConnected && attempted && !checking ? (
-        <LinkButton label="Check again" onPress={() => void pollUntilLinked()} />
-      ) : null}
-            {connectedCount > 0 && !checking ? (
-        <LinkButton label="Unlink accounts" danger disabled={busy} onPress={() => setUnlinkOpen(true)} />
-      ) : null}
+      {!allConnected && attempted && !checking ? <LinkButton label="Check again" onPress={() => void pollUntilLinked()} /> : null}
+      {allConnected && !checking ? <LinkButton label="Unlink accounts" danger disabled={busy} onPress={() => setUnlinkOpen(true)} /> : null}
     </View>
   );
 
   return (
     <>
-      <Screen back title="Connect accounts" scroll footer={footer}>
-        <View style={{ height: space[2] }} />
-        {PLATFORMS.map((platform, i) => (
-          <PlatformCard key={platform.key} platform={platform.key} label={platform.label} info={accounts[platform.key]} loading={loading} index={i} />
-        ))}
-
-        {!loading && !accounts.instagram.connected ? (
-          <Notice
-            tone="amber"
-            icon="info"
-            title="Instagram needs a professional account"
-            body="In Instagram open Settings, then Account type and tools, then Switch to professional account and pick Creator."
-          />
-        ) : null}
-
-        {checking ? <Notice tone="blue" icon="schedule" title="Checking your accounts" /> : null}
-
+      <Screen back title="Connect accounts" footer={footer}>
+        <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: space.screen }}>
+          {PLATFORMS.map((platform) => (
+            <PlatformCard
+              key={platform.key}
+              platform={platform.key}
+              label={platform.label}
+              info={accounts[platform.key]}
+              loading={loading}
+              onHow={platform.key === 'instagram' ? () => setHowOpen(true) : undefined}
+            />
+          ))}
+          {checking ? <Notice tone="blue" icon="schedule" title="Checking your accounts" /> : null}
+        </View>
       </Screen>
+
+      <Sheet open={howOpen} onClose={() => setHowOpen(false)} title="Professional account" footer={<Button label="Got it" onPress={() => setHowOpen(false)} />}>
+        <Text style={[text.body, { color: color.grey4 }]}>In Instagram open Settings, then Account type and tools, then Switch to professional account and pick Creator.</Text>
+      </Sheet>
 
       <Sheet
         open={unlinkOpen}
@@ -258,13 +253,6 @@ export default function ConnectAccountsScreen() {
       >
         <Text style={[text.body, { color: color.grey4 }]}>Posts stop publishing until you connect again.</Text>
       </Sheet>
-
-      <ConnectedSheet
-        open={celebrating}
-        instagramHandle={accounts.instagram.handle}
-        tiktokHandle={accounts.tiktok.handle}
-        onDone={finishCelebration}
-      />
     </>
   );
 }

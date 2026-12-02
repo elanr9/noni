@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { useRouter } from 'expo-router';
 
 import { CallView, useCalendlyUrl, type CallState } from '../../../components/creator/v2/campaign/CallView';
-import { tap } from '../../../components/v2';
 import { toast } from '../../../components/v2/Toast';
 import { useAuth } from '../../../lib/auth';
 import { markCallBooked, refreshSetupState } from '../../../lib/setup';
@@ -18,7 +17,6 @@ export default function CallScreen() {
   const booked = async () => {
     if (!profile || state === 'booked') return;
     setState('booked');
-    tap();
     try {
       await markCallBooked(profile.id);
       await refreshProfile();
