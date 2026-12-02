@@ -12,7 +12,7 @@ import { deriveSetupState } from '../../lib/setup';
 export default function Preview() {
   const { done, review, starter, manager } = useLocalSearchParams<{ done?: string; review?: string; starter?: string; manager?: string }>();
   const [n, setN] = useState(Number(done ?? 0));
-  const state = deriveSetupState(null, null, { full: !manager, profileReady: false, legalReady: false, agreement: 'to_sign', applicationId: null, listingId: null });
+  const state = deriveSetupState(null, null, { full: !manager, profileReady: false, legalReady: false, agreement: 'to_sign', invited: false, applicationId: null, listingId: null });
   const base: SetupStep[] = starter ? starterSteps({ profileReady: false, legalReady: false, bank: 'todo', call: false, campaign: review ? 'applied' : 'none' }) : personSteps(state);
   const steps = base.map((s, i) => ({ ...s, done: i < n, waiting: !!review && i === base.length - 1 && i >= n }));
   return (

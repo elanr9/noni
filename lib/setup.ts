@@ -40,15 +40,19 @@ export type CampaignSetup = {
   profileReady: boolean;
   legalReady: boolean;
   agreement: 'none' | 'to_sign' | 'signed';
+  /** Brought in by the company, never applied (migration 209): sign and connect, nothing else. */
+  invited: boolean;
   applicationId: string | null;
   listingId: string | null;
 };
 
-export const NO_CAMPAIGN_SETUP: CampaignSetup = { full: false, profileReady: true, legalReady: true, agreement: 'none', applicationId: null, listingId: null };
+export const NO_CAMPAIGN_SETUP: CampaignSetup = { full: false, profileReady: true, legalReady: true, agreement: 'none', invited: false, applicationId: null, listingId: null };
 
 export type SetupState = {
   /** The campaign asks for the profile, legal details and agreement too. */
   full: boolean;
+  /** Brought in by the company: the path is the agreement and connecting their own accounts. */
+  invited: boolean;
   /** Age and a TikTok or Instagram on the profile. */
   profile: SetupStepStatus;
   /** Legal name, birthday and address, given once for every campaign. */
@@ -111,6 +115,7 @@ export function deriveSetupState(
 
   return {
     full: campaign.full,
+    invited: campaign.full && campaign.invited,
     profile,
     legal,
     agreement,
@@ -145,7 +150,7 @@ export function setupSaid(answers: Json | null, companyId: string): SetupSaid {
   };
 }
 
-type CampaignSetupRow = { full?: boolean; profile_ready?: boolean; legal_ready?: boolean; agreement?: string; application_id?: string | null; listing_id?: string | null };
+type CampaignSetupRow = { full?: boolean; invited?: boolean; profile_ready?: boolean; legal_ready?: boolean; agreement?: string; application_id?: string | null; listing_id?: string | null };
 
 type SetupRpc = {
   rpc(fn: string, args: Record<string, unknown>): PromiseLike<{ data: unknown; error: { message: string; code?: string } | null }>;
@@ -166,6 +171,7 @@ export async function loadCampaignSetup(companyId: string): Promise<CampaignSetu
     profileReady: r.profile_ready === true,
     legalReady: r.legal_ready === true,
     agreement: r.agreement === 'signed' ? 'signed' : r.agreement === 'to_sign' ? 'to_sign' : 'none',
+    invited: r.invited === true,
     applicationId: r.application_id ?? null,
     listingId: r.listing_id ?? null,
   };
@@ -489,4 +495,19 @@ export async function markManagerSetupComplete(
   companyId: string,
 ): Promise<void> {
   await markCompanyFlag(profileId, MANAGER_SETUP_COMPLETE_KEY, companyId);
+}
+
+/**
+ * Both accounts linked by a creator the company brought in: the server marks
+ * their accounts approved, with no recordings (migration 209). False for anyone
+ * who applied, whose accounts go through review.
+ */
+export async function confirmOwnAccounts(companyId: string, handles: { tiktok: string | null; instagram: string | null }): Promise<boolean> {
+  const { data, error } = await setupDb.rpc('confirm_own_accounts', {
+    p_company_id: companyId,
+    p_tiktok: handles.tiktok?.replace(/^@/, '') ?? null,
+    p_instagram: handles.instagram?.replace(/^@/, '') ?? null,
+  });
+  if (error) throw new Error(error.message);
+  return data === true;
 }

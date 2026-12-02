@@ -82,7 +82,7 @@ export default function Preview() {
       </Screen>
     );
   }
-  const base = campaignSteps(deriveSetupState(null, null, { full: true, profileReady: true, legalReady: true, agreement: 'to_sign', applicationId: null, listingId: null }));
+  const base = campaignSteps(deriveSetupState(null, null, { full: true, profileReady: true, legalReady: true, agreement: 'to_sign', invited: false, applicationId: null, listingId: null }));
   const steps = base.map((st, i) => ({ ...st, done: i < n, waiting: !!review && i === base.length - 1 && i >= n }));
   return (
     <Screen>

@@ -15,7 +15,7 @@ import {
   type SocialConnectStatus,
 } from '../../../lib/admin-api';
 import { useAuth } from '../../../lib/auth';
-import { refreshSetupState } from '../../../lib/setup';
+import { confirmOwnAccounts, refreshSetupState } from '../../../lib/setup';
 import { formatHandle, parseSocialAccount, type SocialAccountInfo } from '../../../lib/social-accounts';
 import { color, radius, shadow, space, text } from '../../../theme/v2';
 
@@ -127,13 +127,18 @@ export default function ConnectAccountsScreen() {
   useEffect(() => {
     if (!allConnected || celebrated.current) return;
     if (profile !== null) {
-      void refreshSetupState(profile.active_company_id, profile.id).catch(() => undefined);
+      const companyId = profile.active_company_id;
+      // Brought in by the company: linking both is the last step, so the server approves the accounts (false for anyone who applied).
+      void confirmOwnAccounts(companyId, { tiktok: accounts.tiktok.handle, instagram: accounts.instagram.handle })
+        .catch(() => false)
+        .then(() => refreshSetupState(companyId, profile.id))
+        .catch(() => undefined);
     }
     // Only a link that just happened deserves the celebration; arriving here
     // already connected should not replay it.
     celebrated.current = true;
     if (attempted) setCelebrating(true);
-  }, [allConnected, attempted, profile]);
+  }, [allConnected, attempted, profile, accounts.tiktok.handle, accounts.instagram.handle]);
 
   const pollUntilLinked = useCallback(async () => {
     setChecking(true);

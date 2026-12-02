@@ -13,7 +13,7 @@ import { CountChip, Progress } from '../../../admin/v2/setup/ManagerSetup';
 import { Chip, Icon, Press, Skeleton, useTabBarInset, type IconName } from '../../../v2';
 import { LoadError } from '../LoadError';
 
-export type SetupStepKey = 'profile' | 'legal' | 'agreement' | 'call' | 'made' | 'warmed' | 'submit' | 'bank' | 'campaign';
+export type SetupStepKey = 'profile' | 'legal' | 'agreement' | 'call' | 'made' | 'warmed' | 'submit' | 'connect' | 'bank' | 'campaign';
 
 export type SetupStep = {
   key: SetupStepKey;
@@ -41,6 +41,7 @@ const STEP = {
   made: { key: 'made', icon: 'person_add', tone: 'pink', title: 'Make your accounts', body: 'A new TikTok and Instagram', cta: 'Start' },
   warmed: { key: 'warmed', icon: 'local_fire_department', tone: 'amber', title: 'Warm them up', body: 'Get them ready for your first post', cta: 'Start' },
   submit: { key: 'submit', icon: 'send', tone: 'green', title: 'Send your accounts', body: 'Connect them and add a screen recording', cta: 'Start' },
+  connect: { key: 'connect', icon: 'link', tone: 'blue', title: 'Connect your accounts', body: 'Your TikTok and Instagram', cta: 'Connect' },
   bank: { key: 'bank', icon: 'payments', tone: 'green', title: 'Connect your bank', body: 'Where your pay is sent' },
 } as const satisfies Record<SetupStepKey, Omit<SetupStep, 'done'>>;
 
@@ -59,6 +60,12 @@ export function personSteps(state: SetupState): SetupStep[] {
 /** What a campaign asks for before the first post in it, in the order it is done. */
 export function campaignSteps(state: SetupState, submitting = false): SetupStep[] {
   const steps: SetupStep[] = [];
+  // Brought in by the company: they have their accounts, so signing and connecting is all.
+  if (state.invited) {
+    if (state.agreement !== null) steps.push({ ...STEP.agreement, done: state.agreement === 'done' });
+    steps.push({ ...STEP.connect, done: state.connect === 'done' && state.warmup === 'done' });
+    return steps;
+  }
   // Signed stays on the path, ticked, with the call beside it.
   if (state.agreement !== null) steps.push({ ...STEP.agreement, done: state.agreement === 'done' });
   if (state.full || state.agreement !== null) steps.push({ ...STEP.call, done: state.call === 'done' });
@@ -70,9 +77,10 @@ export function campaignSteps(state: SetupState, submitting = false): SetupStep[
   return steps;
 }
 
-/** The same path before the agreement is signed: only signing is open. */
-export function offeredSteps(): SetupStep[] {
-  return [STEP.agreement, STEP.call, STEP.made, STEP.warmed, STEP.submit].map((s) => ({ ...s, done: false }));
+/** The same path before the agreement is signed: only signing is open. A company's invite skips to connecting. */
+export function offeredSteps(invited = false): SetupStep[] {
+  const path = invited ? [STEP.agreement, STEP.connect] : [STEP.agreement, STEP.call, STEP.made, STEP.warmed, STEP.submit];
+  return path.map((s) => ({ ...s, done: false }));
 }
 
 /** Everything between the creator and a post in this campaign. */

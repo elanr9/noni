@@ -96,7 +96,7 @@ export function FirstCampaignHome() {
     <Screen>
       <CreatorBar chips={false} />
       {offered ? (
-        <CampaignPath company={asCompany(offered)} steps={offeredSteps()} onStep={sign} />
+        <CampaignPath company={asCompany(offered)} steps={offeredSteps(offered.kind === 'invited')} onStep={sign} />
       ) : campaigns === null ? null : (
         <WaitingHome applied={applied.map(asCompany)} onBrowse={() => router.navigate('/(creator)/(tabs)/market')} />
       )}
@@ -129,6 +129,7 @@ export function CampaignSetupHome() {
     if (key === 'made') return router.push('/(creator)/setup/accounts' as Href);
     if (key === 'warmed') return router.push('/(creator)/setup/warmup' as Href);
     if (key === 'submit') return router.push('/(creator)/setup/submit' as Href);
+    if (key === 'connect') return router.push('/(creator)/setup/connect' as Href);
     if (key !== 'agreement') return;
     setBusy(true);
     try {
