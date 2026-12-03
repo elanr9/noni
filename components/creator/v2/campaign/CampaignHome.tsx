@@ -15,6 +15,7 @@ import { loadMyCampaigns } from '../../../../lib/marketplace-api';
 import { markAgreementShown } from '../../../../lib/pending-agreement';
 import { callBooked, loadFeedCount, profileConfirmed, startCampaignAgreement, useSetupState } from '../../../../lib/setup';
 import { useStarter } from '../../../../lib/starter';
+import { Celebration } from '../../../admin/v2/newbrief/Celebration';
 import { Screen } from '../../../v2';
 import { toast } from '../../../v2/Toast';
 import { CreatorBar } from '../HomeHeader';
@@ -212,12 +213,7 @@ export function CampaignSetupHome() {
       <Modal visible={warmedUp && justWarmed} animationType="fade" statusBarTranslucent onRequestClose={closeWarmedUp}>
         <View style={{ flex: 1 }}>
           {warmedUp && justWarmed ? (
-            <Accepted
-              company={{ id: companyId, name: activeCompany?.name ?? 'Your campaign', logoPath: activeCompany?.logoPath ?? null }}
-              title="All warmed up!"
-              sub={state?.feeds === 1 ? 'Time to upload your fyp!' : "Time to upload your fyp's!"}
-              onStart={closeWarmedUp}
-            />
+            <Celebration big title="All warmed up!" sub={state?.feeds === 1 ? 'Time to upload your fyp!' : "Time to upload your fyp's!"} action={{ label: 'Continue', onPress: closeWarmedUp }} />
           ) : null}
         </View>
       </Modal>

@@ -34,8 +34,7 @@ function Piece({ i }: { i: number }) {
   return <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: `${6 + ((i * 37) % 88)}%`, top: '42%', width: size, height: size, borderRadius: i % 2 ? 999 : 2, backgroundColor: CONFETTI[i % 5] }, a]} />;
 }
 
-/** `title` and `sub` say another win on the same screen (the warm up ending). */
-export function Accepted({ company, title, sub, onStart }: { company: PathCompany; title?: string; sub?: string; onStart: () => void }) {
+export function Accepted({ company, onStart }: { company: PathCompany; onStart: () => void }) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const fly = useSharedValue(0);
@@ -61,8 +60,8 @@ export function Accepted({ company, title, sub, onStart }: { company: PathCompan
           <CompanyMark companyId={company.id} name={company.name} logoPath={company.logoPath} size={MARK} radius={32} style={shadow.card} />
         </Animated.View>
         <Animated.View style={[{ alignItems: 'center' }, rise]}>
-          <Text style={{ marginTop: 32, fontSize: 30, lineHeight: 37, fontWeight: '800', letterSpacing: -0.7, textAlign: 'center', color: color.ink }}>{title ?? `Congrats, you've been accepted into ${company.name}!`}</Text>
-          <Text style={{ marginTop: 12, fontSize: 18, lineHeight: 25, fontWeight: '500', textAlign: 'center', color: color.grey4 }}>{sub ?? 'Complete these steps to start posting!'}</Text>
+          <Text style={{ marginTop: 32, fontSize: 30, lineHeight: 37, fontWeight: '800', letterSpacing: -0.7, textAlign: 'center', color: color.ink }}>{`Congrats, you've been accepted into ${company.name}!`}</Text>
+          <Text style={{ marginTop: 12, fontSize: 18, lineHeight: 25, fontWeight: '500', textAlign: 'center', color: color.grey4 }}>Complete these steps to start posting!</Text>
         </Animated.View>
       </View>
       {Array.from({ length: 24 }, (_, i) => (
