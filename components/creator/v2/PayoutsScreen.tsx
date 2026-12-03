@@ -73,7 +73,7 @@ function HistoryRow({ icon, title, date, amount, state, good, last }: { icon: Ic
 export function PayoutsScreen({ summary, ledger, failed = false, refreshing = false, onRefresh, legalReady = true, onLegal, onBank, onBack }: PayoutsScreenProps) {
   const wallet = summary?.wallet;
   const ready = !!wallet?.payout_ready;
-  const linkSent = !!wallet && !ready && (!!wallet.mercury_invite_sent_at || !!wallet.mercury_onboarding_url);
+  const linkSent = !!wallet && !ready && !!wallet.mercury_invite_sent_at;
 
   // The bank connecting while this screen is open is felt in the hand; nothing jumps.
   const wasReady = useRef<boolean | null>(null);

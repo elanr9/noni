@@ -125,7 +125,12 @@ export function CreatorSettingsView(p: CreatorSettingsViewProps) {
                 right={<State label={p.accountsFailed ? 'Retry' : all ? all.label : null} todo={p.accountsFailed || (all ? all.tone === 'amber' : false)} />}
                 onPress={openAccounts}
               />
-            <SettingsRow icon="payments" label="Payouts" last right={<State label={p.payouts} todo={p.payouts !== null && p.payouts !== 'Ready'} />} onPress={p.onPayouts} />
+            {/* Not set up: the row is the way in, so it says the action and drops the state. */}
+            {p.payouts === 'Not set up' ? (
+              <SettingsRow icon="payments" label="Connect payouts" last onPress={p.onPayouts} />
+            ) : (
+              <SettingsRow icon="payments" label="Payouts" last right={<State label={p.payouts} todo={p.payouts !== null && p.payouts !== 'Ready'} />} onPress={p.onPayouts} />
+            )}
           </SettingsCard>
           ) : null}
 

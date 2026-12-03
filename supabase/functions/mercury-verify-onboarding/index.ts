@@ -116,7 +116,14 @@ Deno.serve(async (req) => {
       });
     }
 
-    // completed — pull the recipient so the W-9 state is recorded alongside.
+    // completed. Without a recipient id no payout run can pay this creator, so
+    // marking them ready would only hide the problem.
+    if (!invite.recipientId) {
+      console.error(`mercury-verify-onboarding: invite ${holder.inviteId} completed with no recipientId`);
+      return jsonResponse({ ready: false, message: 'Still finishing. Check again in a few minutes.' });
+    }
+
+    // Pull the recipient so the W-9 state is recorded alongside.
     let recipient: MercuryRecipient | null = null;
     if (invite.recipientId) {
       try {
@@ -145,7 +152,9 @@ Deno.serve(async (req) => {
         .from('creator_wallets')
         // The link is spent; do not keep a live capability at rest.
         .update({ ...done, mercury_onboarding_url: null })
-        .eq('id', holder.walletId);
+        .eq('id', holder.walletId)
+        // Only the invite just checked: a newer invite's recipient is the one that counts.
+        .eq('mercury_invite_id', holder.inviteId);
       if (updateError) throw updateError;
     } else {
       await writeBankSetup(admin, me.userId, { ...done, mercury_onboarding_url: null });
@@ -182,6 +191,7 @@ Deno.serve(async (req) => {
     }
     const message = e instanceof Error ? e.message : ((e as { message?: string } | null)?.message ?? 'mercury-verify-onboarding failed');
     console.error('mercury-verify-onboarding', message);
-    return jsonResponse({ error: message }, 500);
+    // Details stay in the log; the app gets a message a creator can act on.
+    return jsonResponse({ error: 'Bank setup could not be checked. Try again soon.' }, 500);
   }
 });

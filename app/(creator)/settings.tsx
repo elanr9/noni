@@ -193,7 +193,8 @@ export default function CreatorSettingsScreen() {
           toast.error('Could not open that campaign. Try again.');
         }
       }}
-      onPayouts={() => router.push('/(creator)/payouts')}
+      // Not set up: straight to connecting a bank, which starts Mercury onboarding. Otherwise the payouts screen.
+      onPayouts={() => router.push(payouts === 'Not set up' ? '/(creator)/bank' : '/(creator)/payouts')}
       onSupport={() => contactSupport('Noni creator support', profile.full_name)}
       signOut={signOut}
     />

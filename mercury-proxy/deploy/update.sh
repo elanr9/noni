@@ -16,6 +16,11 @@ APP_DIR="$(cd "${HERE}/.." && pwd)"
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 command -v aws >/dev/null || die "aws cli not found"
+
+# Same region rule as deploy.sh: honor AWS_REGION, else the CLI default.
+REGION="${AWS_REGION:-${AWS_DEFAULT_REGION:-$(aws configure get region || true)}}"
+[ -n "$REGION" ] || die "no AWS region: set AWS_REGION"
+export AWS_REGION="$REGION" AWS_DEFAULT_REGION="$REGION"
 [ -f "$KEY_PATH" ] || die "missing ${KEY_PATH}"
 
 EIP="$(aws ec2 describe-instances \

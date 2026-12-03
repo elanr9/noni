@@ -1,6 +1,6 @@
 # Local testing only. Production runs on EC2 under systemd (see deploy/), because
 # the whole point of this service is a stable Elastic IP that Mercury whitelists.
-FROM node:20-alpine
+FROM node:22-alpine
 
 WORKDIR /app
 

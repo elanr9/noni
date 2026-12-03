@@ -11,6 +11,12 @@
 #   e.g.    ./deploy.sh mercury-proxy.usenoni.app ops@usenoni.app
 #
 #   Optional: ROUTE53_ZONE_ID=Z123... to create the DNS A record automatically.
+#   Optional: AWS_REGION=us-east-2 to pick the region. Defaults to the CLI's
+#             configured region. The Elastic IP Mercury whitelists lives in ONE
+#             region, so this must match it or a new, unwhitelisted IP is made.
+#
+#   Every resource created or reused is tagged tag=noni for billing, alongside
+#   Project=noni-mercury-proxy (which the scripts use to find resources).
 #
 set -euo pipefail
 
@@ -21,6 +27,11 @@ SG_NAME="${PROJECT_TAG}-sg"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$(cd "${HERE}/.." && pwd)"
 KEY_PATH="${HOME}/.ssh/${KEY_NAME}.pem"
+
+# Billing tag on everything this script creates or reuses.
+BILLING_TAG_KEY="tag"
+BILLING_TAG_VALUE="noni"
+TAGS="{Key=Project,Value=${PROJECT_TAG}},{Key=${BILLING_TAG_KEY},Value=${BILLING_TAG_VALUE}}"
 
 PROXY_DOMAIN="${1:-}"
 ACME_EMAIL="${2:-admin@${PROXY_DOMAIN:-example.com}}"
@@ -46,8 +57,10 @@ command -v ssh >/dev/null || die "ssh not found"
 
 aws sts get-caller-identity >/dev/null 2>&1 || die "aws cli is not authenticated (aws configure)"
 
-REGION="$(aws configure get region || true)"
-[ -n "$REGION" ] || die "no default AWS region configured (aws configure set region us-east-1)"
+REGION="${AWS_REGION:-${AWS_DEFAULT_REGION:-$(aws configure get region || true)}}"
+[ -n "$REGION" ] || die "no AWS region: set AWS_REGION or run aws configure set region <region>"
+# Exported so every aws call below uses it, not just the banner.
+export AWS_REGION="$REGION" AWS_DEFAULT_REGION="$REGION"
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 step "AWS account ${ACCOUNT_ID}, region ${REGION}"
@@ -87,7 +100,7 @@ Delete the EC2 key pair and re-run, or restore the .pem:
 else
   mkdir -p "${HOME}/.ssh"
   aws ec2 create-key-pair --key-name "$KEY_NAME" \
-    --tag-specifications "ResourceType=key-pair,Tags=[{Key=Project,Value=${PROJECT_TAG}}]" \
+    --tag-specifications "ResourceType=key-pair,Tags=[${TAGS}]" \
     --query 'KeyMaterial' --output text > "$KEY_PATH"
   chmod 600 "$KEY_PATH"
   info "created ${KEY_PATH}"
@@ -108,11 +121,13 @@ if [ "$SG_ID" = "None" ] || [ -z "$SG_ID" ]; then
     --group-name "$SG_NAME" \
     --description "Mercury egress proxy" \
     --vpc-id "$VPC_ID" \
-    --tag-specifications "ResourceType=security-group,Tags=[{Key=Project,Value=${PROJECT_TAG}}]" \
+    --tag-specifications "ResourceType=security-group,Tags=[${TAGS}]" \
     --query 'GroupId' --output text)"
   info "created ${SG_ID}"
 else
   info "reusing ${SG_ID}"
+  aws ec2 create-tags --resources "$SG_ID" \
+    --tags "Key=${BILLING_TAG_KEY},Value=${BILLING_TAG_VALUE}" "Key=Project,Value=${PROJECT_TAG}"
 fi
 
 MY_IP="$(curl -fsS --max-time 10 https://checkip.amazonaws.com | tr -d '[:space:]')"
@@ -172,8 +187,9 @@ INSTANCE_ID="$(aws ec2 run-instances \
   --metadata-options "HttpTokens=required,HttpEndpoint=enabled" \
   --block-device-mappings 'DeviceName=/dev/sda1,Ebs={VolumeSize=16,VolumeType=gp3,Encrypted=true}' \
   --tag-specifications \
-    "ResourceType=instance,Tags=[{Key=Project,Value=${PROJECT_TAG}},{Key=Name,Value=${PROJECT_TAG}}]" \
-    "ResourceType=volume,Tags=[{Key=Project,Value=${PROJECT_TAG}}]" \
+    "ResourceType=instance,Tags=[${TAGS},{Key=Name,Value=${PROJECT_TAG}}]" \
+    "ResourceType=volume,Tags=[${TAGS}]" \
+    "ResourceType=network-interface,Tags=[${TAGS}]" \
   --query 'Instances[0].InstanceId' --output text)"
 info "$INSTANCE_ID"
 
@@ -188,11 +204,13 @@ EIP_ALLOC="$(aws ec2 describe-addresses --filters "Name=tag:Project,Values=${PRO
 
 if [ "$EIP_ALLOC" = "None" ] || [ -z "$EIP_ALLOC" ]; then
   EIP_ALLOC="$(aws ec2 allocate-address --domain vpc \
-    --tag-specifications "ResourceType=elastic-ip,Tags=[{Key=Project,Value=${PROJECT_TAG}}]" \
+    --tag-specifications "ResourceType=elastic-ip,Tags=[${TAGS}]" \
     --query 'AllocationId' --output text)"
   info "allocated ${EIP_ALLOC}"
 else
   info "reusing ${EIP_ALLOC}"
+  aws ec2 create-tags --resources "$EIP_ALLOC" \
+    --tags "Key=${BILLING_TAG_KEY},Value=${BILLING_TAG_VALUE}" "Key=Project,Value=${PROJECT_TAG}"
 fi
 
 aws ec2 associate-address --instance-id "$INSTANCE_ID" --allocation-id "$EIP_ALLOC" >/dev/null
@@ -219,7 +237,11 @@ else
   echo "      ${PROXY_DOMAIN}   A   ${EIP}"
   echo
   echo "  Caddy cannot obtain a TLS certificate until it resolves."
-  read -r -p "  Press Enter once the record exists (or Ctrl-C to finish later)... " _
+  if [ -t 0 ]; then
+    read -r -p "  Press Enter once the record exists (or Ctrl-C to finish later)... " _
+  else
+    echo "  (non-interactive: continuing. Caddy retries the certificate once DNS resolves.)"
+  fi
 fi
 
 # --- Wait for SSH and cloud-init -------------------------------------------

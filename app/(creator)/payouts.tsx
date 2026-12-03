@@ -11,7 +11,7 @@ import { listLedger, type CreatorWallet, type WalletLedgerRow } from '../../lib/
 
 /** Nothing earned yet: what Payouts shows before a first campaign, with the bank setup as it stands. */
 const noCampaignSummary = (ready: boolean, sentAt: string | null): PayoutSummary => ({
-  wallet: { available_cents: 0, pending_cents: 0, payout_ready: ready, mercury_onboarding_url: null, mercury_invite_sent_at: sentAt } as CreatorWallet,
+  wallet: { available_cents: 0, pending_cents: 0, payout_ready: ready, mercury_invite_sent_at: sentAt } as CreatorWallet,
   payouts: [],
   paidCents: 0,
 });

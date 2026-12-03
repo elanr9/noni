@@ -1,8 +1,28 @@
 import { supabase } from './supabase';
 import type { Database } from './types';
 
-export type CreatorWallet =
-  Database['public']['Tables']['creator_wallets']['Row'];
+type WalletRow = Database['public']['Tables']['creator_wallets']['Row'];
+
+// The columns the app may read (migration 218 grants SELECT per column). The
+// onboarding link and the Mercury/Stripe ids are server only, so select('*')
+// on creator_wallets is refused.
+const WALLET_COLUMNS =
+  'id, company_id, creator_id, available_cents, pending_cents, payout_ready, payout_rail, mercury_invite_status, mercury_invite_sent_at, mercury_onboarded_at, mercury_w9_status';
+
+export type CreatorWallet = Pick<
+  WalletRow,
+  | 'id'
+  | 'company_id'
+  | 'creator_id'
+  | 'available_cents'
+  | 'pending_cents'
+  | 'payout_ready'
+  | 'payout_rail'
+  | 'mercury_invite_status'
+  | 'mercury_invite_sent_at'
+  | 'mercury_onboarded_at'
+  | 'mercury_w9_status'
+>;
 export type WalletLedgerRow =
   Database['public']['Tables']['wallet_ledger']['Row'];
 export type Payout = Database['public']['Tables']['payouts']['Row'];
@@ -13,7 +33,7 @@ export async function getOrCreateWallet(
 ): Promise<CreatorWallet> {
   const { data: existing, error: readError } = await supabase
     .from('creator_wallets')
-    .select('*')
+    .select(WALLET_COLUMNS)
     .eq('company_id', companyId)
     .eq('creator_id', creatorId)
     .maybeSingle();
@@ -23,13 +43,13 @@ export async function getOrCreateWallet(
   const { data, error } = await supabase
     .from('creator_wallets')
     .insert({ company_id: companyId, creator_id: creatorId })
-    .select('*')
+    .select(WALLET_COLUMNS)
     .single();
   if (error) {
     // Race: another request created it.
     const { data: again, error: againError } = await supabase
       .from('creator_wallets')
-      .select('*')
+      .select(WALLET_COLUMNS)
       .eq('company_id', companyId)
       .eq('creator_id', creatorId)
       .single();

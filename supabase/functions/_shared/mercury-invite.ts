@@ -94,3 +94,92 @@ export async function createInviteForCreator(
     email,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Resend an open invite, with a cooldown.
+
+/**
+ * Minimum gap between onboarding emails for one invite. Without it every tap
+ * minted a new Mercury invite and a new email, and each new invite overwrote
+ * mercury_invite_id, so a creator who finished an older link was onboarded
+ * into a recipient that could no longer be matched back to them.
+ */
+const RESEND_COOLDOWN_MS = 10 * 60_000;
+
+/**
+ * none: no open invite here (or it expired); create a fresh one.
+ * recently_sent: a link went out within the cooldown; send nothing.
+ * resent: the open invite's link was emailed again.
+ * completed: Mercury already has the details; mercury-verify-onboarding finishes it.
+ */
+export type OpenInviteOutcome = 'none' | 'recently_sent' | 'resent' | 'completed';
+
+type OpenInviteRow = {
+  mercury_invite_id: string | null;
+  mercury_invite_status: string | null;
+  mercury_onboarding_url: string | null;
+  mercury_invite_sent_at: string | null;
+};
+
+/**
+ * Looks at the invite held on the wallet for companyId, or on the person row
+ * when companyId is null. The cooldown is claimed with a conditional UPDATE so
+ * two taps racing each other cannot both send.
+ */
+export async function resendOpenInvite(
+  admin: SupabaseClient,
+  creatorId: string,
+  companyId: string | null,
+): Promise<OpenInviteOutcome> {
+  const table = companyId ? 'creator_wallets' : 'creator_bank_setup';
+  let read = admin
+    .from(table)
+    .select('mercury_invite_id, mercury_invite_status, mercury_onboarding_url, mercury_invite_sent_at')
+    .eq('creator_id', creatorId);
+  if (companyId) read = read.eq('company_id', companyId);
+  const { data, error } = await read.maybeSingle();
+  if (error) throw error;
+  const row = data as OpenInviteRow | null;
+  if (!row || row.mercury_invite_status !== 'created' || !row.mercury_invite_id || !row.mercury_onboarding_url) {
+    return 'none';
+  }
+
+  const claimedAt = new Date().toISOString();
+  const cutoff = new Date(Date.now() - RESEND_COOLDOWN_MS).toISOString();
+  let claim = admin
+    .from(table)
+    .update({ mercury_invite_sent_at: claimedAt })
+    .eq('creator_id', creatorId)
+    .eq('mercury_invite_id', row.mercury_invite_id)
+    .or(`mercury_invite_sent_at.is.null,mercury_invite_sent_at.lt.${cutoff}`);
+  if (companyId) claim = claim.eq('company_id', companyId);
+  const { data: claimed, error: claimError } = await claim.select('mercury_invite_id');
+  if (claimError) throw claimError;
+  if (!claimed?.length) return 'recently_sent';
+
+  // Hand the cooldown back when nothing was sent.
+  const release = async () => {
+    let undo = admin
+      .from(table)
+      .update({ mercury_invite_sent_at: row.mercury_invite_sent_at })
+      .eq('creator_id', creatorId)
+      .eq('mercury_invite_sent_at', claimedAt);
+    if (companyId) undo = undo.eq('company_id', companyId);
+    await undo;
+  };
+
+  try {
+    const current = await callProxy<MercuryInvite>(`/invite-status/${row.mercury_invite_id}`, 'GET');
+    if (current.status === 'created') {
+      const email = await getCreatorEmail(admin, creatorId);
+      const { data: profile } = await admin.from('profiles').select('full_name').eq('id', creatorId).maybeSingle();
+      await sendMercuryInviteEmail(email, profile?.full_name ?? null, row.mercury_onboarding_url);
+      return 'resent';
+    }
+    await release();
+    return current.status === 'completed' ? 'completed' : 'none';
+  } catch (e) {
+    await release().catch(() => undefined);
+    throw e;
+  }
+}
