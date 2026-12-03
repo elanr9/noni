@@ -61,7 +61,7 @@ export default function Preview() {
       <SubmitView
         accounts={[
           { key: 'tiktok', name: 'TikTok', ask: '15 seconds of your For You page', connected, title: 'Elan College Recruiting', atName: '@elan.recruiting', avatar: 'https://picsum.photos/seed/noni-tt/200', recording: filled ? 'picked' : 'none' },
-          { key: 'instagram', name: 'Instagram', ask: '15 seconds of your Explore tab', connected, title: 'Elan College Recruiting', atName: '@elan.recruiting', avatar: null, recording: filled ? 'picked' : 'none' },
+          { key: 'instagram', name: 'Instagram', ask: '15 seconds of your Explore tab', connected, title: 'Elan College Recruiting', atName: '@elan.recruiting', avatar: 'https://picsum.photos/seed/noni-ig/200', recording: filled ? 'picked' : 'none' },
         ]}
         status={s === 'pending' ? 'pending' : null}
         sent={s === 'sent'}

@@ -12,8 +12,8 @@ export function AccountPhoto({ platform, avatar }: { platform: 'tiktok' | 'insta
   return (
     <View style={{ width: 52, height: 52 }}>
       <Image source={{ uri: avatar }} onError={() => setBroken(true)} style={{ width: 52, height: 52, borderRadius: radius.pill, backgroundColor: color.grey1 }} />
-      <View style={{ position: 'absolute', right: -3, bottom: -3, borderRadius: radius.pill, borderWidth: 2, borderColor: color.card }}>
-        <PlatformBadge platform={platform} size={20} />
+      <View style={{ position: 'absolute', right: -8, bottom: -6, borderRadius: radius.pill, borderWidth: 2.5, borderColor: color.card }}>
+        <PlatformBadge platform={platform} size={26} />
       </View>
     </View>
   );
