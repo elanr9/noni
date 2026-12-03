@@ -109,3 +109,31 @@ export async function sendMercuryReminderEmail(
   const { subject, html } = mercuryReminderEmail(creatorName, onboardingUrl);
   await send(to, subject, html);
 }
+
+/**
+ * Sunday, to a creator with money waiting and no bank: the run went out
+ * without them. No link: the bank screen in the app sends a fresh one.
+ */
+export function missedPayoutEmail(
+  creatorName: string | null,
+  amount: string,
+): { subject: string; html: string } {
+  return {
+    subject: "You missed this week's payout",
+    html:
+      greeting(creatorName) +
+      [
+        `<p>You have <strong>${escapeHtml(amount)}</strong> waiting in Noni.</p>`,
+        `<p>Connect your bank to get it next Sunday: open Noni, go to Settings, tap <strong>Connect payouts</strong>.</p>`,
+      ].join('\n'),
+  };
+}
+
+export async function sendMissedPayoutEmail(
+  to: string,
+  creatorName: string | null,
+  amount: string,
+): Promise<void> {
+  const { subject, html } = missedPayoutEmail(creatorName, amount);
+  await send(to, subject, html);
+}

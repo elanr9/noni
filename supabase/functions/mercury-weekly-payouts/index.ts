@@ -18,12 +18,15 @@ import {
   jsonResponse,
 } from '../_shared/wp8.ts';
 import { formatCentsDollars } from '../_shared/credits.ts';
-import { creatorRecipients, sendPushWithPrefs } from '../_shared/push.ts';
+import { creatorRecipients, recipientsForProfiles, sendPush, sendPushWithPrefs } from '../_shared/push.ts';
+import { sendMissedPayoutEmail } from '../_shared/mercury-emails.ts';
+import { bankSetupDone, readBankSetup } from '../_shared/bank-setup.ts';
 import { addDays, etParts, inEtWindow } from '../_shared/et-window.ts';
 import {
   callProxy,
   centsToDollars,
   computeIdempotencyKey,
+  getCreatorEmail,
   mercuryAccountId,
   MercuryProxyError,
   type MercuryTransaction,
@@ -58,6 +61,88 @@ type PayResult =
   | { outcome: 'rejected'; reason: string }
   | { outcome: 'unknown'; reason: string }
   | { outcome: 'skipped'; reason: string };
+
+/** A notice sent in the last 20 hours means this Sunday is covered (the cron fires twice in the hour). */
+const MISSED_NOTICE_WINDOW_MS = 20 * 3_600_000;
+
+/**
+ * After the run: every creator with money waiting and no bank set up hears
+ * that this week's payout went out without them. One push (and feed row) and
+ * one email per person, the total across companies. Test companies pay on
+ * paper, so their balances are left out.
+ */
+async function noticeMissedPayouts(admin: ReturnType<typeof adminClient>): Promise<Record<string, unknown>> {
+  const { data: testRows, error: testError } = await admin
+    .from('companies')
+    .select('id')
+    .eq('payout_test_mode', true);
+  if (testError) throw testError;
+  const testIds = new Set((testRows ?? []).map((r) => r.id as string));
+
+  const { data: rows, error } = await admin
+    .from('creator_wallets')
+    .select('creator_id, company_id, available_cents')
+    .or('payout_ready.is.null,payout_ready.eq.false')
+    .gt('available_cents', 0);
+  if (error) throw error;
+
+  // Per person: the total waiting, and the company holding the most (the push is filed there).
+  const waiting = new Map<string, { cents: number; companyId: string; top: number }>();
+  for (const r of rows ?? []) {
+    const companyId = r.company_id as string;
+    if (testIds.has(companyId)) continue;
+    const cents = Number(r.available_cents) || 0;
+    const prev = waiting.get(r.creator_id as string);
+    if (!prev) waiting.set(r.creator_id as string, { cents, companyId, top: cents });
+    else {
+      prev.cents += cents;
+      if (cents > prev.top) Object.assign(prev, { companyId, top: cents });
+    }
+  }
+  if (waiting.size === 0) return { notified: 0 };
+
+  const since = new Date(Date.now() - MISSED_NOTICE_WINDOW_MS).toISOString();
+  const { data: recent, error: recentError } = await admin
+    .from('notifications')
+    .select('profile_id')
+    .eq('event', 'payout_missed')
+    .gte('created_at', since)
+    .in('profile_id', [...waiting.keys()]);
+  if (recentError) throw recentError;
+  const already = new Set((recent ?? []).map((r) => r.profile_id as string));
+
+  let notified = 0;
+  const failures: string[] = [];
+  for (const [creatorId, w] of waiting) {
+    if (already.has(creatorId)) continue;
+    try {
+      // Finished setup that has not reached this wallet yet: the hourly sweep carries it.
+      if (bankSetupDone(await readBankSetup(admin, creatorId))) continue;
+      const amount = formatCentsDollars(w.cents);
+      // Money, so it ignores the earnings mute like a billing notice. The feed row is the weekly claim.
+      await sendPush(admin, await recipientsForProfiles(admin, [creatorId]), {
+        title: 'You missed a payout',
+        body: `Connect your bank to get ${amount} next Sunday.`,
+        data: {
+          event: 'payout_missed',
+          company_id: w.companyId,
+          deep_link: `noni://creator/${w.companyId}/bank`,
+          amount_cents: String(w.cents),
+        },
+      });
+      notified += 1;
+      try {
+        const { data: profile } = await admin.from('profiles').select('full_name').eq('id', creatorId).maybeSingle();
+        await sendMissedPayoutEmail(await getCreatorEmail(admin, creatorId), profile?.full_name ?? null, amount);
+      } catch (e) {
+        failures.push(`${creatorId} email: ${e instanceof Error ? e.message : 'failed'}`);
+      }
+    } catch (e) {
+      failures.push(`${creatorId}: ${e instanceof Error ? e.message : 'failed'}`);
+    }
+  }
+  return { notified, ...(failures.length ? { failures } : {}) };
+}
 
 /**
  * Pay one creator.
@@ -479,11 +564,23 @@ Deno.serve(async (req) => {
       );
     }
 
+    // The scheduled run only: a test payout or a one-company run tells no one they missed out.
+    let missed: Record<string, unknown> | undefined;
+    if (!manual && !body.company_id && armed) {
+      try {
+        missed = await noticeMissedPayouts(admin);
+      } catch (e) {
+        console.error('mercury-weekly-payouts missed notices', e);
+        missed = { error: e instanceof Error ? e.message : 'missed notices failed' };
+      }
+    }
+
     return jsonResponse({
       period_start: periodStart,
       period_end: periodEnd,
       companies: results.length,
       results,
+      ...(missed ? { missed_payouts: missed } : {}),
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : 'mercury-weekly-payouts failed';

@@ -2,7 +2,7 @@
  * Deep link grammar: noni://<role>/<company_id>/<screen>[/<id>]
  *
  * role    creator | manager
- * screen  creator: home | posts | chat | profile | assignment/<assignment_id>
+ * screen  creator: home | posts | chat | profile | earnings | bank | assignment/<assignment_id>
  *                  | post/<task_id> | posts/<assignment_id> | channel/<chat_id>
  *         manager: home | settings | analytics | review/<assignment_id>
  *                  | week/<campaign_id> | chat/<creator_id> | messages/<chat_id>
@@ -19,6 +19,8 @@ export type CreatorScreen =
   | 'posts'
   | 'chat'
   | 'profile'
+  | 'earnings'
+  | 'bank'
   | 'assignment'
   | 'post'
   | 'channel';

@@ -8,7 +8,7 @@ import type { AppMode } from './active-mode';
  *   noni://<role>/<company_id>/<screen>[/<id>]
  *
  * role   creator | manager
- * screen creator: home | posts | chat | profile | earnings | assignment/<id> | post/<id>
+ * screen creator: home | posts | chat | profile | earnings | bank | assignment/<id> | post/<id>
  *                 | posts/<id> | channel/<id> | briefs[/<id>] | market[/<listing id>]
  *        manager: home | settings | analytics | briefs | market[/<creator id>] | review/<id>
  *                 | chat/<id> | messages/<id> | account-approval/<id>
@@ -55,6 +55,7 @@ export function routeForDeepLink(link: DeepLink): string {
     // The posts list lives on Profile; Earnings is its own tab.
     if ((screen === 'posts' && !id) || screen === 'profile') return `${CREATOR_ROOT}/profile`;
     if (screen === 'earnings') return `${CREATOR_ROOT}/(tabs)/earnings`;
+    if (screen === 'bank') return `${CREATOR_ROOT}/bank`;
     if (screen === 'market') return id ? `${CREATOR_ROOT}/market/${id}` : `${CREATOR_ROOT}/(tabs)/market`;
     if (screen === 'chat') return `${CREATOR_ROOT}/chat`;
     if (screen === 'briefs') return id ? `${CREATOR_ROOT}/open-brief/${id}` : `${CREATOR_ROOT}/briefs`;
