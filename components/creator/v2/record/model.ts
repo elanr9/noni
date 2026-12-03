@@ -23,6 +23,8 @@ export type RecordDraft = {
   clips: (RecordClip | null)[];
   gsMap: Record<number, GsMedia>;
   myText: string;
+  /** True once the creator has typed in the text field, so an emptied text stays empty. */
+  myTextSet?: boolean;
   ci: number;
   assignmentId: string | null;
 };
