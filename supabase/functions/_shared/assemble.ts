@@ -1152,8 +1152,14 @@ async function resolveCues(params: {
 }
 
 
+// A post is encoded up to three times here (stitch, pictures, text) before the platform encodes it again, and
+// every pass at delivery quality cost a little more detail. The passes that feed another pass are now kept close
+// to lossless (cq 14) and only the last one, the text pass, is cut to delivery quality (cq 17). Both stay under
+// Instagram's 25 Mbps ceiling, because the stitch is what posts when a video has nothing drawn on it.
+export const VIDEO_QUALITY_INTERMEDIATE = '-rc vbr -cq 14 -b:v 0 -maxrate 24M -bufsize 48M';
+export const VIDEO_QUALITY_FINAL = '-rc vbr -cq 17 -b:v 0 -maxrate 20M -bufsize 40M';
 export const VIDEO_CODEC =
-  '-c:v h264_nvenc -preset p6 -rc vbr -cq 19 -b:v 0 -maxrate 16M -bufsize 32M -profile:v high -pix_fmt yuv420p -movflags +faststart';
+  `-c:v h264_nvenc -preset p6 ${VIDEO_QUALITY_INTERMEDIATE} -profile:v high -pix_fmt yuv420p -movflags +faststart`;
 // 48 kHz stereo, pinned: loudnorm works at 192 kHz inside and hands back 96 kHz, which Instagram's 48 kHz limit
 // rejects and the posting service then re-encodes the whole file to fix.
 export const AUDIO_CODEC = '-c:a aac -b:a 192k -ar 48000 -ac 2';

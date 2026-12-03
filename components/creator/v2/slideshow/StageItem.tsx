@@ -21,6 +21,8 @@ export type StageItemProps = {
   y: number;
   size: { w: number; h: number };
   disabled?: boolean;
+  /** False where the item cannot be thrown away: it never drops, wherever it is let go. */
+  bin?: boolean;
   opacity?: number;
   onTap?: () => void;
   onMove: (p: { x: number; y: number }) => void;
@@ -34,7 +36,7 @@ export type StageItemProps = {
 };
 
 export function StageItem(props: StageItemProps) {
-  const { x, y, size, disabled, opacity = 1, children } = props;
+  const { x, y, size, disabled, bin = true, opacity = 1, children } = props;
   const cb = useRef(props);
   useLayoutEffect(() => {
     cb.current = props;
@@ -89,7 +91,7 @@ export function StageItem(props: StageItemProps) {
         px.set((nx / 100) * W);
         py.set((ny / 100) * H);
         const g = (gv ? 1 : 0) | (gh ? 2 : 0);
-        const ov = ny > BIN_Y;
+        const ov = bin && ny > BIN_Y;
         const f = flags.get();
         if (g !== f.guides || ov !== f.over) {
           flags.set({ guides: g, over: ov });
@@ -112,7 +114,7 @@ export function StageItem(props: StageItemProps) {
         if (!flags.get().over) shrink.set(1);
         scheduleOnRN(finish);
       });
-  }, [size.w, size.h, px, py, origin, live, flags, shrink]);
+  }, [size.w, size.h, bin, px, py, origin, live, flags, shrink]);
   const tapped = useMemo(
     () =>
       Gesture.Tap()

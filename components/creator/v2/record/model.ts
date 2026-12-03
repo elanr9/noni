@@ -25,6 +25,8 @@ export type RecordDraft = {
   myText: string;
   /** True once the creator has typed in the text field, so an emptied text stays empty. */
   myTextSet?: boolean;
+  /** A Long Text as the creator placed and styled it on the camera; absent while it still sits where Noni put it. */
+  lt?: StText | null;
   ci: number;
   assignmentId: string | null;
 };
@@ -93,7 +95,7 @@ function fileUri(src: string | null | undefined): string | null {
  * slot order, the template's on-screen text spanning its clip, a picked green
  * screen picture in the overlay slot. Scripts per block id ride beside it.
  */
-export function recordToDoc(clips: RecordClip[], brief: Brief | null, override?: { text: string; seven: boolean }): { doc: VideoDocument; scripts: Record<string, string> } {
+export function recordToDoc(clips: RecordClip[], brief: Brief | null, override?: { text: string; seven: boolean; /** The text as the creator placed it. */ st?: StText | null }): { doc: VideoDocument; scripts: Record<string, string> } {
   const base = emptyVideoDocument();
   const assets: MediaAsset[] = [];
   const blocks: Block[] = [];
@@ -109,7 +111,7 @@ export function recordToDoc(clips: RecordClip[], brief: Brief | null, override?:
     const tc = brief?.clips?.[clip.slot] ?? null;
     if (tc?.text) scripts[blockId] = tc.text;
     // A Long Text goes to the render unwrapped and centred on its y; every other text as the camera drew it.
-    const texts = override?.seven ? (override.text.trim() ? [longTextOverlay(override.text)] : []) : clipScreenTexts(tc);
+    const texts = override?.seven ? (override.text.trim() ? [override.st ? { ...override.st, text: override.text.trim() } : longTextOverlay(override.text)] : []) : clipScreenTexts(tc);
     for (const t of texts) overlays.push(toTextOverlay({ ...t, id: `${t.id}-${clip.slot}` }, at, at + ms));
     // Screenshots the template placed on this clip, where the manager put them.
     for (const o of tc?.doc?.overlays ?? []) {

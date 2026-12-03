@@ -1,6 +1,7 @@
 // Dev preview of the record screen and the send sheet, with no session.
 // ?sheet=form, uploading, failed, saving or slow shows the send sheet in that
-// state over a black screen; without it the camera opens in free mode.
+// state over a black screen; ?type=long opens a Long Text brief; without
+// either the camera opens in free mode.
 import { useState } from 'react';
 import { View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
@@ -8,6 +9,8 @@ import { useLocalSearchParams } from 'expo-router';
 import { RecordScreen } from '../../components/creator/v2/record/RecordScreen';
 import { SendSheet, type SendPhase } from '../../components/creator/v2/record/SendSheet';
 import { toast } from '../../components/v2/Toast';
+import { useLibStore } from '../../lib/brief-library-api';
+import { longTextMaster } from '../../lib/long-text';
 import { editor } from '../../theme/v2';
 
 function one(v: string | string[] | undefined): string | undefined {
@@ -15,7 +18,8 @@ function one(v: string | string[] | undefined): string | undefined {
 }
 
 export default function Preview() {
-  const params = useLocalSearchParams<{ sheet?: string }>();
+  const params = useLocalSearchParams<{ sheet?: string; type?: string }>();
+  const long = useLibStore((st) => st.briefs.find((b) => b.kind === 'Guided' && b.type === 'Long Text'));
   const sheet = one(params.sheet);
   const [name, setName] = useState(sheet === 'form' ? '' : 'Subscriptions hook');
   if (sheet) {
@@ -40,6 +44,9 @@ export default function Preview() {
         />
       </View>
     );
+  }
+  if (one(params.type) === 'long' && long) {
+    return <RecordScreen mode="guided" brief={long} initialText={longTextMaster(long) || long.title} draftKey="dev-preview-long" onClose={() => toast.show('Close')} onNext={() => toast.show('Next')} onSubmit={async () => undefined} onSent={() => undefined} />;
   }
   return (
     <RecordScreen

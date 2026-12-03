@@ -86,8 +86,11 @@ export default function CreateRoute() {
       const { doc, scripts } = recordToDoc(clips, null);
       const a = await startCreatorPost({ companyId, title: 'New post', format: 'video' });
       useStudioStore.getState().load(doc, a.id);
-      await saveProject({ companyId, creatorId, assignmentId: a.id, document: doc });
+      // The editor opens on the clips already on this phone; the project saves behind it. Marked unsaved so the
+      // editor's own autosave keeps trying if this first save does not land.
+      useStudioStore.setState({ dirty: true });
       await saveEditHandoff(a.id, { title: '', scripts, draftKey: null });
+      void saveProject({ companyId, creatorId, assignmentId: a.id, document: doc }).catch(() => undefined);
       router.replace({ pathname: '/(creator)/edit/[id]', params: { id: a.id } });
     } catch (e) {
       setPreparing(false);

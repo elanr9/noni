@@ -41,6 +41,7 @@ import { onVideo, saveProjectNow, useStudioStore } from '../../lib/studio-store'
 import { supabase } from '../../lib/supabase';
 import { captionHints, writePostCaption } from '../../lib/post-caption';
 import { draftClipPath, submitProject, uploadClip } from '../../lib/submissions';
+import type { StText } from '../../lib/brief-library';
 import type { Assignment } from '../../lib/tasks';
 import { color } from '../../theme/v2';
 
@@ -248,11 +249,11 @@ export default function CaptureRoute() {
   );
 
   const submitSeven = useCallback(
-    async (clips: RecordClip[], text: string) => {
+    async (clips: RecordClip[], text: string, placed: StText | null) => {
       if (!companyId || !creatorId || !draftKey) throw new Error('Not signed in');
       const draft = await loadRecordDraft(draftKey);
       const a = await ensure(draft?.assignmentId ?? null);
-      const { doc } = recordToDoc(clips, brief ?? null, { text, seven: true });
+      const { doc } = recordToDoc(clips, brief ?? null, { text, seven: true, st: placed });
       const projectId = await saveProject({ companyId, creatorId, assignmentId: a.id, document: doc });
       // The clips were uploaded as they landed; a clip still local uploads now.
       for (const asset of doc.assets) {
@@ -299,6 +300,8 @@ export default function CaptureRoute() {
       onClose={() => router.back()}
       onNext={toEditor}
       onSubmit={submitSeven}
+      ensurePost={ensure}
+      companyId={companyId}
       onSent={() => router.dismissTo('/(creator)/(tabs)')}
       onClip={onClip}
     />

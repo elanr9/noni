@@ -12,7 +12,7 @@
 // post will show it. A timer counts in, a pinch zooms, the screen stays awake
 // while the camera is open, and any take can be watched back and deleted.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, Image, Modal, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, BackHandler, Image, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useNavigation } from 'expo-router';
 import { CameraView, type CameraType } from 'expo-camera';
 import { useKeepAwake } from 'expo-keep-awake';
@@ -23,9 +23,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 
 import { wordsSpokenBy } from '../../../Teleprompter';
-import type { Brief, GsMedia } from '../../../../lib/brief-library';
+import type { Brief, GsMedia, StText } from '../../../../lib/brief-library';
 import { MAX_BLOCKS, type MediaAsset } from '../../../../lib/edit-document';
-import { LONG_TEXT_SECONDS } from '../../../../lib/long-text';
+import { LONG_TEXT_SECONDS, longTextOverlay } from '../../../../lib/long-text';
 import { color, editor, motion } from '../../../../theme/v2';
 import { MediaFill } from '../../../admin/v2/newbrief/ClipFrame';
 import { MediaPickerSheet } from '../../../admin/v2/newbrief/MediaPickerSheet';
@@ -33,11 +33,14 @@ import { PermissionGate } from '../../../creator/studio/capture/PermissionGate';
 import { COUNTDOWN_OPTIONS, VIDEO_BITRATE, type CountdownSeconds } from '../../../creator/studio/capture/constants';
 import { useCapturePermissions } from '../../../creator/studio/capture/useCapturePermissions';
 import { useRecorder } from '../../../creator/studio/capture/useRecorder';
-import { Button, Icon, Press, tap, type IconName } from '../../../v2';
+import { Button, Icon, Press, Sheet, tap, type IconName } from '../../../v2';
 import { dialog } from '../../../v2/Dialog';
 import { toast } from '../../../v2/Toast';
-import { StTextView } from '../../../v2/StTextView';
+import { StTextBlock, StTextView } from '../../../v2/StTextView';
+import { CaptionCard } from '../CaptionCard';
 import { SentOverlay } from '../SentOverlay';
+import { StageItem } from '../slideshow/StageItem';
+import { MAX_SIZE, MIN_SIZE, TextMode } from '../slideshow/TextMode';
 import { ClipLoop, ClipReview } from './ClipReview';
 import { clipScreenTexts, clock, loadRecordDraft, recordDraftClearedSince, saveRecordDraft, type RecordClip, type RecordDraft, type RecordMode } from './model';
 
@@ -61,8 +64,11 @@ export interface RecordScreenProps {
   onClose: () => void;
   /** Hand the kept clips to the editor. */
   onNext: (clips: RecordClip[], draft: RecordDraft) => Promise<void> | void;
-  /** Long Text: submit straight away. Resolves once the server has it. */
-  onSubmit: (clips: RecordClip[], text: string) => Promise<void>;
+  /** Long Text: send from the caption sheet. `placed` is the text where the creator put it, null where Noni laid it out. Resolves once the server has it. */
+  onSubmit: (clips: RecordClip[], text: string, placed: StText | null) => Promise<void>;
+  /** Long Text: the post its caption is written for, made when the caption sheet opens. */
+  ensurePost?: (draftAssignmentId: string | null) => Promise<{ id: string; caption?: string | null }>;
+  companyId?: string | null;
   /** After the Sent moment. */
   onSent: () => void;
   /** Each kept clip, for the server side draft: the post it went to and where the upload landed. */
@@ -71,7 +77,7 @@ export interface RecordScreenProps {
   nextLabel?: string;
 }
 
-export function RecordScreen({ mode, brief, initialText = '', draftKey, initialClip = null, onClose, onNext, onSubmit, onSent, onClip, nextLabel }: RecordScreenProps) {
+export function RecordScreen({ mode, brief, initialText = '', draftKey, initialClip = null, onClose, onNext, onSubmit, ensurePost, companyId, onSent, onClip, nextLabel }: RecordScreenProps) {
   const insets = useSafeAreaInsets();
   const { width: W, height: SH } = useWindowDimensions();
   useKeepAwake();
@@ -90,6 +96,11 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
   const [gsPick, setGsPick] = useState(false);
   const [editText, setEditText] = useState(false);
   const [sent, setSent] = useState(false);
+  const [sendOpen, setSendOpen] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [post, setPost] = useState<{ id: string; caption?: string | null } | null>(null);
+  const [ltGuides, setLtGuides] = useState({ v: false, h: false });
+  const ltPinch = useRef(0);
   const [busy, setBusy] = useState(false);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [zoom, setZoom] = useState(0);
@@ -156,6 +167,8 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
   const gsMap = useMemo(() => draft?.gsMap ?? {}, [draft]);
   // The creator's own edit wins; until they make one it is their copy of the master.
   const myText = draft?.myTextSet ? draft.myText : draft?.myText || initialText;
+  // The Long Text on the camera: where the creator put it, or laid out to fit until they move, size or style it.
+  const ltText: StText | null = seven && (editText || /\S/.test(myText)) ? (draft?.lt ? { ...draft.lt, text: myText } : { ...longTextOverlay(myText), text: myText }) : null;
   const gIdx = guided ? ci : done.length;
   const curLine = guided ? (lines[ci] ?? null) : null;
   // A green clip the manager gave no background still lets the creator pick one.
@@ -164,6 +177,13 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
   const greenOn = !!curLine?.green || !!gsMap[gIdx];
   const timed = seven || gsCur?.kind === 'video';
   const limitS = seven ? LONG_TEXT_SECONDS : gsCur?.kind === 'video' ? gsCur.dur : 0;
+
+  /** A change to the Long Text. Typing alone keeps Noni's layout, so the size still follows the length; anything else pins it. */
+  const setLt = (next: StText) => {
+    const cur = ltText;
+    const styled = !!cur && (next.size !== cur.size || next.x !== cur.x || next.y !== cur.y || next.style !== cur.style || next.font !== cur.font || next.color !== cur.color || next.align !== cur.align || next.spans.length > 0);
+    update((d) => ({ ...d, myText: next.text, myTextSet: true, lt: d.lt || styled ? next : null }));
+  };
 
   const handleAsset = (asset: MediaAsset) => {
     const d = draftRef.current;
@@ -250,7 +270,8 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
   const allDone = guided ? lines.every((_, i) => !!done[i]) : kept.length > 0;
   const words = curLine?.text ? curLine.text.split(/\s+/).filter(Boolean) : [];
   const lit = rec ? wordsSpokenBy(liveMs, SAY_SPEED) : -1;
-  const screenTexts = clipScreenTexts(curLine, seven ? { text: myText, seven: true } : undefined);
+  // A Long Text is drawn by its own layer below, where it can be moved and typed on.
+  const screenTexts = seven ? [] : clipScreenTexts(curLine);
 
   const full = !guided && kept.length >= MAX_BLOCKS;
   const start = () => {
@@ -346,9 +367,9 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
           setEditText(true);
           return;
         }
-        await onSubmit(kept, myText);
-        setSent(true);
-        setTimeout(onSent, 1500);
+        // Watched back under its words; the caption is the last look before it goes.
+        setSendOpen(true);
+        if (!post && ensurePost) void ensurePost(draft.assignmentId).then(setPost).catch(() => undefined);
       } else {
         await onNext(kept, draft);
       }
@@ -356,6 +377,21 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
       toast.error(e instanceof Error ? `Could not continue. ${e.message}` : 'Could not continue', { label: 'Retry', onPress: () => void finishRef.current() });
     } finally {
       setBusy(false);
+    }
+  };
+  const send = async () => {
+    if (sending) return;
+    tap();
+    setSending(true);
+    try {
+      await onSubmit(kept, myText, draftRef.current?.lt ?? null);
+      setSendOpen(false);
+      setSent(true);
+      setTimeout(onSent, 1500);
+    } catch (e) {
+      toast.error(e instanceof Error ? `Could not send. ${e.message}` : 'Could not send. Try again.');
+    } finally {
+      setSending(false);
     }
   };
   const finishRef = useRef(finish);
@@ -462,6 +498,38 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
       <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 140, backgroundColor: editor.k20 }} />
       <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 260, backgroundColor: editor.k30 }} />
 
+      {/* The Long Text, in the frame that posts: tap to type on it, drag to move it, pinch to size it. */}
+      {ltText && !editText ? (
+        <View pointerEvents="box-none" style={{ position: 'absolute', left: frameLeft, top: 0, width: FW, height: FH }}>
+          <View pointerEvents="none" style={{ position: 'absolute', left: '50%', top: 0, bottom: 0, width: 1.5, marginLeft: -0.75, backgroundColor: editor.guide, opacity: ltGuides.v ? 1 : 0 }} />
+          <View pointerEvents="none" style={{ position: 'absolute', top: '50%', left: 0, right: 0, height: 1.5, marginTop: -0.75, backgroundColor: editor.guide, opacity: ltGuides.h ? 1 : 0 }} />
+          <StageItem
+            x={ltText.x}
+            y={ltText.y}
+            size={{ w: FW, h: FH }}
+            bin={false}
+            disabled={rec || saving || counting !== null}
+            onTap={() => setEditText(true)}
+            onMove={(at) => setLt({ ...ltText, ...at })}
+            onDrag={() => undefined}
+            onGuides={setLtGuides}
+            onOver={() => undefined}
+            onDrop={() => undefined}
+            onPinchStart={() => {
+              ltPinch.current = ltText.size;
+            }}
+            onPinch={(k) => {
+              const size = Math.round(Math.max(MIN_SIZE, Math.min(MAX_SIZE, ltPinch.current * k)));
+              if (ltPinch.current && size !== ltText.size) setLt({ ...ltText, size });
+            }}
+          >
+            <View style={{ paddingVertical: 6 }}>
+              <StTextBlock x={ltText} scale={FW / 300} width={(ltText.w / 100) * FW} />
+            </View>
+          </StageItem>
+        </View>
+      ) : null}
+
       {/* Header */}
       <View style={{ position: 'absolute', left: 8, right: 8, top: insets.top + 6, height: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Press
@@ -537,11 +605,11 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
           {brief.notes ? <Text numberOfLines={3} style={{ fontSize: 13, lineHeight: 18, color: editor.w75, marginTop: 4 }}>{brief.notes}</Text> : null}
         </View>
       ) : null}
-      {/* The words can be changed before the take as well as after it. */}
-      {seven && !rec && counting === null ? (
+      {/* With no words yet there is nothing on the picture to tap. */}
+      {seven && !ltText && !rec && counting === null ? (
         <Press onPress={() => setEditText(true)} style={{ position: 'absolute', alignSelf: 'center', bottom: Math.max(insets.bottom, 24) + 16 + 84 + 18 + 76, height: 32, paddingHorizontal: 14, borderRadius: 999, backgroundColor: editor.w92, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Icon name="edit" size={16} color={color.ink} />
-          <Text style={{ fontSize: 13, fontWeight: '700', color: color.ink }}>{/\S/.test(myText) ? 'Edit text' : 'Add text'}</Text>
+          <Text style={{ fontSize: 13, fontWeight: '700', color: color.ink }}>Add text</Text>
         </Press>
       ) : null}
       {!guided && brief && counting === null ? (
@@ -598,8 +666,8 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
           <View style={{ flex: 1, alignItems: 'center' }}>
             <Press disabled={rec || !allDone || busy} onPress={() => void finish()} style={{ height: 52, paddingLeft: 20, paddingRight: 18, borderRadius: 999, backgroundColor: seven ? color.blue : editor.white, flexDirection: 'row', alignItems: 'center', gap: 4, opacity: rec || !allDone ? 0 : busy ? 0.6 : 1 }}>
               {busy ? <ActivityIndicator size="small" color={seven ? editor.white : color.ink} style={{ marginRight: 4 }} /> : null}
-              <Text style={{ fontSize: 15, fontWeight: '700', color: seven ? editor.white : color.ink }}>{busy ? (seven ? 'Sending' : 'Opening') : seven ? 'Submit' : (nextLabel ?? 'Next')}</Text>
-              {!busy ? <Icon name={seven ? 'arrow_upward' : 'arrow_forward'} size={20} weight={700} color={seven ? editor.white : color.ink} /> : null}
+              <Text style={{ fontSize: 15, fontWeight: '700', color: seven ? editor.white : color.ink }}>{busy ? 'Opening' : seven ? 'Next' : (nextLabel ?? 'Next')}</Text>
+              {!busy ? <Icon name="arrow_forward" size={20} weight={700} color={seven ? editor.white : color.ink} /> : null}
             </Press>
           </View>
         </View>
@@ -619,14 +687,21 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
         </>
       ) : null}
 
-      <Modal visible={editText} transparent animationType="fade" onRequestClose={() => setEditText(false)}>
-        <Press scaleTo={1} haptic={false} onPress={() => setEditText(false)} style={{ flex: 1, backgroundColor: editor.k75, justifyContent: 'flex-end', paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 24) + 16 }}>
-          <View style={{ backgroundColor: editor.white, borderRadius: 20, padding: 12, gap: 10 }} onStartShouldSetResponder={() => true}>
-            <TextInput autoFocus multiline value={myText} onChangeText={(v) => update((d) => ({ ...d, myText: v, myTextSet: true }))} style={{ minHeight: 88, backgroundColor: color.grey1, borderRadius: 14, fontSize: 16, lineHeight: 22, fontWeight: '600', color: color.ink, paddingHorizontal: 14, paddingVertical: 12, textAlign: 'center', textAlignVertical: 'top' }} />
-            <Button label="Done" onPress={() => setEditText(false)} />
+      {seven && editText && ltText ? <TextMode t={ltText} frameW={FW} onChange={setLt} onDone={() => setEditText(false)} /> : null}
+      <Sheet
+        open={sendOpen}
+        onClose={() => (sending ? undefined : setSendOpen(false))}
+        title={sending ? 'Sending' : 'Send for review'}
+        footer={<Button icon="send" label={sending ? 'Sending' : 'Send'} disabled={sending} onPress={() => void send()} />}
+      >
+        {post && companyId ? (
+          <CaptionCard assignmentId={post.id} companyId={companyId} caption={post.caption} onChange={(v) => setPost((cur) => (cur ? { ...cur, caption: v || null } : cur))} editable={!sending} auto hints={() => ({ onScreen: [myText] })} />
+        ) : ensurePost ? (
+          <View style={{ height: 96, alignItems: 'center', justifyContent: 'center' }}>
+            <ActivityIndicator color={color.grey4} />
           </View>
-        </Press>
-      </Modal>
+        ) : null}
+      </Sheet>
 
       <MediaPickerSheet open={gsPick} onClose={() => setGsPick(false)} onPick={(m) => { update((d) => ({ ...d, gsMap: { ...d.gsMap, [gIdx]: m } })); setGsPick(false); tap(); }} />
       {review?.asset.localUri ? (
