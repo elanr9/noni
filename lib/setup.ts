@@ -1,5 +1,6 @@
 import { loadBankSetup } from './payouts-api';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { Image } from 'react-native';
 
 import { create } from 'zustand';
 
@@ -209,6 +210,13 @@ type SetupSnapshot = {
 
 const campaignCache = new Map<string, CampaignSetup>();
 
+const submitCache = new Map<string, { account: CreatorAccount | null; social: SocialConnectStatus }>();
+
+/** The accounts and their connection as the path last read them, so the upload step draws at once. */
+export function lastSubmitData(companyId: string, creatorId: string): { account: CreatorAccount | null; social: SocialConnectStatus } | null {
+  return submitCache.get(`${companyId}:${creatorId}`) ?? null;
+}
+
 let snapshot: SetupSnapshot = {
   creatorId: null,
   companyId: null,
@@ -247,6 +255,14 @@ export async function loadSetupState(companyId: string, creatorId: string): Prom
     loadWarmupEnd(companyId, creatorId),
     loadFeedCount(companyId),
   ]);
+  // The upload step opens on what was just read here, with the profile photos already fetched.
+  if (social) {
+    submitCache.set(`${companyId}:${creatorId}`, { account, social });
+    for (const key of ['tiktok', 'instagram'] as const) {
+      const avatar = parseSocialAccount(social.social_accounts?.[key]).avatar;
+      if (avatar) void Image.prefetch(avatar).catch(() => false);
+    }
+  }
   // A read that failed keeps what this campaign last said, so a step never flips back on a bad connection.
   const known = campaign ?? (campaignCache.get(`${companyId}:${creatorId}`) ?? NO_CAMPAIGN_SETUP);
   if (campaign) campaignCache.set(`${companyId}:${creatorId}`, campaign);

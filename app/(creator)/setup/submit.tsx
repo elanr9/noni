@@ -11,6 +11,7 @@ import { startAccountSubmission } from '../../../lib/account-submission';
 import { getSocialConnectStatus, type SocialConnectStatus } from '../../../lib/admin-api';
 import { useAuth } from '../../../lib/auth';
 import { getCreatorAccount, type CreatorAccount } from '../../../lib/creator-accounts-api';
+import { lastSubmitData } from '../../../lib/setup';
 import { formatHandle, parseSocialAccount } from '../../../lib/social-accounts';
 
 type Key = SubmitAccount['key'];
@@ -24,16 +25,19 @@ const KEYS: Key[] = ['tiktok', 'instagram'];
 export default function SubmitScreen() {
   const router = useRouter();
   const { profile } = useAuth();
-  const [account, setAccount] = useState<CreatorAccount | null>(null);
-  const [social, setSocial] = useState<SocialConnectStatus | null>(null);
-  const [loading, setLoading] = useState(true);
+  // What the path just read for this campaign: the page opens drawn, then reads again behind it.
+  const [known] = useState(() => (profile ? lastSubmitData(profile.active_company_id, profile.id) : null));
+  const [account, setAccount] = useState<CreatorAccount | null>(known?.account ?? null);
+  const [social, setSocial] = useState<SocialConnectStatus | null>(known?.social ?? null);
+  const [loading, setLoading] = useState(known === null);
   const [sent, setSent] = useState(false);
   const [picked, setPicked] = useState<Partial<Record<Key, { uri: string; mimeType: string }>>>({});
 
   const load = useCallback(async () => {
     if (!profile) return;
-    const [row, status] = await Promise.all([getCreatorAccount(profile.active_company_id, profile.id).catch(() => null), getSocialConnectStatus().catch(() => null)]);
-    setAccount(row);
+    // A failed read keeps what is already on screen.
+    const [row, status] = await Promise.all([getCreatorAccount(profile.active_company_id, profile.id).catch(() => undefined), getSocialConnectStatus().catch(() => null)]);
+    if (row !== undefined) setAccount(row);
     if (status) setSocial(status);
     setLoading(false);
   }, [profile]);
