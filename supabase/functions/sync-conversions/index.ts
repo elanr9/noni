@@ -531,12 +531,13 @@ async function syncSignups(companyId: string): Promise<'synced' | 'off'> {
   const admin = adminClient();
   const { data: source, error } = await admin
     .from('company_signup_sources')
-    .select('project_ref')
+    .select('project_ref, sync_paused')
     .eq('company_id', companyId)
     .maybeSingle();
   if (error) throw error;
   const ref = source?.project_ref as string | null | undefined;
-  if (!ref) return 'off';
+  // Paused: the connection stays, the pull is skipped and signup_daily is kept.
+  if (!ref || source?.sync_paused) return 'off';
 
   try {
     const accessToken = await supabaseAccessToken(companyId);
