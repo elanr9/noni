@@ -52,7 +52,8 @@ function Bar({ value }: { value: number }) {
 export function SendSheet({ open, onClose, nameable, name, onName, phase, uploaded, total, failed, error, onSend, onRetryUploads, onStop, slow = false, caption }: SendSheetProps) {
   const busy = phase !== 'idle';
   const uploading = phase === 'uploading';
-  const nameOk = !nameable || name.trim().length > 0;
+  // A name is offered, never demanded: TikTok and Instagram ask for none.
+  const nameOk = true;
   // Dismissing while clips upload stops the wait; a save or send in flight can only be put away once it is slow.
   const dismiss = () => {
     if (!busy) onClose();

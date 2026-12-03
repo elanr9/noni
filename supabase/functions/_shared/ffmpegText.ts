@@ -231,8 +231,9 @@ export function buildDrawtextChain(params: {
     const stroke = line.stroke
       ? `:borderw=${Math.max(1, Math.round(line.fontPx * OVERLAY_TEXT_SPEC.condensed.strokeRatio))}:bordercolor=${drawtextColor(line.stroke)}`
       : '';
-    const start = line.startMs / 1000;
-    const end = (line.startMs + line.durationMs) / 1000;
+    // To the centisecond, the way the bubble shapes are timed (assTime), so a bubble and its letters land on the same frame.
+    const start = Math.round(line.startMs / 10) / 100;
+    const end = Math.round((line.startMs + line.durationMs) / 10) / 100;
     return (
       `drawtext=fontfile=${fontPlaceholder}:${source}:fontsize=${px(line.fontPx)}` +
       `:fontcolor=${drawtextColor(line.fill)}${stroke}` +

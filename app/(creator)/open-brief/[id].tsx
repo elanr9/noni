@@ -27,7 +27,7 @@ export default function OpenBrief() {
       router.replace('/(creator)/briefs');
       return;
     }
-    if (brief.kind === 'Guided' && brief.type === 'Slideshow') router.replace({ pathname: '/(creator)/slides/[id]', params: { id: brief.id } });
+    if (brief.type === 'Slideshow') router.replace({ pathname: '/(creator)/slides/[id]', params: { id: brief.id } });
     else if (brief.kind === 'Guided') router.replace({ pathname: '/(creator)/capture', params: { mode: 'guided', id: brief.id } });
     else router.replace({ pathname: '/(creator)/outline/[id]', params: { id: brief.id } });
   }, [id, loaded, brief, router]);

@@ -14,17 +14,11 @@ import {
 } from '../../../../lib/overlay-boxes';
 import { OverlayTextBox, overlayMinWrapWidth, overlayWrapWidth } from '../../../ui/OverlayTextBox';
 import { useWidthDrag, type WidthDrag } from '../../slides/GestureItem';
-import {
-  applyGesture,
-  beginGesture,
-  confirmDeleteOverlay,
-  endGesture,
-  selectOverlay,
-} from './overlay-actions';
+import { applyGesture, beginGesture, dropOverlay, endGesture, selectOverlay } from './overlay-actions';
 import { useOverlayUi } from './overlay-ui-store';
 import { useStageGesture } from './useStageGesture';
 import { WidthHandles } from './WidthHandles';
-import { color, editor } from '../../../../theme/v2';
+import { color } from '../../../../theme/v2';
 
 const HIT_SLOP = 14;
 
@@ -61,7 +55,7 @@ export const TextOverlayItem = memo(function TextOverlayItem(props: TextOverlayI
     },
   };
 
-  const { gesture, itemStyle, guideStyle, dragOutlineStyle } = useStageGesture({
+  const { gesture, itemStyle } = useStageGesture({
     x: overlay.x,
     y: overlay.y,
     size: overlay.size,
@@ -76,12 +70,11 @@ export const TextOverlayItem = memo(function TextOverlayItem(props: TextOverlayI
       if (selected) useOverlayUi.getState().openEditor(overlay.id);
       else selectOverlay(overlay.id);
     },
-    onLongPress: () => confirmDeleteOverlay(overlay.id, 'this text'),
+    onDrop: () => dropOverlay(overlay.id),
   });
 
   return (
     <View style={[StyleSheet.absoluteFill, styles.layer]} pointerEvents="box-none">
-      <Animated.View style={[styles.guide, guideStyle]} pointerEvents="none" />
       <GestureDetector gesture={gesture}>
         <Animated.View
           hitSlop={HIT_SLOP}
@@ -105,7 +98,6 @@ export const TextOverlayItem = memo(function TextOverlayItem(props: TextOverlayI
           </View>
           <WidthHandles visible={selected} drag={widthDrag} />
           {selected ? <View style={styles.selectedOutline} pointerEvents="none" /> : null}
-          <Animated.View pointerEvents="none" style={[styles.dragOutline, dragOutlineStyle]} />
         </Animated.View>
       </GestureDetector>
     </View>
@@ -117,34 +109,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  guide: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    left: '50%',
-    width: 1,
-    marginLeft: -0.5,
-    backgroundColor: editor.w45,
-  },
   selectedOutline: {
     position: 'absolute',
-    top: -6,
-    bottom: -6,
-    left: -6,
-    right: -6,
-    borderRadius: 14,
+    top: -7,
+    bottom: -7,
+    left: -9,
+    right: -9,
+    borderRadius: 10,
     borderWidth: 1.5,
     borderColor: color.white,
-  },
-  dragOutline: {
-    position: 'absolute',
-    top: -6,
-    bottom: -6,
-    left: -6,
-    right: -6,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: editor.w75,
-    borderStyle: 'dashed',
   },
 });

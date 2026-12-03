@@ -411,9 +411,9 @@ function trimOverlaps(lines: SubtitleLine[]): SubtitleLine[] {
   for (let i = 0; i < lines.length - 1; i++) {
     const current = lines[i];
     const next = lines[i + 1];
-    if (current.start_ms + current.duration_ms > next.start_ms) {
-      current.duration_ms = Math.max(0, next.start_ms - current.start_ms);
-    }
+    const gap = next.start_ms - (current.start_ms + current.duration_ms);
+    // Overlaps are cut, and a line holds until the next one in running speech so captions never blink off between two lines.
+    if (gap < SUBTITLE_PAUSE_BREAK_MS) current.duration_ms = Math.max(0, next.start_ms - current.start_ms);
   }
   return lines;
 }

@@ -1154,7 +1154,9 @@ async function resolveCues(params: {
 
 export const VIDEO_CODEC =
   '-c:v h264_nvenc -preset p6 -rc vbr -cq 19 -b:v 0 -maxrate 16M -bufsize 32M -profile:v high -pix_fmt yuv420p -movflags +faststart';
-export const AUDIO_CODEC = '-c:a aac -b:a 128k';
+// 48 kHz stereo, pinned: loudnorm works at 192 kHz inside and hands back 96 kHz, which Instagram's 48 kHz limit
+// rejects and the posting service then re-encodes the whole file to fix.
+export const AUDIO_CODEC = '-c:a aac -b:a 192k -ar 48000 -ac 2';
 export function conformFilter(width: number, height: number): string {
   return `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1`;
 }
@@ -1199,7 +1201,7 @@ async function normalizeClipPass(params: {
 }
 
 export const AUDIO_CONFORM = 'aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo';
-export const LOUDNORM = 'loudnorm=I=-16:TP=-1.5:LRA=11';
+export const LOUDNORM = 'loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000';
 
 // One job: every keep range of every clip is trimmed and conformed (fps 30,
 // 1080x1920, 48k stereo) inside the graph, concat joins the pieces in order,

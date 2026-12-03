@@ -27,7 +27,7 @@ import { Button, Icon, Press, tap } from '../../../v2';
 import { toast } from '../../../v2/Toast';
 import { StTextView } from '../../../v2/StTextView';
 import { SentOverlay } from '../SentOverlay';
-import { clipScreenTexts, clock, loadRecordDraft, saveRecordDraft, type RecordClip, type RecordDraft, type RecordMode } from './model';
+import { clipScreenTexts, clock, loadRecordDraft, recordDraftClearedSince, saveRecordDraft, type RecordClip, type RecordDraft, type RecordMode } from './model';
 
 /** The Say this card lights 2.6 words a second. */
 const SAY_SPEED = 0.65;
@@ -99,6 +99,7 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
    * between two renders (or after the screen is gone) is built on the latest
    * draft and written to the phone straight away, never on a stale copy.
    */
+  const [openedAt] = useState(() => Date.now());
   const update = useCallback(
     (fn: (d: RecordDraft) => RecordDraft) => {
       const d = draftRef.current;
@@ -106,10 +107,11 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
       const next = fn(d);
       if (next === d) return;
       draftRef.current = next;
-      saveRecordDraft(draftKey, next);
+      // Next or Submit cleared this draft: a clip upload landing afterwards must not write it back.
+      if (!recordDraftClearedSince(draftKey, openedAt)) saveRecordDraft(draftKey, next);
       setDraft(next);
     },
-    [draftKey],
+    [draftKey, openedAt],
   );
 
   const ci = draft?.ci ?? 0;
@@ -119,7 +121,8 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
   const myText = draft?.myText || initialText;
   const gIdx = guided ? ci : done.length;
   const curLine = guided ? (lines[ci] ?? null) : null;
-  const ownGs = !guided || (brief?.type === 'Greenscreen' && !curLine?.green);
+  // A green clip the manager gave no background still lets the creator pick one.
+  const ownGs = !guided || (brief?.type === 'Greenscreen' && !curLine?.gs);
   const gsCur: GsMedia | null = curLine?.green ? (curLine.gs ?? null) : (gsMap[gIdx] ?? null);
   const greenOn = !!curLine?.green || !!gsMap[gIdx];
   const timed = seven || gsCur?.kind === 'video';

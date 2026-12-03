@@ -15,13 +15,14 @@ import {
 } from 'react-native';
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
+import * as WebBrowser from 'expo-web-browser';
 import Animated, { Easing, FadeIn, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { GoogleMark } from '../../components/ui/GoogleMark';
 import { LanguagePicker } from '../../components/marketplace/LanguagePicker';
 import { BubbleMark, Wordmark } from '../../components/ui/Wordmark';
-import { Button, Icon, Press } from '../../components/v2';
+import { Button, Icon, Press, type IconName } from '../../components/v2';
 import {
   ASK_NAME,
   INTRO_LINES,
@@ -39,6 +40,7 @@ import {
   type ChatProgress,
   type ChatSlot,
 } from '../../lib/apply-chat';
+import { LEAD_ASKS, LEAD_DONE, KIND_ANSWER, askKind, finishLead, markLeadBooked, saveLeadAnswer } from '../../lib/company-lead';
 import { useAuth } from '../../lib/auth';
 import { hasNoniAccount, routeAfterSignIn, signInWithGoogle } from '../../lib/auth-session';
 import { languageLabel, MAX_LANGUAGES } from '../../lib/marketplace';
@@ -46,17 +48,30 @@ import { color, motion, radius } from '../../theme/v2';
 import { dialog } from '../../components/v2/Dialog';
 
 /**
- * Get Started: a creator makes their profile in a chat with Noni, inside the
- * app. Noni writes its hello and asks their name, then the same questions as
- * the website (edge function apply-chat), all before there is an account.
- * Signing in with Google is the very last step: it saves the answers, makes
- * their account and the Campaigns tab opens. Companies never start here; they
- * are invited after a call.
+ * Get Started, the same conversation as the website's. Noni writes its hello
+ * and asks their name, then company or creator.
+ * - Creator: their profile, in a chat with Noni (edge function apply-chat),
+ *   all before there is an account. Signing in with Google is the very last
+ *   step: it saves the answers, makes their account and the app opens.
+ * - Company: work email, company, website and role, saved as a lead (edge
+ *   function company-lead), then a call with the founders. No account is
+ *   made: ops invites the company after the call. Someone who signed in at
+ *   the login screen is signed out again at the end.
  */
-/** closed: Noni ended the chat (a country it cannot pay in). Nothing to answer, only the way back. */
-type Phase = 'loading' | 'name' | 'google' | 'chat' | 'done' | 'closed';
+/**
+ * kind: company or creator. lead: the company questions. call: the booking button. booked: the end of the company side.
+ * closed: Noni ended the chat (a country it cannot pay in). Nothing to answer, only the way back.
+ */
+type Phase = 'loading' | 'name' | 'kind' | 'lead' | 'call' | 'booked' | 'google' | 'chat' | 'done' | 'closed';
 /** Noni's line while it is being written: what has arrived so far, and whether more is coming. */
 type Typing = { text: string; streaming: boolean; slot: string };
+
+const BOOKING_URL = 'https://www.usenoni.app/call';
+const BOOKED_RETURN = 'noni://call-booked';
+const KIND_OPTIONS: { value: 'company' | 'creator'; label: string; icon: IconName }[] = [
+  { value: 'company', label: KIND_ANSWER.company, icon: 'storefront' },
+  { value: 'creator', label: KIND_ANSWER.creator, icon: 'videocam' },
+];
 
 const AGE_MIN = 18;
 const AGE_MAX = 65;
@@ -168,9 +183,10 @@ function MyLine({ text }: { text: string }) {
 }
 
 /** An answer to tap. Picked, it fills with blue; nothing is outlined on or off. `small` is for a long list, so all of it fits without scrolling. */
-function OptionChip({ label, on, small, onPress }: { label: string; on: boolean; small?: boolean; onPress: () => void }) {
+function OptionChip({ label, on, small, icon, onPress }: { label: string; on: boolean; small?: boolean; icon?: IconName; onPress: () => void }) {
   return (
-    <Press accessibilityRole="button" accessibilityState={{ selected: on }} onPress={onPress} style={{ height: small ? 38 : 44, paddingHorizontal: small ? 14 : 17, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? color.blue : color.grey1 }}>
+    <Press accessibilityRole="button" accessibilityState={{ selected: on }} onPress={onPress} style={{ height: small ? 38 : 44, paddingHorizontal: small ? 14 : 17, borderRadius: radius.pill, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? color.blue : color.grey1 }}>
+      {icon ? <Icon name={icon} size={19} color={on ? color.white : color.ink} /> : null}
       <Text style={{ fontSize: small ? 15 : 16, fontWeight: '600', color: on ? color.white : color.ink }}>{label}</Text>
     </Press>
   );

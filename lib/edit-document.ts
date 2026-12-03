@@ -159,7 +159,7 @@ export const DEFAULT_IMAGE_CLIP_MS = 3000;
 export const DEFAULT_OVERLAY_MS = 3000;
 /** A new overlay with less room than this before the end starts earlier instead. */
 export const MIN_NEW_OVERLAY_MS = 1000;
-export const DEFAULT_SUBTITLE_Y = 0.78;
+export const DEFAULT_SUBTITLE_Y = 0.7;
 export const DEFAULT_GAIN = 2;
 
 let nextId = 0;
@@ -334,7 +334,7 @@ export function duplicateBlock(doc: VideoDocument, blockId: string): VideoDocume
     layout: source.layout,
     cells: source.cells.map((c) => ({ ...c, id: newId('c'), crop: c.crop ? { ...c.crop } : null })),
   };
-  return insertBlock(doc, copy, index + 1);
+  return rippleOverlays(doc, insertBlock(doc, copy, index + 1));
 }
 
 export function updateCell(
@@ -480,10 +480,16 @@ export function trimCell(
       ? { outMs: cell.outMs + sourceDelta }
       : picture
         ? { inMs: 0, outMs: cell.outMs - cell.inMs - sourceDelta }
-        : { inMs: cell.inMs + sourceDelta };
+        : { inMs: Math.min(cell.inMs + sourceDelta, cell.outMs - MIN_CLIP_MS * cell.speed) };
   const next = updateCell(doc, blockId, cellIndex, patch);
   const now = next.blocks.find((b) => b.id === blockId)?.cells[cellIndex];
   if (now && now.inMs === cell.inMs && now.outMs === cell.outMs) return doc;
+  if (now && picture && edge === 'in') {
+    // A picture is renumbered from 0 after a left trim: say the old cell in the new numbers so overlays keep their place.
+    const cut = cell.outMs - cell.inMs - (now.outMs - now.inMs);
+    const was = { ...doc, blocks: doc.blocks.map((b) => (b.id !== blockId ? b : { ...b, cells: b.cells.map((c, i) => (i === cellIndex ? { ...c, inMs: -cut, outMs: now.outMs } : c)) })) };
+    return rippleOverlays(was, next);
+  }
   return rippleOverlays(doc, next);
 }
 
@@ -501,6 +507,12 @@ export function rippleOverlays(before: VideoDocument, after: VideoDocument): Vid
   const now = new Map(blockRanges(after).map((r) => [r.block.id, r]));
 
   /** Where an old output time lands now. An end is the last instant of its block, not the first of the next. */
+  const wasTotal = documentDurationMs(before);
+  /** The surviving clip an old time sat on, or null. */
+  const clipOf = (t: number, end: boolean): string | null => {
+    const r = was.find((x) => (end ? t > x.startMs && t <= x.endMs : t >= x.startMs && t < x.endMs));
+    return r && now.has(r.block.id) ? r.block.id : null;
+  };
   const retime = (t: number, end: boolean): number => {
     const index = was.findIndex((r) => (end ? t > r.startMs && t <= r.endMs : t >= r.startMs && t < r.endMs));
     if (index < 0) return t <= 0 ? 0 : total;
@@ -527,8 +539,16 @@ export function rippleOverlays(before: VideoDocument, after: VideoDocument): Vid
   for (const o of after.overlays) {
     let startMs = retime(o.startMs, false);
     let endMs = retime(o.endMs, true);
-    // A reorder can put the end's clip before the start's: keep the length from the start.
-    if (endMs < startMs) endMs = Math.min(total, startMs + (o.endMs - o.startMs));
+    if (wasTotal > 0 && o.startMs <= 0 && o.endMs >= wasTotal) {
+      // Over the whole video before: over the whole video after.
+      startMs = 0;
+      endMs = total;
+    } else if (endMs <= startMs && clipOf(o.startMs, false) !== null && clipOf(o.endMs, true) !== null && clipOf(o.startMs, false) !== clipOf(o.endMs, true)) {
+      // A reorder put the end's clip before the start's: keep the length, pulled back from the end of the video.
+      const length = Math.min(total, o.endMs - o.startMs);
+      startMs = Math.min(startMs, total - length);
+      endMs = startMs + length;
+    }
     if (endMs - startMs < MIN_OVERLAY_MS) {
       // Nothing of its clip is left under it.
       if (endMs - startMs <= 0 || o.endMs - o.startMs >= MIN_OVERLAY_MS) {
@@ -774,6 +794,8 @@ function parseOverlay(raw: unknown, assets: Map<string, MediaAsset>): Overlay | 
   const startMs = num(raw.startMs, 0);
   const endMs = num(raw.endMs, startMs + DEFAULT_OVERLAY_MS);
   const enter = parseEnter(raw.enter);
+  // A draft saved while a new text was still empty: there is nothing to show.
+  if (raw.kind !== 'image' && typeof raw.text === 'string' && raw.text.trim() === '') return null;
   if (raw.kind === 'image') {
     const id = str(raw.id);
     const assetId = str(raw.assetId);

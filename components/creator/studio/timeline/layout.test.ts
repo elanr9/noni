@@ -302,9 +302,9 @@ describe('reorder tiles', () => {
     }
   });
 
-  it('a short row is centred, a long one puts the held tile under the finger', () => {
-    const short = tileRowStart(3, 1, 40, 390);
-    expect(short).toBe((390 - (3 * TILE_PITCH - (TILE_PITCH - TILE_W))) / 2);
+  it('the held tile sits under the finger, so a hold with no drag lands on its own slot', () => {
+    const short = tileRowStart(3, 0, 300, 390);
+    expect(reorderSlot(300, short, 3)).toBe(0);
     const long = tileRowStart(20, 12, 200, 390);
     expect(long + 12 * TILE_PITCH + TILE_W / 2).toBe(200);
   });

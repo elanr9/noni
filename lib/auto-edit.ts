@@ -882,7 +882,8 @@ export function logEditPlanDelta(assignmentId: string, doc: VideoDocument): void
 
 export type CaptionLine = { text: string; startMs: number; endMs: number };
 
-const CAPTION_MAX_CHARS = 32;
+/** Longest caption chunk, the render's SUBTITLE_MAX_CHARS (renderTimeline.ts). */
+const CAPTION_MAX_CHARS = 48;
 const CAPTION_PAUSE_MS = 600;
 const CAPTION_MIN_MS = 600;
 
@@ -900,7 +901,9 @@ export function outputWords(doc: VideoDocument): Word[] {
       if (!list) continue;
       const end = cell.inMs + blockMs * cell.speed;
       for (const [w, s, e] of list) {
-        if (e <= cell.inMs || s >= end) continue;
+        // A word belongs to the side of a cut its middle is on (the render's rule), so a split never shows it twice.
+        const mid = (s + e) / 2;
+        if (mid < cell.inMs || mid >= end) continue;
         out.push({ w, s: Math.round(cursor + Math.max(0, (s - cell.inMs) / cell.speed)), e: Math.round(cursor + Math.min(blockMs, (e - cell.inMs) / cell.speed)) });
       }
     }
@@ -930,7 +933,8 @@ export function captionLines(words: Word[]): CaptionLine[] {
     if (/[.?!]["')\]]*$/.test(word.w)) flush();
   }
   flush();
-  for (let i = 0; i < lines.length - 1; i++) lines[i].endMs = Math.min(lines[i].endMs, lines[i + 1].startMs);
+  // Overlaps are cut, and a line holds until the next one in running speech so captions never blink off between two lines.
+  for (let i = 0; i < lines.length - 1; i++) if (lines[i + 1].startMs - lines[i].endMs < CAPTION_PAUSE_MS) lines[i].endMs = lines[i + 1].startMs;
   return lines;
 }
 

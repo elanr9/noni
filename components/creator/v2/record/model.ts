@@ -3,7 +3,7 @@
 // Server drafts (recording_drafts) carry the same clips once uploaded.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { clipTexts, stText, type Brief, type BriefClip, type GsMedia, type StText } from '../../../../lib/brief-library';
+import { clipTexts, type Brief, type BriefClip, type GsMedia, type StText } from '../../../../lib/brief-library';
 import { emptyVideoDocument, type Block, type MediaAsset, type Overlay, type VideoDocument } from '../../../../lib/edit-document';
 import { toTextOverlay } from '../../../../lib/brief-template-doc';
 import { longTextOverlay, longTextPreview } from '../../../../lib/long-text';
@@ -44,8 +44,25 @@ export function saveRecordDraft(key: string, d: RecordDraft): void {
   AsyncStorage.setItem(KEY(key), JSON.stringify(d)).catch(() => undefined);
 }
 
+/** When each draft was last cleared, so a camera that was open before then stops writing to it. */
+const clearedAt = new Map<string, number>();
+
 export function clearRecordDraft(key: string): void {
+  clearedAt.set(key, Date.now());
   AsyncStorage.removeItem(KEY(key)).catch(() => undefined);
+}
+
+/**
+ * True when the draft was cleared after `since`. A clip upload that finishes after Next or Submit would otherwise
+ * write the draft back, and the next recording would open on the old clips and send them again as a new post.
+ */
+export function recordDraftClearedSince(key: string, since: number): boolean {
+  return (clearedAt.get(key) ?? 0) >= since;
+}
+
+/** A from scratch recording is one draft per person per company, never shared across companies on one phone. */
+export function freeDraftKey(companyId: string, creatorId: string): string {
+  return `free:${companyId}:${creatorId}`;
 }
 
 /** "0:06" from seconds. */
@@ -57,9 +74,10 @@ export function clock(s: number): string {
 export function clipScreenTexts(c: BriefClip | null, override?: { text: string; seven: boolean }): StText[] {
   if (override && override.seven) return override.text.trim() ? [longTextPreview(override.text)] : [];
   if (!c) return [];
-  const own = clipTexts(c);
-  if (own.length) return own;
-  return c.onScreen ? [stText(c.onScreen, { x: 50, y: 26, w: 90, size: 22, style: 'outline' })] : [];
+  // The clip's own text document is the whole answer, empty included: a manager who removed every text gets none.
+  // Without one, only the on-screen line shows. The script is for saying, never for putting on screen.
+  if (c.doc) return c.doc.texts.length ? clipTexts(c) : [];
+  return c.onScreen ? clipTexts(c) : [];
 }
 
 /** Something <Image> or the native player can open. */
@@ -140,7 +158,9 @@ export function postDraftKey(assignmentId: string): string {
  * brief or per post key), the editor hand-off and the slideshow draft.
  */
 export async function forgetPostDrafts(assignmentId: string, libraryBriefId: string | null): Promise<void> {
-  const keys = ['free', postDraftKey(assignmentId), ...(libraryBriefId ? [`brief:${libraryBriefId}`] : [])];
+  const all = await AsyncStorage.getAllKeys().catch(() => [] as readonly string[]);
+  const free = all.filter((k) => k.startsWith(KEY('free:'))).map((k) => k.slice(KEY('').length));
+  const keys = ['free', ...free, postDraftKey(assignmentId), ...(libraryBriefId ? [`brief:${libraryBriefId}`] : [])];
   await Promise.all(
     keys.map(async (k) => {
       const d = await loadRecordDraft(k);

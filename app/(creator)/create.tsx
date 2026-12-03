@@ -34,6 +34,9 @@ async function pickVideos(): Promise<PickResult> {
   const result = await ImagePicker.launchImageLibraryAsync({
     mediaTypes: ['videos'],
     quality: 1,
+    // The phone hands over 1080p H.264 instead of the untouched original: an iPhone's 4K HDR HEVC file reaches the
+    // render as 10 bit HDR it cannot tone map, and posts washed out.
+    videoExportPreset: ImagePicker.VideoExportPreset.H264_1920x1080,
     allowsMultipleSelection: true,
     selectionLimit: MAX_PICK,
     orderedSelection: true,
@@ -129,6 +132,7 @@ export default function CreateRoute() {
         }
         router.back();
         if (choice === 'record') router.push({ pathname: '/(creator)/capture', params: { mode: 'free' } });
+        else if (choice === 'slides') router.push({ pathname: '/(creator)/slides/[id]', params: { id: 'new' } });
         else router.push('/(creator)/briefs');
       }}
     />

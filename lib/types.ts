@@ -100,7 +100,7 @@ export type Database = {
           confidence: number
           created_at: string
           evidence_count: number
-          examples: Json
+          examples: NonNullable<Json>
           id: string
           insight: string
           source_diff_ids: string[]
@@ -114,7 +114,7 @@ export type Database = {
           confidence?: number
           created_at?: string
           evidence_count?: number
-          examples?: Json
+          examples?: NonNullable<Json>
           id?: string
           insight: string
           source_diff_ids?: string[]
@@ -127,7 +127,7 @@ export type Database = {
           confidence?: number
           created_at?: string
           evidence_count?: number
-          examples?: Json
+          examples?: NonNullable<Json>
           id?: string
           insight?: string
           source_diff_ids?: string[]
@@ -208,8 +208,8 @@ export type Database = {
       }
       applications: {
         Row: {
-          answers: Json
-          chat: Json
+          answers: NonNullable<Json>
+          chat: NonNullable<Json>
           company_id: string | null
           created_at: string
           decided_at: string | null
@@ -227,8 +227,8 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
-          answers?: Json
-          chat?: Json
+          answers?: NonNullable<Json>
+          chat?: NonNullable<Json>
           company_id?: string | null
           created_at?: string
           decided_at?: string | null
@@ -245,8 +245,8 @@ export type Database = {
           user_id?: string | null
         }
         Update: {
-          answers?: Json
-          chat?: Json
+          answers?: NonNullable<Json>
+          chat?: NonNullable<Json>
           company_id?: string | null
           created_at?: string
           decided_at?: string | null
@@ -731,7 +731,7 @@ export type Database = {
           resolution: string | null
           resolved_at: string | null
           resolved_by: string | null
-          values: Json
+          values: NonNullable<Json>
         }
         ComputedFields: never
         Insert: {
@@ -745,7 +745,7 @@ export type Database = {
           resolution?: string | null
           resolved_at?: string | null
           resolved_by?: string | null
-          values?: Json
+          values?: NonNullable<Json>
         }
         Update: {
           company_id?: string
@@ -758,7 +758,7 @@ export type Database = {
           resolution?: string | null
           resolved_at?: string | null
           resolved_by?: string | null
-          values?: Json
+          values?: NonNullable<Json>
         }
         Relationships: [
           {
@@ -792,7 +792,7 @@ export type Database = {
           confirmed_at: string | null
           confirmed_by: string | null
           created_at: string
-          data: Json
+          data: NonNullable<Json>
           embedding: string | null
           entity_type: string
           extracted_by: string
@@ -802,7 +802,7 @@ export type Database = {
           last_verified_at: string | null
           recheck_after: string | null
           search_text: string
-          sources: Json
+          sources: NonNullable<Json>
           status: string
           supersedes: string | null
           title: string
@@ -819,7 +819,7 @@ export type Database = {
           confirmed_at?: string | null
           confirmed_by?: string | null
           created_at?: string
-          data?: Json
+          data?: NonNullable<Json>
           embedding?: string | null
           entity_type: string
           extracted_by?: string
@@ -829,7 +829,7 @@ export type Database = {
           last_verified_at?: string | null
           recheck_after?: string | null
           search_text?: string
-          sources?: Json
+          sources?: NonNullable<Json>
           status?: string
           supersedes?: string | null
           title: string
@@ -845,7 +845,7 @@ export type Database = {
           confirmed_at?: string | null
           confirmed_by?: string | null
           created_at?: string
-          data?: Json
+          data?: NonNullable<Json>
           embedding?: string | null
           entity_type?: string
           extracted_by?: string
@@ -855,7 +855,7 @@ export type Database = {
           last_verified_at?: string | null
           recheck_after?: string | null
           search_text?: string
-          sources?: Json
+          sources?: NonNullable<Json>
           status?: string
           supersedes?: string | null
           title?: string
@@ -957,10 +957,10 @@ export type Database = {
           company_id: string
           error: string | null
           finished_at: string | null
-          inputs: Json
+          inputs: NonNullable<Json>
           lease_until: string | null
           phase: string
-          progress: Json
+          progress: NonNullable<Json>
           started_at: string | null
           status: string
           updated_at: string
@@ -970,10 +970,10 @@ export type Database = {
           company_id: string
           error?: string | null
           finished_at?: string | null
-          inputs?: Json
+          inputs?: NonNullable<Json>
           lease_until?: string | null
           phase?: string
-          progress?: Json
+          progress?: NonNullable<Json>
           started_at?: string | null
           status?: string
           updated_at?: string
@@ -982,10 +982,10 @@ export type Database = {
           company_id?: string
           error?: string | null
           finished_at?: string | null
-          inputs?: Json
+          inputs?: NonNullable<Json>
           lease_until?: string | null
           phase?: string
-          progress?: Json
+          progress?: NonNullable<Json>
           started_at?: string | null
           status?: string
           updated_at?: string
@@ -1077,7 +1077,7 @@ export type Database = {
           extracted_at: string | null
           id: string
           kind: string
-          meta: Json
+          meta: NonNullable<Json>
           title: string | null
           url: string | null
         }
@@ -1093,7 +1093,7 @@ export type Database = {
           extracted_at?: string | null
           id?: string
           kind: string
-          meta?: Json
+          meta?: NonNullable<Json>
           title?: string | null
           url?: string | null
         }
@@ -1108,7 +1108,7 @@ export type Database = {
           extracted_at?: string | null
           id?: string
           kind?: string
-          meta?: Json
+          meta?: NonNullable<Json>
           title?: string | null
           url?: string | null
         }
@@ -1138,31 +1138,31 @@ export type Database = {
       }
       brain_survey: {
         Row: {
-          answers: Json
+          answers: NonNullable<Json>
           company_id: string
           completed_at: string | null
           snapshot: Json | null
           step: number
-          suggestions: Json
+          suggestions: NonNullable<Json>
           updated_at: string
         }
         ComputedFields: never
         Insert: {
-          answers?: Json
+          answers?: NonNullable<Json>
           company_id: string
           completed_at?: string | null
           snapshot?: Json | null
           step?: number
-          suggestions?: Json
+          suggestions?: NonNullable<Json>
           updated_at?: string
         }
         Update: {
-          answers?: Json
+          answers?: NonNullable<Json>
           company_id?: string
           completed_at?: string | null
           snapshot?: Json | null
           step?: number
-          suggestions?: Json
+          suggestions?: NonNullable<Json>
           updated_at?: string
         }
         Relationships: [
@@ -1223,7 +1223,7 @@ export type Database = {
           product_type: string
           products: Json | null
           source_urls: string[] | null
-          sourcing: Json
+          sourcing: NonNullable<Json>
           tone: string | null
           updated_at: string | null
         }
@@ -1239,7 +1239,7 @@ export type Database = {
           product_type?: string
           products?: Json | null
           source_urls?: string[] | null
-          sourcing?: Json
+          sourcing?: NonNullable<Json>
           tone?: string | null
           updated_at?: string | null
         }
@@ -1254,7 +1254,7 @@ export type Database = {
           product_type?: string
           products?: Json | null
           source_urls?: string[] | null
-          sourcing?: Json
+          sourcing?: NonNullable<Json>
           tone?: string | null
           updated_at?: string | null
         }
@@ -1277,7 +1277,7 @@ export type Database = {
           generation_id: string | null
           id: string
           post_type_key: string | null
-          snapshot: Json
+          snapshot: NonNullable<Json>
           source_kind: string
         }
         ComputedFields: never
@@ -1289,7 +1289,7 @@ export type Database = {
           generation_id?: string | null
           id?: string
           post_type_key?: string | null
-          snapshot: Json
+          snapshot: NonNullable<Json>
           source_kind: string
         }
         Update: {
@@ -1300,7 +1300,7 @@ export type Database = {
           generation_id?: string | null
           id?: string
           post_type_key?: string | null
-          snapshot?: Json
+          snapshot?: NonNullable<Json>
           source_kind?: string
         }
         Relationships: [
@@ -1341,9 +1341,9 @@ export type Database = {
           changed_fields: string[]
           company_id: string
           created_at: string
-          diff: Json
+          diff: NonNullable<Json>
           edit_ratio: number
-          final_snapshot: Json
+          final_snapshot: NonNullable<Json>
           global_learned_at: string | null
           id: string
           learned_at: string | null
@@ -1359,9 +1359,9 @@ export type Database = {
           changed_fields?: string[]
           company_id: string
           created_at?: string
-          diff: Json
+          diff: NonNullable<Json>
           edit_ratio?: number
-          final_snapshot: Json
+          final_snapshot: NonNullable<Json>
           global_learned_at?: string | null
           id?: string
           learned_at?: string | null
@@ -1376,9 +1376,9 @@ export type Database = {
           changed_fields?: string[]
           company_id?: string
           created_at?: string
-          diff?: Json
+          diff?: NonNullable<Json>
           edit_ratio?: number
-          final_snapshot?: Json
+          final_snapshot?: NonNullable<Json>
           global_learned_at?: string | null
           id?: string
           learned_at?: string | null
@@ -1422,7 +1422,7 @@ export type Database = {
         Row: {
           import_id: string
           index: number
-          post: Json
+          post: NonNullable<Json>
           result: Json | null
           status: string
           updated_at: string
@@ -1431,7 +1431,7 @@ export type Database = {
         Insert: {
           import_id: string
           index: number
-          post: Json
+          post: NonNullable<Json>
           result?: Json | null
           status?: string
           updated_at?: string
@@ -1439,7 +1439,7 @@ export type Database = {
         Update: {
           import_id?: string
           index?: number
-          post?: Json
+          post?: NonNullable<Json>
           result?: Json | null
           status?: string
           updated_at?: string
@@ -1463,9 +1463,9 @@ export type Database = {
           error: string | null
           id: string
           name: string | null
-          plan: Json
-          skipped: Json
-          sources: Json
+          plan: NonNullable<Json>
+          skipped: NonNullable<Json>
+          sources: NonNullable<Json>
           status: string | null
           updated_at: string
         }
@@ -1478,9 +1478,9 @@ export type Database = {
           error?: string | null
           id?: string
           name?: string | null
-          plan: Json
-          skipped?: Json
-          sources?: Json
+          plan: NonNullable<Json>
+          skipped?: NonNullable<Json>
+          sources?: NonNullable<Json>
           status?: string | null
           updated_at?: string
         }
@@ -1492,9 +1492,9 @@ export type Database = {
           error?: string | null
           id?: string
           name?: string | null
-          plan?: Json
-          skipped?: Json
-          sources?: Json
+          plan?: NonNullable<Json>
+          skipped?: NonNullable<Json>
+          sources?: NonNullable<Json>
           status?: string | null
           updated_at?: string
         }
@@ -1596,7 +1596,7 @@ export type Database = {
           id: string
           kind: string
           layout: string
-          overlay_style: Json
+          overlay_style: NonNullable<Json>
           overlay_text: string | null
           screenshot_url: string | null
           screenshot_width: number | null
@@ -1615,7 +1615,7 @@ export type Database = {
           id?: string
           kind: string
           layout?: string
-          overlay_style?: Json
+          overlay_style?: NonNullable<Json>
           overlay_text?: string | null
           screenshot_url?: string | null
           screenshot_width?: number | null
@@ -1633,7 +1633,7 @@ export type Database = {
           id?: string
           kind?: string
           layout?: string
-          overlay_style?: Json
+          overlay_style?: NonNullable<Json>
           overlay_text?: string | null
           screenshot_url?: string | null
           screenshot_width?: number | null
@@ -1731,11 +1731,11 @@ export type Database = {
           brief_id: string | null
           company_id: string
           created_at: string
-          failures: Json
+          failures: NonNullable<Json>
           generation_id: string
           id: string
           passed: boolean
-          warnings: Json
+          warnings: NonNullable<Json>
         }
         ComputedFields: never
         Insert: {
@@ -1743,22 +1743,22 @@ export type Database = {
           brief_id?: string | null
           company_id: string
           created_at?: string
-          failures?: Json
+          failures?: NonNullable<Json>
           generation_id: string
           id?: string
           passed: boolean
-          warnings?: Json
+          warnings?: NonNullable<Json>
         }
         Update: {
           attempt?: number
           brief_id?: string | null
           company_id?: string
           created_at?: string
-          failures?: Json
+          failures?: NonNullable<Json>
           generation_id?: string
           id?: string
           passed?: boolean
-          warnings?: Json
+          warnings?: NonNullable<Json>
         }
         Relationships: [
           {
@@ -1793,7 +1793,7 @@ export type Database = {
           generation_id: string | null
           hashtags: string[]
           hook: string | null
-          hook_options: Json
+          hook_options: NonNullable<Json>
           id: string
           kill_reason: string | null
           kind: string | null
@@ -1805,14 +1805,14 @@ export type Database = {
           reviewed_at: string | null
           script: string | null
           search_phrase: string | null
-          slides: Json
+          slides: NonNullable<Json>
           status: string
           story: Json | null
           subtitles: boolean
           subtitles_y: number
-          talking_points: Json
+          talking_points: NonNullable<Json>
           target_words: number
-          text_overlay: Json
+          text_overlay: NonNullable<Json>
           title: string
           why_it_works: string | null
         }
@@ -1832,7 +1832,7 @@ export type Database = {
           generation_id?: string | null
           hashtags?: string[]
           hook?: string | null
-          hook_options?: Json
+          hook_options?: NonNullable<Json>
           id?: string
           kill_reason?: string | null
           kind?: string | null
@@ -1844,14 +1844,14 @@ export type Database = {
           reviewed_at?: string | null
           script?: string | null
           search_phrase?: string | null
-          slides?: Json
+          slides?: NonNullable<Json>
           status?: string
           story?: Json | null
           subtitles?: boolean
           subtitles_y?: number
-          talking_points?: Json
+          talking_points?: NonNullable<Json>
           target_words?: number
-          text_overlay?: Json
+          text_overlay?: NonNullable<Json>
           title: string
           why_it_works?: string | null
         }
@@ -1870,7 +1870,7 @@ export type Database = {
           generation_id?: string | null
           hashtags?: string[]
           hook?: string | null
-          hook_options?: Json
+          hook_options?: NonNullable<Json>
           id?: string
           kill_reason?: string | null
           kind?: string | null
@@ -1882,14 +1882,14 @@ export type Database = {
           reviewed_at?: string | null
           script?: string | null
           search_phrase?: string | null
-          slides?: Json
+          slides?: NonNullable<Json>
           status?: string
           story?: Json | null
           subtitles?: boolean
           subtitles_y?: number
-          talking_points?: Json
+          talking_points?: NonNullable<Json>
           target_words?: number
-          text_overlay?: Json
+          text_overlay?: NonNullable<Json>
           title?: string
           why_it_works?: string | null
         }
@@ -2042,7 +2042,7 @@ export type Database = {
           slideshow_target: number
           starts_on: string | null
           status: string
-          type_split: Json
+          type_split: NonNullable<Json>
           video_target: number
           week_started_at: string | null
         }
@@ -2061,7 +2061,7 @@ export type Database = {
           slideshow_target?: number
           starts_on?: string | null
           status?: string
-          type_split?: Json
+          type_split?: NonNullable<Json>
           video_target?: number
           week_started_at?: string | null
         }
@@ -2079,7 +2079,7 @@ export type Database = {
           slideshow_target?: number
           starts_on?: string | null
           status?: string
-          type_split?: Json
+          type_split?: NonNullable<Json>
           video_target?: number
           week_started_at?: string | null
         }
@@ -2232,14 +2232,14 @@ export type Database = {
           creator_count: number
           does_ugc: boolean
           id: string
-          intake: Json
+          intake: NonNullable<Json>
           join_slug: string | null
           logo_path: string | null
           manager_count: number
           name: string
           onboarded_at: string | null
-          onboarding_chat: Json
-          onboarding_options: Json
+          onboarding_chat: NonNullable<Json>
+          onboarding_options: NonNullable<Json>
           payout_test_mode: boolean
           payouts_enabled: boolean
           self_is_manager: boolean
@@ -2254,14 +2254,14 @@ export type Database = {
           creator_count?: number
           does_ugc?: boolean
           id?: string
-          intake?: Json
+          intake?: NonNullable<Json>
           join_slug?: string | null
           logo_path?: string | null
           manager_count?: number
           name: string
           onboarded_at?: string | null
-          onboarding_chat?: Json
-          onboarding_options?: Json
+          onboarding_chat?: NonNullable<Json>
+          onboarding_options?: NonNullable<Json>
           payout_test_mode?: boolean
           payouts_enabled?: boolean
           self_is_manager?: boolean
@@ -2275,14 +2275,14 @@ export type Database = {
           creator_count?: number
           does_ugc?: boolean
           id?: string
-          intake?: Json
+          intake?: NonNullable<Json>
           join_slug?: string | null
           logo_path?: string | null
           manager_count?: number
           name?: string
           onboarded_at?: string | null
-          onboarding_chat?: Json
-          onboarding_options?: Json
+          onboarding_chat?: NonNullable<Json>
+          onboarding_options?: NonNullable<Json>
           payout_test_mode?: boolean
           payouts_enabled?: boolean
           self_is_manager?: boolean
@@ -2312,6 +2312,36 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "company_activity_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: true
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      company_ai_caps: {
+        Row: {
+          cap_usd: number
+          company_id: string
+          note: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          cap_usd: number
+          company_id: string
+          note?: string | null
+          updated_at?: string
+        }
+        Update: {
+          cap_usd?: number
+          company_id?: string
+          note?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_ai_caps_company_id_fkey"
             columns: ["company_id"]
             isOneToOne: true
             referencedRelation: "companies"
@@ -2551,7 +2581,7 @@ export type Database = {
           id: string
           invited_by: string | null
           invited_name: string | null
-          permissions: Json
+          permissions: NonNullable<Json>
           role: string
           token: string
         }
@@ -2565,7 +2595,7 @@ export type Database = {
           id?: string
           invited_by?: string | null
           invited_name?: string | null
-          permissions?: Json
+          permissions?: NonNullable<Json>
           role?: string
           token?: string
         }
@@ -2578,7 +2608,7 @@ export type Database = {
           id?: string
           invited_by?: string | null
           invited_name?: string | null
-          permissions?: Json
+          permissions?: NonNullable<Json>
           role?: string
           token?: string
         }
@@ -2608,7 +2638,7 @@ export type Database = {
       }
       company_leads: {
         Row: {
-          answers: Json
+          answers: NonNullable<Json>
           call_booked_at: string | null
           company: string | null
           company_id: string | null
@@ -2628,7 +2658,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
-          answers?: Json
+          answers?: NonNullable<Json>
           call_booked_at?: string | null
           company?: string | null
           company_id?: string | null
@@ -2647,7 +2677,7 @@ export type Database = {
           website?: string | null
         }
         Update: {
-          answers?: Json
+          answers?: NonNullable<Json>
           call_booked_at?: string | null
           company?: string | null
           company_id?: string | null
@@ -2681,7 +2711,7 @@ export type Database = {
           company_id: string
           created_at: string
           last_active_at: string | null
-          permissions: Json
+          permissions: NonNullable<Json>
           profile_id: string
           removed_at: string | null
           role: string
@@ -2692,7 +2722,7 @@ export type Database = {
           company_id: string
           created_at?: string
           last_active_at?: string | null
-          permissions?: Json
+          permissions?: NonNullable<Json>
           profile_id: string
           removed_at?: string | null
           role?: string
@@ -2702,7 +2732,7 @@ export type Database = {
           company_id?: string
           created_at?: string
           last_active_at?: string | null
-          permissions?: Json
+          permissions?: NonNullable<Json>
           profile_id?: string
           removed_at?: string | null
           role?: string
@@ -2786,7 +2816,7 @@ export type Database = {
           finished_at: string | null
           playbook: Json | null
           profile: Json | null
-          sources: Json
+          sources: NonNullable<Json>
           stage: string | null
           started_at: string | null
           status: string
@@ -2800,7 +2830,7 @@ export type Database = {
           finished_at?: string | null
           playbook?: Json | null
           profile?: Json | null
-          sources?: Json
+          sources?: NonNullable<Json>
           stage?: string | null
           started_at?: string | null
           status?: string
@@ -2813,7 +2843,7 @@ export type Database = {
           finished_at?: string | null
           playbook?: Json | null
           profile?: Json | null
-          sources?: Json
+          sources?: NonNullable<Json>
           stage?: string | null
           started_at?: string | null
           status?: string
@@ -3554,7 +3584,7 @@ export type Database = {
           location: string | null
           niches: string[]
           on_camera: string | null
-          portfolio: Json
+          portfolio: NonNullable<Json>
           styles: string[]
           tiktok: string | null
           tiktok_followers: number | null
@@ -3584,7 +3614,7 @@ export type Database = {
           location?: string | null
           niches?: string[]
           on_camera?: string | null
-          portfolio?: Json
+          portfolio?: NonNullable<Json>
           styles?: string[]
           tiktok?: string | null
           tiktok_followers?: number | null
@@ -3613,7 +3643,7 @@ export type Database = {
           location?: string | null
           niches?: string[]
           on_camera?: string | null
-          portfolio?: Json
+          portfolio?: NonNullable<Json>
           styles?: string[]
           tiktok?: string | null
           tiktok_followers?: number | null
@@ -3632,7 +3662,7 @@ export type Database = {
           company_id: string
           created_at: string
           creator_id: string
-          document: Json
+          document: NonNullable<Json>
           format: string
           id: string
           updated_at: string
@@ -3643,7 +3673,7 @@ export type Database = {
           company_id: string
           created_at?: string
           creator_id: string
-          document?: Json
+          document?: NonNullable<Json>
           format: string
           id?: string
           updated_at?: string
@@ -3653,7 +3683,7 @@ export type Database = {
           company_id?: string
           created_at?: string
           creator_id?: string
-          document?: Json
+          document?: NonNullable<Json>
           format?: string
           id?: string
           updated_at?: string
@@ -4032,7 +4062,7 @@ export type Database = {
           requires: string[]
           slide_count_max: number | null
           slide_count_min: number | null
-          slot_schema: Json
+          slot_schema: NonNullable<Json>
           target_length_max_sec: number | null
           target_length_min_sec: number | null
           when_to_use: string
@@ -4051,7 +4081,7 @@ export type Database = {
           requires?: string[]
           slide_count_max?: number | null
           slide_count_min?: number | null
-          slot_schema: Json
+          slot_schema: NonNullable<Json>
           target_length_max_sec?: number | null
           target_length_min_sec?: number | null
           when_to_use: string
@@ -4069,7 +4099,7 @@ export type Database = {
           requires?: string[]
           slide_count_max?: number | null
           slide_count_min?: number | null
-          slot_schema?: Json
+          slot_schema?: NonNullable<Json>
           target_length_max_sec?: number | null
           target_length_min_sec?: number | null
           when_to_use?: string
@@ -5436,7 +5466,7 @@ export type Database = {
           body: string
           company_id: string
           created_at: string
-          data: Json
+          data: NonNullable<Json>
           deep_link: string
           event: string
           id: string
@@ -5449,7 +5479,7 @@ export type Database = {
           body: string
           company_id: string
           created_at?: string
-          data?: Json
+          data?: NonNullable<Json>
           deep_link: string
           event: string
           id?: string
@@ -5461,7 +5491,7 @@ export type Database = {
           body?: string
           company_id?: string
           created_at?: string
-          data?: Json
+          data?: NonNullable<Json>
           deep_link?: string
           event?: string
           id?: string
@@ -5934,7 +5964,7 @@ export type Database = {
           avatar_path: string | null
           baseline_primary_signal: number | null
           baseline_updated_at: string | null
-          bio_facts: Json
+          bio_facts: NonNullable<Json>
           birthday: string | null
           can_create: boolean
           can_film_with_second_person: boolean
@@ -5947,10 +5977,10 @@ export type Database = {
           has_transformation: boolean
           id: string
           lives_the_identity: boolean
-          notification_prefs: Json
+          notification_prefs: NonNullable<Json>
           on_camera_comfortable: boolean
           onboarded: boolean | null
-          onboarding_answers: Json
+          onboarding_answers: NonNullable<Json>
           phone: string | null
           role: string
           script_mode: string
@@ -5963,7 +5993,7 @@ export type Database = {
           avatar_path?: string | null
           baseline_primary_signal?: number | null
           baseline_updated_at?: string | null
-          bio_facts?: Json
+          bio_facts?: NonNullable<Json>
           birthday?: string | null
           can_create?: boolean
           can_film_with_second_person?: boolean
@@ -5976,10 +6006,10 @@ export type Database = {
           has_transformation?: boolean
           id: string
           lives_the_identity?: boolean
-          notification_prefs?: Json
+          notification_prefs?: NonNullable<Json>
           on_camera_comfortable?: boolean
           onboarded?: boolean | null
-          onboarding_answers?: Json
+          onboarding_answers?: NonNullable<Json>
           phone?: string | null
           role: string
           script_mode?: string
@@ -5991,7 +6021,7 @@ export type Database = {
           avatar_path?: string | null
           baseline_primary_signal?: number | null
           baseline_updated_at?: string | null
-          bio_facts?: Json
+          bio_facts?: NonNullable<Json>
           birthday?: string | null
           can_create?: boolean
           can_film_with_second_person?: boolean
@@ -6004,10 +6034,10 @@ export type Database = {
           has_transformation?: boolean
           id?: string
           lives_the_identity?: boolean
-          notification_prefs?: Json
+          notification_prefs?: NonNullable<Json>
           on_camera_comfortable?: boolean
           onboarded?: boolean | null
-          onboarding_answers?: Json
+          onboarding_answers?: NonNullable<Json>
           phone?: string | null
           role?: string
           script_mode?: string
@@ -6028,9 +6058,9 @@ export type Database = {
           assignment_id: string
           company_id: string
           creator_id: string
-          edits: Json
+          edits: NonNullable<Json>
           id: string
-          segments: Json
+          segments: NonNullable<Json>
           updated_at: string
         }
         ComputedFields: never
@@ -6038,18 +6068,18 @@ export type Database = {
           assignment_id: string
           company_id: string
           creator_id: string
-          edits?: Json
+          edits?: NonNullable<Json>
           id?: string
-          segments?: Json
+          segments?: NonNullable<Json>
           updated_at?: string
         }
         Update: {
           assignment_id?: string
           company_id?: string
           creator_id?: string
-          edits?: Json
+          edits?: NonNullable<Json>
           id?: string
-          segments?: Json
+          segments?: NonNullable<Json>
           updated_at?: string
         }
         Relationships: [
@@ -6456,7 +6486,7 @@ export type Database = {
           status: string
           tags: string[]
           updated_at: string
-          videos: Json
+          videos: NonNullable<Json>
           why: string | null
         }
         ComputedFields: never
@@ -6495,7 +6525,7 @@ export type Database = {
           status?: string
           tags?: string[]
           updated_at?: string
-          videos?: Json
+          videos?: NonNullable<Json>
           why?: string | null
         }
         Update: {
@@ -6533,7 +6563,7 @@ export type Database = {
           status?: string
           tags?: string[]
           updated_at?: string
-          videos?: Json
+          videos?: NonNullable<Json>
           why?: string | null
         }
         Relationships: [
@@ -6594,7 +6624,7 @@ export type Database = {
           search_text: string
           topics: string[]
           updated_at: string
-          videos: Json
+          videos: NonNullable<Json>
         }
         ComputedFields: never
         Insert: {
@@ -6623,7 +6653,7 @@ export type Database = {
           search_text?: string
           topics?: string[]
           updated_at?: string
-          videos?: Json
+          videos?: NonNullable<Json>
         }
         Update: {
           age?: string | null
@@ -6651,7 +6681,7 @@ export type Database = {
           search_text?: string
           topics?: string[]
           updated_at?: string
-          videos?: Json
+          videos?: NonNullable<Json>
         }
         Relationships: []
       }
@@ -6660,15 +6690,15 @@ export type Database = {
           auto: boolean
           brief: string
           company_id: string
-          counts: Json
+          counts: NonNullable<Json>
           created_at: string
           created_by: string | null
           error: string | null
           finished_at: string | null
           id: string
-          jobs: Json
+          jobs: NonNullable<Json>
           lease_until: string | null
-          plan: Json
+          plan: NonNullable<Json>
           search_id: string | null
           status: string
           title: string | null
@@ -6679,15 +6709,15 @@ export type Database = {
           auto?: boolean
           brief?: string
           company_id: string
-          counts?: Json
+          counts?: NonNullable<Json>
           created_at?: string
           created_by?: string | null
           error?: string | null
           finished_at?: string | null
           id?: string
-          jobs?: Json
+          jobs?: NonNullable<Json>
           lease_until?: string | null
-          plan?: Json
+          plan?: NonNullable<Json>
           search_id?: string | null
           status?: string
           title?: string | null
@@ -6697,15 +6727,15 @@ export type Database = {
           auto?: boolean
           brief?: string
           company_id?: string
-          counts?: Json
+          counts?: NonNullable<Json>
           created_at?: string
           created_by?: string | null
           error?: string | null
           finished_at?: string | null
           id?: string
-          jobs?: Json
+          jobs?: NonNullable<Json>
           lease_until?: string | null
-          plan?: Json
+          plan?: NonNullable<Json>
           search_id?: string | null
           status?: string
           title?: string | null
@@ -7841,8 +7871,8 @@ export type Database = {
       approve_application: {
         Args: { p_id: string; p_note?: string }
         Returns: {
-          answers: Json
-          chat: Json
+          answers: NonNullable<Json>
+          chat: NonNullable<Json>
           company_id: string | null
           created_at: string
           decided_at: string | null
@@ -7905,7 +7935,7 @@ export type Database = {
           avatar_path: string | null
           baseline_primary_signal: number | null
           baseline_updated_at: string | null
-          bio_facts: Json
+          bio_facts: NonNullable<Json>
           birthday: string | null
           can_create: boolean
           can_film_with_second_person: boolean
@@ -7918,10 +7948,10 @@ export type Database = {
           has_transformation: boolean
           id: string
           lives_the_identity: boolean
-          notification_prefs: Json
+          notification_prefs: NonNullable<Json>
           on_camera_comfortable: boolean
           onboarded: boolean | null
-          onboarding_answers: Json
+          onboarding_answers: NonNullable<Json>
           phone: string | null
           role: string
           script_mode: string
@@ -7961,6 +7991,13 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: number
       }
+      company_ai_spend: {
+        Args: { p_company: string }
+        Returns: {
+          cap: number
+          spent: number
+        }[]
+      }
       company_attention: { Args: { p_company_id: string }; Returns: Json }
       company_local_date: { Args: { p_company_id: string }; Returns: string }
       company_pay_rates: { Args: { p_company_id: string }; Returns: Json }
@@ -7980,6 +8017,10 @@ export type Database = {
           unread: number
           waiting: number
         }[]
+      }
+      confirm_own_accounts: {
+        Args: { p_company_id: string; p_instagram: string; p_tiktok: string }
+        Returns: boolean
       }
       copy_brief_into: {
         Args: { p_source_brief_id: string; p_target_brief_id: string }
@@ -8058,6 +8099,9 @@ export type Database = {
         Args: { p_brief_id: string; p_y: number }
         Returns: undefined
       }
+      creator_profile_extras: { Args: { p_creator_id: string }; Returns: Json }
+      creator_push_name: { Args: { p_uid: string }; Returns: string }
+      creator_push_pronoun: { Args: { p_uid: string }; Returns: string }
       creator_remove_slide: {
         Args: { p_segment_id: string }
         Returns: undefined
@@ -8151,7 +8195,7 @@ export type Database = {
           avatar_path: string | null
           baseline_primary_signal: number | null
           baseline_updated_at: string | null
-          bio_facts: Json
+          bio_facts: NonNullable<Json>
           birthday: string | null
           can_create: boolean
           can_film_with_second_person: boolean
@@ -8164,10 +8208,10 @@ export type Database = {
           has_transformation: boolean
           id: string
           lives_the_identity: boolean
-          notification_prefs: Json
+          notification_prefs: NonNullable<Json>
           on_camera_comfortable: boolean
           onboarded: boolean | null
-          onboarding_answers: Json
+          onboarding_answers: NonNullable<Json>
           phone: string | null
           role: string
           script_mode: string
@@ -8333,8 +8377,9 @@ export type Database = {
       listing_briefs: {
         Args: { p_listing_id: string }
         Returns: {
-          format: string
+          notes: string
           title: string
+          type: string
         }[]
       }
       listing_color: { Args: { p_name: string }; Returns: string }
@@ -8653,8 +8698,8 @@ export type Database = {
       reject_application: {
         Args: { p_id: string; p_note?: string }
         Returns: {
-          answers: Json
-          chat: Json
+          answers: NonNullable<Json>
+          chat: NonNullable<Json>
           company_id: string | null
           created_at: string
           decided_at: string | null
@@ -8750,7 +8795,7 @@ export type Database = {
           location: string | null
           niches: string[]
           on_camera: string | null
-          portfolio: Json
+          portfolio: NonNullable<Json>
           styles: string[]
           tiktok: string | null
           tiktok_followers: number | null
@@ -8884,7 +8929,7 @@ export type Database = {
           search_text: string
           topics: string[]
           updated_at: string
-          videos: Json
+          videos: NonNullable<Json>
         }[]
         SetofOptions: {
           from: "*"
@@ -8906,7 +8951,7 @@ export type Database = {
           id: string
           kind: string
           layout: string
-          overlay_style: Json
+          overlay_style: NonNullable<Json>
           overlay_text: string | null
           screenshot_url: string | null
           screenshot_width: number | null
@@ -8951,14 +8996,14 @@ export type Database = {
           creator_count: number
           does_ugc: boolean
           id: string
-          intake: Json
+          intake: NonNullable<Json>
           join_slug: string | null
           logo_path: string | null
           manager_count: number
           name: string
           onboarded_at: string | null
-          onboarding_chat: Json
-          onboarding_options: Json
+          onboarding_chat: NonNullable<Json>
+          onboarding_options: NonNullable<Json>
           payout_test_mode: boolean
           payouts_enabled: boolean
           self_is_manager: boolean
@@ -9120,7 +9165,7 @@ export type Database = {
           avatar_path: string | null
           baseline_primary_signal: number | null
           baseline_updated_at: string | null
-          bio_facts: Json
+          bio_facts: NonNullable<Json>
           birthday: string | null
           can_create: boolean
           can_film_with_second_person: boolean
@@ -9133,10 +9178,10 @@ export type Database = {
           has_transformation: boolean
           id: string
           lives_the_identity: boolean
-          notification_prefs: Json
+          notification_prefs: NonNullable<Json>
           on_camera_comfortable: boolean
           onboarded: boolean | null
-          onboarding_answers: Json
+          onboarding_answers: NonNullable<Json>
           phone: string | null
           role: string
           script_mode: string
@@ -9158,7 +9203,7 @@ export type Database = {
           id: string
           kind: string
           layout: string
-          overlay_style: Json
+          overlay_style: NonNullable<Json>
           overlay_text: string | null
           screenshot_url: string | null
           screenshot_width: number | null

@@ -39,7 +39,7 @@ export default function CreatorBriefs() {
         empty={offline ? 'Briefs could not load. Check your connection and try again.' : 'Your team has not shared any briefs yet.'}
         emptyAction={{ label: 'Record your own', onPress: () => router.replace({ pathname: '/(creator)/capture', params: { mode: 'free' } }) }}
         onOpen={(b) => {
-          if (b.kind === 'Guided' && b.type === 'Slideshow') router.push({ pathname: '/(creator)/slides/[id]', params: { id: b.id } });
+          if (b.type === 'Slideshow') router.push({ pathname: '/(creator)/slides/[id]', params: { id: b.id } });
           else if (b.kind === 'Guided') router.push({ pathname: '/(creator)/capture', params: { mode: 'guided', id: b.id } });
           else router.push({ pathname: '/(creator)/outline/[id]', params: { id: b.id } });
         }}

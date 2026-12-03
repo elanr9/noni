@@ -21,16 +21,22 @@ import {
   addOverlay,
   blockAt,
   blockRanges,
+  assetById,
   defaultOverlayWindow,
   documentDurationMs,
+  duplicateBlock,
   MAX_BLOCKS,
   MAX_OVERLAYS,
   MIN_CLIP_MS,
+  MIN_OVERLAY_MS,
   newId,
   splitBlockAt,
   swapCells,
+  updateCell,
+  updateOverlay,
   type ImageOverlay,
   type MediaAsset,
+  type Overlay,
   type TextOverlay,
   type VideoDocument,
 } from '../../../../lib/edit-document';
@@ -42,8 +48,10 @@ import { onVideo, useStudioStore } from '../../../../lib/studio-store';
 import { color, editor } from '../../../../theme/v2';
 import { Icon, type IconName } from '../../../v2/Icon';
 import { Press } from '../../../v2/Press';
-import { rigid, thud } from '../../studio/haptics';
+import { toast } from '../../../v2/Toast';
+import { rigid, soft, thud } from '../../studio/haptics';
 import { OverlayLayer } from '../../studio/overlays';
+import { BIN_Y } from '../../studio/overlays/geometry';
 import { beginGesture, deleteOverlay, selectOverlay, updateGesture } from '../../studio/overlays/overlay-actions';
 import { useOverlayUi } from '../../studio/overlays/overlay-ui-store';
 import { PicturePickerSheet, type PicturePick } from '../../studio/overlays/PicturePickerSheet';
@@ -51,7 +59,6 @@ import { TIMELINE_H } from '../../studio/timeline/layout';
 import { TimelineStrip } from '../../studio/timeline/TimelineStrip';
 import { togglePlayback, VideoStage } from '../../studio/timeline/VideoStage';
 import { AudioSheet } from '../../../admin/v2/audio/AudioSheet';
-import { CaptionPreview } from '../raw/CaptionPreview';
 import type { ReelPlanItem } from './plan';
 import { deleteItemBlocks, reorderBlocks } from './sync';
 
@@ -122,8 +129,7 @@ export function MeasuredOverlayLayer({ doc, captions = false }: { doc: VideoDocu
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none" onLayout={(e) => setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
-      {size && captions ? <CaptionPreview doc={doc} width={size.w} height={size.h} /> : null}
-      {size ? <OverlayLayer doc={doc} stageWidth={size.w} stageHeight={size.h} /> : null}
+      {size ? <OverlayLayer doc={doc} stageWidth={size.w} stageHeight={size.h} captions={captions} /> : null}
     </View>
   );
 }
@@ -320,7 +326,61 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
   };
 
   const toggleCaptions = () => {
-    commit(onVideo((d) => ({ ...d, subtitles: { ...d.subtitles, enabled: !d.subtitles.enabled } })));
+    const on = !doc.subtitles.enabled;
+    commit(onVideo((d) => ({ ...d, subtitles: { ...d.subtitles, enabled: on } })));
+    toast.show(on ? 'Captions on' : 'Captions off');
+  };
+
+  /** A copy of the selected clip right after it, selected, with the playhead on it. */
+  const duplicateClip = () => {
+    if (!block || doc.blocks.length >= MAX_BLOCKS) return;
+    pause();
+    const before = new Set(doc.blocks.map((b) => b.id));
+    commit(onVideo((d) => duplicateBlock(d, block.id)));
+    const now = useStudioStore.getState();
+    const next = now.document?.format === 'video' ? now.document : null;
+    const range = next ? blockRanges(next).find((r) => !before.has(r.block.id)) : undefined;
+    if (range) {
+      now.select({ kind: 'block', blockId: range.block.id, cellIndex: 0 });
+      now.setPlayhead(range.startMs);
+    }
+    thud();
+  };
+  const cellIndex = selection?.kind === 'block' ? selection.cellIndex : 0;
+  const cell = block ? (block.cells[cellIndex] ?? block.cells[0] ?? null) : null;
+  /** Only a clip with its own sound can be muted: a picture or a template placeholder has none. */
+  const hasSound = !!cell && assetById(doc, cell.assetId)?.kind === 'video';
+  const toggleMute = () => {
+    if (!block || !cell) return;
+    commit(
+      onVideo((d) => {
+        const now = d.blocks.find((b) => b.id === block.id)?.cells[cellIndex];
+        return now ? updateCell(d, block.id, cellIndex, { muted: !now.muted }) : d;
+      }),
+    );
+    soft();
+  };
+
+  /** A copy of the selected text or picture a little lower, over the same stretch of video. */
+  const duplicateOverlay = () => {
+    if (!overlay || doc.overlays.length >= MAX_OVERLAYS) return;
+    const copy: Overlay = { ...overlay, id: newId('o'), y: overlay.y + 0.08 < BIN_Y - 0.03 ? overlay.y + 0.08 : Math.max(0.1, overlay.y - 0.08) };
+    commit(onVideo((d) => addOverlay(d, copy)));
+    selectOverlay(copy.id);
+    thud();
+  };
+  const fullVideo = !!overlay && overlay.startMs <= 0 && overlay.endMs >= total;
+  /** On: over the whole video. Off: back to the clip under the playhead. */
+  const toggleFullVideo = () => {
+    if (!overlay) return;
+    const store = useStudioStore.getState();
+    const under = blockAt(doc, store.playheadMs);
+    const window = defaultOverlayWindow(doc, store.playheadMs);
+    // One short clip: the usual window is the whole video again, so off means the first half.
+    const short = window.startMs <= 0 && window.endMs >= total ? { startMs: 0, endMs: Math.max(MIN_OVERLAY_MS, Math.round(total / 2)) } : window;
+    const next = fullVideo && under && doc.blocks.length > 1 ? { startMs: under.startMs, endMs: under.endMs } : fullVideo ? short : { startMs: 0, endMs: total };
+    commit(onVideo((d) => updateOverlay(d, overlay.id, next)));
+    soft();
   };
 
   const deleteClip = () => {
@@ -451,6 +511,8 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
               {block ? (
                 <>
                   <SplitTool doc={doc} blockId={block.id} />
+                  {plugSelected ? null : <Tool icon="content_copy" label="Duplicate" dim={doc.blocks.length >= MAX_BLOCKS} onPress={duplicateClip} />}
+                  {hasSound && cell ? <Tool icon={cell.muted ? 'volume_off' : 'volume_up'} label={cell.muted ? 'Muted' : 'Sound on'} on={cell.muted} onPress={toggleMute} /> : null}
                   {block.cells.length === 2 ? <Tool icon="swap_horiz" label="Swap" onPress={() => commit(onVideo((d) => swapCells(d, block.id)))} /> : null}
                   {selectedItem && onRedoClip ? <Tool icon="videocam" label="Retake" onPress={leave(() => onRedoClip(selectedItem))} /> : null}
                   {template && doc.blocks.length < 2 ? null : <Tool icon="delete" label="Delete" onPress={deleteClip} />}
@@ -458,6 +520,8 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
               ) : overlay ? (
                 <>
                   {overlay.kind === 'text' ? <Tool icon="edit" label="Edit" onPress={() => useOverlayUi.getState().openEditor(overlay.id)} /> : null}
+                  <Tool icon="content_copy" label="Duplicate" dim={doc.overlays.length >= MAX_OVERLAYS} onPress={duplicateOverlay} />
+                  <Tool icon="fit_screen" label="Full video" on={fullVideo} onPress={toggleFullVideo} />
                   <Tool icon="delete" label="Delete" onPress={deleteSelectedOverlay} />
                 </>
               ) : null}

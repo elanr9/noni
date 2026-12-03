@@ -55,17 +55,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   handleLeft: {
-    left: -HANDLE_HIT / 2 - 6,
+    left: -HANDLE_HIT / 2 - 9,
   },
   handleRight: {
-    right: -HANDLE_HIT / 2 - 6,
+    right: -HANDLE_HIT / 2 - 9,
   },
   handlePill: {
-    width: 6,
-    height: 26,
-    borderRadius: 3,
+    width: 5,
+    height: 20,
+    borderRadius: 2.5,
     backgroundColor: color.white,
-    borderWidth: 1,
-    borderColor: editor.deep,
+    boxShadow: `0 1px 3px ${editor.k45}`,
   },
 });

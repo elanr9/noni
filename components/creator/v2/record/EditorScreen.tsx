@@ -57,6 +57,7 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
   const [state, setState] = useState<LoadState>('loading');
   const [attempt, setAttempt] = useState(0);
   const [assignment, setAssignment] = useState<AssignmentWithBrief | null>(null);
+  const known = assignment;
   const [handoff, setHandoff] = useState<EditHandoff | null>(null);
   const [sendOpen, setSendOpen] = useState(false);
   const [name, setName] = useState('');
@@ -83,6 +84,21 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
     let live = true;
     void (async () => {
       try {
+        // Straight from the camera: the clips are in the store and the hand-off is on the phone, so the editor is up at once
+        // and the post's own row is read behind it.
+        const held = useStudioStore.getState();
+        const fresh = held.ownerId === assignmentId && held.document?.format === 'video' ? await loadEditHandoff(assignmentId) : null;
+        if (!live) return;
+        if (fresh) {
+          setHandoff(fresh);
+          setName(fresh.title || suggestName(fresh.scripts));
+          setState('ready');
+          const row = await getAssignment(scope.companyId, assignmentId);
+          if (!live) return;
+          if (!row) setState('missing');
+          else setAssignment(row);
+          return;
+        }
         const [h, project, a] = await Promise.all([loadEditHandoff(assignmentId), loadProject(scope.companyId, assignmentId), getAssignment(scope.companyId, assignmentId)]);
         if (!live) return;
         if (!a) {
@@ -125,7 +141,7 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
   }, [router]);
 
   const finishSend = useCallback(async () => {
-    if (!scope || !assignment || sending.current) return;
+    if (!scope || sending.current) return;
     const current = useStudioStore.getState().document;
     if (!current || current.format !== 'video' || current.blocks.length === 0) {
       setPhase('idle');
@@ -135,6 +151,9 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
     sending.current = true;
     try {
       setPhase('saving');
+      // Send tapped before the post's row had loaded behind the editor: read it now.
+      const assignment = known ?? (await getAssignment(scope.companyId, assignmentId));
+      if (!assignment) throw new Error('This post is gone');
       const creatorStarted = assignment.briefs?.created_by === scope.creatorId;
       const title = name.trim();
       if (creatorStarted && title && title !== assignment.briefs?.title) await renameCreatorPost(assignmentId, title);
@@ -164,7 +183,7 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
     } finally {
       sending.current = false;
     }
-  }, [scope, assignment, name, assignmentId, handoff, done]);
+  }, [scope, known, name, assignmentId, handoff, done]);
 
   const runAutoEdit = useCallback(async () => {
     if (!scope) return;

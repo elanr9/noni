@@ -8,13 +8,15 @@
 // a new one. `post` resumes a post by id (Home, push); `add` films more clips
 // for the editor that opened the camera and hands them back to it.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { ActivityIndicator, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { videoAsset } from '../../components/creator/studio/capture/media-assets';
 import { RecordScreen } from '../../components/creator/v2/record/RecordScreen';
 import {
   clearRecordDraft,
+  freeDraftKey,
   loadRecordDraft,
   postDraftKey,
   recordToDoc,
@@ -24,11 +26,13 @@ import {
   type RecordDraft,
   type RecordMode,
 } from '../../components/creator/v2/record/model';
+import { Icon } from '../../components/v2/Icon';
+import { Press } from '../../components/v2/Press';
 import { toast } from '../../components/v2/Toast';
 import { useAuth } from '../../lib/auth';
 import { useLibStore } from '../../lib/brief-library-api';
 import { ensureCreatorPost, findOpenCreatorPost, getOpenCreatorPost, startCreatorPost } from '../../lib/creator-posts-api';
-import { documentDurationMs, MAX_BLOCKS, type MediaAsset, type VideoDocument } from '../../lib/edit-document';
+import { documentDurationMs, MAX_BLOCKS, rippleOverlays, type MediaAsset, type VideoDocument } from '../../lib/edit-document';
 import { longTextMaster } from '../../lib/long-text';
 import { useCreatorBrief } from '../../lib/post-variant-api';
 import { loadProject, saveProject } from '../../lib/projects-api';
@@ -61,12 +65,14 @@ async function serverDraft(companyId: string, assignmentId: string): Promise<Rec
 /** New clips appended to the editor's timeline, in the order they were filmed. */
 function appendClips(doc: VideoDocument, clips: RecordClip[]): VideoDocument {
   const { doc: extra } = recordToDoc(clips, null);
-  return { ...doc, assets: [...doc.assets, ...extra.assets], blocks: [...doc.blocks, ...extra.blocks] };
+  // Text over the whole video stays over the whole video, new clips included.
+  return rippleOverlays(doc, { ...doc, assets: [...doc.assets, ...extra.assets], blocks: [...doc.blocks, ...extra.blocks] });
 }
 
 export default function CaptureRoute() {
   const params = useLocalSearchParams<{ mode?: string; id?: string; text?: string; clip?: string; clipMs?: string; post?: string; add?: string }>();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { profile } = useAuth();
   const mode = (param(params.mode) as RecordMode | undefined) ?? 'free';
   const briefId = param(params.id);
@@ -80,7 +86,10 @@ export default function CaptureRoute() {
   const loaded = useLibStore((s) => s.loaded);
   const [initialClip, setInitialClip] = useState<MediaAsset | null | undefined>(param(params.clip) ? undefined : null);
   const assignmentRef = useRef<Assignment | null>(null);
-  const [draftKey, setDraftKey] = useState<string | null>(postId ? null : briefId ? `brief:${briefId}` : 'free');
+  const [pickedKey, setDraftKey] = useState<string | null>(postId ? null : briefId ? `brief:${briefId}` : 'free');
+  // The from scratch draft belongs to this person in this company.
+  const freeKey = companyId && creatorId ? freeDraftKey(companyId, creatorId) : null;
+  const draftKey = pickedKey === 'free' ? freeKey : pickedKey;
 
   useEffect(() => {
     if (companyId && briefId) void load(companyId);
@@ -116,7 +125,7 @@ export default function CaptureRoute() {
         setDraftKey(`add:${postId}`);
         return;
       }
-      for (const k of [briefId ? `brief:${briefId}` : 'free', postDraftKey(postId)]) {
+      for (const k of [briefId ? `brief:${briefId}` : freeDraftKey(companyId, creatorId), postDraftKey(postId)]) {
         const d = await loadRecordDraft(k);
         if (d && d.assignmentId === postId && d.clips.some(Boolean)) {
           if (live) setDraftKey(k);
@@ -223,11 +232,16 @@ export default function CaptureRoute() {
       const a = await ensure(draft.assignmentId);
       const { doc, scripts } = recordToDoc(clips, brief ?? null);
       useStudioStore.getState().load(doc, a.id);
-      await saveProject({ companyId, creatorId, assignmentId: a.id, document: doc });
-      // Free posts get named on the send step; brief posts keep the brief's title.
+      // The editor opens on the clips already on this phone; the project is saved behind it. Marked unsaved so the
+      // editor's own autosave keeps trying if this first save does not land.
+      useStudioStore.setState({ dirty: true });
+      // Free posts get named on the send step; brief posts keep the brief's title. Kept on the phone, so it is there when the editor mounts.
       await saveEditHandoff(a.id, { title: brief ? title : '', scripts, draftKey: null, soundMode: brief?.audio?.mode ?? null, talkingHead: brief?.type === 'Talking Head' });
-      // The project holds the clips now; the camera draft would only start a second copy.
-      clearRecordDraft(draftKey);
+      const key = draftKey;
+      void saveProject({ companyId, creatorId, assignmentId: a.id, document: doc })
+        // Once the project holds the clips the camera draft would only start a second copy; until then it is the backup.
+        .then(() => clearRecordDraft(key))
+        .catch(() => undefined);
       router.replace({ pathname: '/(creator)/edit/[id]', params: { id: a.id } });
     },
     [companyId, creatorId, ensure, brief, title, draftKey, router, adding, postId],
@@ -262,7 +276,17 @@ export default function CaptureRoute() {
   const longText = !!brief && brief.type === 'Long Text' && brief.kind === 'Guided';
   const initialText = useMemo(() => (longText && brief ? (myCopy ?? (longTextMaster(brief) || brief.title)) : (param(params.text) ?? '')), [longText, brief, myCopy, params.text]);
   const waiting = !profile || (briefId && !brief && !loaded) || !ready || initialClip === undefined || draftKey === null;
-  if (waiting) return <View style={{ flex: 1, backgroundColor: color.ink }} />;
+  // Getting this creator's own version of a brief can take a while: never a blank screen with no way out.
+  if (waiting) {
+    return (
+      <View style={{ flex: 1, backgroundColor: color.ink, alignItems: 'center', justifyContent: 'center' }}>
+        <ActivityIndicator color={color.white} />
+        <Press accessibilityRole="button" accessibilityLabel="Close" onPress={() => router.back()} style={{ position: 'absolute', left: 6, top: insets.top + 4, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="close" size={26} color={color.white} />
+        </Press>
+      </View>
+    );
+  }
   return (
     <RecordScreen
       key={draftKey}

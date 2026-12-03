@@ -45,6 +45,7 @@ const CODEPOINTS = {
   close: 0xe5cd,
   closed_caption: 0xe996,
   content_copy: 0xe14d,
+  fit_screen: 0xea10,
   content_cut: 0xe14e,
   delete: 0xe92e,
   edit: 0xf097,

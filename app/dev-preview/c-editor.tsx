@@ -1,12 +1,14 @@
 // Dev preview of the creator's video editor with a seeded document and no
 // session. ?mode=template for the template editor, ?empty=1 for no clips,
-// ?select=clip or ?select=overlay to open with something selected, ?at=ms for
+// ?select=clip or ?select=overlay to open with something selected,
+// ?select=edit to open typing on the first text, ?drag=1 to show the drag guides, ?at=ms for
 // the playhead, ?video=1 to make the second clip a real video.
 import { useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 
 import { ReelEditor } from '../../components/creator/briefs/reel/ReelEditor';
+import { useOverlayUi } from '../../components/creator/studio/overlays/overlay-ui-store';
 import { useTimelineScale } from '../../components/creator/studio/timeline/scale';
 import { toast } from '../../components/v2/Toast';
 import { emptyVideoDocument, type Block, type MediaAsset, type Overlay, type VideoDocument } from '../../lib/edit-document';
@@ -68,7 +70,7 @@ function one(v: string | string[] | undefined): string | undefined {
 }
 
 export default function Preview() {
-  const params = useLocalSearchParams<{ mode?: string; empty?: string; select?: string; at?: string; video?: string; missing?: string }>();
+  const params = useLocalSearchParams<{ mode?: string; empty?: string; select?: string; at?: string; video?: string; missing?: string; drag?: string }>();
   const template = one(params.mode) === 'template';
   const empty = one(params.empty) === '1';
   const video = one(params.video) === '1' || one(params.video) === 'bad';
@@ -85,10 +87,12 @@ export default function Preview() {
     const store = useStudioStore.getState();
     if (Number.isFinite(at) && at > 0) store.setPlayhead(at);
     if (select === 'clip') store.select({ kind: 'block', blockId: 'b1', cellIndex: 0 });
-    if (select === 'overlay') store.select({ kind: 'overlay', overlayId: 'o1' });
+    if (select === 'overlay' || select === 'edit') store.select({ kind: 'overlay', overlayId: 'o1' });
+    if (select === 'edit') useOverlayUi.getState().openEditor('o1');
+    if (one(params.drag) === '1') useOverlayUi.getState().setDrag({ dragging: true, guideV: true, overBin: false });
     // For driving the preview from a debugger.
-    Object.assign(globalThis, { __studio: useStudioStore, __scale: useTimelineScale });
-  }, [empty, video, select, at, params.video]);
+    Object.assign(globalThis, { __studio: useStudioStore, __scale: useTimelineScale, __overlayUi: useOverlayUi });
+  }, [empty, video, select, at, params.video, params.drag]);
 
   if (!doc) return <View style={{ flex: 1, backgroundColor: editor.black }} />;
   return (

@@ -6,7 +6,6 @@
 import { removeOverlay, type VideoDocument } from '../../../../lib/edit-document';
 import { onVideo, useStudioStore } from '../../../../lib/studio-store';
 import { useOverlayUi } from './overlay-ui-store';
-import { dialog } from '../../../v2/Dialog';
 
 type VideoUpdate = (doc: VideoDocument) => VideoDocument;
 
@@ -29,6 +28,8 @@ export function endGesture(): void {
 /** Final document for a gesture that only reported on release. */
 export function applyGesture(update: VideoUpdate): void {
   const store = useStudioStore.getState();
+  // Another finger's release may already have closed the shared gesture: the result is still kept.
+  if (!store.gestureBase) return store.commit(onVideo(update));
   store.gestureUpdate(onVideo(update));
   store.gestureEnd();
 }
@@ -49,9 +50,9 @@ export function deleteOverlay(overlayId: string): void {
   if (useOverlayUi.getState().editingOverlayId === overlayId) useOverlayUi.getState().closeEditor();
 }
 
-export function confirmDeleteOverlay(overlayId: string, label: string): void {
-  dialog.alert(`Delete ${label}?`, undefined, [
-    { text: 'Cancel', style: 'cancel' },
-    { text: 'Delete', style: 'destructive', onPress: () => deleteOverlay(overlayId) },
-  ]);
+/** The item was let go over the bin: removed inside the drag's own gesture, so one undo brings it back. */
+export function dropOverlay(overlayId: string): void {
+  applyGesture((doc) => removeOverlay(doc, overlayId));
+  const store = useStudioStore.getState();
+  if (store.selection?.kind === 'overlay' && store.selection.overlayId === overlayId) store.select(null);
 }

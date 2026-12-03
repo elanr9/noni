@@ -457,6 +457,14 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
     busy.current = 'idle';
   });
 
+  // The strip went away under a finger: the open trim or bar drag is closed, not left to swallow undo and autosave.
+  useEffect(
+    () => () => {
+      if (trim.current || drag.current) useStudioStore.getState().gestureEnd();
+    },
+    [],
+  );
+
   // ---- Reorder ----------------------------------------------------------
 
   const frame = useFrameCallback((info) => {
@@ -580,7 +588,7 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
   const gesture = useMemo(() => {
     const pan = Gesture.Pan()
       .maxPointers(1)
-      .activeOffsetX([-5, 5])
+      .activeOffsetX([-10, 10])
       .shouldCancelWhenOutside(false)
       .onBegin((e) => {
         const coasting = decaying.get();
@@ -598,7 +606,8 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
           if (grab === 'start') next = TRIM_IN;
           else if (grab === 'end') next = TRIM_OUT;
         } else if (s.kind === 'overlay' && e.y >= s.y0 - LANE_SLOP && e.y <= s.y1 + LANE_SLOP) {
-          const grab = grabAt(cx, s.x0, s.x1, BAR_REACH_OUT, BAR_REACH_IN);
+          // A short bar is all body inside, so it can still be moved; its ends are grabbed from outside.
+        const grab = grabAt(cx, s.x0, s.x1, BAR_REACH_OUT, s.x1 - s.x0 < 36 ? 0 : BAR_REACH_IN);
           if (grab === 'start') next = OV_START;
           else if (grab === 'end') next = OV_END;
           else if (grab === 'body') next = OV_MOVE;

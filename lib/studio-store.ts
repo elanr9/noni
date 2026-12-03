@@ -91,6 +91,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   commit(update) {
+    // An edit that lands while a drag is open (an Auto edit reply) closes the drag first, so the drag's next tick cannot write over it.
+    if (get().gestureBase) get().gestureEnd();
     const { document, past, selection, playheadMs } = get();
     if (!document) return;
     const next = update(document);

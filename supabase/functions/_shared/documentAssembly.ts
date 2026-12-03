@@ -287,7 +287,9 @@ export function outputWords(doc: VideoDocument, wordsByAsset: Map<string, Transc
       if (!words) continue;
       const sourceEnd = cell.inMs + blockMs * cell.speed;
       for (const word of words) {
-        if (word.e <= cell.inMs || word.s >= sourceEnd) continue;
+        // A word belongs to the side of a cut its middle is on, so a split through a word never shows it twice.
+        const mid = (word.s + word.e) / 2;
+        if (mid < cell.inMs || mid >= sourceEnd) continue;
         const s = cursor + Math.max(0, (word.s - cell.inMs) / cell.speed);
         const e = cursor + Math.min(blockMs, (word.e - cell.inMs) / cell.speed);
         out.push({ w: word.w, s: Math.round(s), e: Math.round(e) });
@@ -336,33 +338,64 @@ function storedAssetWords(raw: unknown, assetIds: string[]): Map<string, Transcr
   return byAsset;
 }
 
+/**
+ * Words the creator's phone already heard and previewed (document.autoEdit.words,
+ * `[word, startMs, endMs]` per asset). The render burns these, so the captions
+ * in the post are the ones the creator watched; only assets missing here are
+ * transcribed again.
+ */
+function previewedWords(raw: unknown, assetIds: string[]): Map<string, TranscriptWord[]> {
+  const out = new Map<string, TranscriptWord[]>();
+  const auto: unknown = typeof raw === 'object' && raw !== null ? (raw as { autoEdit?: unknown }).autoEdit : null;
+  const words: unknown = typeof auto === 'object' && auto !== null ? (auto as { words?: unknown }).words : null;
+  if (typeof words !== 'object' || words === null) return out;
+  for (const id of assetIds) {
+    const list: unknown = (words as Record<string, unknown>)[id];
+    if (!Array.isArray(list)) continue;
+    const parsed: TranscriptWord[] = [];
+    for (const item of list as unknown[]) {
+      if (!Array.isArray(item)) continue;
+      const [w, s, e] = item as unknown[];
+      if (typeof w === 'string' && typeof s === 'number' && typeof e === 'number' && e >= s) parsed.push({ w, s, e });
+    }
+    out.set(id, parsed);
+  }
+  return out;
+}
+
 async function transcribeAssets(params: {
   admin: AdminClient;
   doc: VideoDocument;
   assetIds: string[];
   keyterms: string[];
-}): Promise<Map<string, TranscriptWord[]>> {
+}): Promise<{ words: Map<string, TranscriptWord[]>; failed: boolean }> {
   const { admin, doc, assetIds, keyterms } = params;
   const byAsset = new Map<string, TranscriptWord[]>();
+  let failed = false;
+  if (assetIds.length === 0) return { words: byAsset, failed };
   const apiKey = Deno.env.get('DEEPGRAM_API_KEY');
   if (!apiKey) {
     console.warn('transcription skipped: DEEPGRAM_API_KEY is not set');
     for (const id of assetIds) byAsset.set(id, []);
-    return byAsset;
+    return { words: byAsset, failed: true };
   }
   const paths = assetIds.map((id) => storagePathOf(doc, id));
   const urls = await signVideoUrls(admin, paths);
   const results = await mapWithConcurrency(urls, TRANSCRIBE_CONCURRENCY, async (url, i) => {
-    try {
-      return await transcribeClip({ url, apiKey, keyterms });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.warn(`transcription failed for ${paths[i]}: ${message}`);
-      return [];
+    // One more try before giving up: a timeout on a long take is usually gone the second time.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await transcribeClip({ url, apiKey, keyterms });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.warn(`transcription failed for ${paths[i]} (try ${attempt + 1}): ${message}`);
+      }
     }
+    failed = true;
+    return [];
   });
   assetIds.forEach((id, i) => byAsset.set(id, results[i]));
-  return byAsset;
+  return { words: byAsset, failed };
 }
 
 // ---- Timeline ----
@@ -464,10 +497,14 @@ export async function assembleDocumentVideo(
 
   if (!stitched) {
     const graph = buildDocumentGraph(doc);
-    const files = await signVideoUrls(
-      admin,
-      graph.inputs.map((input) => storagePathOf(doc, input.assetId)),
-    );
+    // A picture in a cell may be a brand library file (an Auto edit split with a product still): it is signed
+    // from the bucket it lives in, the way overlay pictures are. Recorded clips always come from videos.
+    const files: string[] = [];
+    for (const input of graph.inputs) {
+      const path = storagePathOf(doc, input.assetId);
+      const [url] = input.kind === 'image' ? await signBriefAssets(admin, [path]) : await signVideoUrls(admin, [path]);
+      files.push(url);
+    }
     await runFfmpegJob({
       admin,
       apiKey,
@@ -488,15 +525,23 @@ export async function assembleDocumentVideo(
   if (doc.subtitles.enabled) {
     const assetIds = audibleAssetIds(doc);
     const stored = storedAssetWords(submission.transcript, assetIds);
-    const wordsByAsset =
-      stored ??
-      (await transcribeAssets({
+    let wordsByAsset = stored;
+    let failed = false;
+    if (!wordsByAsset) {
+      wordsByAsset = previewedWords(submission.edit_document, assetIds);
+      const heard = wordsByAsset;
+      const missing = assetIds.filter((id) => !heard.has(id));
+      const fresh = await transcribeAssets({
         admin,
         doc,
-        assetIds,
+        assetIds: missing,
         keyterms: [await companyName(admin, companyId)].filter((n): n is string => n !== null),
-      }));
-    if (!stored) {
+      });
+      for (const [id, words] of fresh.words) wordsByAsset.set(id, words);
+      failed = fresh.failed;
+    }
+    // A transcript with a failed clip in it is not kept: the next render asks again instead of reusing the hole.
+    if (!stored && !failed) {
       await admin
         .from('submissions')
         .update({

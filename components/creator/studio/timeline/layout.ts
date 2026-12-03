@@ -75,16 +75,13 @@ export type TimelineModel = {
 
 /** Greedy row packing so bars that overlap in time never draw on top of each other. */
 export function packRows(overlays: readonly Overlay[]): Map<string, number> {
-  const rowEnds: number[] = [];
+  // First fit in the order they were added, so a bar keeps its row while another is dragged past it.
+  const taken: { startMs: number; endMs: number }[][] = [];
   const rows = new Map<string, number>();
-  for (const overlay of [...overlays].sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs)) {
-    let row = rowEnds.findIndex((end) => end <= overlay.startMs);
-    if (row < 0) {
-      row = rowEnds.length;
-      rowEnds.push(overlay.endMs);
-    } else {
-      rowEnds[row] = overlay.endMs;
-    }
+  for (const overlay of overlays) {
+    let row = taken.findIndex((r) => r.every((x) => overlay.endMs <= x.startMs || overlay.startMs >= x.endMs));
+    if (row < 0) row = taken.push([]) - 1;
+    taken[row].push(overlay);
     rows.set(overlay.id, row);
   }
   return rows;
@@ -294,10 +291,8 @@ export function tileSlot(index: number, held: number, target: number): number {
   return index;
 }
 
-/** Row start that centres a short row, or puts the held tile under the finger for a long one. */
-export function tileRowStart(count: number, held: number, fingerX: number, width: number): number {
-  const rowW = count * TILE_PITCH - TILE_GAP;
-  if (rowW <= width - 32) return (width - rowW) / 2;
+/** Row start that puts the held tile under the finger, so a hold with no movement lands on its own slot. */
+export function tileRowStart(_count: number, held: number, fingerX: number, _width: number): number {
   return fingerX - held * TILE_PITCH - TILE_W / 2;
 }
 

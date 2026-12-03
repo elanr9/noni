@@ -1,6 +1,9 @@
-// One stage item's gestures: drag to move, pinch to resize, tap, long press.
-// Position and scale live in shared values on the UI thread; the document is
-// written once on release through the callbacks.
+// One stage item's gestures: drag to move, pinch to resize, tap. Position and
+// scale live in shared values on the UI thread; the document is written once
+// on release through the callbacks. A drag snaps to both centre lines, and
+// below the bin line the item shrinks: letting go there deletes it. What the
+// drag is doing is published to the overlay UI store so the layer can draw
+// the guides, the feed's buttons and the bin.
 // Shared values are mutated inside gesture worklets built during render,
 // which the React Compiler rules read as ref writes; that is the documented
 // Reanimated pattern.
@@ -11,17 +14,21 @@ import {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withTiming,
   type AnimatedStyle,
 } from 'react-native-reanimated';
 import type { ViewStyle } from 'react-native';
 
-import { clampCenter, clampValue, snapCenterX, snapRatio } from './geometry';
+import { BIN_Y, clampCenter, clampValue, snapCenterX, snapCenterY, snapRatio } from './geometry';
 import { useStudioStore } from '../../../../lib/studio-store';
+import { rigid, soft, tick } from '../haptics';
 import { beginGesture, endGesture } from './overlay-actions';
+import { useOverlayUi } from './overlay-ui-store';
 
 const TAP_SLOP_PX = 4;
 const TAP_MAX_MS = 350;
-const LONG_PRESS_MS = 500;
+/** How small an item gets over the bin. */
+const BIN_SCALE = 0.45;
 
 export type StageGestureParams = {
   x: number;
@@ -35,14 +42,13 @@ export type StageGestureParams = {
   onMove: (x: number, y: number) => void;
   onScale: (ratio: number, x: number, y: number) => void;
   onTap: () => void;
-  onLongPress: () => void;
+  /** Let go over the bin. Called inside the open gesture, so it is one undo step. */
+  onDrop: () => void;
 };
 
 export type StageGesture = {
   gesture: ReturnType<typeof Gesture.Race>;
   itemStyle: AnimatedStyle<ViewStyle>;
-  guideStyle: AnimatedStyle<ViewStyle>;
-  dragOutlineStyle: AnimatedStyle<ViewStyle>;
 };
 
 export function useStageGesture(params: StageGestureParams): StageGesture {
@@ -55,7 +61,9 @@ export function useStageGesture(params: StageGestureParams): StageGesture {
   const liveX = useSharedValue(x);
   const liveY = useSharedValue(y);
   const scale = useSharedValue(1);
-  const guide = useSharedValue(0);
+  const shrink = useSharedValue(1);
+  /** Bit 1: on the vertical centre line. Bit 2: on the horizontal one. Bit 4: over the bin. */
+  const flags = useSharedValue(0);
   const activeCount = useSharedValue(0);
   const startX = useSharedValue(x);
   const startY = useSharedValue(y);
@@ -66,28 +74,55 @@ export function useStageGesture(params: StageGestureParams): StageGesture {
     liveX.value = x;
     liveY.value = y;
     scale.value = 1;
-  }, [x, y, size, stageWidth, stageHeight, liveX, liveY, scale, activeCount]);
+    shrink.value = 1;
+  }, [x, y, size, stageWidth, stageHeight, liveX, liveY, scale, shrink, activeCount]);
 
   // Drag and pinch can run together. They share one open gesture in the
   // store: the first to start opens it, the last to end writes both results.
   const live = useRef(0);
-  const begin = useCallback(() => {
+  /** A drag let go over the bin while a pinch was still down: remembered until the last finger lifts. */
+  const drop = useRef(false);
+  // The item left the stage under a finger (the playhead moved off it): no release will ever arrive.
+  useEffect(
+    () => () => {
+      if (live.current === 0) return;
+      live.current = 0;
+      useOverlayUi.getState().endDrag();
+      endGesture();
+    },
+    [],
+  );
+  const begin = useCallback((dragging: boolean) => {
     if (live.current === 0) {
       useStudioStore.getState().setPlaying(false);
       beginGesture();
+      soft();
     }
+    if (dragging) useOverlayUi.getState().setDrag({ dragging: true });
     live.current += 1;
   }, []);
-  const finish = useCallback((nx: number, ny: number, ratio: number) => {
+  const flag = useCallback((now: number, before: number) => {
+    const ui = useOverlayUi.getState();
+    ui.setDrag({ guideV: (now & 1) !== 0, guideH: (now & 2) !== 0, overBin: (now & 4) !== 0 });
+    // A tick for each line or bin the item newly lands on, none for leaving one.
+    if ((now & ~before) !== 0) tick();
+  }, []);
+  const finish = useCallback((nx: number, ny: number, ratio: number, dropped: boolean, wasDrag: boolean) => {
+    if (wasDrag) useOverlayUi.getState().endDrag();
     live.current = Math.max(0, live.current - 1);
+    drop.current ||= dropped;
     if (live.current > 0) return;
     const p = latest.current;
-    if (ratio !== 1) p.onScale(ratio, nx, ny);
+    const binned = drop.current;
+    drop.current = false;
+    if (binned) {
+      rigid();
+      p.onDrop();
+    } else if (ratio !== 1) p.onScale(ratio, nx, ny);
     else if (nx !== p.x || ny !== p.y) p.onMove(nx, ny);
     else endGesture();
   }, []);
   const tap = useCallback(() => latest.current.onTap(), []);
-  const hold = useCallback(() => latest.current.onLongPress(), []);
 
   const pan = Gesture.Pan()
     .minDistance(TAP_SLOP_PX)
@@ -95,7 +130,8 @@ export function useStageGesture(params: StageGestureParams): StageGesture {
       activeCount.value += 1;
       startX.value = liveX.value;
       startY.value = liveY.value;
-      runOnJS(begin)();
+      flags.value = 0;
+      runOnJS(begin)(true);
     })
     .onUpdate((e) => {
       if (stageWidth <= 0 || stageHeight <= 0) return;
@@ -104,28 +140,45 @@ export function useStageGesture(params: StageGestureParams): StageGesture {
         startY.value + e.translationY / stageHeight,
       );
       const nx = snapCenterX(c.x);
-      guide.value = nx === 0.5 ? 1 : 0;
+      const ny = snapCenterY(c.y);
       liveX.value = nx;
-      liveY.value = c.y;
+      liveY.value = ny;
+      // Only a move downward arms the bin, so nudging something that already sits low never deletes it.
+      const over = ny > BIN_Y && ny > startY.value + 0.02;
+      const next = (nx === 0.5 ? 1 : 0) | (ny === 0.5 ? 2 : 0) | (over ? 4 : 0);
+      const before = flags.value;
+      if (next !== before) {
+        flags.value = next;
+        if ((next & 4) !== (before & 4)) shrink.value = withTiming(over ? BIN_SCALE : 1, { duration: 140 });
+        runOnJS(flag)(next, before);
+      }
     })
-    .onEnd(() => {
+    .onEnd((_e, success) => {
       activeCount.value -= 1;
-      guide.value = 0;
-      runOnJS(finish)(liveX.value, liveY.value, scale.value);
+      // A drag the system took away (a call, the app switcher) puts the item back and never deletes.
+      const dropped = success && (flags.value & 4) !== 0;
+      flags.value = 0;
+      if (!success) {
+        liveX.value = startX.value;
+        liveY.value = startY.value;
+      }
+      // A dropped item is on its way out; it stays small instead of flashing back first.
+      if (!dropped) shrink.value = 1;
+      runOnJS(finish)(liveX.value, liveY.value, scale.value, dropped, true);
     });
 
   const pinch = Gesture.Pinch()
     .onStart(() => {
       activeCount.value += 1;
       startScale.value = scale.value;
-      runOnJS(begin)();
+      runOnJS(begin)(false);
     })
     .onUpdate((e) => {
       scale.value = clampValue(snapRatio(startScale.value * e.scale), minRatio, maxRatio);
     })
     .onEnd(() => {
       activeCount.value -= 1;
-      runOnJS(finish)(liveX.value, liveY.value, scale.value);
+      runOnJS(finish)(liveX.value, liveY.value, scale.value, false, false);
     });
 
   const tapGesture = Gesture.Tap()
@@ -135,27 +188,16 @@ export function useStageGesture(params: StageGestureParams): StageGesture {
       if (success) runOnJS(tap)();
     });
 
-  const longPress = Gesture.LongPress()
-    .minDuration(LONG_PRESS_MS)
-    .maxDistance(TAP_SLOP_PX * 2)
-    .onStart(() => {
-      runOnJS(hold)();
-    });
-
-  const gesture = Gesture.Race(
-    Gesture.Simultaneous(pan, pinch),
-    Gesture.Exclusive(longPress, tapGesture),
-  );
+  const gesture = Gesture.Race(Gesture.Simultaneous(pan, pinch), tapGesture);
 
   const itemStyle = useAnimatedStyle(() => ({
+    opacity: 0.45 + 0.55 * ((shrink.value - BIN_SCALE) / (1 - BIN_SCALE)),
     transform: [
       { translateX: (liveX.value - 0.5) * stageWidth },
       { translateY: (liveY.value - 0.5) * stageHeight },
-      { scale: scale.value },
+      { scale: scale.value * shrink.value },
     ],
   }));
-  const guideStyle = useAnimatedStyle(() => ({ opacity: guide.value }));
-  const dragOutlineStyle = useAnimatedStyle(() => ({ opacity: activeCount.value > 0 ? 1 : 0 }));
 
-  return { gesture, itemStyle, guideStyle, dragOutlineStyle };
+  return { gesture, itemStyle };
 }

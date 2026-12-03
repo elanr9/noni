@@ -1,6 +1,7 @@
-// Slideshow maker for a guided slideshow brief; submits as a slideshow edit
-// document so the words the creator checked are baked onto every slide.
-// `post` continues a post already started (resume, changes requested).
+// The slideshow maker: a guided slideshow brief (slides and words already
+// there), an outline (the creator's own slides), or `new` for a post from
+// scratch. It submits as a slideshow edit document so the words are baked
+// onto every slide. `post` continues a post already started.
 import { useEffect } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
@@ -33,7 +34,8 @@ export default function SlidesRoute() {
     if (companyId) void load(companyId);
   }, [companyId, load]);
 
-  if (!brief || !profile || !companyId || !ready) {
+  const scratch = id === 'new';
+  if ((!brief && !scratch) || !profile || !companyId || !ready) {
     const missing = loaded && !!profile && !brief;
     return (
       <View style={{ flex: 1, backgroundColor: color.ink, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
@@ -53,16 +55,23 @@ export default function SlidesRoute() {
     );
   }
   const me = creatorById(creators, profile.id);
+  const firstWords = (slides: { text: string }[]) => slides.map((s) => s.text.trim()).find(Boolean)?.slice(0, 80);
+  // One post per visit: the caption is written for it before the photos upload to it.
+  const ensure = async (title: string) => {
+    const resumed = post ? await getOpenCreatorPost(companyId, profile.id, post) : null;
+    return resumed ?? (await ensureCreatorPost({ companyId, creatorId: profile.id, title, format: 'photo_carousel', libraryBriefId: brief?.id ?? null }));
+  };
   return (
     <CreatorSlides
-      brief={brief}
+      brief={brief ?? null}
       handle={me?.handle ?? undefined}
+      companyId={companyId}
       onClose={() => router.back()}
+      ensurePost={() => ensure(brief?.title ?? 'Slideshow')}
       onSubmit={async (slides, onProgress) => {
-        const resumed = post ? await getOpenCreatorPost(companyId, profile.id, post) : null;
-        const assignment = resumed ?? (await ensureCreatorPost({ companyId, creatorId: profile.id, title: brief.title, format: 'photo_carousel', libraryBriefId: brief.id }));
+        const assignment = await ensure(brief?.title ?? firstWords(slides) ?? 'Slideshow');
         await submitSlideshow({ assignment, companyId, creatorId: profile.id, slides: slidesForSubmit(slides), onProgress });
-        // Written now so the team reviews the post with its caption; the post screen shows it to the creator.
+        // The send sheet has usually written it already; this covers a post sent before it came back.
         void writePostCaption(assignment.id, { hints: { onScreen: slides.map((s) => s.text).filter(Boolean) } }).catch(() => undefined);
         void useV2Data.getState().load(companyId, true);
       }}

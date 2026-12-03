@@ -7,8 +7,8 @@ import Animated from 'react-native-reanimated';
 import { useVideoPlayer, VideoView } from 'expo-video';
 
 import { updateOverlay, type ImageOverlay, type MediaAsset } from '../../../../lib/edit-document';
-import { IMAGE_CORNER_RADIUS, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH } from './geometry';
-import { applyGesture, confirmDeleteOverlay, selectOverlay } from './overlay-actions';
+import { IMAGE_CORNER_RADIUS, IMAGE_SHADOW_ALPHA, IMAGE_SHADOW_BLUR, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH } from './geometry';
+import { applyGesture, dropOverlay, selectOverlay } from './overlay-actions';
 import { useOverlayImage } from './useOverlayImage';
 import { useStageGesture } from './useStageGesture';
 import { color, editor } from '../../../../theme/v2';
@@ -44,7 +44,7 @@ export const ImageOverlayItem = memo(function ImageOverlayItem(props: ImageOverl
   const cardHeight = cardWidth / aspect;
   const radius = stageWidth * IMAGE_CORNER_RADIUS;
 
-  const { gesture, itemStyle, guideStyle, dragOutlineStyle } = useStageGesture({
+  const { gesture, itemStyle } = useStageGesture({
     x: overlay.x,
     y: overlay.y,
     size: overlay.width,
@@ -56,19 +56,18 @@ export const ImageOverlayItem = memo(function ImageOverlayItem(props: ImageOverl
     onScale: (ratio, x, y) =>
       applyGesture((doc) => updateOverlay(doc, overlay.id, { width: overlay.width * ratio, x, y })),
     onTap: () => selectOverlay(overlay.id),
-    onLongPress: () => confirmDeleteOverlay(overlay.id, 'this picture'),
+    onDrop: () => dropOverlay(overlay.id),
   });
 
   return (
     <View style={[StyleSheet.absoluteFill, styles.layer]} pointerEvents="box-none">
-      <Animated.View style={[styles.guide, guideStyle]} pointerEvents="none" />
       <GestureDetector gesture={gesture}>
         <Animated.View
           hitSlop={HIT_SLOP}
           accessibilityRole="button"
           accessibilityLabel="Picture"
           accessibilityState={{ selected }}
-          style={[{ width: cardWidth, height: cardHeight }, itemStyle]}
+          style={[{ width: cardWidth, height: cardHeight, borderRadius: radius, boxShadow: `0 0 ${stageWidth * IMAGE_SHADOW_BLUR}px rgba(0,0,0,${IMAGE_SHADOW_ALPHA})` }, itemStyle]}
         >
           {uri && clip ? (
             <OverlayClip uri={uri} radius={radius} />
@@ -78,7 +77,6 @@ export const ImageOverlayItem = memo(function ImageOverlayItem(props: ImageOverl
             <View style={[styles.image, styles.placeholder, { borderRadius: radius }]} />
           )}
           {selected ? <View style={styles.selectedOutline} pointerEvents="none" /> : null}
-          <Animated.View pointerEvents="none" style={[styles.dragOutline, dragOutlineStyle]} />
         </Animated.View>
       </GestureDetector>
     </View>
@@ -90,15 +88,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  guide: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    left: '50%',
-    width: 1,
-    marginLeft: -0.5,
-    backgroundColor: editor.w45,
-  },
   image: {
     width: '100%',
     height: '100%',
@@ -108,23 +97,12 @@ const styles = StyleSheet.create({
   },
   selectedOutline: {
     position: 'absolute',
-    top: -6,
-    bottom: -6,
-    left: -6,
-    right: -6,
+    top: -5,
+    bottom: -5,
+    left: -5,
+    right: -5,
     borderRadius: 14,
     borderWidth: 1.5,
     borderColor: color.white,
-  },
-  dragOutline: {
-    position: 'absolute',
-    top: -6,
-    bottom: -6,
-    left: -6,
-    right: -6,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: editor.w75,
-    borderStyle: 'dashed',
   },
 });

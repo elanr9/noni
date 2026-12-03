@@ -143,7 +143,7 @@ export const MAX_SLIDES = 20;
 export const MAX_BLOCKS = 60;
 export const MIN_OVERLAY_MS = 200;
 export const DEFAULT_OVERLAY_MS = 3000;
-export const DEFAULT_SUBTITLE_Y = 0.78;
+export const DEFAULT_SUBTITLE_Y = 0.7;
 export const DEFAULT_GAIN = 2;
 
 // ---------------------------------------------------------------------------

@@ -58,10 +58,10 @@ export function longTextLayout(text: string): LongTextLayout {
   return { size, lines, cy: CENTER_Y, firstY };
 }
 
-/** The text as the in app previews draw it: already wrapped, placed by its first line. */
+/** The text as the in app previews draw it: already wrapped, its block centred on y the way StTextView places it. */
 export function longTextPreview(text: string, id = 'lt'): StText {
   const l = longTextLayout(text);
-  return stText(l.lines.join('\n'), { id, x: 50, y: l.firstY, w: 98, size: l.size, style: 'outline' });
+  return stText(l.lines.join('\n'), { id, x: 50, y: l.cy, w: 98, size: l.size, style: 'outline' });
 }
 
 /** The text as the timeline carries it to the render, which wraps and centres it on y. */

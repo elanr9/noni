@@ -69,6 +69,8 @@ export const editor = {
   /** Clip with no frames yet on the editor timeline. */
   frameEmpty: '#2A2F36',
   k72: 'rgba(0,0,0,0.72)',
+  /** Behind the words while typing on a video: the editor all but gone. */
+  k85: 'rgba(0,0,0,0.85)',
   w50: 'rgba(255,255,255,0.5)',
   tiktokA75: 'rgba(254,44,85,0.75)',
   /** Overlay lane tints: text overlays and image overlays. */
@@ -84,6 +86,8 @@ export const editor = {
   w35: 'rgba(255,255,255,0.35)',
   /** A clip or picture this phone no longer has. */
   warn: '#FFB020',
+  /** Centre guides while something is dragged on a slide. */
+  guide: '#20D5EC',
 } as const;
 
 /** Names for the stored overlay text colors (TextColorPicker). Keys are stored on posts as is. */

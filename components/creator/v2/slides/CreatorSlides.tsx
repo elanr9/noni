@@ -1,254 +1,280 @@
-// Creator side of a slideshow brief (V2CreatorSlides.jsx): add a photo per
-// slide, check the text in the Story editor, crop each photo inside the 9:16
-// frame, then send. The preview matches TikTok photo mode: full bleed, the
-// counter top right, dots at the bottom.
+// A creator's slideshow, start to send, on one editor. A guided brief opens on
+// one page that says what the post is and what photo each slide wants; one
+// trip to the camera roll fills every slide, in order, with the words already
+// in place. With no template (an outline or a post from scratch) the photos
+// picked become the slides and more can be added. Next opens the caption and
+// Send.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { Brief, ClipDoc } from '../../../../lib/brief-library';
+import { uid, type Brief, type ClipDoc } from '../../../../lib/brief-library';
+import { slideOnScreen } from '../../../../lib/brief-template-slides';
+import type { CaptionHints } from '../../../../lib/post-caption';
 import { color, editor } from '../../../../theme/v2';
 import { pickFromLibrary } from '../../briefs/slides/photo-picker';
-import { Icon, Press, tap } from '../../../v2';
+import { Button, Icon, Press, Sheet, tap } from '../../../v2';
 import { toast } from '../../../v2/Toast';
+import { CaptionCard } from '../CaptionCard';
 import { SentOverlay } from '../SentOverlay';
-import { StoryEditor } from '../story/StoryEditor';
-import { CropFrame } from './CropFrame';
+import { SlideshowEditor } from '../slideshow/SlideshowEditor';
+import { SlideView, type EdSlide } from '../slideshow/SlideView';
 import { clearSlidesDraft, loadSlidesDraft, saveSlidesDraft, slideDoc, slidesFromBrief, type Slide } from './model';
-import { SlideFrame } from './SlideFrame';
 
-const TITLES = ['Add photos', 'Check text', 'Crop'];
+/** Most photos one post holds, the same as TikTok. */
+const MAX_SLIDES = 35;
 
 export interface CreatorSlidesProps {
-  brief: Brief;
+  /** The brief being made; absent for a post from scratch. */
+  brief?: Brief | null;
   handle?: string;
+  companyId?: string;
   onClose: () => void;
+  /** The post the caption belongs to, made the first time Next is tapped. */
+  ensurePost?: () => Promise<{ id: string; caption?: string | null }>;
   /** Uploads the slides (photos, crops, words) as a slideshow submission. Resolves when the server has it. */
   onSubmit: (slides: Slide[], onProgress: (done: number, total: number) => void) => Promise<void>;
   /** After the Sent moment. */
   onSent: () => void;
 }
 
-export function CreatorSlides({ brief, handle, onClose, onSubmit, onSent }: CreatorSlidesProps) {
-  const insets = useSafeAreaInsets();
-  const { width: W } = useWindowDimensions();
+const toEd = (s: Slide, hint?: string): EdSlide => ({ id: s.id, doc: slideDoc(s), photo: s.photo?.uri ?? null, crop: s.crop, hint });
+
+export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, onSubmit, onSent }: CreatorSlidesProps) {
+  const guided = !!brief && brief.kind === 'Guided' && (brief.clips ?? []).length > 0;
+  const draftKey = brief?.id ?? 'free';
   const [slides, setSlides] = useState<Slide[] | null>(null);
-  const [step, setStep] = useState(0);
   const [idx, setIdx] = useState(0);
-  const [editing, setEditing] = useState<string | null>(null);
+  const [intro, setIntro] = useState(!!brief);
   const [picking, setPicking] = useState(false);
+  const [sendOpen, setSendOpen] = useState(false);
+  const [post, setPost] = useState<{ id: string; caption?: string | null } | null>(null);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
-  const [stage, setStage] = useState({ w: 0, h: 0 });
   const slidesRef = useRef<Slide[]>([]);
-  const pickRef = useRef<(id: string) => Promise<void>>(async () => undefined);
 
   useEffect(() => {
     let live = true;
-    void loadSlidesDraft(brief.id).then((d) => {
+    void loadSlidesDraft(draftKey).then((d) => {
       if (!live) return;
-      const fresh = slidesFromBrief(brief);
-      // A draft keeps its photos and crops; text comes from the template unless the creator edited it.
-      setSlides(d && d.length === fresh.length ? d : fresh);
+      const fresh = brief && guided ? slidesFromBrief(brief) : [];
+      // A draft keeps its photos, crops and edits; a template that changed length starts over.
+      const start = d && (!guided || d.length === fresh.length) ? d : fresh;
+      slidesRef.current = start;
+      setSlides(start);
+      if (start.some((s) => s.photo)) setIntro(false);
     });
     return () => {
       live = false;
     };
-  }, [brief]);
+  }, [brief, guided, draftKey]);
 
-  useEffect(() => {
-    if (slides) {
-      slidesRef.current = slides;
-      saveSlidesDraft(brief.id, slides);
-    }
-  }, [slides, brief.id]);
+  const commit = useCallback(
+    (fn: (ss: Slide[]) => Slide[]) => {
+      const next = fn(slidesRef.current);
+      slidesRef.current = next;
+      setSlides(next);
+      saveSlidesDraft(draftKey, next);
+    },
+    [draftKey],
+  );
+  const patch = useCallback((id: string, p: Partial<Slide>) => commit((ss) => ss.map((s) => (s.id === id ? { ...s, ...p } : s))), [commit]);
 
-  const patch = useCallback((id: string, p: Partial<Slide>) => setSlides((ss) => (ss ?? []).map((s) => (s.id === id ? { ...s, ...p } : s))), []);
-
-  const pickFor = useCallback(
-    async (id: string) => {
+  /**
+   * One trip to the camera roll. On a template the photos fill the empty slides in order, starting at the one
+   * in view (or replace just that one when it already has a photo); with no template each photo is a new slide.
+   */
+  const pick = useCallback(
+    async (id: string | null, append = false) => {
       if (picking) return;
       setPicking(true);
       try {
-        const [photo] = await pickFromLibrary(1);
-        if (!photo) return;
-        patch(id, { photo, crop: null });
-        // Reopen on the next empty slide so a set of photos goes in one pass.
-        const next = slidesRef.current.find((s) => !s.photo && s.id !== id);
-        if (next) setTimeout(() => void pickRef.current(next.id), 240);
+        const ss = slidesRef.current;
+        if (!guided && (append || !ss.length || !id)) {
+          const room = MAX_SLIDES - ss.length;
+          if (room <= 0) return;
+          const photos = await pickFromLibrary(room);
+          if (!photos.length) return;
+          commit((cur) => cur.concat(photos.map((photo) => ({ id: uid(), photo, text: '', doc: null, crop: null }))));
+          setIdx(ss.length);
+          setIntro(false);
+          return;
+        }
+        const at = Math.max(0, ss.findIndex((s) => s.id === id));
+        const target = ss[at];
+        if (target?.photo) {
+          const [photo] = await pickFromLibrary(1);
+          if (photo) patch(target.id, { photo, crop: null });
+          return;
+        }
+        const order = ss.slice(at).concat(ss.slice(0, at)).filter((s) => !s.photo);
+        const photos = await pickFromLibrary(order.length);
+        if (!photos.length) return;
+        const byId = new Map(photos.map((photo, k) => [order[k].id, photo]));
+        commit((cur) => cur.map((s) => (byId.has(s.id) ? { ...s, photo: byId.get(s.id) ?? null, crop: null } : s)));
+        setIntro(false);
       } catch (e) {
         toast.error(e instanceof Error && /permission|denied|access/i.test(e.message) ? 'Allow photo access in Settings to add photos.' : 'Could not open your photos. Try again.');
       } finally {
         setPicking(false);
       }
     },
-    [patch, picking],
+    [commit, guided, patch, picking],
   );
 
+  // From scratch there is nothing to read first: the camera roll opens straight away.
+  const opened = useRef(false);
   useEffect(() => {
-    pickRef.current = pickFor;
-  }, [pickFor]);
+    if (opened.current || !slides || brief || slides.length) return;
+    opened.current = true;
+    void pick(null);
+  }, [slides, brief, pick]);
 
   if (!slides) return <View style={{ flex: 1, backgroundColor: editor.black }} />;
+
+  const hints = guided ? (brief?.clips ?? []).map((c) => (c.shot ?? '').trim()) : [];
+  const eds = slides.map((s, k) => toEd(s, hints[k]));
   const n = slides.length;
   const filled = slides.filter((s) => s.photo).length;
-  const cur = slides[Math.min(idx, n - 1)];
-  const canNext = step === 0 ? filled === n && n > 0 : true;
+  const ready = n > 0 && filled === n;
 
-  const finish = async () => {
+  const next = () => {
+    if (!ready) {
+      const empty = slides.find((s) => !s.photo);
+      if (empty) {
+        setIdx(slides.indexOf(empty));
+        void pick(empty.id);
+      } else void pick(null);
+      return;
+    }
+    setSendOpen(true);
+    if (!post && ensurePost) void ensurePost().then(setPost).catch(() => undefined);
+  };
+  const captionHints = (): CaptionHints => ({ onScreen: slidesRef.current.map((s) => s.text).filter(Boolean) });
+  const send = async () => {
     if (sending) return;
     tap();
     setSending(true);
     setProgress(null);
     try {
-      await onSubmit(slides, (done, total) => setProgress({ done, total }));
-      clearSlidesDraft(brief.id);
+      await onSubmit(slidesRef.current, (done, total) => setProgress({ done, total }));
+      clearSlidesDraft(draftKey);
+      setSendOpen(false);
       setSent(true);
       setTimeout(onSent, 1500);
     } catch (e) {
-      toast.error(e instanceof Error ? `Could not send. ${e.message} Your slides are saved, tap Send to try again.` : 'Could not send. Your slides are saved, tap Send to try again.');
+      toast.error(e instanceof Error ? `Could not send. ${e.message}` : 'Could not send. Try again.');
     } finally {
       setSending(false);
       setProgress(null);
     }
   };
-  const nextStep = () => {
-    tap();
-    setStep(step + 1);
-    setIdx(0);
-  };
-
-  // Stage frame: as tall as the space allows, 9:16.
-  const fh = Math.max(100, stage.h - 8);
-  const fw = Math.min(W - 32, (fh * 9) / 16);
-  const fH = (fw * 16) / 9;
-  const counter = (
-    <View pointerEvents="none" style={{ position: 'absolute', top: 12, right: 14, height: 26, paddingHorizontal: 10, borderRadius: 999, backgroundColor: editor.k45, justifyContent: 'center' }}>
-      <Text style={{ fontSize: 13, lineHeight: 26, fontWeight: '600', color: editor.white }}>{`${idx + 1} / ${n}`}</Text>
-    </View>
-  );
-  const dots = (
-    <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 10, flexDirection: 'row', justifyContent: 'center', gap: 5 }}>
-      {slides.map((s, i) => (
-        <View key={s.id} style={{ width: i === idx ? 14 : 5, height: 5, borderRadius: 3, backgroundColor: i === idx ? editor.white : editor.w45 }} />
-      ))}
-    </View>
-  );
-  const strip = (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ height: 96, flexGrow: 0 }} contentContainerStyle={{ gap: 8, alignItems: 'center', paddingHorizontal: 16 }}>
-      {slides.map((s, i) => (
-        <Press key={s.id} onPress={() => setIdx(i)} style={{ width: 48, height: 72, borderRadius: 8, overflow: 'hidden', backgroundColor: editor.panel, boxShadow: i === idx ? `0 0 0 2.5px ${editor.white}` : 'none' }}>
-          <SlideFrame slide={s} width={48} height={72} texts={false} />
-        </Press>
-      ))}
-    </ScrollView>
-  );
-  const tile = (W - 32 - 20) / 3;
 
   return (
     <View style={{ flex: 1, backgroundColor: editor.black }}>
-      <View style={{ paddingTop: insets.top, height: insets.top + 44, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8 }}>
-        <Press accessibilityLabel={step ? 'Back' : 'Close'} disabled={sending} onPress={() => (step ? setStep(step - 1) : onClose())} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name={step ? 'chevron_left' : 'close'} size={step ? 30 : 24} color={editor.white} />
-        </Press>
-        <View style={{ flex: 1, alignItems: 'center' }}>
-          <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: editor.white }}>{TITLES[step]}</Text>
-          <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: '500', color: editor.w60 }}>{step === 0 ? `${filled} of ${n} photos` : `Slide ${idx + 1} of ${n}`}</Text>
-        </View>
-        <View style={{ width: 44 }} />
-      </View>
+      <SlideshowEditor
+        slides={eds}
+        index={idx}
+        onIndex={setIdx}
+        onDoc={(id, doc: ClipDoc) => patch(id, { doc, text: slideOnScreen(doc) })}
+        onBack={onClose}
+        backIcon="close"
+        handle={handle}
+        primary={{ label: ready ? 'Next' : n === 0 ? 'Add photos' : filled === 0 ? 'Add photos' : `Add ${n - filled} more`, onPress: next }}
+        onPhoto={(id) => void pick(id || null)}
+        onCrop={(id, crop) => patch(id, { crop })}
+        onAdd={guided || n === 0 || n >= MAX_SLIDES ? undefined : () => void pick(null, true)}
+        onDelete={
+          guided
+            ? undefined
+            : (id) => {
+                commit((ss) => ss.filter((s) => s.id !== id));
+                setIdx((k) => Math.max(0, Math.min(k, slidesRef.current.length - 1)));
+              }
+        }
+        onBrief={brief ? () => setIntro(true) : undefined}
+      >
+        {intro && brief ? <BriefPage brief={brief} slides={eds} started={filled > 0} busy={picking} onClose={filled > 0 ? () => setIntro(false) : onClose} onStart={() => (filled > 0 ? setIntro(false) : void pick(slides[0]?.id ?? null))} /> : null}
+        <Sheet
+          open={sendOpen}
+          onClose={() => (sending ? undefined : setSendOpen(false))}
+          title={sending ? 'Sending' : 'Send for review'}
+          footer={<Button icon="send" label={sending ? (progress && progress.done < progress.total ? `Uploading ${Math.min(progress.done + 1, progress.total)} of ${progress.total}` : 'Sending') : 'Send'} disabled={sending} onPress={() => void send()} />}
+        >
+          {post && companyId ? (
+            <CaptionCard assignmentId={post.id} companyId={companyId} caption={post.caption} onChange={(v) => setPost((p) => (p ? { ...p, caption: v || null } : p))} editable={!sending} auto hints={captionHints} />
+          ) : ensurePost ? (
+            <View style={{ height: 96, alignItems: 'center', justifyContent: 'center' }}>
+              <ActivityIndicator color={color.grey4} />
+            </View>
+          ) : null}
+        </Sheet>
+        {sent ? <SentOverlay /> : null}
+      </SlideshowEditor>
+    </View>
+  );
+}
 
-      {step === 0 ? (
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 4, paddingHorizontal: 16, paddingBottom: 16, flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-          {slides.map((s, i) => (
-            <Press key={s.id} accessibilityLabel={s.photo ? `Replace photo ${i + 1}` : `Add photo ${i + 1}`} onPress={() => void pickFor(s.id)} style={{ width: tile, height: (tile * 16) / 9, borderRadius: 14, overflow: 'hidden', backgroundColor: editor.panel }}>
-              <SlideFrame slide={s} width={tile} height={(tile * 16) / 9} />
-              {!s.photo ? <View style={[StyleSheet.absoluteFill, { backgroundColor: editor.k35 }]} /> : null}
-              <View style={{ position: 'absolute', left: 6, top: 6, minWidth: 18, height: 18, paddingHorizontal: 5, borderRadius: 999, backgroundColor: s.photo ? editor.white : editor.w20, alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ fontSize: 10, lineHeight: 18, fontWeight: '700', color: s.photo ? editor.black : editor.white }}>{i + 1}</Text>
-              </View>
-              {s.photo ? (
-                <View style={{ position: 'absolute', right: 6, top: 6, width: 22, height: 22, borderRadius: 999, backgroundColor: editor.k50, alignItems: 'center', justifyContent: 'center' }}>
-                  <Icon name="swap_horiz" size={14} color={editor.white} />
-                </View>
-              ) : (
-                <View style={{ position: 'absolute', left: 0, right: 0, bottom: 10, alignItems: 'center', gap: 4 }}>
-                  <View style={{ width: 32, height: 32, borderRadius: 999, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center' }}>
-                    <Icon name="add_photo_alternate" size={18} color={editor.white} />
-                  </View>
-                  <Text style={{ fontSize: 11, lineHeight: 14, fontWeight: '700', color: editor.white }}>Add photo</Text>
-                </View>
-              )}
-            </Press>
-          ))}
-        </ScrollView>
-      ) : (
-        <>
-          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 4 }} onLayout={(e) => setStage({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
-            {stage.h > 0 ? (
-              step === 1 ? (
-                <Press onPress={() => setEditing(cur.id)} style={{ width: fw, height: fH, borderRadius: 14, overflow: 'hidden', backgroundColor: editor.black }}>
-                  <SlideFrame slide={cur} width={fw} height={fH} />
-                  <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 28, alignItems: 'center' }}>
-                    <View style={{ height: 30, paddingHorizontal: 12, borderRadius: 999, backgroundColor: editor.k50, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Icon name="edit" size={14} color={editor.white} />
-                      <Text style={{ fontSize: 12, lineHeight: 30, fontWeight: '600', color: editor.white }}>Tap to edit text</Text>
-                    </View>
-                  </View>
-                  {counter}
-                  {dots}
+/**
+ * The brief on one page: what the post is, the note from the team, and every
+ * slide small with its words. Tap a slide to read what photo it wants.
+ */
+function BriefPage({ brief, slides, started, busy, onClose, onStart }: { brief: Brief; slides: EdSlide[]; started: boolean; busy: boolean; onClose: () => void; onStart: () => void }) {
+  const insets = useSafeAreaInsets();
+  const { width: W } = useWindowDimensions();
+  const [at, setAt] = useState(0);
+  const n = slides.length;
+  const gap = 8;
+  const tw = n ? Math.max(22, Math.min(84, Math.floor((W - 40 - (n - 1) * gap) / n))) : 0;
+  const th = Math.round((tw * 16) / 9);
+  const hint = slides[at]?.hint;
+  const anyHint = slides.some((s) => s.hint);
+  const notes = brief.notes.trim();
+  return (
+    <View style={[StyleSheet.absoluteFill, { backgroundColor: editor.black, paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 12) }]}>
+      <View style={{ height: 52, paddingHorizontal: 6, justifyContent: 'center' }}>
+        <Press accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="close" size={28} color={editor.white} />
+        </Press>
+      </View>
+      <View style={{ flex: 1, minHeight: 0, paddingHorizontal: 20, gap: 14 }}>
+        <Text numberOfLines={3} style={{ fontSize: 28, lineHeight: 33, fontWeight: '800', letterSpacing: -0.4, color: editor.white }}>
+          {brief.title}
+        </Text>
+        {notes ? (
+          <Text numberOfLines={n ? 5 : 12} style={{ fontSize: 16, lineHeight: 23, color: editor.w75 }}>
+            {notes}
+          </Text>
+        ) : null}
+        {n ? (
+          <View style={{ flex: 1, minHeight: 0, justifyContent: 'center', gap: 16 }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'center', gap }}>
+              {slides.map((s, k) => (
+                <Press key={s.id} accessibilityRole="button" accessibilityLabel={`Slide ${k + 1}`} accessibilityState={{ selected: k === at }} onPress={() => setAt(k)} style={{ width: tw, height: th, borderRadius: Math.min(10, tw / 4), overflow: 'hidden', opacity: !anyHint || k === at ? 1 : 0.5 }}>
+                  <SlideView slide={s} width={tw} height={th} base={300} />
                 </Press>
-              ) : (
-                <View style={{ width: fw, height: fH, borderRadius: 14, overflow: 'hidden' }}>
-                  <CropFrame slide={cur} width={fw} height={fH} onChange={(crop) => patch(cur.id, { crop })} />
-                  <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-                    <SlideFrame slide={{ ...cur, photo: null }} width={fw} height={fH} style={{ backgroundColor: 'transparent' }} />
-                  </View>
-                  {counter}
-                  {dots}
-                </View>
-              )
+              ))}
+            </View>
+            {anyHint ? (
+              <View style={{ minHeight: 92, alignItems: 'center', gap: 4 }}>
+                <Text style={{ fontSize: 13, lineHeight: 17, fontWeight: '700', color: editor.w55 }}>{`Photo ${at + 1} of ${n}`}</Text>
+                <Text numberOfLines={3} style={{ textAlign: 'center', fontSize: 17, lineHeight: 24, fontWeight: '600', color: editor.white }}>
+                  {hint}
+                </Text>
+              </View>
             ) : null}
           </View>
-          {strip}
-        </>
-      )}
-
-      <View style={{ flexDirection: 'row', gap: 10, paddingTop: 10, paddingHorizontal: 20, paddingBottom: Math.max(insets.bottom, 20) + 14 }}>
-        {step === 2 && cur.crop ? (
-          <Press onPress={() => patch(cur.id, { crop: null })} style={{ height: 52, paddingHorizontal: 18, borderRadius: 999, backgroundColor: editor.w14, justifyContent: 'center' }}>
-            <Text style={{ fontSize: 15, fontWeight: '700', color: editor.white }}>Reset</Text>
-          </Press>
-        ) : null}
-        <Press disabled={!canNext || sending} onPress={() => (step < 2 ? nextStep() : void finish())} style={{ flex: 1, height: 52, borderRadius: 999, backgroundColor: canNext ? color.blue : editor.w14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: sending ? 0.85 : 1 }}>
-          {step === 2 ? sending ? <ActivityIndicator color={editor.white} /> : <Icon name="send" size={20} color={editor.white} /> : null}
-          <Text style={{ fontSize: 17, fontWeight: '700', color: canNext ? editor.white : editor.w40 }}>
-            {step === 2 ? (sending ? (progress && progress.done < progress.total ? `Uploading ${Math.min(progress.done + 1, progress.total)} of ${progress.total}` : 'Sending') : 'Send for review') : step === 0 && filled < n ? `Add ${n - filled} more` : 'Next'}
-          </Text>
+        ) : (
+          <View style={{ flex: 1 }} />
+        )}
+      </View>
+      <View style={{ height: 64, paddingHorizontal: 16, justifyContent: 'center' }}>
+        <Press accessibilityRole="button" disabled={busy} onPress={onStart} style={{ height: 52, borderRadius: 999, backgroundColor: color.blue, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+          {started ? null : <Icon name="add_photo_alternate" size={22} color={editor.white} />}
+          <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: editor.white }}>{started ? 'Keep going' : 'Add photos'}</Text>
         </Press>
       </View>
-
-      {editing ? (() => {
-        const i = slides.findIndex((s) => s.id === editing);
-        const sl = slides[i];
-        if (!sl) return null;
-        const onDoc = (d: ClipDoc) => patch(sl.id, { doc: d, text: d.texts.map((x) => x.text).join(' · ') });
-        return (
-          <StoryEditor
-            doc={slideDoc(sl)}
-            onChange={onDoc}
-            photo={sl.photo?.uri ?? null}
-            title={`Slide ${i + 1}`}
-            handle={handle}
-            onDone={() => setEditing(null)}
-            onBack={() => setEditing(null)}
-            onPrev={i > 0 ? () => { setEditing(slides[i - 1].id); setIdx(i - 1); } : null}
-            onNext={i < n - 1 ? () => { setEditing(slides[i + 1].id); setIdx(i + 1); } : null}
-          />
-        );
-      })() : null}
-      {sent ? <SentOverlay /> : null}
     </View>
   );
 }

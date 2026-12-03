@@ -1,0 +1,414 @@
+/* eslint-disable react-hooks/refs -- gesture closures read refs when they fire, never during render */
+// The slideshow editor, one screen for managers and creators. The slide fills
+// the stage on black; swipe it for the next one or tap a thumbnail in the
+// strip under it. Tools sit down the right edge. Tap a text to type on it,
+// drag anything to move it (cyan lines mark the centre, the feed's buttons
+// show through so nothing lands under them), pinch to resize, drop on the bin
+// to delete. Nothing here scrolls and nothing opens a second editor.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
+
+import { stText, uid, type ClipDoc, type GsMedia, type StOverlay, type StText } from '../../../../lib/brief-library';
+import { color, editor } from '../../../../theme/v2';
+import { MediaFill, PlayBadge, overlayAspect, overlaySrc } from '../../../admin/v2/newbrief/ClipFrame';
+import { MediaPickerSheet } from '../../../admin/v2/newbrief/MediaPickerSheet';
+import { Icon, Press, tap, type IconName } from '../../../v2';
+import { StTextBlock } from '../../../v2/StTextView';
+import { clampCrop, type SlideCrop } from '../slides/model';
+import { TikTokChrome } from '../story/TikTokChrome';
+import { SlideView, type EdSlide } from './SlideView';
+import { StageItem } from './StageItem';
+import { MAX_SIZE, MIN_SIZE, TextMode } from './TextMode';
+
+/** Strip row and button row under the stage. */
+const STRIP_H = 68;
+const ACTION_H = 64;
+const NO_CROP: SlideCrop = { z: 1, x: 0, y: 0 };
+
+export interface SlideshowEditorProps {
+  slides: EdSlide[];
+  index: number;
+  onIndex: (i: number) => void;
+  onDoc: (id: string, doc: ClipDoc) => void;
+  onBack: () => void;
+  backIcon?: 'close' | 'chevron_left';
+  /** The one button under the strip. */
+  primary: { label: string; onPress: () => void; disabled?: boolean };
+  /** The + tile at the end of the strip. */
+  onAdd?: () => void;
+  /** Removes the slide in view. */
+  onDelete?: (id: string) => void;
+  /** A creator's photo behind the slide: pick or replace it. */
+  onPhoto?: (id: string) => void;
+  /** Pan and zoom of that photo. */
+  onCrop?: (id: string, crop: SlideCrop | null) => void;
+  /** Opens the brief. */
+  onBrief?: () => void;
+  handle?: string;
+  /** Sheets the caller lays over the editor. */
+  children?: ReactNode;
+}
+
+export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIcon = 'chevron_left', primary, onAdd, onDelete, onPhoto, onCrop, onBrief, handle, children }: SlideshowEditorProps) {
+  const insets = useSafeAreaInsets();
+  const win = useWindowDimensions();
+  const bottom = Math.max(insets.bottom, 12);
+  const stageH = Math.max(160, win.height - insets.top - STRIP_H - ACTION_H - bottom);
+  const fw = Math.min(win.width, Math.floor((stageH * 9) / 16));
+  const fh = Math.round((fw * 16) / 9);
+  const size = useMemo(() => ({ w: fw, h: fh }), [fw, fh]);
+
+  const n = slides.length;
+  const i = Math.max(0, Math.min(index, n - 1));
+  const cur: EdSlide | undefined = slides[i];
+
+  const [editId, setEditId] = useState<string | null>(null);
+  const [drag, setDrag] = useState(false);
+  const [overBin, setOverBin] = useState(false);
+  const [guides, setGuides] = useState({ v: false, h: false });
+  const [cropping, setCropping] = useState(false);
+  const [pick, setPick] = useState(false);
+
+  // Handlers read the slide in view when they fire, so two changes in one frame build on each other.
+  const live = useRef<{ id: string; doc: ClipDoc } | null>(cur ? { id: cur.id, doc: cur.doc } : null);
+  useLayoutEffect(() => {
+    live.current = cur ? { id: cur.id, doc: cur.doc } : null;
+  }, [cur]);
+  const set = (patch: Partial<ClipDoc>) => {
+    const l = live.current;
+    if (!l) return;
+    const next = { ...l.doc, ...patch };
+    live.current = { id: l.id, doc: next };
+    onDoc(l.id, next);
+  };
+  const setText = (id: string, patch: Partial<StText>) => set({ texts: (live.current?.doc.texts ?? []).map((x) => (x.id === id ? { ...x, ...patch } : x)) });
+  const setOverlay = (id: string, patch: Partial<StOverlay>) => set({ overlays: (live.current?.doc.overlays ?? []).map((o) => (o.id === id ? { ...o, ...patch } : o)) });
+  const remove = (id: string) => {
+    const d = live.current?.doc;
+    if (!d) return;
+    set({ texts: d.texts.filter((x) => x.id !== id), overlays: d.overlays.filter((o) => o.id !== id) });
+    setOverBin(false);
+    tap();
+  };
+  const addText = () => {
+    const d = live.current?.doc;
+    if (!d) return;
+    const t = stText('', { w: 76, y: d.texts.length ? 50 : 22 });
+    set({ texts: d.texts.concat([t]) });
+    setEditId(t.id);
+  };
+  const finishEdit = () => {
+    const d = live.current?.doc;
+    const t = d?.texts.find((x) => x.id === editId);
+    if (d && t && !t.text.trim()) set({ texts: d.texts.filter((x) => x.id !== t.id) });
+    setEditId(null);
+  };
+  const addOverlay = (m: GsMedia) => {
+    const d = live.current?.doc;
+    if (!d) return;
+    const o: StOverlay = { id: uid(), src: m.src, label: m.label ?? '', x: 50, y: 55, w: 44, ...(m.kind === 'video' ? { kind: 'video' as const, poster: m.poster ?? null, dur: m.dur } : {}) };
+    set({ overlays: d.overlays.concat([o]) });
+    setPick(false);
+  };
+
+  // A pinch resizes from the size the item had when the fingers went down.
+  const pinch = useRef({ id: '', base: 0 });
+  const pinchStart = (id: string) => {
+    const d = live.current?.doc;
+    const t = d?.texts.find((x) => x.id === id);
+    const o = d?.overlays.find((x) => x.id === id);
+    pinch.current = { id, base: t ? t.size || 24 : o ? o.w : 0 };
+  };
+  const pinchMove = (k: number) => {
+    const { id, base } = pinch.current;
+    const d = live.current?.doc;
+    if (!id || !base || !d) return;
+    const t = d.texts.find((x) => x.id === id);
+    if (t) {
+      const next = Math.round(Math.max(MIN_SIZE, Math.min(MAX_SIZE, base * k)));
+      if (next !== t.size) setText(id, { size: next });
+      return;
+    }
+    const o = d.overlays.find((x) => x.id === id);
+    if (o) {
+      const w = Math.round(Math.max(15, Math.min(100, base * k)));
+      if (w !== o.w) setOverlay(id, { w });
+    }
+  };
+  const onGuides = (g: { v: boolean; h: boolean }) => {
+    if ((g.v && !guides.v) || (g.h && !guides.h)) tap();
+    setGuides(g);
+  };
+  const onOver = (on: boolean) => {
+    if (on) tap();
+    setOverBin(on);
+  };
+
+  // Leaving a slide puts its tools away.
+  const [seen, setSeen] = useState(cur?.id);
+  if (seen !== cur?.id) {
+    setSeen(cur?.id);
+    setEditId(null);
+    setCropping(false);
+  }
+
+  // Swipe: the slide follows the finger with its neighbours beside it, then the one let go on settles in.
+  const tx = useSharedValue(0);
+  useLayoutEffect(() => {
+    tx.set(0);
+  }, [i, tx]);
+  const api = useRef({ i, n, onIndex, tapStage: () => undefined as void });
+  const tapStage = () => {
+    if (!cur) return;
+    if (onPhoto && !cur.photo) onPhoto(cur.id);
+    else addText();
+  };
+  useLayoutEffect(() => {
+    api.current = { i, n, onIndex, tapStage };
+  });
+  const stageGesture = useMemo(() => {
+    const go = (d: number) => {
+      const a = api.current;
+      const j = a.i + d;
+      if (j >= 0 && j < a.n) a.onIndex(j);
+    };
+    const W = win.width;
+    const swipe = Gesture.Pan()
+      .activeOffsetX([-14, 14])
+      .failOffsetY([-14, 14])
+      .onUpdate((e) => {
+        'worklet';
+        tx.set(e.translationX);
+      })
+      .onEnd((e) => {
+        'worklet';
+        const d = e.translationX < -W * 0.22 || e.velocityX < -600 ? 1 : e.translationX > W * 0.22 || e.velocityX > 600 ? -1 : 0;
+        if (d === 0) {
+          tx.set(withTiming(0, { duration: 180 }));
+          return;
+        }
+        tx.set(
+          withTiming(-d * W, { duration: 200 }, (done) => {
+            'worklet';
+            if (done) scheduleOnRN(go, d);
+          }),
+        );
+      });
+    const tapG = Gesture.Tap()
+      .maxDistance(10)
+      .runOnJS(true)
+      .onEnd((_e, ok) => {
+        if (ok) api.current.tapStage();
+      });
+    // The tap waits for the swipe to give up, so a short drag is never read as a tap.
+    return Gesture.Exclusive(swipe, tapG);
+  }, [win.width, tx]);
+  // At either end the row gives a little and comes back.
+  const first = i === 0;
+  const last = i >= n - 1;
+  const rowStyle = useAnimatedStyle(() => {
+    const v = tx.get();
+    const held = (v > 0 && first) || (v < 0 && last);
+    return { transform: [{ translateX: held ? v * 0.25 : v }] };
+  });
+
+  // Crop: one finger pans the photo, two zoom it.
+  const cropRef = useRef({ start: NO_CROP, now: NO_CROP, id: '', onCrop });
+  useLayoutEffect(() => {
+    cropRef.current = { ...cropRef.current, now: cur?.crop ?? NO_CROP, id: cur?.id ?? '', onCrop };
+  });
+  const cropGesture = useMemo(() => {
+    const begin = () => {
+      cropRef.current.start = cropRef.current.now;
+    };
+    const put = (c: SlideCrop) => cropRef.current.onCrop?.(cropRef.current.id, clampCrop(c));
+    return Gesture.Simultaneous(
+      Gesture.Pan()
+        .runOnJS(true)
+        .onStart(begin)
+        .onUpdate((e) => {
+          const s = cropRef.current.start;
+          put({ ...s, x: s.x + ((e.translationX / fw) * 100) / s.z, y: s.y + ((e.translationY / fh) * 100) / s.z });
+        }),
+      Gesture.Pinch()
+        .runOnJS(true)
+        .onStart(begin)
+        .onUpdate((e) => put({ ...cropRef.current.start, z: cropRef.current.start.z * e.scale })),
+    );
+  }, [fw, fh]);
+
+  const chrome = useSharedValue(0);
+  useEffect(() => {
+    chrome.set(withTiming(drag ? 1 : 0, { duration: 160 }));
+  }, [drag, chrome]);
+  const chromeStyle = useAnimatedStyle(() => ({ opacity: chrome.get() * 0.55 }));
+  // Tools and the strip step back while something is dragged or typed.
+  const rest = useSharedValue(1);
+  const typing = !!(editId && cur?.doc.texts.some((x) => x.id === editId));
+  useEffect(() => {
+    rest.set(withTiming(drag || typing ? 0 : 1, { duration: 140 }));
+  }, [drag, typing, rest]);
+  const restStyle = useAnimatedStyle(() => ({ opacity: rest.get() }));
+
+  const editT = editId && cur ? cur.doc.texts.find((x) => x.id === editId) : undefined;
+  const busy = !!editT || cropping;
+  const scale = fw / 300;
+
+  const railBtn = (label: string, onPress: () => void, child: ReactNode) => (
+    <Press key={label} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={4} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+      {child}
+    </Press>
+  );
+  const railIcon = (name: IconName) => <Icon name={name} size={28} color={editor.white} style={SHADOW} />;
+
+  // Thumbnails share the width, so a long deck still shows whole.
+  const tiles = n + (onAdd ? 1 : 0);
+  const tw = Math.max(20, Math.min(34, Math.floor((win.width - 32 - (tiles - 1) * 6) / Math.max(1, tiles))));
+  const th = Math.round((tw * 16) / 9);
+
+  const neighbour = (s: EdSlide | undefined, side: -1 | 1) =>
+    s ? (
+      <View pointerEvents="none" style={{ position: 'absolute', left: side * win.width, width: win.width, height: stageH, alignItems: 'center', justifyContent: 'center' }}>
+        <SlideView slide={s} width={fw} height={fh} radius={14} />
+      </View>
+    ) : null;
+
+  return (
+    <View style={{ flex: 1, backgroundColor: editor.black }}>
+      <View style={{ height: insets.top }} />
+      <View style={{ height: stageH, overflow: 'hidden' }}>
+        <Animated.View style={[{ width: win.width, height: stageH }, rowStyle]}>
+          {neighbour(slides[i - 1], -1)}
+          {neighbour(slides[i + 1], 1)}
+          <View style={{ width: win.width, height: stageH, alignItems: 'center', justifyContent: 'center' }}>
+            {cur ? (
+              <View style={{ width: fw, height: fh, borderRadius: 14, overflow: 'hidden', backgroundColor: editor.panel }}>
+                <SlideView slide={cur} width={fw} height={fh} texts={false} />
+                <GestureDetector gesture={cropping ? cropGesture : stageGesture}>
+                  <View style={StyleSheet.absoluteFill} />
+                </GestureDetector>
+
+                {onPhoto && !cur.photo ? (
+                  <View pointerEvents="none" style={{ position: 'absolute', left: 24, right: 24, bottom: '16%', alignItems: 'center', gap: 12 }}>
+                    <View style={{ height: 48, paddingHorizontal: 20, borderRadius: 999, backgroundColor: editor.white, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <Icon name="add_photo_alternate" size={22} color={editor.black} />
+                      <Text style={{ fontSize: 16, lineHeight: 20, fontWeight: '700', color: editor.black }}>Add photo</Text>
+                    </View>
+                    {cur.hint ? <Text numberOfLines={3} style={{ textAlign: 'center', fontSize: 14, lineHeight: 19, fontWeight: '500', color: editor.w70 }}>{cur.hint}</Text> : null}
+                  </View>
+                ) : null}
+
+                <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, chromeStyle]}>
+                  <TikTokChrome handle={handle} caption="" width={fw} bare />
+                </Animated.View>
+                <View pointerEvents="none" style={{ position: 'absolute', left: '50%', top: 0, bottom: 0, width: 1.5, marginLeft: -0.75, backgroundColor: editor.guide, opacity: guides.v ? 1 : 0 }} />
+                <View pointerEvents="none" style={{ position: 'absolute', top: '50%', left: 0, right: 0, height: 1.5, marginTop: -0.75, backgroundColor: editor.guide, opacity: guides.h ? 1 : 0 }} />
+
+                {cur.doc.overlays.map((o) => {
+                  const ow = (o.w / 100) * fw;
+                  return (
+                    <StageItem key={o.id} x={o.x} y={o.y} size={size} disabled={busy} opacity={cropping ? 0.5 : 1} onMove={(p) => setOverlay(o.id, p)} onDrag={setDrag} onGuides={onGuides} onOver={onOver} onDrop={() => remove(o.id)} onPinchStart={() => pinchStart(o.id)} onPinch={pinchMove}>
+                      <View style={{ width: ow, height: ow * overlayAspect(o), overflow: 'hidden' }}>
+                        <MediaFill src={overlaySrc(o)} />
+                        {o.kind === 'video' ? <PlayBadge size={22} /> : null}
+                      </View>
+                    </StageItem>
+                  );
+                })}
+                {cur.doc.texts
+                  .filter((x) => x.id !== editId)
+                  .map((x) => (
+                    <StageItem key={x.id} x={x.x} y={x.y} size={size} disabled={busy} opacity={cropping ? 0.5 : 1} onTap={() => setEditId(x.id)} onMove={(p) => setText(x.id, p)} onDrag={setDrag} onGuides={onGuides} onOver={onOver} onDrop={() => remove(x.id)} onPinchStart={() => pinchStart(x.id)} onPinch={pinchMove}>
+                      <View style={{ paddingVertical: 6 }}>
+                        <StTextBlock x={x} scale={scale} width={((x.w || 70) / 100) * fw} />
+                      </View>
+                    </StageItem>
+                  ))}
+
+                {cropping ? (
+                  <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+                    {[1, 2].map((k) => (
+                      <View key={`h${k}`} style={{ position: 'absolute', left: 0, right: 0, top: (fh * k) / 3, height: 1, backgroundColor: editor.w35 }} />
+                    ))}
+                    {[1, 2].map((k) => (
+                      <View key={`v${k}`} style={{ position: 'absolute', top: 0, bottom: 0, left: (fw * k) / 3, width: 1, backgroundColor: editor.w35 }} />
+                    ))}
+                  </View>
+                ) : null}
+
+                <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, right: 0, bottom: 14, alignItems: 'center' }, { opacity: drag ? 1 : 0 }]}>
+                  <View style={{ width: 52, height: 52, borderRadius: 999, backgroundColor: overBin ? editor.tiktok : editor.k55, alignItems: 'center', justifyContent: 'center', transform: [{ scale: overBin ? 1.15 : 1 }] }}>
+                    <Icon name="delete" size={24} color={editor.white} />
+                  </View>
+                </Animated.View>
+              </View>
+            ) : onPhoto ? (
+              <Press accessibilityRole="button" onPress={() => onPhoto('')} style={{ height: 52, paddingHorizontal: 24, borderRadius: 999, backgroundColor: editor.white, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Icon name="add_photo_alternate" size={22} color={editor.black} />
+                <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: editor.black }}>Add photos</Text>
+              </Press>
+            ) : null}
+          </View>
+        </Animated.View>
+      </View>
+
+      {/* Back and the tools, over the stage. */}
+      <Animated.View pointerEvents={drag || editT ? 'none' : 'box-none'} style={[{ position: 'absolute', left: 0, right: 0, top: insets.top + 4, flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 6 }, restStyle]}>
+        {railBtn(backIcon === 'close' ? 'Close' : 'Back', cropping ? () => setCropping(false) : onBack, railIcon(cropping ? 'check' : backIcon))}
+        {cropping ? (
+          cur?.crop ? railBtn('Reset', () => cur && onCrop?.(cur.id, null), railIcon('replay')) : null
+        ) : cur ? (
+          <View style={{ gap: 6 }}>
+            {railBtn('Text', addText, <Text style={[{ fontSize: 24, lineHeight: 30, fontWeight: '700', color: editor.white }, SHADOW]}>Aa</Text>)}
+            {onPhoto ? railBtn(cur.photo ? 'Change photo' : 'Add photo', () => onPhoto(cur.id), railIcon('photo_library')) : null}
+            {onCrop && cur.photo ? railBtn('Crop', () => setCropping(true), railIcon('crop')) : null}
+            {railBtn('Add picture', () => setPick(true), railIcon('add_photo_alternate'))}
+            {onBrief ? railBtn('Brief', onBrief, railIcon('list_alt')) : null}
+            {onDelete && n > 1 ? railBtn('Delete slide', () => onDelete(cur.id), railIcon('delete')) : null}
+          </View>
+        ) : onBrief ? (
+          railBtn('Brief', onBrief, railIcon('list_alt'))
+        ) : null}
+      </Animated.View>
+
+      {/* Strip and the one button. */}
+      <Animated.View pointerEvents={drag || busy ? 'none' : 'auto'} style={[{ paddingBottom: bottom }, restStyle]}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ height: STRIP_H, flexGrow: 0 }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: 6, paddingHorizontal: 16 }}>
+          {slides.map((s, k) => {
+            const on = k === i;
+            return (
+              <Press key={s.id} accessibilityRole="button" accessibilityLabel={`Slide ${k + 1}`} accessibilityState={{ selected: on }} onPress={() => onIndex(k)} hitSlop={{ top: 8, bottom: 8 }} style={{ width: tw, height: th, borderRadius: 7, overflow: 'hidden', boxShadow: on ? `0 0 0 2px ${editor.white}` : undefined }}>
+                <SlideView slide={s} width={tw} height={th} base={fw} />
+                {onPhoto && !s.photo ? (
+                  <View style={[StyleSheet.absoluteFill, { backgroundColor: editor.k45, alignItems: 'center', justifyContent: 'center' }]}>
+                    <Icon name="add" size={Math.min(18, tw - 4)} color={editor.white} />
+                  </View>
+                ) : null}
+              </Press>
+            );
+          })}
+          {onAdd ? (
+            <Press accessibilityRole="button" accessibilityLabel="Add slide" onPress={onAdd} hitSlop={{ top: 8, bottom: 8 }} style={{ width: tw, height: th, borderRadius: 7, backgroundColor: editor.w14, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="add" size={Math.min(22, tw - 2)} color={editor.white} />
+            </Press>
+          ) : null}
+        </ScrollView>
+        <View style={{ height: ACTION_H, paddingHorizontal: 16, justifyContent: 'center' }}>
+          <Press accessibilityRole="button" disabled={primary.disabled} onPress={primary.onPress} style={{ height: 52, borderRadius: 999, backgroundColor: primary.disabled ? editor.w14 : color.blue, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: primary.disabled ? editor.w40 : editor.white }}>{primary.label}</Text>
+          </Press>
+        </View>
+      </Animated.View>
+
+      {editT ? <TextMode key={editT.id} t={editT} frameW={fw} onChange={(next) => setText(editT.id, next)} onDone={finishEdit} /> : null}
+      <MediaPickerSheet open={pick} onClose={() => setPick(false)} onPick={addOverlay} />
+      {children}
+    </View>
+  );
+}
+
+const SHADOW = { textShadowColor: editor.k50, textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3 } as const;

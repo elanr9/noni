@@ -5,7 +5,7 @@ import { GradientFill } from '../../../admin/v2/newbrief/ClipFrame';
 import { Icon, type IconName } from '../../../v2';
 
 /** For You page furniture drawn over the canvas at 85%, so text lands where TikTok leaves room. */
-export function TikTokChrome({ handle = '@creator', caption = 'Caption written per creator', width }: { handle?: string; caption?: string; width: number }) {
+export function TikTokChrome({ handle = '@creator', caption = 'Caption written per creator', width, bare }: { handle?: string; caption?: string; width: number; /** Only the buttons and names, no shading: a guide shown over a slide while something is dragged. */ bare?: boolean }) {
   const k = width / 300;
   const side = (name: IconName, flip?: boolean) => (
     <View key={name} style={{ alignItems: 'center', gap: 2, marginBottom: 14 * k }}>
@@ -15,8 +15,8 @@ export function TikTokChrome({ handle = '@creator', caption = 'Caption written p
   );
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: 0.85 }]}>
-      <GradientFill colors={[editor.k35, editor.clear]} deg={180} style={{ bottom: undefined, height: 90 * k }} />
-      <GradientFill colors={[editor.clear, editor.k50]} deg={180} style={{ top: undefined, height: 200 * k }} />
+      {bare ? null : <GradientFill colors={[editor.k35, editor.clear]} deg={180} style={{ bottom: undefined, height: 90 * k }} />}
+      {bare ? null : <GradientFill colors={[editor.clear, editor.k50]} deg={180} style={{ top: undefined, height: 200 * k }} />}
       <View style={{ position: 'absolute', left: 0, right: 0, top: 54 * k, flexDirection: 'row', justifyContent: 'center', gap: 22 * k }}>
         <Text style={{ fontSize: 15 * k, lineHeight: 20 * k, fontWeight: '500', color: editor.w70 }}>Following</Text>
         <View>

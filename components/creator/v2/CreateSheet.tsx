@@ -1,4 +1,4 @@
-// The Create tab's sheet (V2Library.jsx CreateSheetScreen): three rows float
+// The Create tab's sheet (V2Library.jsx CreateSheetScreen): four rows float
 // above the tab bar; the scrim fades and the rows slide up on the sheet curve.
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { color, motion, radius, shadow, text, tone as tones, type Tone } from '../../../theme/v2';
 import { Icon, Press, tabBarHeight, type IconName } from '../../v2';
 
-export type CreateChoice = 'library' | 'record' | 'briefs';
+export type CreateChoice = 'library' | 'record' | 'slides' | 'briefs';
 
 export interface CreateSheetProps {
   onPick: (choice: CreateChoice) => void;
@@ -20,6 +20,7 @@ export interface CreateSheetProps {
 const ROWS: { key: CreateChoice; icon: IconName; tone: Tone; label: string }[] = [
   { key: 'library', icon: 'photo_library', tone: 'purple', label: 'Upload a video' },
   { key: 'record', icon: 'videocam', tone: 'blue', label: 'Record' },
+  { key: 'slides', icon: 'image', tone: 'pink', label: 'Slideshow' },
   { key: 'briefs', icon: 'bookmark', tone: 'green', label: 'Briefs' },
 ];
 
