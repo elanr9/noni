@@ -5,8 +5,8 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { color, radius, shadow, space } from '../../../../theme/v2';
-import { SocialMark } from '../../../shared/SocialMark';
 import { Button, Chip, Icon, Press, Screen, Skeleton } from '../../../v2';
+import { AccountPhoto } from '../setup/AccountPhoto';
 import { SentBackNote } from '../setup/SetupParts';
 import { GuideTitle } from './GuideParts';
 
@@ -16,7 +16,11 @@ export type SubmitAccount = {
   /** What the recording must show. */
   ask: string;
   connected: boolean;
-  handle: string | null;
+  /** The name on the profile, as the connect screen shows it. */
+  title: string | null;
+  /** "@name" under it, when it differs from the title. */
+  atName: string | null;
+  avatar: string | null;
   recording: 'none' | 'picked' | 'uploaded';
 };
 
@@ -78,13 +82,13 @@ export function SubmitView({ loading = false, accounts, status, reason, sent = f
               return (
                 <View key={a.key} style={styles.card}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-                    <SocialMark k={a.key} size={52} />
+                    <AccountPhoto platform={a.key} avatar={a.connected ? a.avatar : null} />
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text numberOfLines={1} style={styles.handle}>
-                        {a.connected && a.handle ? `@${a.handle.replace(/^@/, '')}` : a.name}
+                        {a.connected && a.title ? a.title : a.name}
                       </Text>
-                      <Text numberOfLines={1} style={[styles.state, a.connected ? { color: color.green } : null]}>
-                        {a.connected ? 'Connected' : 'Not connected'}
+                      <Text numberOfLines={1} style={styles.state}>
+                        {!a.connected ? 'Not connected' : (a.atName ?? a.name)}
                       </Text>
                     </View>
                     {status === 'pending' ? <Chip small tone="amber" label="In review" /> : status === 'approved' ? <Icon name="check_circle" size={24} color={color.green} /> : null}
@@ -119,8 +123,8 @@ const styles = StyleSheet.create({
   check: { width: 104, height: 104, borderRadius: radius.pill, backgroundColor: color.green, alignItems: 'center', justifyContent: 'center' },
   big: { marginTop: 28, fontSize: 30, lineHeight: 36, fontWeight: '800', letterSpacing: -0.7, color: color.ink, textAlign: 'center' },
   card: { padding: 16, marginBottom: space.cardGap, borderRadius: 20, backgroundColor: color.card, ...shadow.card },
-  handle: { fontSize: 19, lineHeight: 24, fontWeight: '800', letterSpacing: -0.3, color: color.ink },
-  state: { marginTop: 1, fontSize: 14, lineHeight: 18, fontWeight: '600', color: color.grey4 },
+  handle: { fontSize: 18, lineHeight: 23, fontWeight: '800', letterSpacing: -0.3, color: color.ink },
+  state: { marginTop: 2, fontSize: 15, lineHeight: 19, fontWeight: '500', color: color.grey4 },
   slot: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: color.blueTint },
   slotTitle: { fontSize: 16, lineHeight: 21, fontWeight: '700', color: color.blueDeep },
   slotAsk: { marginTop: 1, fontSize: 13, lineHeight: 17, fontWeight: '500', color: color.grey4 },

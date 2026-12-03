@@ -23,7 +23,7 @@ export function decisionChecks(
   feedLabel = "Feed matches the company's niche",
 ): Array<{ key: keyof AccountDecision; label: string }> {
   return [
-    { key: 'instagram_recording_ok', label: 'Instagram recording shows home, explore, reels' },
+    { key: 'instagram_recording_ok', label: 'Instagram Explore recording is 15s or longer' },
     { key: 'tiktok_recording_ok', label: 'TikTok For You recording is 15s or longer' },
     { key: 'feed_is_niche', label: feedLabel },
     { key: 'profile_matches_template', label: 'Profiles match the account template' },

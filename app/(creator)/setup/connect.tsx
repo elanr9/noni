@@ -4,13 +4,13 @@
 // page; the app watches while it is open and closes it the moment the account
 // shows linked, then the card says "TikTok connected!" with a little confetti.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Image, Text, View } from 'react-native';
+import { AppState, Text, View } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import { useFocusEffect, useRouter } from 'expo-router';
 import Animated, { Easing, FadeIn, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 
 import { DoneScreen } from '../../../components/creator/v2/campaign/DoneScreen';
-import { PlatformBadge } from '../../../components/creator/v2/setup/PlatformBadge';
+import { AccountPhoto } from '../../../components/creator/v2/setup/AccountPhoto';
 import { Button, Icon, Press, Screen, Sheet, Skeleton, tap } from '../../../components/v2';
 import { toast } from '../../../components/v2/Toast';
 import { disconnectSocialAccounts, getSocialConnectStatus, getSocialConnectUrl, type SocialConnectStatus } from '../../../lib/admin-api';
@@ -58,26 +58,13 @@ function Spark({ i }: { i: number }) {
   return <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 14, top: 14, width: i % 2 ? 6 : 8, height: i % 2 ? 6 : 8, borderRadius: i % 3 ? 2 : 999, backgroundColor: CONFETTI[i % 5] }, a]} />;
 }
 
-function Photo({ platform, info }: { platform: Platform; info: SocialAccountInfo }) {
-  const [broken, setBroken] = useState(false);
-  if (!info.connected || !info.avatar || broken) return <PlatformBadge platform={platform} size={52} />;
-  return (
-    <View style={{ width: 52, height: 52 }}>
-      <Image source={{ uri: info.avatar }} onError={() => setBroken(true)} style={{ width: 52, height: 52, borderRadius: radius.pill, backgroundColor: color.grey1 }} />
-      <View style={{ position: 'absolute', right: -3, bottom: -3, borderRadius: radius.pill, borderWidth: 2, borderColor: color.card }}>
-        <PlatformBadge platform={platform} size={20} />
-      </View>
-    </View>
-  );
-}
-
 export function PlatformCard({ platform, label, info, loading, busy, cheer, onConnect }: { platform: Platform; label: string; info: SocialAccountInfo; loading: boolean; busy: boolean; cheer: boolean; onConnect: () => void }) {
   const done = info.connected;
   const name = info.displayName ?? info.atName ?? info.handle;
   const sub = cheer ? `${label} connected!` : info.atName && info.atName !== name ? formatHandle(info.atName) : label;
   const body = (
     <>
-      <Photo platform={platform} info={info} />
+      <AccountPhoto platform={platform} avatar={info.connected ? (info.avatar ?? null) : null} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text numberOfLines={1} style={{ fontSize: 18, lineHeight: 23, fontWeight: '800', letterSpacing: -0.3, color: color.ink }}>
           {done && name ? name : label}

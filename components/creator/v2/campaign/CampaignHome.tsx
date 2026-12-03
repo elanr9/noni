@@ -170,7 +170,6 @@ export function CampaignSetupHome() {
   const closeWarmedUp = () => {
     setWarmedUp(false);
     if (companyId && meId) void AsyncStorage.setItem(warmedKey(companyId, meId), '1').catch(() => undefined);
-    router.push('/(creator)/setup/submit' as Href);
   };
 
   const onStep = async (key: SetupStepKey) => {

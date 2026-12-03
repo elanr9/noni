@@ -11,13 +11,13 @@ import { startAccountSubmission } from '../../../lib/account-submission';
 import { getSocialConnectStatus, type SocialConnectStatus } from '../../../lib/admin-api';
 import { useAuth } from '../../../lib/auth';
 import { getCreatorAccount, type CreatorAccount } from '../../../lib/creator-accounts-api';
-import { parseSocialAccount } from '../../../lib/social-accounts';
+import { formatHandle, parseSocialAccount } from '../../../lib/social-accounts';
 
 type Key = SubmitAccount['key'];
 
 const ASK: Record<Key, { name: string; ask: string; minSeconds: number }> = {
   tiktok: { name: 'TikTok', ask: '15 seconds of your For You page', minSeconds: 15 },
-  instagram: { name: 'Instagram', ask: '20 seconds of home, explore and reels', minSeconds: 20 },
+  instagram: { name: 'Instagram', ask: '15 seconds of your Explore tab', minSeconds: 15 },
 };
 const KEYS: Key[] = ['tiktok', 'instagram'];
 
@@ -49,7 +49,9 @@ export default function SubmitScreen() {
   const info = (key: Key) => parseSocialAccount(social?.social_accounts?.[key]);
   const accounts: SubmitAccount[] = KEYS.map((key) => {
     const i = info(key);
-    return { key, name: ASK[key].name, ask: ASK[key].ask, connected: i.connected, handle: i.handle, recording: picked[key] ? 'picked' : stored(key) ? 'uploaded' : 'none' };
+    // The same name and @name the connect screen shows.
+    const title = i.displayName ?? i.atName ?? i.handle;
+    return { key, name: ASK[key].name, ask: ASK[key].ask, connected: i.connected, title, atName: i.atName && i.atName !== title ? formatHandle(i.atName) : null, avatar: i.avatar ?? null, recording: picked[key] ? 'picked' : stored(key) ? 'uploaded' : 'none' };
   });
 
   const pick = async (key: Key) => {
@@ -82,8 +84,8 @@ export default function SubmitScreen() {
       companyId: profile.active_company_id,
       creatorId: profile.id,
       // A connection that gave no name keeps the one sent before, if any.
-      tiktokHandle: info('tiktok').handle?.replace(/^@/, '') ?? account?.tiktok_handle ?? '',
-      instagramHandle: info('instagram').handle?.replace(/^@/, '') ?? account?.instagram_handle ?? '',
+      tiktokHandle: (info('tiktok').atName ?? info('tiktok').handle)?.replace(/^@/, '') ?? account?.tiktok_handle ?? '',
+      instagramHandle: (info('instagram').atName ?? info('instagram').handle)?.replace(/^@/, '') ?? account?.instagram_handle ?? '',
       instagramScreenshotPath: account?.instagram_screenshot_path ?? null,
       tiktokScreenshotPath: account?.tiktok_screenshot_path ?? null,
       instagramRecording: source('instagram'),
