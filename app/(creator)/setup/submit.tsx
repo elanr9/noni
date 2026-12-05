@@ -21,8 +21,8 @@ const ASK: Record<Key, { name: string; ask: string; minSeconds: number }> = {
   instagram: { name: 'Instagram', ask: '15 seconds of your Explore tab', minSeconds: 15 },
 };
 const KEYS: Key[] = ['tiktok', 'instagram'];
-/** Storage takes 50 MB a file; a 720p copy reaches this at about a minute and a half. */
-const MAX_RECORDING_BYTES = 45 * 1024 * 1024;
+/** Storage takes 50 MB a file; the small copy reaches this at about three minutes. */
+const MAX_RECORDING_BYTES = 49 * 1024 * 1024;
 
 export default function SubmitScreen() {
   const router = useRouter();
@@ -35,6 +35,8 @@ export default function SubmitScreen() {
   const [sent, setSent] = useState(false);
   // Sent is only ever shown once the recordings and the request have reached the server.
   const [sending, setSending] = useState(false);
+  // Picked and being made small: the card shows it working, since the photo picker has already closed.
+  const [preparing, setPreparing] = useState<Key | null>(null);
   const [picked, setPicked] = useState<Partial<Record<Key, { uri: string; mimeType: string }>>>({});
 
   const load = useCallback(async () => {
@@ -64,17 +66,21 @@ export default function SubmitScreen() {
 
   const pick = async (key: Key) => {
     let result: ImagePicker.ImagePickerResult;
+    setPreparing(key);
     try {
       result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['videos'],
         // A screen recording straight off the phone is far past what storage takes (a 33 second one did not send).
-        // The picker hands over a smaller copy (720p, a few megabytes for half a minute), still sharp enough to read
-        // the feed, so nobody trims or shrinks anything.
-        videoExportPreset: ImagePicker.VideoExportPreset.H264_1280x720,
+        // The picker hands over a small copy, so nobody trims or shrinks anything. Measured on a real 33 second
+        // iPhone screen recording: 63 MB as recorded, 23 MB at 720p, 10 MB at this size (316 by 640, enough to see
+        // what is in a feed). Storage's 50 MB is then about three minutes of recording.
+        videoExportPreset: ImagePicker.VideoExportPreset.H264_640x480,
       });
     } catch (e) {
       toast.error(e instanceof Error && e.message ? `Could not open your videos. ${e.message}` : 'Could not open your videos. Try again.');
       return;
+    } finally {
+      setPreparing(null);
     }
     const asset = result.canceled ? undefined : result.assets[0];
     if (!asset) return;
@@ -85,7 +91,7 @@ export default function SubmitScreen() {
     }
     // Caught here, where another can be picked, never after Send.
     if ((asset.fileSize ?? 0) > MAX_RECORDING_BYTES) {
-      toast.error('That recording is too long. Pick one under a minute.');
+      toast.error('That recording is over 3 minutes. Pick a shorter one.');
       return;
     }
     setPicked((prev) => ({ ...prev, [key]: { uri: asset.uri, mimeType: asset.mimeType ?? 'video/mp4' } }));
@@ -127,6 +133,7 @@ export default function SubmitScreen() {
       reason={account?.reason}
       sent={sent}
       sending={sending}
+      preparing={preparing}
       onConnect={() => router.push('/(creator)/setup/connect')}
       onPick={(key) => void pick(key)}
       onSubmit={() => void submit()}

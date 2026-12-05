@@ -1,8 +1,9 @@
 // The last step: connect the new accounts, then add a screen recording of each
 // feed. The names are read from the connection, so nothing is typed. Each
 // account is one card that goes from "connect" to "add recording" to ready.
+import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
+import Animated, { Easing, FadeIn, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 
 import { color, radius, shadow, space } from '../../../../theme/v2';
 import { Button, Chip, Icon, Press, Screen, Skeleton } from '../../../v2';
@@ -35,13 +36,30 @@ export interface SubmitViewProps {
   sent?: boolean;
   /** On its way up: nothing is called sent yet. */
   sending?: boolean;
+  /** The account whose recording was just picked and is being made small. */
+  preparing?: SubmitAccount['key'] | null;
   onConnect: () => void;
   onPick: (key: SubmitAccount['key']) => void;
   onSubmit: () => void;
   onDone: () => void;
 }
 
-export function SubmitView({ loading = false, accounts, status, reason, sent = false, sending = false, onConnect, onPick, onSubmit, onDone }: SubmitViewProps) {
+/** A thin track with a light running along it: something is happening and it is not stuck. */
+function Working() {
+  const t = useSharedValue(0);
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    t.set(withRepeat(withTiming(1, { duration: 1100, easing: Easing.inOut(Easing.ease) }), -1, false));
+  }, [t]);
+  const run = useAnimatedStyle(() => ({ transform: [{ translateX: -w * 0.4 + w * 1.4 * t.get() }] }));
+  return (
+    <View onLayout={(e) => setW(e.nativeEvent.layout.width)} style={styles.track}>
+      <Animated.View style={[styles.runner, { width: w * 0.4 }, run]} />
+    </View>
+  );
+}
+
+export function SubmitView({ loading = false, accounts, status, reason, sent = false, sending = false, preparing = null, onConnect, onPick, onSubmit, onDone }: SubmitViewProps) {
   // Sent: the same blue done page as every other finished step.
   if (sent) return <DoneScreen title="Sent for review!" onDone={onDone} />;
 
@@ -53,7 +71,7 @@ export function SubmitView({ loading = false, accounts, status, reason, sent = f
   ) : !connected ? (
     <Button icon="link" label={accounts.some((a) => a.connected) ? 'Connect the other' : 'Connect accounts'} onPress={onConnect} />
   ) : (
-    <Button icon={sending ? undefined : 'send'} label={sending ? 'Sending' : 'Send for review'} disabled={!ready || sending} onPress={onSubmit} />
+    <Button icon={sending ? undefined : 'send'} label={sending ? 'Sending' : 'Send for review'} disabled={!ready || sending || preparing !== null} onPress={onSubmit} />
   );
 
   return (
@@ -87,14 +105,25 @@ export function SubmitView({ loading = false, accounts, status, reason, sent = f
                     {status === 'pending' ? <Chip small tone="amber" label="In review" /> : status === 'approved' ? <Icon name="check_circle" size={24} color={color.green} /> : null}
                   </View>
                   {open && a.connected ? (
-                    <Press accessibilityRole="button" accessibilityLabel={`${a.name} screen recording, ${filled ? 'added' : 'to add'}`} disabled={sending} onPress={() => onPick(a.key)} style={[styles.slot, filled ? { backgroundColor: color.greenTint } : null]}>
-                      <Icon name={filled ? 'check_circle' : 'videocam'} size={22} color={filled ? color.green : color.blueDeep} />
-                      <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text style={[styles.slotTitle, filled ? { color: color.green } : null]}>{filled ? 'Recording added' : 'Add screen recording'}</Text>
-                        <Text style={styles.slotAsk}>{a.ask}</Text>
+                    preparing === a.key || (sending && filled) ? (
+                      // Working: getting the picked recording ready, or sending it. The bar moves the whole time.
+                      <View style={styles.slot} accessibilityLabel={preparing === a.key ? `${a.name} recording, getting it ready` : `${a.name} recording, uploading`}>
+                        <Icon name="videocam" size={22} color={color.blueDeep} />
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text style={styles.slotTitle}>{preparing === a.key ? 'Getting it ready' : 'Uploading'}</Text>
+                          <Working />
+                        </View>
                       </View>
-                      {filled ? <Text style={styles.change}>Change</Text> : <Icon name="add" size={22} weight={700} color={color.blueDeep} />}
-                    </Press>
+                    ) : (
+                      <Press accessibilityRole="button" accessibilityLabel={`${a.name} screen recording, ${filled ? 'added' : 'to add'}`} disabled={sending || preparing !== null} onPress={() => onPick(a.key)} style={[styles.slot, filled ? { backgroundColor: color.greenTint } : null]}>
+                        <Icon name={filled ? 'check_circle' : 'videocam'} size={22} color={filled ? color.green : color.blueDeep} />
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text style={[styles.slotTitle, filled ? { color: color.green } : null]}>{filled ? 'Recording added' : 'Add screen recording'}</Text>
+                          <Text style={styles.slotAsk}>{a.ask}</Text>
+                        </View>
+                        {filled ? <Text style={styles.change}>Change</Text> : <Icon name="add" size={22} weight={700} color={color.blueDeep} />}
+                      </Press>
+                    )
                   ) : null}
                 </View>
               );
@@ -119,6 +148,8 @@ const styles = StyleSheet.create({
   slot: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: color.blueTint },
   slotTitle: { fontSize: 16, lineHeight: 21, fontWeight: '700', color: color.blueDeep },
   slotAsk: { marginTop: 1, fontSize: 13, lineHeight: 17, fontWeight: '500', color: color.grey4 },
+  track: { height: 5, marginTop: 8, borderRadius: 999, backgroundColor: 'rgba(10,127,194,0.16)', overflow: 'hidden' },
+  runner: { height: 5, borderRadius: 999, backgroundColor: color.blue },
   change: { fontSize: 14, fontWeight: '700', color: color.green },
   tip: { flexDirection: 'row', gap: 10, padding: 14, borderRadius: radius.card, backgroundColor: color.amberTint },
   tipText: { flex: 1, fontSize: 14, lineHeight: 19, color: color.ink },

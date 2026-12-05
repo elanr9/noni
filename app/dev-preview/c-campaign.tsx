@@ -58,7 +58,7 @@ export default function Preview() {
   if (v === 'warmup') return <WarmupGuide niche="college soccer recruiting" onBack={none} onDone={none} startPage={page} />;
   if (v === 'submit') {
     const connected = s !== undefined;
-    const filled = s === 'ready' || s === 'pending';
+    const filled = s === 'ready' || s === 'pending' || s === 'sending';
     return (
       <SubmitView
         accounts={[
@@ -67,6 +67,8 @@ export default function Preview() {
         ]}
         status={s === 'pending' ? 'pending' : null}
         sent={s === 'sent'}
+        sending={s === 'sending'}
+        preparing={s === 'preparing' ? 'tiktok' : null}
         onConnect={none}
         onPick={none}
         onSubmit={none}
