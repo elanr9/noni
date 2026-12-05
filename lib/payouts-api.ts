@@ -174,6 +174,16 @@ export class PayoutSetupError extends Error {
   }
 }
 
+/**
+ * Replaces a connected bank: a fresh secure link is emailed and payouts wait
+ * until the new form is done. Resolves false when there is no real bank to
+ * change (a test setup).
+ */
+export async function changePayoutBank(): Promise<boolean> {
+  const res = await invokePayoutFunction('mercury-create-invite', { change: true });
+  return res.already_set_up !== true;
+}
+
 async function invokePayoutFunction(name: 'mercury-create-invite' | 'mercury-verify-onboarding', payload: Record<string, unknown> = {}): Promise<PayoutSetupResponse> {
   const { data, error } = await supabase.functions.invoke(name, { body: payload });
   if (!error) return (data ?? {}) as PayoutSetupResponse;

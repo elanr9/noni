@@ -4,17 +4,21 @@ import { handleCors, jsonResponse } from '../_shared/wp8.ts';
 type Body = {
   action:
     | 'status'
+    | 'status_all'
     | 'connect_url'
     | 'disconnect'
     | 'team_status'
     | 'cleanup_profiles';
   creator_id?: string;
+  /** Own accounts: the company they are for. Left out, it is the company the caller has open. */
+  company_id?: string;
   /** connect_url: just this account. */
   platform?: string;
 };
 
 const ACTIONS: Body['action'][] = [
   'status',
+  'status_all',
   'connect_url',
   'disconnect',
   'team_status',
@@ -27,8 +31,34 @@ function uploadPostKey(): string {
   return key;
 }
 
-function profileUsernameFor(userId: string): string {
+/** The name every profile had while one was kept per person. Still the name of the profiles made then. */
+function legacyUsernameFor(userId: string): string {
   return `c_${userId.replaceAll('-', '').slice(0, 20)}`;
+}
+
+/** One profile per person and company (migration 228): creators link different accounts for each campaign. */
+function profileUsernameFor(userId: string, companyId: string): string {
+  return `c_${userId.replaceAll('-', '').slice(0, 12)}${companyId.replaceAll('-', '').slice(0, 8)}`;
+}
+
+/** Every profile on Upload-Post with its linked accounts, in one read. */
+async function listSocialAccounts(
+  apiKey: string,
+): Promise<Map<string, Record<string, unknown>>> {
+  const listRes = await fetch(
+    'https://api.upload-post.com/api/uploadposts/users',
+    { headers: { Authorization: `Apikey ${apiKey}` } },
+  );
+  if (!listRes.ok) throw new Error('Could not read linked accounts. Try again.');
+  const listJson = (await listRes.json()) as {
+    profiles?: Array<{
+      username: string;
+      social_accounts?: Record<string, unknown>;
+    }>;
+  };
+  return new Map(
+    (listJson.profiles ?? []).map((p) => [p.username, p.social_accounts ?? {}]),
+  );
 }
 
 async function uploadPostProfileExists(
@@ -50,10 +80,11 @@ async function ensureUploadPostProfile(
   apiKey: string,
   admin: ReturnType<typeof createClient>,
   userId: string,
+  companyId: string,
   existing: string | null,
 ): Promise<string> {
   if (existing) return existing;
-  const username = profileUsernameFor(userId);
+  const username = profileUsernameFor(userId, companyId);
   // Reuse a profile that already exists on Upload-Post (e.g. a previous
   // attempt created it but the database write failed) before creating one,
   // since creation counts against the plan's profile limit.
@@ -87,9 +118,11 @@ async function ensureUploadPostProfile(
     }
   }
   const { error } = await admin
-    .from('profiles')
-    .update({ upload_post_profile: username })
-    .eq('id', userId);
+    .from('creator_social_profiles')
+    .upsert(
+      { creator_id: userId, company_id: companyId, upload_post_profile: username },
+      { onConflict: 'creator_id,company_id' },
+    );
   if (error) throw error;
   return username;
 }
@@ -170,8 +203,14 @@ Deno.serve(async (req) => {
       const valid = new Set<string>();
       for (const row of rows ?? []) {
         if (row.upload_post_profile) valid.add(row.upload_post_profile as string);
-        valid.add(profileUsernameFor(row.id as string));
+        valid.add(legacyUsernameFor(row.id as string));
       }
+      // The profiles in use: one per person and company. A failed read stops the sweep, never deletes them.
+      const { data: linkRows, error: linkError } = await admin
+        .from('creator_social_profiles')
+        .select('upload_post_profile');
+      if (linkError) throw linkError;
+      for (const row of linkRows ?? []) valid.add(row.upload_post_profile as string);
       const deleted: string[] = [];
       const failed: Array<{ username: string; detail: string }> = [];
       for (const username of existing) {
@@ -240,104 +279,162 @@ Deno.serve(async (req) => {
 
     const apiKey = uploadPostKey();
 
+    // The company the accounts belong to: the one named, else the one open.
+    const companyId =
+      (typeof body.company_id === 'string' && body.company_id) ||
+      ((caller.active_company_id as string | null) ?? null);
+
+    // Every company the caller creates for with the accounts linked for each,
+    // from one read of Upload-Post: the Accounts page in Settings.
+    if (body.action === 'status_all') {
+      const { data: members, error: membersError } = await admin
+        .from('company_members')
+        .select('company_id, role, can_create')
+        .eq('profile_id', caller.id)
+        .is('removed_at', null);
+      if (membersError) throw membersError;
+      const ids = (members ?? [])
+        .filter((m) => m.role === 'creator' || m.can_create === true)
+        .map((m) => m.company_id as string);
+      if (ids.length === 0) return jsonResponse({ companies: [] });
+      const [links, reviews] = await Promise.all([
+        admin
+          .from('creator_social_profiles')
+          .select('company_id, upload_post_profile')
+          .eq('creator_id', caller.id)
+          .in('company_id', ids),
+        admin
+          .from('creator_accounts')
+          .select('company_id, status, reason')
+          .eq('creator_id', caller.id)
+          .in('company_id', ids),
+      ]);
+      if (links.error) throw links.error;
+      const profileOf = new Map(
+        (links.data ?? []).map((l) => [l.company_id as string, l.upload_post_profile as string]),
+      );
+      const sentBack = new Map(
+        (reviews.data ?? [])
+          .filter((r) => r.status === 'needs_changes' && !!r.reason)
+          .map((r) => [r.company_id as string, r.reason as string]),
+      );
+      const all = profileOf.size > 0 ? await listSocialAccounts(apiKey) : new Map<string, Record<string, unknown>>();
+      return jsonResponse({
+        companies: ids.map((id) => ({
+          company_id: id,
+          profile: profileOf.get(id) ?? null,
+          social_accounts: all.get(profileOf.get(id) ?? '') ?? {},
+          sent_back: sentBack.get(id) ?? null,
+        })),
+      });
+    }
+
     if (body.action === 'team_status') {
       if (!isManager) {
         return jsonResponse({ error: 'forbidden' }, 403);
       }
-      const { data: creators } = await admin
-        .from('company_roster')
-        .select('id, full_name, member_role, upload_post_profile')
-        .eq('company_id', caller.active_company_id)
-        .or('member_role.eq.creator,can_create.eq.true')
-        .order('full_name');
+      const [{ data: creators }, { data: links, error: linksError }] = await Promise.all([
+        admin
+          .from('company_roster')
+          .select('id, full_name, member_role')
+          .eq('company_id', caller.active_company_id)
+          .or('member_role.eq.creator,can_create.eq.true')
+          .order('full_name'),
+        admin
+          .from('creator_social_profiles')
+          .select('creator_id, upload_post_profile')
+          .eq('company_id', caller.active_company_id),
+      ]);
+      if (linksError) throw linksError;
+      const profileOf = new Map(
+        (links ?? []).map((l) => [l.creator_id as string, l.upload_post_profile as string]),
+      );
+      const all = profileOf.size > 0 ? await listSocialAccounts(apiKey) : new Map<string, Record<string, unknown>>();
 
-      const members = [];
-      for (const c of creators ?? []) {
-        const social_accounts = c.upload_post_profile
-          ? await fetchSocialAccounts(apiKey, c.upload_post_profile)
-          : {};
-        members.push({
+      const members = (creators ?? []).map((c) => {
+        const profile = profileOf.get(c.id as string) ?? null;
+        return {
           id: c.id,
           full_name: c.full_name,
-          profile: c.upload_post_profile,
-          social_accounts,
-        });
-      }
+          profile,
+          social_accounts: profile ? (all.get(profile) ?? {}) : {},
+        };
+      });
       return jsonResponse({ members });
     }
 
     // Creators manage their own accounts. Admins may inspect a creator via creator_id.
-    let targetId = caller.id;
+    let targetId = caller.id as string;
+    let targetCompany = companyId;
     if (isManager && body.creator_id) {
       const { data: target } = await admin
         .from('company_roster')
-        .select('id, upload_post_profile')
+        .select('id')
         .eq('id', body.creator_id)
         .eq('company_id', caller.active_company_id)
         .maybeSingle();
       if (!target) {
         return jsonResponse({ error: 'creator not found' }, 404);
       }
-      targetId = target.id;
-    } else if (
-      isManager &&
-      (body.action === 'connect_url' || body.action === 'disconnect')
-    ) {
-      // Dual-role admins (can_create) connect their own socials like creators.
-      const { data: self } = await admin
-        .from('profiles')
-        .select('can_create')
-        .eq('id', caller.id)
-        .maybeSingle();
-      if (!self?.can_create) {
+      targetId = target.id as string;
+      targetCompany = (caller.active_company_id as string | null) ?? null;
+    } else {
+      // Their own accounts, for a company they create for: a creator, or a manager who also creates.
+      let creates = false;
+      if (companyId) {
+        const { data: member } = await admin
+          .from('company_members')
+          .select('role, can_create')
+          .eq('profile_id', caller.id)
+          .eq('company_id', companyId)
+          .is('removed_at', null)
+          .maybeSingle();
+        creates = member?.role === 'creator' || member?.can_create === true;
+      }
+      if (!creates) {
+        if (body.action === 'status') {
+          return jsonResponse({ profile: null, social_accounts: {}, full_name: caller.full_name });
+        }
         return jsonResponse(
-          {
-            error:
-              'Creators connect their own socials. Open team status to see who is linked.',
-          },
-          400,
+          { error: 'Creators connect their own socials. Open team status to see who is linked.' },
+          403,
         );
       }
-    } else if (caller.role !== 'creator' && !isManager) {
-      return jsonResponse({ error: 'forbidden' }, 403);
     }
+    if (!targetCompany) return jsonResponse({ error: 'no company' }, 400);
 
     const { data: target } = await admin
       .from('profiles')
-      .select('id, upload_post_profile, full_name')
+      .select('id, full_name')
       .eq('id', targetId)
       .single();
+    const { data: link, error: linkError } = await admin
+      .from('creator_social_profiles')
+      .select('upload_post_profile')
+      .eq('creator_id', targetId)
+      .eq('company_id', targetCompany)
+      .maybeSingle();
+    if (linkError) throw linkError;
+    const linked = (link?.upload_post_profile as string | undefined) ?? null;
 
     if (body.action === 'status') {
-      if (!target.upload_post_profile) {
+      if (!linked) {
         return jsonResponse({
           profile: null,
           social_accounts: {},
           full_name: target.full_name,
         });
       }
-      const social_accounts = await fetchSocialAccounts(
-        apiKey,
-        target.upload_post_profile,
-      );
+      const social_accounts = await fetchSocialAccounts(apiKey, linked);
       return jsonResponse({
-        profile: target.upload_post_profile,
+        profile: linked,
         social_accounts,
         full_name: target.full_name,
       });
     }
 
-    // connect_url / disconnect — creator, or dual admin acting on self
-    const { data: selfRow } = await admin
-      .from('profiles')
-      .select('can_create')
-      .eq('id', caller.id)
-      .maybeSingle();
-    const dualAdmin = isManager && selfRow?.can_create === true;
-    if (
-      !(caller.role === 'creator' || dualAdmin) ||
-      targetId !== caller.id
-    ) {
+    // connect_url / disconnect: only for their own accounts.
+    if (targetId !== caller.id) {
       return jsonResponse({ error: 'only the creator can manage their socials' }, 403);
     }
 
@@ -345,7 +442,7 @@ Deno.serve(async (req) => {
     // deletes the whole profile (and its social connections). The next
     // connect_url call recreates a fresh profile under the same username.
     if (body.action === 'disconnect') {
-      if (target.upload_post_profile) {
+      if (linked) {
         const delRes = await fetch(
           'https://api.upload-post.com/api/uploadposts/users',
           {
@@ -354,7 +451,7 @@ Deno.serve(async (req) => {
               Authorization: `Apikey ${apiKey}`,
               'Content-Type': 'application/json',
             },
-            body: JSON.stringify({ username: target.upload_post_profile }),
+            body: JSON.stringify({ username: linked }),
           },
         );
         if (!delRes.ok && delRes.status !== 404) {
@@ -365,9 +462,10 @@ Deno.serve(async (req) => {
         }
       }
       const { error } = await admin
-        .from('profiles')
-        .update({ upload_post_profile: null })
-        .eq('id', caller.id);
+        .from('creator_social_profiles')
+        .delete()
+        .eq('creator_id', caller.id)
+        .eq('company_id', targetCompany);
       if (error) throw error;
       return jsonResponse({ profile: null, social_accounts: {} });
     }
@@ -376,7 +474,8 @@ Deno.serve(async (req) => {
       apiKey,
       admin,
       caller.id,
-      target.upload_post_profile,
+      targetCompany,
+      linked,
     );
 
     const one =

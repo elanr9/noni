@@ -386,8 +386,10 @@ export type CreatorSocialStatus = {
 // On non-2xx the supabase client throws a generic "Edge Function returned a
 // non-2xx status code" and hides the JSON body; pull the real message out.
 async function invokeSocialConnect(body: {
-  action: 'status' | 'connect_url' | 'disconnect' | 'team_status';
+  action: 'status' | 'status_all' | 'connect_url' | 'disconnect' | 'team_status';
   platform?: 'tiktok' | 'instagram';
+  /** The company the accounts are for; left out, the one the app has open. */
+  company_id?: string;
 }): Promise<unknown> {
   const { data, error, response } = await supabase.functions.invoke(
     'social-connect',
@@ -405,14 +407,29 @@ async function invokeSocialConnect(body: {
   return data;
 }
 
-export async function getSocialConnectStatus(): Promise<SocialConnectStatus> {
-  const data = await invokeSocialConnect({ action: 'status' });
+/** The accounts linked for one company: the one named, else the one the app has open. Each campaign has its own. */
+export async function getSocialConnectStatus(companyId?: string): Promise<SocialConnectStatus> {
+  const data = await invokeSocialConnect(companyId ? { action: 'status', company_id: companyId } : { action: 'status' });
   return data as SocialConnectStatus;
 }
 
-/** The Upload-Post connect page; `platform` limits it to that one account. */
-export async function getSocialConnectUrl(platform?: 'tiktok' | 'instagram'): Promise<string> {
-  const data = await invokeSocialConnect(platform ? { action: 'connect_url', platform } : { action: 'connect_url' });
+/** One company's linked accounts as Settings lists them. sent_back is the manager's note when the accounts need changes. */
+export type CompanySocialStatus = {
+  company_id: string;
+  profile: string | null;
+  social_accounts: Record<string, unknown>;
+  sent_back: string | null;
+};
+
+/** The linked accounts of every company the person creates for, in one call. */
+export async function getSocialConnectStatusAll(): Promise<CompanySocialStatus[]> {
+  const data = await invokeSocialConnect({ action: 'status_all' });
+  return (data as { companies?: CompanySocialStatus[] }).companies ?? [];
+}
+
+/** The Upload-Post connect page; `platform` limits it to that one account, `companyId` says which campaign it is for. */
+export async function getSocialConnectUrl(platform?: 'tiktok' | 'instagram', companyId?: string): Promise<string> {
+  const data = await invokeSocialConnect({ action: 'connect_url', ...(platform ? { platform } : {}), ...(companyId ? { company_id: companyId } : {}) });
   const payload = data as { access_url?: string; error?: string };
   if (payload.error) throw new Error(payload.error);
   if (!payload.access_url) throw new Error('No connect URL returned');

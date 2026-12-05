@@ -1,36 +1,38 @@
-// Creator Settings: who they are, what each campaign still needs from them
-// (accounts, payouts), notifications, support, sign out and
-// delete. Opened from the gear on the profile screen.
+// Creator Settings: who they are, then one Settings for every campaign
+// (the accounts linked for each, the bank, the contracts), notifications,
+// support, sign out and delete. Opened from the gear on the profile screen.
 import { useCallback, useEffect, useState } from 'react';
 import { AppState, Linking, Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useRouter, type Href } from 'expo-router';
 
-import { CREATOR_CATEGORIES, CreatorSettingsView } from '../../components/creator/v2/settings/SettingsView';
+import { CREATOR_CATEGORIES, CreatorSettingsView, type AccountsSummary } from '../../components/creator/v2/settings/SettingsView';
 import { toast } from '../../components/v2/Toast';
 import { getNotificationPrefs, setNotificationPref, type NotificationCategory, type NotificationPrefs } from '../../lib/account-api';
 import { modesForProfile } from '../../lib/active-mode';
+import { getSocialConnectStatusAll } from '../../lib/admin-api';
 import { useAuth } from '../../lib/auth';
 import { useCompany } from '../../lib/company-context';
-import { accountsStatus, loadCreatorAccountsAll, signedAvatarUrl, type CreatorAccountsView } from '../../lib/creator-settings-api';
+import { signedAvatarUrl } from '../../lib/creator-settings-api';
 import { useBlocks } from '../../lib/moderation';
 import { registerPushToken } from '../../lib/notifications';
-import { loadPayoutSummaryAll, payoutSetupLabel } from '../../lib/payouts-api';
+import { loadBankSetup, type BankSetup } from '../../lib/payouts-api';
+import { parseSocialAccount } from '../../lib/social-accounts';
 import { contactSupport } from '../../lib/support';
 
 export default function CreatorSettingsScreen() {
   const router = useRouter();
   const { profile, session, setActiveMode, signOut } = useAuth();
-  const { companies, creatorCompanies, enterCompany, switchToSide } = useCompany();
+  const { companies, creatorCompanies, switchToSide } = useCompany();
   const managed = companies.find((c) => c.role !== 'creator');
   const meId = profile?.id ?? null;
   const ids = creatorCompanies.map((c) => c.companyId).join(',');
 
   const blockedCount = useBlocks((b) => b.blocks.length);
   const [photo, setPhoto] = useState<string | null>(null);
-  const [accounts, setAccounts] = useState<Record<string, CreatorAccountsView> | null>(null);
-  const [accountsFailed, setAccountsFailed] = useState(false);
-  const [payouts, setPayouts] = useState<string | null>(null);
+  const [accounts, setAccounts] = useState<AccountsSummary | null>(null);
+  const [accountsLoaded, setAccountsLoaded] = useState(false);
+  const [bank, setBank] = useState<BankSetup | null>(null);
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
   const [pushGranted, setPushGranted] = useState<boolean | null>(null);
   const [switching, setSwitching] = useState(false);
@@ -46,16 +48,6 @@ export default function CreatorSettingsScreen() {
     };
   }, [avatarPath]);
 
-  const loadAccounts = useCallback(async () => {
-    if (!meId || !ids) return;
-    setAccountsFailed(false);
-    try {
-      setAccounts(await loadCreatorAccountsAll(ids.split(','), meId));
-    } catch {
-      setAccountsFailed(true);
-    }
-  }, [ids, meId]);
-
   const loadPushStatus = useCallback(async () => {
     if (Platform.OS === 'web') {
       setPushGranted(false);
@@ -69,13 +61,37 @@ export default function CreatorSettingsScreen() {
     }
   }, []);
 
-  // Coming back from account setup or payouts shows where each now stands.
+  // Coming back from Accounts or Bank shows where each now stands.
   useFocusEffect(
     useCallback(() => {
       if (!meId) return;
       let cancelled = false;
-      void loadAccounts();
       void loadPushStatus();
+      if (ids) {
+        const mine = ids.split(',');
+        void getSocialConnectStatusAll()
+          .then((rows) => {
+            if (cancelled) return;
+            // A campaign the server has not answered for counts as nothing linked.
+            const todo = mine.reduce((n, id) => {
+              const social = rows.find((r) => r.company_id === id)?.social_accounts ?? {};
+              return n + (['tiktok', 'instagram'] as const).filter((k) => !parseSocialAccount(social[k]).connected).length;
+            }, 0);
+            setAccounts({ todo, changes: rows.some((r) => mine.includes(r.company_id) && !!r.sent_back) });
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            if (!cancelled) setAccountsLoaded(true);
+          });
+      }
+      // The bank is the person's, whatever campaigns they are in.
+      void loadBankSetup(meId)
+        .then((b) => {
+          if (!cancelled) setBank(b);
+        })
+        .catch(() => {
+          if (!cancelled) setBank((was) => was ?? 'todo');
+        });
       void getNotificationPrefs(meId)
         .then((v) => {
           if (!cancelled) setPrefs(v);
@@ -83,17 +99,10 @@ export default function CreatorSettingsScreen() {
         .catch(() => {
           if (!cancelled) setPrefs({});
         });
-      if (ids) {
-        void loadPayoutSummaryAll(ids.split(','), meId)
-          .then((s) => {
-            if (!cancelled && s) setPayouts(payoutSetupLabel(s.wallet));
-          })
-          .catch(() => undefined);
-      }
       return () => {
         cancelled = true;
       };
-    }, [ids, meId, loadAccounts, loadPushStatus]),
+    }, [ids, meId, loadPushStatus]),
   );
 
   // Coming back from the phone's Settings app picks up a permission change.
@@ -169,11 +178,10 @@ export default function CreatorSettingsScreen() {
       name={profile.full_name?.trim() || null}
       email={session?.user.email ?? null}
       photo={photo}
-      companies={creatorCompanies.map((c) => ({ id: c.companyId, name: c.name, logoPath: c.logoPath }))}
+      hasCampaign={creatorCompanies.length > 0}
       accounts={accounts}
-      accountsFailed={accountsFailed}
-      onRetryAccounts={() => void loadAccounts()}
-      payouts={payouts}
+      accountsLoaded={accountsLoaded}
+      bank={bank}
       prefs={prefs}
       pushGranted={pushGranted}
       onAllNotifs={(on) => void setAllNotifs(on)}
@@ -183,17 +191,9 @@ export default function CreatorSettingsScreen() {
       switching={switching}
       onSwitchToManager={() => void switchToManager()}
       blockedCount={blockedCount}
-      onAccounts={async (companyId, next) => {
-        try {
-          await enterCompany(companyId);
-          // A manager sent the accounts back: fix them where they were sent. Otherwise the connect screen, to link, reconnect or change an account.
-          const sentBack = accounts?.[companyId] ? accountsStatus(accounts[companyId]).changes : false;
-          router.push(sentBack ? '/(creator)/setup/submit' : '/(creator)/setup/connect');
-        } catch {
-          toast.error('Could not open that campaign. Try again.');
-        }
-      }}
-      onPayouts={() => router.push('/(creator)/payouts')}
+      onAccounts={() => router.push('/(creator)/accounts' as Href)}
+      onBank={() => router.push('/(creator)/bank' as Href)}
+      onContracts={() => router.push('/(creator)/contracts' as Href)}
       onSupport={() => contactSupport('Noni creator support', profile.full_name)}
       signOut={signOut}
     />

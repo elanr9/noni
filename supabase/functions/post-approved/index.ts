@@ -453,11 +453,20 @@ Deno.serve(async (req) => {
     if (resolved instanceof Response) return resolved;
     const target = resolved;
 
-    const { data: creator } = await admin
-      .from('profiles')
-      .select('id, full_name, upload_post_profile')
-      .eq('id', target.creatorId)
-      .maybeSingle();
+    // The accounts this creator linked for this company (migration 228): a
+    // post never goes out on the accounts they made for another campaign.
+    const [{ data: person }, { data: link }] = await Promise.all([
+      admin.from('profiles').select('id, full_name').eq('id', target.creatorId).maybeSingle(),
+      admin
+        .from('creator_social_profiles')
+        .select('upload_post_profile')
+        .eq('creator_id', target.creatorId)
+        .eq('company_id', target.companyId)
+        .maybeSingle(),
+    ]);
+    const creator = person
+      ? { ...person, upload_post_profile: (link?.upload_post_profile as string | undefined) ?? null }
+      : null;
     if (!creator?.upload_post_profile) {
       return jsonResponse(
         {

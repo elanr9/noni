@@ -1,6 +1,7 @@
 // Creator Settings, in the shape of the manager's: who is signed in, short
-// rows grouped in cards with the state on the right, one Notifications switch,
-// everything deeper in a sheet. Takes its data as props so the dev preview
+// rows grouped in cards with the state on the right, one Notifications switch.
+// It is one Settings for every campaign: Accounts, Bank and Contracts each
+// open a page that covers all of them. Takes its data as props so the dev preview
 // renders it with no session.
 import { useState } from 'react';
 import { ActivityIndicator, Linking, ScrollView, Text, View } from 'react-native';
@@ -9,16 +10,23 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { prefOn, type NotificationCategory, type NotificationPrefs } from '../../../../lib/account-api';
 import { PRIVACY_URL, TERMS_URL } from '../../../../lib/admin-settings-api';
-import { accountsStatus, accountsStatusAll, type AccountsStatus, type CreatorAccountsView } from '../../../../lib/creator-settings-api';
+import type { BankSetup } from '../../../../lib/payouts-api';
 import { color, radius, shadow, space, text } from '../../../../theme/v2';
 import { SettingsCard, SettingsRow } from '../../../admin/v2/settings/SettingsParts';
 import { BlockedSheet } from '../../../shared/Blocked';
-import { CompanyMark } from '../../../shared/CompanyMark';
 import { Avatar, Button, Chip, Icon, Press, Screen, Sheet, Skeleton, Toggle } from '../../../v2';
 import { toast } from '../../../v2/Toast';
 import { DeleteSheet, SignOutSheet } from './AccountSheets';
 
-export type SettingsSheet = 'accounts' | 'notifications' | 'links' | 'signout' | 'delete' | 'blocked';
+export type SettingsSheet = 'notifications' | 'links' | 'signout' | 'delete' | 'blocked';
+
+/** Where the linked accounts stand over every campaign. */
+export type AccountsSummary = {
+  /** TikTok and Instagram accounts still to link, over all campaigns. */
+  todo: number;
+  /** A manager sent a campaign's accounts back. */
+  changes: boolean;
+};
 
 /** The push categories a creator gets, in the order the sheet lists them. */
 export const CREATOR_CATEGORIES: { key: NotificationCategory; label: string }[] = [
@@ -30,19 +38,17 @@ export const CREATOR_CATEGORIES: { key: NotificationCategory; label: string }[] 
   { key: 'live', label: 'Posts going live' },
 ];
 
-export type SettingsCompany = { id: string; name: string; logoPath: string | null };
-
 export interface CreatorSettingsViewProps {
   name: string | null;
   email: string | null;
   photo: string | null;
-  /** Every company the creator is in. Empty before the first one takes them on. */
-  companies: SettingsCompany[];
-  /** Account setup by company id; null while it loads. */
-  accounts: Record<string, CreatorAccountsView> | null;
-  accountsFailed?: boolean;
-  /** "Ready", "Setting up" or "Not set up"; null while it loads. */
-  payouts: string | null;
+  /** In a campaign: there are accounts to link. False before the first one takes them on. */
+  hasCampaign: boolean;
+  /** null while it loads, or when it could not be read (the row still opens the page). */
+  accounts: AccountsSummary | null;
+  accountsLoaded?: boolean;
+  /** The person's one bank; null while it loads. */
+  bank: BankSetup | null;
   prefs: NotificationPrefs | null;
   /** The phone allows pushes; null before it is known. */
   pushGranted: boolean | null;
@@ -53,10 +59,9 @@ export interface CreatorSettingsViewProps {
   switching?: boolean;
   onSwitchToManager: () => void;
   blockedCount: number;
-  /** Opens one company's account setup at the step that is next. */
-  onAccounts: (companyId: string, next: AccountsStatus['next']) => void;
-  onRetryAccounts?: () => void;
-  onPayouts: () => void;
+  onAccounts: () => void;
+  onBank: () => void;
+  onContracts: () => void;
   onSupport: () => void;
   signOut: () => Promise<void>;
   /** Dev preview: the sheet it opens with. */
@@ -81,20 +86,15 @@ export function CreatorSettingsView(p: CreatorSettingsViewProps) {
   const [open, setOpen] = useState<SettingsSheet | null>(p.startSheet ?? null);
   const close = () => setOpen(null);
 
-  const views = p.accounts ? p.companies.map((c) => p.accounts?.[c.id]).filter((v): v is CreatorAccountsView => !!v) : [];
-  const all = accountsStatusAll(views);
-  const openAccounts = () => {
-    if (p.accountsFailed) return p.onRetryAccounts?.();
-    if (p.companies.length > 1) return setOpen('accounts');
-    const only = p.companies[0];
-    if (only) p.onAccounts(only.id, all?.next ?? 'handles');
-  };
+  const accountsLabel = p.accounts === null ? (p.accountsLoaded ? '' : null) : p.accounts.changes ? 'Changes needed' : p.accounts.todo > 0 ? `${p.accounts.todo} to connect` : 'Connected';
+  const accountsTodo = p.accounts !== null && (p.accounts.changes || p.accounts.todo > 0);
+  const bankLabel = p.bank === null ? null : p.bank === 'done' ? 'Connected' : p.bank === 'in_review' ? 'Finish setup' : 'Connect';
 
   const on = CREATOR_CATEGORIES.filter((c) => p.prefs !== null && prefOn(p.prefs, c.key)).length;
   const allOn = on === CREATOR_CATEGORIES.length;
   const blockedByPhone = p.pushGranted === false;
   // With every row showing (several companies, manager access, someone blocked) the cards sit closer so the page still fits a phone without scrolling.
-  const rows = (p.companies.length > 0 ? 2 : 0) + 1 + (p.canManage ? 1 : 0) + 2 + (p.blockedCount > 0 ? 1 : 0) + 2;
+  const rows = (p.hasCampaign ? 3 : 2) + 1 + (p.canManage ? 1 : 0) + 2 + (p.blockedCount > 0 ? 1 : 0) + 2;
   const gap = rows >= 10 ? 0 : space[2];
 
   return (
@@ -117,17 +117,11 @@ export function CreatorSettingsView(p: CreatorSettingsViewProps) {
             </View>
           </Animated.View>
 
-          {p.companies.length > 0 ? (
           <SettingsCard>
-              <SettingsRow
-                icon="link"
-                label="Accounts"
-                right={<State label={p.accountsFailed ? 'Retry' : all ? all.label : null} todo={p.accountsFailed || (all ? all.tone === 'amber' : false)} />}
-                onPress={openAccounts}
-              />
-            <SettingsRow icon="payments" label="Payouts" last right={<State label={p.payouts} todo={p.payouts !== null && p.payouts !== 'Ready'} />} onPress={p.onPayouts} />
+            {p.hasCampaign ? <SettingsRow icon="link" label="Accounts" right={<State label={accountsLabel} todo={accountsTodo} />} onPress={p.onAccounts} /> : null}
+            <SettingsRow icon="account_balance" label="Bank" right={<State label={bankLabel} todo={p.bank !== null && p.bank !== 'done'} />} onPress={p.onBank} />
+            <SettingsRow icon="description" label="Contracts" last onPress={p.onContracts} />
           </SettingsCard>
-          ) : null}
 
           <SettingsCard>
             <SettingsRow
@@ -169,34 +163,6 @@ export function CreatorSettingsView(p: CreatorSettingsViewProps) {
           </SettingsCard>
         </ScrollView>
       </Screen>
-
-      <Sheet open={open === 'accounts'} onClose={close} title="Accounts">
-        <View>
-          {p.companies.map((c, i) => {
-            const v = p.accounts?.[c.id];
-            const s = v ? accountsStatus(v) : null;
-            return (
-              <Press
-                key={c.id}
-                accessibilityRole="button"
-                accessibilityLabel={`${c.name}, ${s?.label ?? ''}`}
-                onPress={() => {
-                  close();
-                  p.onAccounts(c.id, s?.next ?? 'handles');
-                }}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, borderBottomWidth: i === p.companies.length - 1 ? 0 : 1, borderBottomColor: color.grey1 }}
-              >
-                <CompanyMark companyId={c.id} name={c.name} logoPath={c.logoPath} size={36} />
-                <Text numberOfLines={1} style={[text.row, { flex: 1, fontSize: 16 }]}>
-                  {c.name}
-                </Text>
-                {s ? <Chip small tone={s.tone} label={s.label} style={{ alignSelf: 'center' }} /> : null}
-                <Icon name="chevron_right" size={22} color={color.grey3} />
-              </Press>
-            );
-          })}
-        </View>
-      </Sheet>
 
       <Sheet open={open === 'notifications'} onClose={close} title="Notifications" footer={<Button label="Done" onPress={close} />}>
         <View>

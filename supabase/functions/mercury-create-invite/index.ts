@@ -37,8 +37,10 @@ Deno.serve(async (req) => {
     const noCompany = me.companyIds.length === 0;
     // reuse_only: carry an existing bank setup over to a newly joined company,
     // and never start a new one or send an email.
-    const body = (await req.json().catch(() => null)) as { reuse_only?: boolean } | null;
+    // change: replace a bank that is already connected (Settings, Bank).
+    const body = (await req.json().catch(() => null)) as { reuse_only?: boolean; change?: boolean } | null;
     const reuseOnly = body?.reuse_only === true;
+    const change = body?.change === true && !reuseOnly;
 
     const { data: walletRows, error: walletError } = await admin
       .from('creator_wallets')
@@ -55,8 +57,14 @@ Deno.serve(async (req) => {
 
     // Already finished everywhere. Re-inviting would strand the completed
     // recipient and leave the creator unpayable until the next sweep.
-    const pending = me.companyIds.filter((id) => byCompany.get(id)?.payout_ready !== true);
-    if (noCompany ? personDone : pending.length === 0) {
+    // A wallet marked ready by the old test mode holds the creator's own id as
+    // its recipient, not a bank. It counts as not set up: every creator now
+    // connects a real bank, in a test company too (owner, 2026-12-05). A test
+    // company still pays on paper only; that is the payout run's rule, not this one's.
+    const placeholder = (w: WalletRow | undefined) => !!w && w.mercury_recipient_id === me.userId;
+    const pending = me.companyIds.filter((id) => byCompany.get(id)?.payout_ready !== true || placeholder(byCompany.get(id)));
+    const allDone = noCompany ? personDone : pending.length === 0;
+    if (allDone && !change) {
       return jsonResponse({ success: true, already_set_up: true });
     }
 
@@ -67,55 +75,49 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: 'Add your legal details first.', code: 'legal_required' }, 400);
     }
 
-    const knownIds = [...new Set([...me.companyIds, ...wallets.map((w) => w.company_id)])];
-    const testIds = new Set<string>();
-    if (knownIds.length > 0) {
-      const { data: testCompanies, error: testError } = await admin
-        .from('companies')
-        .select('id')
-        .eq('payout_test_mode', true)
-        .in('id', knownIds);
-      if (testError) throw testError;
-      for (const c of testCompanies ?? []) testIds.add(c.id as string);
+    // Changing the bank. The new invite is made first, on the person row, so
+    // a bank side that is down changes nothing. Only then do the real wallets
+    // and the person row stop being payable: the Sunday run skips them, their
+    // balance stays, and finishing the new form (mercury-verify-onboarding or
+    // the sweep) writes the new recipient to all of them.
+    if (change) {
+      const realWallets = wallets.filter(
+        (w) => w.payout_ready === true && w.payout_rail === 'mercury' && !!w.mercury_recipient_id && !placeholder(w),
+      );
+      if (realWallets.length > 0 || personDone) {
+        await writeBankSetup(admin, me.userId, {});
+        try {
+          await callProxy('/recipient/00000000-0000-0000-0000-000000000000', 'GET', undefined, 6_000);
+        } catch (e) {
+          if (!(e instanceof MercuryProxyError) || e.isRetryable) throw e;
+        }
+        await createInviteForCreator(admin, me.userId, null);
+        await writeBankSetup(admin, me.userId, { payout_ready: false });
+        if (realWallets.length > 0) {
+          const { error: pauseError } = await admin
+            .from('creator_wallets')
+            .update({ payout_ready: false, mercury_invite_id: null, mercury_invite_status: 'none', mercury_onboarding_url: null })
+            .eq('creator_id', me.userId)
+            .in('company_id', realWallets.map((w) => w.company_id));
+          if (pauseError) throw pauseError;
+        }
+        return jsonResponse({ success: true });
+      }
+      // Nothing real connected yet: this is a first setup.
     }
 
-    // Test company (migration 146): no bank exists yet, so the creator is
-    // marked ready with a placeholder recipient. The payout run pays test
-    // companies on paper only, so this id is never sent to Mercury. It stays
-    // on the test wallet: the person row only ever holds a real recipient.
     const now = new Date().toISOString();
-    const pendingTest = pending.filter((id) => testIds.has(id));
-    if (pendingTest.length > 0) {
-      const { error: upsertError } = await admin.from('creator_wallets').upsert(
-        pendingTest.map((companyId) => ({
-          company_id: companyId,
-          creator_id: me.userId,
-          payout_ready: true,
-          payout_rail: 'mercury',
-          // The column is a uuid, and this id is never sent to Mercury.
-          mercury_recipient_id: me.userId,
-          mercury_invite_status: 'completed',
-          mercury_invite_sent_at: now,
-          mercury_onboarded_at: now,
-        })),
-        { onConflict: 'company_id,creator_id' },
-      );
-      if (upsertError) throw upsertError;
-    }
-    const rest = pending.filter((id) => !testIds.has(id));
-    if (!noCompany && rest.length === 0) {
-      return jsonResponse({ success: true, already_set_up: true, test_mode: true });
-    }
+    const rest = pending;
 
     // Already set up with Mercury for another company: the same bank account
     // and tax form cover these too, so there is nothing to fill in again.
-    // A test company's recipient is a placeholder, never a real Mercury one.
+    // An old test placeholder is never a source.
     const real = wallets.find(
       (w) =>
         w.payout_ready === true &&
         w.payout_rail === 'mercury' &&
         !!w.mercury_recipient_id &&
-        !testIds.has(w.company_id),
+        !placeholder(w),
     );
     // Else the person's own finished setup, made before they joined anything.
     const source = real ?? (personDone ? person : null);
@@ -179,6 +181,17 @@ Deno.serve(async (req) => {
     // The person row has to be writable before Mercury is asked for an invite
     // that could not be recorded.
     if (holder === null) await writeBankSetup(admin, me.userId, {});
+    // Old test placeholders go before the real invite is written, so the wallet
+    // reads as not connected until the bank form is done.
+    const stale = wallets.filter((w) => placeholder(w)).map((w) => w.company_id);
+    if (stale.length > 0) {
+      const { error: clearError } = await admin
+        .from('creator_wallets')
+        .update({ payout_ready: false, mercury_recipient_id: null, mercury_invite_id: null, mercury_invite_status: 'none', mercury_onboarded_at: null, mercury_onboarding_url: null })
+        .eq('creator_id', me.userId)
+        .in('company_id', stale);
+      if (clearError) throw clearError;
+    }
     // A creator is waiting on this tap: when the bank side cannot be reached,
     // say so in seconds. The read is the liveness probe's, a recipient that
     // does not exist, so a 404 is the healthy answer.
