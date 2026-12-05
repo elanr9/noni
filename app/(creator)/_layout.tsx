@@ -80,8 +80,9 @@ export default function CreatorLayout() {
   const inCreatorMode =
     !!profile &&
     profile.onboarded === true &&
-    profileHasCreatorSide(profile) &&
-    (!profileIsPlatformAdmin(profile) || activeMode === 'creator');
+    // The platform account is offered the creator side whether or not it creates anywhere yet
+    // (modesForProfile), so it must open here too instead of bouncing back to the ops page.
+    (profileIsPlatformAdmin(profile) ? activeMode === 'creator' : profileHasCreatorSide(profile));
   const setupFlagged =
     inCreatorMode &&
     isSetupCompleteFlag(profile.onboarding_answers, profile.active_company_id);

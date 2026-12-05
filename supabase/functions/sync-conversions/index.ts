@@ -21,6 +21,9 @@
 // AGGREGATES ONLY: customer and charge rows are read, counted in memory and
 // discarded. Days are UTC.
 //
+// A company's numbers start the day its first post goes live: before that
+// nothing is pulled, and conversion_daily drops any earlier day.
+//
 // Cron (x-cron-secret) syncs every company; a campaign manager's call syncs
 // their active company.
 //
@@ -588,7 +591,23 @@ async function applyTrackedSignups(companyId: string): Promise<void> {
   if (error) throw error;
 }
 
+/** The UTC day the company's first post went live, or null before any has. */
+async function postingStart(companyId: string): Promise<string | null> {
+  const { data, error } = await adminClient().rpc('company_posting_start', { p_company: companyId });
+  if (error) throw error;
+  return typeof data === 'string' ? data : null;
+}
+
 async function syncCompany(companyId: string, days: number, only?: string): Promise<SyncResult> {
+  // Nothing is read from a company's Stripe or Supabase until it is posting.
+  // conversion_daily also refuses any day before the first post (migration 219).
+  try {
+    if (!(await postingStart(companyId))) return { company_id: companyId, source: 'none', rows: 0 };
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    console.error(`sync-conversions ${companyId}: posting start not read:`, message);
+    return { company_id: companyId, source: 'none', rows: 0, error: message };
+  }
   const result: SyncResult =
     only === 'signups' ? { company_id: companyId, source: 'none', rows: 0 } : await syncSources(companyId, days);
   try {
