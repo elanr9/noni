@@ -1,11 +1,11 @@
-// Creator Home, one screen that never scrolls: this week against the campaign's
-// posts a day (WeekGoal: a ring a day, then today's posts, drafts and the frames
-// still to fill), then what to make next (Inspiration: the campaign's top posts
-// and its briefs), under the profile button, the campaign bar and the bell.
-// Views and payout figures live under Earnings.
+// Creator Home, one screen that never scrolls: what this week has earned and
+// the views it got, then the week against the campaign's posts a day (WeekGoal:
+// a ring a day, then today's posts, drafts and the frames still to fill), then
+// what to make next (Inspiration: the campaign's top posts and its briefs),
+// under the profile button, the campaign bar and the bell.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Modal, RefreshControl, ScrollView, Text } from 'react-native';
+import { Modal, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useFocusEffect } from 'expo-router';
 
@@ -15,21 +15,40 @@ import { useCampaignAttention } from '../../../lib/campaign-attention';
 import { useCompany } from '../../../lib/company-context';
 import { briefPicks, topPosts } from '../../../lib/inspiration';
 import { DEFAULT_PER_DAY, weekProgress } from '../../../lib/post-progress';
-import { dayKey, money, today } from '../../../lib/v2-format';
+import { addDays, dayKey, fmt, money, sunday, today } from '../../../lib/v2-format';
 import { useV2Data, type V2Post } from '../../../lib/v2-posts';
-import { color, space, text } from '../../../theme/v2';
+import { color, radius, shadow, space, text } from '../../../theme/v2';
+import { scopedPosts, viewsBetween, viewsByDay } from '../../admin/v2/analytics/periods';
 import { inCreatorFilter } from '../../shared';
-import { Button, Chip, Press, Screen, Sheet, Skeleton, useTabBarInset } from '../../v2';
+import { Button, Icon, Press, Screen, Sheet, Skeleton, useTabBarInset, type IconName } from '../../v2';
 import { toast } from '../../v2/Toast';
 import { CreatorBar } from './HomeHeader';
 import { DoneScreen } from './campaign/DoneScreen';
-import { Inspiration } from './Inspiration';
+import { daysFromPosts } from './EarningsScreen';
+import { Inspiration, type InspirationTab } from './Inspiration';
 import { LoadError } from './LoadError';
 import { WeekGoal } from './WeekGoal';
 
-/** The week card without its frames, and the inspiration card without its frames (title row, caption, padding). */
+/** The week card without its frames, and the inspiration card without what is under its title row. */
 const WEEK_CHROME = 168;
-const INSPO_CHROME = 98;
+const INSPO_CHROME = 64;
+/** The two figures above the week. */
+const STATS_H = 56;
+
+/** One of the week's two figures: small, and a tap away from Earnings. */
+function Stat({ icon, tint, fg, value, label, onPress }: { icon: IconName; tint: string; fg: string; value: string; label: string; onPress?: () => void }) {
+  return (
+    <Press accessibilityRole="button" accessibilityLabel={`${value}, ${label}. Open earnings`} onPress={onPress} disabled={!onPress} style={styles.stat}>
+      <View style={[styles.statIcon, { backgroundColor: tint }]}>
+        <Icon name={icon} size={17} weight={700} color={fg} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text numberOfLines={1} style={styles.statValue}>{value}</Text>
+        <Text numberOfLines={1} style={styles.statLabel}>{label}</Text>
+      </View>
+    </Press>
+  );
+}
 
 export interface HomeScreenProps {
   meId: string;
@@ -37,7 +56,7 @@ export interface HomeScreenProps {
   onPost: (p: V2Post) => void;
   /** Throws away an unfinished post; rejects with a message to show. */
   onDiscard?: (p: V2Post) => Promise<void>;
-  /** Wallet credits this month in the active company, cents; null while loading or when it failed. */
+  /** Wallet credits this week in the active company, cents; null while loading or when it failed. */
   earnedCents?: number | null;
   onEarnings?: () => void;
   /** The creator's photo, top left: it opens their profile. */
@@ -50,8 +69,6 @@ export interface HomeScreenProps {
   perDayMax?: number;
   /** Weekdays posts are due on, 0 Sunday to 6 Saturday; every day when absent. */
   postDays?: number[] | null;
-  /** What one video post pays in the picked campaign, cents. */
-  postCents?: number | null;
   startDate?: Date | null;
   /** Starts a new post (the empty frames under Today). */
   onCreate?: () => void;
@@ -60,9 +77,11 @@ export interface HomeScreenProps {
   /** Start a post from a brief. */
   onBrief?: (b: Brief) => void;
   onAllBriefs?: () => void;
+  /** Which of top posts and briefs shows first. */
+  inspirationTab?: InspirationTab;
 }
 
-export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarnings, photo = null, onProfile, todos, perDay = DEFAULT_PER_DAY, perDayMax, postDays = null, postCents = null, startDate = null, onCreate, onWatch, onBrief, onAllBriefs }: HomeScreenProps) {
+export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarnings, photo = null, onProfile, todos, perDay = DEFAULT_PER_DAY, perDayMax, postDays = null, startDate = null, onCreate, onWatch, onBrief, onAllBriefs, inspirationTab }: HomeScreenProps) {
   const { openNotifications, unreadNotifications, creatorFilter } = useCompany();
   const posts = useV2Data((s) => s.posts);
   const loaded = useV2Data((s) => s.loaded);
@@ -157,18 +176,22 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
     setRetrying(false);
   };
 
-  const earned =
-    earnedCents !== null && earnedCents > 0 ? (
-      <Press accessibilityRole="button" accessibilityLabel={`${money(earnedCents)} earned this month. Open earnings`} onPress={onEarnings} disabled={!onEarnings} hitSlop={6}>
-        <Chip tone="green" icon="payments" label={`${money(earnedCents)} this month`} />
-      </Press>
-    ) : null;
-  // The two cards share the room the screen has: frames grow on a tall phone and shrink on a short one, so nothing scrolls.
-  const [room, setRoom] = useState(0);
-  const spare = room - WEEK_CHROME - INSPO_CHROME - space.cardGap;
-  const todayH = room ? Math.round(Math.max(96, Math.min(168, spare * 0.44))) : undefined;
-  const inspoH = room && todayH ? Math.round(Math.max(96, spare - todayH)) : undefined;
-  const weekCard = <WeekGoal tileH={todayH} posts={mine} drafts={drafts} perDay={perDay} perDayMax={perDayMax} postDays={postDays} postCents={postCents} start={startDate} onPost={onPost} onDiscard={onDiscard ? setDiscard : undefined} onCreate={onCreate} right={earned} />;
+  // Views the creator's live posts gained since Sunday, counted the way Earnings counts its Week.
+  const weekViews = useMemo(() => {
+    const from = sunday(today());
+    return viewsBetween(viewsByDay(daysFromPosts(scopedPosts(mine))), from, addDays(from, 7));
+  }, [mine]);
+  // A campaign just joined shows its week once its setup is done.
+  const showWeek = !fresh || ready;
+  const hasInspo = top.length > 0 || picks.length > 0;
+  // The cards share the room the screen has: frames and rows grow on a tall phone and shrink on a short one, so nothing scrolls.
+  // The room is the screen's own (the list's height less the tab bar and anything above the cards), never the cards', which would grow with them.
+  const [viewH, setViewH] = useState(0);
+  const [todosH, setTodosH] = useState(0);
+  const room = viewH ? Math.max(0, viewH - barInset - (todos ? todosH : 0)) : 0;
+  const spare = room - (showWeek ? STATS_H + space.cardGap + WEEK_CHROME + space.cardGap : 0) - INSPO_CHROME;
+  const todayH = !room || !showWeek ? undefined : hasInspo ? Math.round(Math.max(88, Math.min(200, spare * 0.45))) : 200;
+  const bodyH = room ? Math.round(Math.max(52, spare - (todayH ?? 0))) : undefined;
 
   return (
     <Screen>
@@ -178,22 +201,31 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         style={{ flex: 1 }}
+        onLayout={(e) => setViewH(e.nativeEvent.layout.height)}
         contentContainerStyle={{ flexGrow: 1, paddingHorizontal: space.screen, paddingBottom: barInset }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={color.grey4} />}
       >
-        {todos}
+        {todos ? <View onLayout={(e) => setTodosH(e.nativeEvent.layout.height)}>{todos}</View> : null}
         {!loaded ? (
           <>
+            <Skeleton h={STATS_H} />
             <Skeleton h={300} />
             <Skeleton h={200} />
           </>
         ) : failed ? (
           <LoadError title="Could not load your posts" onRetry={() => void onRetry()} retrying={retrying} />
         ) : (
-          <Animated.View entering={FadeIn.duration(220)} onLayout={(e) => setRoom(e.nativeEvent.layout.height)} style={{ flex: 1, gap: space.cardGap }}>
-            {/* A campaign just joined shows its week once its setup is done. */}
-            {!fresh || ready ? weekCard : null}
-            <Inspiration tileH={inspoH} top={top} briefs={picks} onPost={(p) => (onWatch ?? onPost)(p)} onBrief={(b) => onBrief?.(b)} onAllBriefs={onAllBriefs} />
+          <Animated.View entering={FadeIn.duration(220)} style={{ gap: space.cardGap }}>
+            {showWeek ? (
+              <>
+                <View style={{ flexDirection: 'row', gap: space.cardGap, height: STATS_H }}>
+                  <Stat icon="payments" tint={color.greenTint} fg={color.green} value={money(earnedCents ?? 0)} label="Earned this week" onPress={onEarnings} />
+                  <Stat icon="play_arrow" tint={color.blueTint} fg={color.blue} value={fmt(weekViews)} label="Views this week" onPress={onEarnings} />
+                </View>
+                <WeekGoal tileH={todayH} posts={mine} drafts={drafts} perDay={perDay} perDayMax={perDayMax} postDays={postDays} start={startDate} onPost={onPost} onDiscard={onDiscard ? setDiscard : undefined} onCreate={onCreate} />
+              </>
+            ) : null}
+            <Inspiration bodyH={bodyH} initialTab={inspirationTab} top={top} briefs={picks} onPost={(p) => (onWatch ?? onPost)(p)} onBrief={(b) => onBrief?.(b)} onAllBriefs={onAllBriefs} />
           </Animated.View>
         )}
       </ScrollView>
@@ -216,3 +248,10 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  stat: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, borderRadius: 18, backgroundColor: color.card, ...shadow.card },
+  statIcon: { width: 30, height: 30, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  statValue: { fontSize: 18, lineHeight: 22, fontWeight: '800', letterSpacing: -0.3, color: color.ink, fontVariant: ['tabular-nums'] },
+  statLabel: { fontSize: 12, lineHeight: 15, fontWeight: '600', color: color.grey4 },
+});

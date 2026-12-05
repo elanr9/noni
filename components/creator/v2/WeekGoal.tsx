@@ -1,13 +1,13 @@
 // The top of a creator's Home: this week against the posts a day the campaign
 // asks for. A ring for each day, then the picked day (today to start) as a row
 // of frames: the posts sent, the drafts still open, and an empty frame for each
-// post still to make, with a plus and what the post pays. Three frames fill the
-// row; more than three page.
-import { useState, type ReactNode } from 'react';
+// post still to make, with a plus. Three frames fill the row; more than three
+// page.
+import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { weekProgress, type DayCell } from '../../../lib/post-progress';
-import { DAY_LETTERS, DAY_NAMES, money, sameDay, today } from '../../../lib/v2-format';
+import { DAY_LETTERS, DAY_NAMES, sameDay, today } from '../../../lib/v2-format';
 import { usePostFrame } from '../../../lib/v2-media';
 import type { V2Post } from '../../../lib/v2-posts';
 import { color, editor, radius, shadow } from '../../../theme/v2';
@@ -29,8 +29,6 @@ export interface WeekGoalProps {
   perDayMax?: number;
   /** Weekdays posts are due on, 0 Sunday to 6 Saturday; every day when absent. */
   postDays?: readonly number[] | null;
-  /** What one video post pays, in cents (the signed terms). Shown on the empty frames. */
-  postCents?: number | null;
   /** First day posts are due. */
   start?: Date | null;
   /** Unfinished posts: they sit in today's row until sent or discarded. */
@@ -40,8 +38,6 @@ export interface WeekGoalProps {
   onDiscard?: (p: V2Post) => void;
   /** Starts a new post. */
   onCreate?: () => void;
-  /** Beside the title, on the right. */
-  right?: ReactNode;
   /** Height of the frames; Home sets it from the room the screen has. */
   tileH?: number;
 }
@@ -73,7 +69,7 @@ function PostTile({ post: p, draft, height, onPress, onDiscard }: { post: V2Post
 
 type Tile = { kind: 'post'; post: V2Post } | { kind: 'draft'; post: V2Post } | { kind: 'open'; extra: boolean } | { kind: 'missed' };
 
-export function WeekGoal({ posts, perDay, perDayMax, postDays, postCents = null, start, drafts = [], onPost, onDiscard, onCreate, right, tileH = TILE_H }: WeekGoalProps) {
+export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [], onPost, onDiscard, onCreate, tileH = TILE_H }: WeekGoalProps) {
   const now = today();
   const week = weekProgress(posts, { perDay, days: postDays, start, now });
   const [picked, setPicked] = useState<Date | null>(null);
@@ -85,7 +81,6 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, postCents = null,
   const dayOff = cell.target === 0;
   const met = !dayOff && cell.count >= goal;
   const most = Math.max(goal, Math.round(perDayMax ?? goal));
-  const pay = postCents && postCents > 0 ? money(postCents) : null;
 
   // Today: what was sent, the drafts, then a frame for every post the day still pays for. The ones
   // past what the day asks for are bonus frames. A past day shows what it asked for and did not get.
@@ -126,7 +121,6 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, postCents = null,
             </Text>
           ) : null}
         </View>
-        {right}
       </View>
       <View style={{ flexDirection: 'row', marginTop: 8 }}>
         {week.days.map((d, i) => {
@@ -174,14 +168,9 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, postCents = null,
           if (t.kind === 'open') {
             // A bonus frame is the quieter one, unless it is all the day has.
             const quiet = t.extra && !dayOff;
-            const body = (
-              <>
-                <Icon name="add" size={26} weight={700} color={quiet ? color.blue : color.white} />
-                {pay ? <Text style={{ fontSize: 16, lineHeight: 20, fontWeight: '800', color: quiet ? color.blueDeep : color.white, fontVariant: ['tabular-nums'] }}>{pay}</Text> : null}
-              </>
-            );
+            const body = <Icon name="add" size={30} weight={700} color={quiet ? color.blue : color.white} />;
             return onCreate ? (
-              <Press key={`o${at}-${i}`} accessibilityRole="button" accessibilityLabel={pay ? `Create a post, ${pay}` : 'Create a post'} onPress={onCreate} style={[styles.slot, { height: tileH }, quiet ? styles.slotQuiet : styles.slotOn]}>
+              <Press key={`o${at}-${i}`} accessibilityRole="button" accessibilityLabel="Create a post" onPress={onCreate} style={[styles.slot, { height: tileH }, quiet ? styles.slotQuiet : styles.slotOn]}>
                 {body}
               </Press>
             ) : (

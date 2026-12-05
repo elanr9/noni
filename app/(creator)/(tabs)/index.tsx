@@ -12,7 +12,7 @@ import { useAgreementUpdates } from '../../../lib/agreement-updates';
 import { useAuth } from '../../../lib/auth';
 import { useLibStore } from '../../../lib/brief-library-api';
 import { useCompany } from '../../../lib/company-context';
-import { earnedThisMonth } from '../../../lib/creator-earnings';
+import { earnedThisWeek } from '../../../lib/creator-earnings';
 import { loadMyCampaigns } from '../../../lib/marketplace-api';
 import { DEFAULT_PER_DAY } from '../../../lib/post-progress';
 import { supabase } from '../../../lib/supabase';
@@ -146,13 +146,13 @@ export default function CreatorHome() {
     if (companyId && !noCampaign) void loadBriefs(companyId);
   }, [companyId, noCampaign, loadBriefs]);
 
-  // The chip under the greeting: this month's wallet credits, every company or the one picked.
+  // The figure above the week: this week's wallet credits, every company or the one picked.
   const ids = creatorCompanies.map((c) => c.companyId).join(',');
   useFocusEffect(
     useCallback(() => {
       if (!ids || !meId) return;
       let cancelled = false;
-      void Promise.all(ids.split(',').map(async (id) => [id, await earnedThisMonth(id, meId).catch(() => 0)] as const)).then((rows) => {
+      void Promise.all(ids.split(',').map(async (id) => [id, await earnedThisWeek(id, meId).catch(() => 0)] as const)).then((rows) => {
         if (!cancelled) setEarned(Object.fromEntries(rows));
       });
       return () => {
@@ -218,7 +218,6 @@ export default function CreatorHome() {
         perDay={myPace?.perDay}
         perDayMax={myPace?.perDayMax}
         postDays={myPace?.postDays}
-        postCents={myPace?.postCents}
         startDate={myPace?.start}
         onCreate={() => router.push('/(creator)/create')}
         onWatch={async (p) => {

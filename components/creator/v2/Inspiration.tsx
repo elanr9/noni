@@ -1,6 +1,7 @@
 // What to make next, on a creator's Home: the campaign's top posts this week
-// (watch one, then make the same post) and the briefs to make. Three frames a
-// row; the row takes whatever height the screen has left, so nothing scrolls.
+// (watch one, then make the same post) and the briefs to make. Posts are three
+// frames a row, briefs a short list of rows; both take the height the screen
+// has left, so nothing scrolls.
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -16,6 +17,10 @@ const GAP = 8;
 const COLS = 3;
 /** Two lines of title under a post's frame. */
 const CAPTION = 38;
+/** A brief's row: two lines of title at the least, and no taller than this on a long phone. */
+const ROW_MIN = 52;
+const ROW_MAX = 84;
+const ROW = 60;
 
 export type InspirationTab = 'posts' | 'briefs';
 
@@ -29,8 +34,8 @@ export interface InspirationProps {
   /** Every brief. */
   onAllBriefs?: () => void;
   initialTab?: InspirationTab;
-  /** Height of the frames; Home sets it from the room the screen has. Without it they take the post shape. */
-  tileH?: number;
+  /** Height under the title row; Home sets it from the room the screen has. Without it frames take the post shape. */
+  bodyH?: number;
 }
 
 /** A post as a ranked frame: its cover, its place, its views, and (on Home) its title under it. */
@@ -50,24 +55,24 @@ export function PostTile({ t, rank, height, onPress, caption = true }: { t: TopP
   );
 }
 
-function BriefTile({ pick, height, onPress }: { pick: BriefPick; height: number; onPress: () => void }) {
+/** A brief as a row: its kind as a colored icon, its title, and how it is made. */
+function BriefRow({ pick, height, onPress }: { pick: BriefPick; height: number; onPress: () => void }) {
   const b = pick.brief;
   const m = TYPE_META[b.type] ?? TYPE_META['Talking Head'];
   const t = tones[m.tone];
   return (
     <Press accessibilityRole="button" accessibilityLabel={`${b.title}, ${briefHow(b)}. Start`} onPress={onPress} style={[styles.brief, { height, backgroundColor: t.tint }]}>
-      <View style={{ width: 34, height: 34, borderRadius: 11, backgroundColor: t.fg, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={[styles.briefIcon, { backgroundColor: t.fg }]}>
         <Icon name={m.icon} size={19} weight={700} color={color.white} />
       </View>
-      <View style={{ gap: 4 }}>
-        <Text numberOfLines={height > 150 ? 4 : 3} style={styles.briefTitle}>{b.title}</Text>
-        <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 15, fontWeight: '700', color: t.text }}>{briefHow(b)}</Text>
-      </View>
+      <Text numberOfLines={2} style={styles.briefTitle}>{b.title}</Text>
+      <Text numberOfLines={1} style={[styles.briefHow, { color: t.text }]}>{briefHow(b)}</Text>
+      <Icon name="chevron_right" size={18} color={t.text} />
     </Press>
   );
 }
 
-export function Inspiration({ top, briefs, onPost, onBrief, onAllBriefs, initialTab, tileH: fixedH }: InspirationProps) {
+export function Inspiration({ top, briefs, onPost, onBrief, onAllBriefs, initialTab, bodyH }: InspirationProps) {
   const [picked, setPicked] = useState<InspirationTab>(initialTab ?? 'posts');
   const [rowW, setRowW] = useState(0);
   // One kind only: no switch, just its name.
@@ -78,7 +83,10 @@ export function Inspiration({ top, briefs, onPost, onBrief, onAllBriefs, initial
   // A frame is the post shape at its width, or shorter when the screen has less room.
   const colW = rowW ? (rowW - GAP * (COLS - 1)) / COLS : 0;
   const shape = Math.round((colW * 16) / 9);
-  const tileH = fixedH ? Math.min(fixedH, shape || fixedH) : shape;
+  const tileH = bodyH ? Math.max(64, Math.min(bodyH - CAPTION, shape || bodyH)) : shape;
+  // Rows share the height: as many as fit at two lines of title, never taller than a row reads well.
+  const rows = bodyH ? Math.max(1, Math.min(briefs.length, Math.floor((bodyH + GAP) / (ROW_MIN + GAP)))) : briefs.length;
+  const rowH = bodyH ? Math.min(ROW_MAX, Math.floor((bodyH - GAP * (rows - 1)) / rows)) : ROW;
   const pick = (k: InspirationTab) => {
     if (k === tab) return;
     tap();
@@ -103,14 +111,20 @@ export function Inspiration({ top, briefs, onPost, onBrief, onAllBriefs, initial
           </Press>
         ) : null}
       </View>
-      <View style={{ minHeight: tileH + CAPTION }} onLayout={(e) => setRowW(e.nativeEvent.layout.width)}>
-        {rowW ? (
+      <View onLayout={(e) => setRowW(e.nativeEvent.layout.width)}>
+        {tab === 'briefs' ? (
+          <TabPane k={tab} duration={200} style={{ flexGrow: 0, gap: GAP }}>
+            {briefs.slice(0, rows).map((p) => (
+              <BriefRow key={p.brief.id} pick={p} height={rowH} onPress={() => onBrief(p.brief)} />
+            ))}
+          </TabPane>
+        ) : rowW ? (
           <TabPane k={tab} duration={200} style={{ flexGrow: 0, flexDirection: 'row', gap: GAP }}>
-            {tab === 'posts'
-              ? top.map((t, i) => <PostTile key={t.post.id} t={t} rank={i + 1} height={tileH} onPress={() => onPost(t.post)} />)
-              : briefs.map((p) => <BriefTile key={p.brief.id} pick={p} height={tileH + CAPTION} onPress={() => onBrief(p.brief)} />)}
+            {top.map((t, i) => (
+              <PostTile key={t.post.id} t={t} rank={i + 1} height={tileH} onPress={() => onPost(t.post)} />
+            ))}
             {/* Fewer than three keeps the frames their size. */}
-            {Array.from({ length: Math.max(0, COLS - (tab === 'posts' ? top.length : briefs.length)) }, (_, i) => (
+            {Array.from({ length: Math.max(0, COLS - top.length) }, (_, i) => (
               <View key={`pad${i}`} style={{ flex: 1 }} />
             ))}
           </TabPane>
@@ -122,7 +136,7 @@ export function Inspiration({ top, briefs, onPost, onBrief, onAllBriefs, initial
 
 const styles = StyleSheet.create({
   card: { padding: 14, borderRadius: radius.card, backgroundColor: color.card, ...shadow.card },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 22, paddingHorizontal: 2, marginBottom: 10 },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 26, paddingHorizontal: 2, marginBottom: 10 },
   title: { fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.2, color: color.ink },
   all: { flexDirection: 'row', alignItems: 'center', height: 26, paddingLeft: 10, paddingRight: 5, borderRadius: radius.pill, backgroundColor: color.blueTint },
   rank: { position: 'absolute', top: 6, left: 6, width: 22, height: 22, borderRadius: radius.pill, backgroundColor: color.white, alignItems: 'center', justifyContent: 'center' },
@@ -130,6 +144,8 @@ const styles = StyleSheet.create({
   views: { position: 'absolute', left: 6, top: 0, flexDirection: 'row', alignItems: 'center', gap: 1, height: 22, paddingLeft: 4, paddingRight: 8, borderRadius: radius.pill, backgroundColor: editor.k55 },
   viewsText: { fontSize: 12, lineHeight: 16, fontWeight: '700', color: color.white, fontVariant: ['tabular-nums'] },
   caption: { height: CAPTION - 6, marginTop: 6, paddingHorizontal: 2, fontSize: 12, lineHeight: 16, fontWeight: '600', color: color.ink },
-  brief: { flex: 1, borderRadius: 14, padding: 10, justifyContent: 'space-between' },
-  briefTitle: { fontSize: 13, lineHeight: 16, fontWeight: '700', letterSpacing: -0.1, color: color.ink },
+  brief: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 16, paddingLeft: 10, paddingRight: 8 },
+  briefIcon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  briefTitle: { flex: 1, minWidth: 0, fontSize: 14, lineHeight: 18, fontWeight: '700', letterSpacing: -0.1, color: color.ink },
+  briefHow: { fontSize: 12, lineHeight: 16, fontWeight: '700', marginRight: -6 },
 });
