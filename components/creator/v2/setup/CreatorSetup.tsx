@@ -12,6 +12,7 @@ import { PicksHome } from '../campaign/PicksHome';
 import { useCompany } from '../../../../lib/company-context';
 import { useMyAvatar } from '../../../../lib/my-avatar';
 import { callBooked, creatorReadySeen, markCreatorReadySeen, profileConfirmed, useSetupState } from '../../../../lib/setup';
+import { reportSetupStep } from '../../../../lib/setup-progress';
 import { starterReady, useStarter } from '../../../../lib/starter';
 import { Celebration } from '../../../admin/v2/newbrief/Celebration';
 import { space, text } from '../../../../theme/v2';
@@ -150,6 +151,13 @@ export function StarterChecklist() {
   );
 
   const steps: SetupStep[] | null = starter ? starterSteps(starter) : null;
+  // The server hears which step is in hand, so one left for days gets a reminder. Signing has its own.
+  const inHand = steps?.find((x) => !x.done);
+  const inHandKey = steps === null ? null : `${inHand?.key ?? 'done'}:${inHand?.waiting === true}`;
+  useEffect(() => {
+    if (steps !== null) reportSetupStep(null, steps.filter((x) => x.key !== 'agreement'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the key says everything the report reads
+  }, [inHandKey]);
 
   // Everything they give once is in: the closing moment, once, and it leads to Campaigns.
   const [readyClosed, setReadyClosed] = useState(false);

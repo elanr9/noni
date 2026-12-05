@@ -68,7 +68,7 @@ export default function Preview() {
         status={s === 'pending' ? 'pending' : null}
         sent={s === 'sent'}
         sending={s === 'sending'}
-        preparing={s === 'preparing' ? 'tiktok' : null}
+        working={s === 'preparing' ? ['tiktok'] : []}
         onConnect={none}
         onPick={none}
         onSubmit={none}

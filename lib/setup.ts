@@ -1,4 +1,5 @@
 import { loadBankSetup } from './payouts-api';
+import { reportSetupStep } from './setup-progress';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { Image } from 'react-native';
 
@@ -323,6 +324,8 @@ export async function refreshSetupState(
   }
   setSnapshot({ creatorId, companyId, state, loading: false });
   if (state.complete) {
+    // Nothing left in this campaign: no setup reminder is owed for it.
+    reportSetupStep(companyId, []);
     // Fast path for future launches: the gate trusts this flag and skips the
     // network calls. Setup never un-completes once approved.
     void markCompanyFlag(creatorId, SETUP_COMPLETE_KEY, companyId).catch(

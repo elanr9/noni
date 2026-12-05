@@ -1,7 +1,7 @@
 // The last step of a campaign's setup: the connected accounts with a screen
 // recording of each feed, sent to the campaign manager. The account names come
 // from the connection (Upload-Post), so the creator types nothing.
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useRouter } from 'expo-router';
 
@@ -10,7 +10,7 @@ import { toast } from '../../../components/v2/Toast';
 import { clearAccountSubmission, startAccountSubmission } from '../../../lib/account-submission';
 import { getSocialConnectStatus, type SocialConnectStatus } from '../../../lib/admin-api';
 import { useAuth } from '../../../lib/auth';
-import { getCreatorAccount, type CreatorAccount } from '../../../lib/creator-accounts-api';
+import { getCreatorAccount, uploadVerificationAsset, type CreatorAccount } from '../../../lib/creator-accounts-api';
 import { lastSubmitData } from '../../../lib/setup';
 import { formatHandle, parseSocialAccount } from '../../../lib/social-accounts';
 
@@ -35,9 +35,11 @@ export default function SubmitScreen() {
   const [sent, setSent] = useState(false);
   // Sent is only ever shown once the recordings and the request have reached the server.
   const [sending, setSending] = useState(false);
-  // Picked and being made small: the card shows it working, since the photo picker has already closed.
-  const [preparing, setPreparing] = useState<Key | null>(null);
-  const [picked, setPicked] = useState<Partial<Record<Key, { uri: string; mimeType: string }>>>({});
+  // A recording goes up the moment it is picked, each on its own, so Send has nothing left to wait for.
+  // `picked` holds where each landed; `working` the ones still on their way.
+  const [picked, setPicked] = useState<Partial<Record<Key, { path: string }>>>({});
+  const [working, setWorking] = useState<Partial<Record<Key, number>>>({});
+  const turn = useRef<Record<Key, number>>({ tiktok: 0, instagram: 0 });
 
   const load = useCallback(async () => {
     if (!profile) return;
@@ -65,8 +67,15 @@ export default function SubmitScreen() {
   });
 
   const pick = async (key: Key) => {
+    if (!profile) return;
+    // The newest pick for an account wins: an older one still on its way is dropped when it lands.
+    const mine = (turn.current[key] += 1);
+    const current = () => turn.current[key] === mine;
+    const stop = () => {
+      if (current()) setWorking((w) => ({ ...w, [key]: undefined }));
+    };
+    setWorking((w) => ({ ...w, [key]: mine }));
     let result: ImagePicker.ImagePickerResult;
-    setPreparing(key);
     try {
       result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['videos'],
@@ -77,24 +86,38 @@ export default function SubmitScreen() {
         videoExportPreset: ImagePicker.VideoExportPreset.H264_640x480,
       });
     } catch (e) {
+      stop();
       toast.error(e instanceof Error && e.message ? `Could not open your videos. ${e.message}` : 'Could not open your videos. Try again.');
       return;
-    } finally {
-      setPreparing(null);
     }
     const asset = result.canceled ? undefined : result.assets[0];
-    if (!asset) return;
+    if (!asset) return stop();
     const seconds = (asset.duration ?? 0) / 1000;
     if (seconds > 0 && seconds < ASK[key].minSeconds - 1) {
+      stop();
       toast.error(`That recording is too short. ${ASK[key].name} needs at least ${ASK[key].minSeconds} seconds.`);
       return;
     }
-    // Caught here, where another can be picked, never after Send.
     if ((asset.fileSize ?? 0) > MAX_RECORDING_BYTES) {
+      stop();
       toast.error('That recording is over 3 minutes. Pick a shorter one.');
       return;
     }
-    setPicked((prev) => ({ ...prev, [key]: { uri: asset.uri, mimeType: asset.mimeType ?? 'video/mp4' } }));
+    try {
+      const path = await uploadVerificationAsset({
+        companyId: profile.active_company_id,
+        creatorId: profile.id,
+        kind: `${key}-recording`,
+        localUri: asset.uri,
+        contentType: asset.mimeType ?? 'video/mp4',
+      });
+      // A recording is only ever shown as added once it is on the server.
+      if (current()) setPicked((prev) => ({ ...prev, [key]: { path } }));
+    } catch (e) {
+      if (current()) toast.error(e instanceof Error && e.message ? `That did not upload. ${e.message}` : 'That did not upload. Try again.');
+    } finally {
+      stop();
+    }
   };
 
   const submit = async () => {
@@ -133,7 +156,7 @@ export default function SubmitScreen() {
       reason={account?.reason}
       sent={sent}
       sending={sending}
-      preparing={preparing}
+      working={KEYS.filter((k) => working[k] !== undefined)}
       onConnect={() => router.push('/(creator)/setup/connect')}
       onPick={(key) => void pick(key)}
       onSubmit={() => void submit()}

@@ -7,6 +7,7 @@ import { AppState, Modal, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 
+import { reportSetupStep } from '../../../../lib/setup-progress';
 import { clearAccountSubmission, useAccountSubmission } from '../../../../lib/account-submission';
 import { useAuth } from '../../../../lib/auth';
 import { CalendlyPreload } from './CallView';
@@ -134,6 +135,15 @@ export function CampaignSetupHome() {
   const submission = sentAnywhere.companyId === companyId ? sentAnywhere : { status: 'idle' as const, error: null };
   const meId = profile?.id ?? null;
   const [warmedUp, setWarmedUp] = useState(false);
+  const steps = state ? campaignSteps(state, submission.status === 'sending') : null;
+  // The server hears which step is in hand, so one left for days gets a reminder.
+  const inHand = steps?.find((x) => !x.done);
+  const inHandKey = steps === null ? null : `${inHand?.key ?? 'done'}:${inHand?.waiting === true}`;
+  useEffect(() => {
+    if (companyId && steps !== null) reportSetupStep(companyId, steps);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the key says everything the report reads
+  }, [companyId, inHandKey]);
+
   // The notice opens the feeds page: the recordings are picked there (as small copies), Send shows Sending,
   // and the blue page comes up once they have really landed. The same files are never just sent again.
   const retrySend = () => {
@@ -211,7 +221,7 @@ export function CampaignSetupHome() {
       <CreatorBar />
       <CampaignPath
         company={{ id: companyId, name: activeCompany?.name ?? 'Your campaign', logoPath: activeCompany?.logoPath ?? null }}
-        steps={state ? campaignSteps(state, submission.status === 'sending') : null}
+        steps={steps}
         busy={busy}
         onStep={(key) => void onStep(key)}
         notice={submission.status === 'failed' ? { title: 'Your accounts did not send', body: submission.error ?? 'Tap to try again.', onPress: retrySend } : null}

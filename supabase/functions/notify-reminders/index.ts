@@ -9,6 +9,7 @@
 //   13  fix_post             a post was sent back and is still waiting
 //   18  daily_posts_evening  still short of today's posts
 //   21  daily_posts_last     last call, with the number still to send
+//   17  setup_nudge          a setup step that has not moved in 1, 3 and 7 days (setupNudges.ts)
 //   20  stay_active          every other day, accounts approved: scroll, like, comment
 //
 // Managers hear about it in the company's own time. At 19, while there is
@@ -32,6 +33,7 @@ import {
 } from '../_shared/push.ts';
 import { creatorLink, managerLink } from '../_shared/deep-link.ts';
 import { loadNiches, warmupPushBody } from '../_shared/brandVoice.ts';
+import { sendSetupNudges } from './setupNudges.ts';
 
 const INCOMPLETE = ['assigned', 'recorded', 'changes_requested'] as const;
 type ReminderKind = 'due_today' | 'overdue';
@@ -422,6 +424,7 @@ async function sendPostsReady(
 const DAILY_HOUR = 11;
 const SIGN_HOUR = 12;
 const FIX_HOUR = 13;
+const SETUP_HOUR = 17;
 const EVENING_HOUR = 18;
 /** Managers, in the company's own time. */
 const QUIET_HOUR = 10;
@@ -466,7 +469,7 @@ type DailyStatus = {
   goal: number;
   /** Posts sent for review today. */
   sent: number;
-  /** Whole days in a row before today with nothing sent, up to 7; null when nobody knows when they started. */
+  /** Days in a row before today, of the days they were due to post, with nothing sent (up to 7); null when nobody knows when they started. */
   quietDays: number | null;
 };
 
@@ -495,10 +498,19 @@ function shiftDay(day: string, by: number): string {
   return new Date(Date.UTC(y, m - 1, d + by)).toISOString().slice(0, 10);
 }
 
-function daysBetween(from: string, to: string): number {
-  const [fy, fm, fd] = from.split('-').map(Number);
-  const [ty, tm, td] = to.split('-').map(Number);
-  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86_400_000);
+/** 0 Sunday to 6 Saturday for a calendar day. */
+function weekday(day: string): number {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+}
+
+/** Posts a day and the weekdays they are due on (null: every day). */
+type Terms = { goal: number; days: Set<number> | null };
+
+function postDaysOf(raw: unknown): Set<number> | null {
+  if (!Array.isArray(raw)) return null;
+  const days = new Set(raw.filter((d): d is number => typeof d === 'number' && d >= 0 && d <= 6));
+  return days.size === 0 || days.size === 7 ? null : days;
 }
 
 /**
@@ -534,17 +546,33 @@ async function loadDailyStatus(admin: Admin): Promise<DailyStatus[]> {
     for (const row of data ?? []) zones.set(row.id as string, validTz(row.timezone as string | null));
   }
 
-  // Posts a day, from the company's campaign (the open one first).
-  const listings = await fetchAll<{ company_id: string; posts_per_day_min: number | null; status: string; updated_at: string }>(
+  // Posts a day and the weekdays they are due, from the company's campaign (the open one first).
+  const listings = await fetchAll<{ company_id: string; posts_per_day_min: number | null; post_days: number[] | null; status: string; updated_at: string }>(
     (from, to) =>
-      admin.from('marketplace_listings').select('company_id, posts_per_day_min, status, updated_at').range(from, to),
+      admin.from('marketplace_listings').select('company_id, posts_per_day_min, post_days, status, updated_at').range(from, to),
   );
   listings.sort(
     (a, b) => Number(b.status === 'open') - Number(a.status === 'open') || b.updated_at.localeCompare(a.updated_at),
   );
-  const target = new Map<string, number>();
+  const target = new Map<string, Terms>();
   for (const l of listings) {
-    if (!target.has(l.company_id)) target.set(l.company_id, l.posts_per_day_min ?? DEFAULT_POSTS_PER_DAY);
+    if (!target.has(l.company_id)) target.set(l.company_id, { goal: l.posts_per_day_min ?? DEFAULT_POSTS_PER_DAY, days: postDaysOf(l.post_days) });
+  }
+
+  // What each creator signed comes first (agreements since migration 224 carry
+  // posts a day and the days); the newest open agreement wins.
+  const signed = new Map<string, Terms>();
+  for (const r of await fetchAll<{ company_id: string; creator_id: string; pay_terms: Record<string, unknown> | null }>((from, to) =>
+    admin
+      .from('signed_agreements')
+      .select('company_id, creator_id, pay_terms, signed_at')
+      .is('ended_at', null)
+      .order('signed_at', { ascending: true })
+      .range(from, to),
+  )) {
+    const t = r.pay_terms ?? {};
+    if (typeof t.posts_per_day_min !== 'number') continue;
+    signed.set(`${r.company_id}:${r.creator_id}`, { goal: Math.max(1, t.posts_per_day_min), days: postDaysOf(t.post_days) });
   }
 
   // A signed creator who has not reached their start date is not due yet.
@@ -606,19 +634,29 @@ async function loadDailyStatus(admin: Admin): Promise<DailyStatus[]> {
     const today = todayInTz(tz);
     const start = starts.get(key) ?? null;
     if ((start && start > today) || scheduled.has(`${key}:${today}`)) continue;
+    const terms = signed.get(key) ?? target.get(creator.company_id) ?? { goal: DEFAULT_POSTS_PER_DAY, days: null };
+    // Not a day this creator posts on (a Monday to Friday campaign at the weekend): nothing is due.
+    if (terms.days && !terms.days.has(weekday(today))) continue;
     const days = sentOn.get(key);
-    let quiet = 0;
-    while (quiet < QUIET_LOOKBACK && !days?.get(shiftDay(today, -(quiet + 1)))?.size) quiet += 1;
-    // Never quiet for longer than they have been able to post.
+    // Days in a row with nothing sent. Only days they were due to post count, and never
+    // further back than they have been able to post.
     const decided = ready.get(key);
     const since = [start, decided ? todayInTz(tz, new Date(decided)) : null].filter((d): d is string => !!d).sort().pop() ?? null;
+    let quiet = 0;
+    for (let back = 1; back <= QUIET_LOOKBACK + 2 && quiet < QUIET_LOOKBACK; back++) {
+      const day = shiftDay(today, -back);
+      if (since && day < since) break;
+      if (terms.days && !terms.days.has(weekday(day))) continue;
+      if (days?.get(day)?.size) break;
+      quiet += 1;
+    }
     out.push({
       creator,
       today,
       hour: hourInTz(tz),
-      goal: target.get(creator.company_id) ?? DEFAULT_POSTS_PER_DAY,
+      goal: terms.goal,
       sent: days?.get(today)?.size ?? 0,
-      quietDays: since ? Math.min(quiet, Math.max(0, daysBetween(since, today))) : null,
+      quietDays: since ? quiet : null,
     });
   }
   return out;
@@ -1122,6 +1160,8 @@ Deno.serve(async (req) => {
       ...(await sendManagersQuiet(admin, daily, run === 'quiet')),
       ...(nyHour === SIGN_HOUR || run === 'sign' ? await sendSignAgreement(admin) : {}),
       ...(nyHour === FIX_HOUR || run === 'fix' ? await sendFixPost(admin) : {}),
+      // A setup step that has not moved in a day, three days, a week (setupNudges.ts).
+      ...(nyHour === SETUP_HOUR || run === 'setup' ? await sendSetupNudges(admin) : {}),
       ...(nyHour === ACTIVE_HOUR || run === 'active' ? await sendStayActive(admin, run === 'active') : {}),
       // Every run: the 48 hour warm ups carry their own random times.
       ...(await sendWarmupPings(admin)),

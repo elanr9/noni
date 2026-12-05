@@ -36,8 +36,8 @@ export interface SubmitViewProps {
   sent?: boolean;
   /** On its way up: nothing is called sent yet. */
   sending?: boolean;
-  /** The account whose recording was just picked and is being made small. */
-  preparing?: SubmitAccount['key'] | null;
+  /** Accounts whose picked recording is on its way up. */
+  working?: SubmitAccount['key'][];
   onConnect: () => void;
   onPick: (key: SubmitAccount['key']) => void;
   onSubmit: () => void;
@@ -59,19 +59,20 @@ function Working() {
   );
 }
 
-export function SubmitView({ loading = false, accounts, status, reason, sent = false, sending = false, preparing = null, onConnect, onPick, onSubmit, onDone }: SubmitViewProps) {
+export function SubmitView({ loading = false, accounts, status, reason, sent = false, sending = false, working = [], onConnect, onPick, onSubmit, onDone }: SubmitViewProps) {
   // Sent: the same blue done page as every other finished step.
   if (sent) return <DoneScreen title="Sent for review!" onDone={onDone} />;
 
   const open = status === null || status === 'needs_changes';
   const connected = accounts.every((a) => a.connected);
-  const ready = connected && accounts.every((a) => a.recording !== 'none');
+  // Every recording is on the server before Send opens, so sending is only the request itself.
+  const ready = connected && working.length === 0 && accounts.every((a) => a.recording !== 'none');
   const footer = loading ? undefined : !open ? (
     <Button variant="quiet" label="Done" onPress={onDone} />
   ) : !connected ? (
     <Button icon="link" label={accounts.some((a) => a.connected) ? 'Connect the other' : 'Connect accounts'} onPress={onConnect} />
   ) : (
-    <Button icon={sending ? undefined : 'send'} label={sending ? 'Sending' : 'Send for review'} disabled={!ready || sending || preparing !== null} onPress={onSubmit} />
+    <Button icon="send" label="Send for review" disabled={!ready || sending} onPress={onSubmit} />
   );
 
   return (
@@ -105,17 +106,17 @@ export function SubmitView({ loading = false, accounts, status, reason, sent = f
                     {status === 'pending' ? <Chip small tone="amber" label="In review" /> : status === 'approved' ? <Icon name="check_circle" size={24} color={color.green} /> : null}
                   </View>
                   {open && a.connected ? (
-                    preparing === a.key || (sending && filled) ? (
-                      // Working: getting the picked recording ready, or sending it. The bar moves the whole time.
-                      <View style={styles.slot} accessibilityLabel={preparing === a.key ? `${a.name} recording, getting it ready` : `${a.name} recording, uploading`}>
+                    working.includes(a.key) ? (
+                      // Going up as soon as it is picked. The other account stays open the whole time.
+                      <View style={styles.slot} accessibilityLabel={`${a.name} recording, uploading`}>
                         <Icon name="videocam" size={22} color={color.blueDeep} />
                         <View style={{ flex: 1, minWidth: 0 }}>
-                          <Text style={styles.slotTitle}>{preparing === a.key ? 'Getting it ready' : 'Uploading'}</Text>
+                          <Text style={styles.slotTitle}>Uploading</Text>
                           <Working />
                         </View>
                       </View>
                     ) : (
-                      <Press accessibilityRole="button" accessibilityLabel={`${a.name} screen recording, ${filled ? 'added' : 'to add'}`} disabled={sending || preparing !== null} onPress={() => onPick(a.key)} style={[styles.slot, filled ? { backgroundColor: color.greenTint } : null]}>
+                      <Press accessibilityRole="button" accessibilityLabel={`${a.name} screen recording, ${filled ? 'added' : 'to add'}`} disabled={sending} onPress={() => onPick(a.key)} style={[styles.slot, filled ? { backgroundColor: color.greenTint } : null]}>
                         <Icon name={filled ? 'check_circle' : 'videocam'} size={22} color={filled ? color.green : color.blueDeep} />
                         <View style={{ flex: 1, minWidth: 0 }}>
                           <Text style={[styles.slotTitle, filled ? { color: color.green } : null]}>{filled ? 'Recording added' : 'Add screen recording'}</Text>
