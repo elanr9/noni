@@ -10,7 +10,7 @@ import type { AppMode } from './active-mode';
  * role   creator | manager
  * screen creator: home | posts | chat | profile | earnings | assignment/<id> | post/<id>
  *                 | posts/<id> | channel/<id> | briefs[/<id>] | market[/<listing id>]
- *        manager: home | settings | analytics | briefs | market[/<creator id>] | review/<id>
+ *        manager: home | settings | analytics | posts | briefs | market[/<creator id>] | review/<id>
  *                 | chat/<id> | messages/<id> | account-approval/<id>
  *                 | creator/<id> | music/<id> | link-post/<id>
  *                 | brief-import/<id>
@@ -69,6 +69,8 @@ export function routeForDeepLink(link: DeepLink): string {
   if (screen === 'settings') return `${MANAGER_ROOT}/settings`;
   // A creator applied: their application opens, whole profile and the decision.
   if (screen === 'market' && id) return `${MANAGER_ROOT}/review/applicant/${id}`;
+  // Who is posting this week: Home, opened on Posts.
+  if (screen === 'posts') return `${MANAGER_ROOT}/(tabs)/analytics?tab=posts`;
   if (screen === 'analytics' || screen === 'briefs' || screen === 'market') return `${MANAGER_ROOT}/(tabs)/${screen}`;
   // Week links predate the Briefs library; they land on the tab.
   if (screen === 'week') return `${MANAGER_ROOT}/(tabs)/briefs`;

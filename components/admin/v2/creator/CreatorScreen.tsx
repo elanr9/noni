@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { AnalyticsDay } from '../../../../lib/analytics-api';
 import { DEFAULT_TERMS, type MarketCreator } from '../../../../lib/marketplace';
+import { isSent } from '../../../../lib/post-progress';
 import { dayKey, fmt, today } from '../../../../lib/v2-format';
 import { creatorById, platformStats, useV2Data, type V2Post } from '../../../../lib/v2-posts';
 import { color } from '../../../../theme/v2';
@@ -122,6 +123,8 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
   }, [mine, sort]);
   const tabKeys = (about ? [...PAGES, ABOUT] : PAGES).map((t) => t.key);
   const live = useMemo(() => mine.filter((p) => p.state === 'Posted'), [mine]);
+  // Progress counts a post from the day it was sent, in review or live (the same count as Posts > Progress).
+  const sent = useMemo(() => mine.filter(isSent), [mine]);
   const days = useMemo(() => creatorDays(live), [live]);
   const views = live.reduce((n, p) => n + p.views, 0);
   const likes = live.reduce((n, p) => n + platformStats(p, 'all').likes, 0);
@@ -241,7 +244,7 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
           ) : page === 'about' ? (
             <CreatorAbout resume={resume} bottomInset={bottom} refreshControl={refresh} />
           ) : page === 'activity' ? (
-            <CreatorActivity posts={live} perDay={Math.max(1, postsPerDay)} now={now} onPost={onPost} bottomInset={bottom} refreshControl={refresh} />
+            <CreatorActivity posts={sent} perDay={Math.max(1, postsPerDay)} now={now} onPost={onPost} bottomInset={bottom} refreshControl={refresh} />
           ) : (
             <PostGrid posts={grid} onPost={onPost} empty="No posts yet" bottomInset={bottom} refreshControl={refresh} />
           )}

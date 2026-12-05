@@ -74,6 +74,7 @@ describe('routeForDeepLink', () => {
     expect(routeForDeepLink({ role: 'manager', companyId: A, screen: 'home', id: null })).toBe(
       '/(admin)/(tabs)',
     );
+    expect(routeForDeepLink({ role: 'manager', companyId: A, screen: 'posts', id: null })).toBe('/(admin)/(tabs)/analytics?tab=posts');
     expect(routeForDeepLink({ role: 'manager', companyId: A, screen: 'analytics', id: null })).toBe(
       '/(admin)/(tabs)/analytics',
     );

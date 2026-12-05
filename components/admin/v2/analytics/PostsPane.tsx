@@ -1,4 +1,6 @@
-// Posts pane: one header row, with what is showing on the left (the post count
+// Posts pane. It opens on Progress: who is sending their posts a day this week
+// (ProgressPane). The toggle also has every post as a grid and by calendar day.
+// For those two: one header row, with what is showing on the left (the post count
 // over its views; in calendar mode the month over both) and the grid / calendar
 // toggle and filter button together on the right; in calendar mode the week
 // card; then every matching post as a three across grid.
@@ -10,15 +12,21 @@ import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useSta
 import { FlatList, Text, TextInput, View, useWindowDimensions, type RefreshControlProps } from 'react-native';
 import { useScrollToTop } from 'expo-router';
 
-import { fmt, MONTHS, sameDay } from '../../../../lib/v2-format';
+import { DEFAULT_PER_DAY, teamDay, teamProgress, teamWeek } from '../../../../lib/post-progress';
+import { fmt, fmtRange, MONTHS, sameDay, today } from '../../../../lib/v2-format';
 import { BRIEF_TYPES, type BriefType } from '../../../../lib/brief-library';
 import { creatorFor, type V2Creator, type V2Post } from '../../../../lib/v2-posts';
 import { color, radius, text } from '../../../../theme/v2';
 import { Avatar, Button, FilterButton, Icon, IconToggle, Label, Press, Seg, Sheet } from '../../../v2';
 import { GridTile } from '../creator/PostGrid';
 import { HOT_VIEWS, WeekCard, weekDays } from '../posts/WeekCard';
+import { ProgressPane } from './ProgressPane';
 
-type Mode = 'list' | 'cal';
+const weekArrow = { width: 26, height: 26, borderRadius: 999, backgroundColor: color.card, alignItems: 'center', justifyContent: 'center' } as const;
+
+type Mode = 'progress' | 'list' | 'cal';
+/** How far back Progress pages, in weeks. */
+const MIN_WEEK = -10;
 type Sort = 'views' | 'new' | 'old';
 type Format = 'All' | BriefType;
 
@@ -37,8 +45,14 @@ const SEARCH_FROM = 8;
 
 export interface PostsPaneProps {
   posts: V2Post[];
+  /** Every post, sent or not: Progress counts the ones still in review too. Defaults to `posts`. */
+  all?: V2Post[];
   creators: V2Creator[];
+  /** Posts a day the campaign asks for. */
+  perDay?: number;
   onPost: (id: string) => void;
+  onCreator?: (id: string) => void;
+  onMessage?: (id: string) => void;
   bottomInset: number;
   refreshControl?: ReactElement<RefreshControlProps>;
 }
@@ -64,12 +78,13 @@ const FormatPill = memo(function FormatPill({ format, on, onPick }: { format: Fo
   );
 });
 
-export function PostsPane({ posts, creators, onPost, bottomInset, refreshControl }: PostsPaneProps) {
+export function PostsPane({ posts, all, creators, perDay = DEFAULT_PER_DAY, onPost, onCreator, onMessage, bottomInset, refreshControl }: PostsPaneProps) {
   const listRef = useRef<FlatList<V2Post>>(null);
   useScrollToTop(listRef);
   const { width: screen } = useWindowDimensions();
   const tile = Math.floor((screen - SIDE * 2 - GAP * (COLS - 1)) / COLS);
-  const [mode, setMode] = useState<Mode>('list');
+  const [mode, setMode] = useState<Mode>('progress');
+  const [pWeek, setPWeek] = useState(0);
   const [week, setWeek] = useState(0);
   const [day, setDay] = useState<Date | null>(null);
   const [filt, setFilt] = useState(false);
@@ -119,6 +134,17 @@ export function PostsPane({ posts, creators, onPost, bottomInset, refreshControl
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
   }, [grid]);
 
+  // Progress: each creator's week, and the team's count for the header.
+  const rows = useMemo(() => teamProgress(creators, all ?? posts, { perDay, week: pWeek }), [creators, all, posts, perDay, pWeek]);
+  const pDays = useMemo(() => weekDays(pWeek), [pWeek]);
+  const team = useMemo(() => {
+    const t = pWeek === 0 ? teamDay(rows, today().getDay()) : null;
+    if (t && t.target > 0) return `${t.count} of ${t.target} today`;
+    const w = teamWeek(rows);
+    return w.target > 0 ? `${w.done} of ${w.target} posts` : '';
+  }, [rows, pWeek]);
+  const stepWeek = (step: number) => setPWeek((w) => Math.min(0, Math.max(MIN_WEEK, w + step)));
+
   const monthOf = day ?? days[3];
   const count = `${list.length.toLocaleString('en-US')} ${list.length === 1 ? 'post' : 'posts'}`;
   const empty = mode === 'cal' ? (day ? 'No posts this day' : 'No posts this week') : 'No posts';
@@ -131,6 +157,22 @@ export function PostsPane({ posts, creators, onPost, bottomInset, refreshControl
     <View style={{ flex: 1 }}>
       <View style={{ paddingHorizontal: SIDE }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 2, marginBottom: 12 }}>
+          {mode === 'progress' ? (
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 18, lineHeight: 24, fontWeight: '700', letterSpacing: -0.3, color: color.ink }}>
+                  {pWeek === 0 ? 'This week' : pWeek === -1 ? 'Last week' : fmtRange(pDays[0], pDays[6])}
+                </Text>
+                <Press accessibilityRole="button" accessibilityLabel="Week before" disabled={pWeek <= MIN_WEEK} onPress={() => stepWeek(-1)} hitSlop={8} style={[weekArrow, pWeek <= MIN_WEEK ? { opacity: 0.3 } : null]}>
+                  <Icon name="chevron_left" size={18} color={color.ink} />
+                </Press>
+                <Press accessibilityRole="button" accessibilityLabel="Week after" disabled={pWeek >= 0} onPress={() => stepWeek(1)} hitSlop={8} style={[weekArrow, pWeek >= 0 ? { opacity: 0.3 } : null]}>
+                  <Icon name="chevron_right" size={18} color={color.ink} />
+                </Press>
+              </View>
+              <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 18, fontWeight: '600', color: color.grey4 }}>{team}</Text>
+            </View>
+          ) : (
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text numberOfLines={1} style={{ fontSize: 18, lineHeight: 24, fontWeight: '700', letterSpacing: -0.3, color: color.ink }}>
               {mode === 'cal' ? `${MONTHS[monthOf.getMonth()]} ${monthOf.getFullYear()}` : count}
@@ -139,15 +181,17 @@ export function PostsPane({ posts, creators, onPost, bottomInset, refreshControl
               {mode === 'cal' ? `${count} · ${fmt(views)} views` : `${fmt(views)} views`}
             </Text>
           </View>
+          )}
           <IconToggle
             options={[
+              { key: 'progress', icon: 'donut_large', label: 'Progress' },
               { key: 'list', icon: 'format_list_bulleted', label: 'All posts' },
               { key: 'cal', icon: 'calendar_month', label: 'Calendar' },
             ]}
             value={mode}
             onChange={setMode}
           />
-          <FilterButton active={active} onPress={() => setFilt(true)} />
+          {mode === 'progress' ? null : <FilterButton active={active} onPress={() => setFilt(true)} />}
         </View>
         {mode === 'cal' ? (
           <View style={{ marginBottom: 12 }}>
@@ -164,6 +208,9 @@ export function PostsPane({ posts, creators, onPost, bottomInset, refreshControl
           </View>
         ) : null}
       </View>
+      {mode === 'progress' ? (
+        <ProgressPane rows={rows} week={pWeek} onCreator={onCreator ?? (() => undefined)} onMessage={onMessage} onPost={onPost} bottomInset={bottomInset} />
+      ) : (
       <FlatList
         ref={listRef}
         data={grid}
@@ -180,6 +227,7 @@ export function PostsPane({ posts, creators, onPost, bottomInset, refreshControl
         renderItem={renderItem}
         ListEmptyComponent={<Text style={{ paddingVertical: 40, textAlign: 'center', fontSize: 15, lineHeight: 20, fontWeight: '600', color: color.grey4 }}>{empty}</Text>}
       />
+      )}
       <Sheet
         open={filt}
         onClose={closeFilters}

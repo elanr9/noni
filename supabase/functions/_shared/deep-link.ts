@@ -4,7 +4,7 @@
  * role    creator | manager
  * screen  creator: home | posts | chat | profile | assignment/<assignment_id>
  *                  | post/<task_id> | posts/<assignment_id> | channel/<chat_id>
- *         manager: home | settings | analytics | review/<assignment_id>
+ *         manager: home | settings | analytics | posts | review/<assignment_id>
  *                  | week/<campaign_id> | chat/<creator_id> | messages/<chat_id>
  *                  | account-approval/<account_id> | creator/<profile_id>
  *                  | music/<assignment_id> | link-post/<reference_post_id>
@@ -27,6 +27,7 @@ export type ManagerScreen =
   | 'home'
   | 'settings'
   | 'analytics'
+  | 'posts'
   | 'review'
   | 'week'
   | 'chat'

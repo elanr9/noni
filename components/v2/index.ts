@@ -5,6 +5,7 @@ export { Chip, type ChipProps } from './Chip';
 export { Chips, type ChipsProps } from './Chips';
 export { dialog, DialogHost, type DialogButton, type DialogOption } from './Dialog';
 export { Field, type FieldProps } from './Field';
+export { GoalRing, type GoalRingProps } from './GoalRing';
 export { FilterButton, type FilterButtonProps } from './FilterButton';
 export { tap } from './haptics';
 export { Icon, ICON_FONT, ICON_FONT_FILES, type IconName, type IconProps } from './Icon';

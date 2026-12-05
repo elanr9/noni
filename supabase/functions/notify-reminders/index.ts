@@ -6,7 +6,12 @@
 //   12  sign_agreement       accepted or invited, agreement still unsigned
 //   13  fix_post             a post was sent back and is still waiting
 //   18  daily_posts_evening  still short of today's posts
+//   21  daily_posts_last     last call, with the number still to send
 //   20  stay_active          every other day, accounts approved: scroll, like, comment
+//
+// Managers hear about it once a day, at 19, while there is still time to ask:
+// one push naming the creator when one is short of today's posts (it opens
+// their messages), one with the count when several are (it opens Posts).
 //
 // Posts a manager scheduled ahead (assignments with a campaign_id) keep the
 // older reminders: due-today at 8–9, one per slot, a 4pm nudge. Account warm-up pushes fire in hour 14
@@ -415,6 +420,8 @@ const DAILY_HOUR = 11;
 const SIGN_HOUR = 12;
 const FIX_HOUR = 13;
 const EVENING_HOUR = 18;
+const MANAGER_HOUR = 19;
+const LAST_HOUR = 21;
 /** A company with no campaign card yet still expects the default 2 a day. */
 const DEFAULT_POSTS_PER_DAY = 2;
 const HOUR_MS = 3_600_000;
@@ -445,18 +452,16 @@ async function companyNames(admin: Admin, ids: string[]): Promise<Map<string, st
   return names;
 }
 
-/**
- * Creators short of their campaign's posts for today. Morning goes to those
- * who have sent nothing; evening to anyone still short.
- */
-async function sendDailyPosts(
-  admin: Admin,
-  evening: boolean,
-): Promise<{ daily_claimed: number; daily_pushes: number }> {
-  const today = todayInTz('America/New_York');
-  const kind = evening ? 'daily_posts_evening' : 'daily_posts';
+type DailyCreator = { id: string; company_id: string; expo_push_token: string | null; full_name: string | null };
+type DailyStatus = { creator: DailyCreator; goal: number; sent: number };
 
-  const creators = await fetchAll<{ id: string; company_id: string; expo_push_token: string | null; full_name: string | null }>(
+/**
+ * Every creator with posts due today and how many they have sent: accounts
+ * approved, start date reached, and nothing scheduled ahead for them today
+ * (those get the slot reminders). A post counts once it is sent for review.
+ */
+async function loadDailyStatus(admin: Admin, today: string): Promise<DailyStatus[]> {
+  const creators = await fetchAll<DailyCreator>(
     (from, to) =>
       admin
         .from('company_roster')
@@ -464,7 +469,7 @@ async function sendDailyPosts(
         .eq('member_role', 'creator')
         .range(from, to),
   );
-  if (creators.length === 0) return { daily_claimed: 0, daily_pushes: 0 };
+  if (creators.length === 0) return [];
 
   // Posting is gated on account setup; the warm-up reminder covers the rest.
   const ready = new Set(
@@ -538,26 +543,48 @@ async function sendDailyPosts(
     sentToday.set(key, set);
   }
 
-  const names = await companyNames(admin, [...new Set(creators.map((c) => c.company_id))]);
-  let claimed = 0;
-  let pushes = 0;
+  const out: DailyStatus[] = [];
   for (const creator of creators) {
     const key = `${creator.company_id}:${creator.id}`;
     if (!ready.has(key) || notStarted.has(key) || scheduled.has(key)) continue;
-    const goal = target.get(creator.company_id) ?? DEFAULT_POSTS_PER_DAY;
-    const sent = sentToday.get(key)?.size ?? 0;
+    out.push({ creator, goal: target.get(creator.company_id) ?? DEFAULT_POSTS_PER_DAY, sent: sentToday.get(key)?.size ?? 0 });
+  }
+  return out;
+}
+
+/**
+ * Creators short of their campaign's posts for today. Morning goes to those
+ * who have sent nothing; evening to anyone still short; the last call at 21
+ * says how many are left.
+ */
+async function sendDailyPosts(
+  admin: Admin,
+  when: 'morning' | 'evening' | 'last',
+): Promise<{ daily_claimed: number; daily_pushes: number }> {
+  const today = todayInTz('America/New_York');
+  const kind = when === 'evening' ? 'daily_posts_evening' : when === 'last' ? 'daily_posts_last' : 'daily_posts';
+  const status = await loadDailyStatus(admin, today);
+  if (status.length === 0) return { daily_claimed: 0, daily_pushes: 0 };
+
+  const names = await companyNames(admin, [...new Set(status.map((s) => s.creator.company_id))]);
+  let claimed = 0;
+  let pushes = 0;
+  for (const { creator, goal, sent } of status) {
     if (sent >= goal) continue;
-    if (!evening && sent > 0) continue;
+    if (when === 'morning' && sent > 0) continue;
     if (!(await claimReminder(admin, creator.company_id, creator.id, kind, today))) continue;
     claimed += 1;
     // Same voice as the older reminders: first name, one line, title and body alike.
     const name = firstName(creator.full_name);
     const company = names.get(creator.company_id);
-    const line = evening
-      ? `${name}, don't forget about today's posts!`
-      : company
-        ? `${name}, it's time for today's ${company} posts!`
-        : `${name}, it's time for today's posts!`;
+    const left = goal - sent;
+    const line = when === 'last'
+      ? `${name}, ${left} more ${left === 1 ? 'post' : 'posts'} to hit today's goal!`
+      : when === 'evening'
+        ? `${name}, don't forget about today's posts!`
+        : company
+          ? `${name}, it's time for today's ${company} posts!`
+          : `${name}, it's time for today's posts!`;
     pushes += await sendPush(admin, [{ profileId: creator.id, token: creator.expo_push_token }], {
       title: line,
       body: line,
@@ -569,6 +596,62 @@ async function sendDailyPosts(
     });
   }
   return { daily_claimed: claimed, daily_pushes: pushes };
+}
+
+/**
+ * Managers, once a day at 19 Eastern: who is short of today's posts, while
+ * there is still an evening to ask. One creator short is named and the tap
+ * opens their messages; several are counted and the tap opens Posts, where
+ * each one's week is laid out. Each creator is claimed, so a second run the
+ * same day only speaks up about someone new.
+ */
+async function sendManagersBehind(admin: Admin): Promise<{ behind_creators: number; behind_pushes: number }> {
+  const today = todayInTz('America/New_York');
+  const status = await loadDailyStatus(admin, today);
+  const byCompany = new Map<string, DailyStatus[]>();
+  for (const s of status) {
+    if (s.sent >= s.goal) continue;
+    if (!(await claimReminder(admin, s.creator.company_id, s.creator.id, 'creator_behind', today))) continue;
+    byCompany.set(s.creator.company_id, [...(byCompany.get(s.creator.company_id) ?? []), s]);
+  }
+
+  let creators = 0;
+  let pushes = 0;
+  for (const [companyId, list] of byCompany) {
+    creators += list.length;
+    // A manager who also creates here is not told about themselves.
+    const recipients = await adminRecipients(admin, companyId, list.length === 1 ? new Set([list[0].creator.id]) : undefined);
+    if (recipients.length === 0) continue;
+    if (list.length === 1) {
+      const { creator, goal, sent } = list[0];
+      const name = creator.full_name?.trim() || 'A creator';
+      const left = goal - sent;
+      const { data: pronoun } = await admin.from('creator_profiles').select('gender').eq('user_id', creator.id).maybeSingle();
+      const gender = ((pronoun?.gender as string | null) ?? '').toLowerCase();
+      const them = gender === 'male' ? 'him' : gender === 'female' ? 'her' : 'them';
+      pushes += await sendPush(admin, recipients, {
+        title: sent === 0 ? `${name} hasn't posted today!` : `${name} has ${left} more ${left === 1 ? 'post' : 'posts'} to send today!`,
+        body: `Click here to message ${them}`,
+        data: {
+          event: 'creator_behind',
+          company_id: companyId,
+          creator_id: creator.id,
+          deep_link: managerLink(companyId, 'chat', creator.id),
+        },
+      });
+      continue;
+    }
+    pushes += await sendPush(admin, recipients, {
+      title: `${list.length} creators are behind on today's posts!`,
+      body: 'Click here to see who',
+      data: {
+        event: 'creators_behind',
+        company_id: companyId,
+        deep_link: managerLink(companyId, 'posts'),
+      },
+    });
+  }
+  return { behind_creators: creators, behind_pushes: pushes };
 }
 
 /**
@@ -884,7 +967,7 @@ Deno.serve(async (req) => {
   let force = false;
   let warmupForce = false;
   let ready = false;
-  // Manual run of one campaign reminder, whatever the hour: daily | evening | sign | fix | active.
+  // Manual run of one campaign reminder, whatever the hour: daily | evening | last | managers | sign | fix | active.
   let run: string | null = null;
   try {
     const body = (await req.json()) as { force?: boolean; warmup?: boolean; ready?: boolean; run?: string };
@@ -908,8 +991,10 @@ Deno.serve(async (req) => {
     const slotResult = await sendSlotReminders(admin, nyHour);
     const afternoonResult = nyHour === 16 ? await sendAfternoonNudge(admin) : null;
     const campaignResult = {
-      ...(nyHour === DAILY_HOUR || run === 'daily' ? await sendDailyPosts(admin, false) : {}),
-      ...(nyHour === EVENING_HOUR || run === 'evening' ? await sendDailyPosts(admin, true) : {}),
+      ...(nyHour === DAILY_HOUR || run === 'daily' ? await sendDailyPosts(admin, 'morning') : {}),
+      ...(nyHour === EVENING_HOUR || run === 'evening' ? await sendDailyPosts(admin, 'evening') : {}),
+      ...(nyHour === LAST_HOUR || run === 'last' ? await sendDailyPosts(admin, 'last') : {}),
+      ...(nyHour === MANAGER_HOUR || run === 'managers' ? await sendManagersBehind(admin) : {}),
       ...(nyHour === SIGN_HOUR || run === 'sign' ? await sendSignAgreement(admin) : {}),
       ...(nyHour === FIX_HOUR || run === 'fix' ? await sendFixPost(admin) : {}),
       ...(nyHour === ACTIVE_HOUR || run === 'active' ? await sendStayActive(admin, run === 'active') : {}),

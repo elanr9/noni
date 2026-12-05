@@ -8,7 +8,7 @@ const ENTRIES: TabBarEntry[] = [
   { kind: 'route', name: 'briefs', icon: 'list_alt', label: 'Briefs' },
   { kind: 'create', label: 'Create Post' },
   { kind: 'route', name: 'messages', icon: 'chat_bubble', label: 'Messages' },
-  { kind: 'route', name: 'analytics', icon: 'bar_chart', label: 'Analytics' },
+  { kind: 'route', name: 'analytics', icon: 'home', label: 'Home' },
 ];
 
 export default function DevTabsLayout() {
@@ -21,7 +21,7 @@ export default function DevTabsLayout() {
       <Tabs.Screen name="review" options={{ title: 'Review' }} />
       <Tabs.Screen name="briefs" options={{ title: 'Briefs' }} />
       <Tabs.Screen name="messages" options={{ title: 'Messages' }} />
-      <Tabs.Screen name="analytics" options={{ title: 'Analytics' }} />
+      <Tabs.Screen name="analytics" options={{ title: 'Home' }} />
     </Tabs>
   );
 }

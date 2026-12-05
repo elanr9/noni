@@ -13,7 +13,7 @@ import { useSetupGate, useShowManagerSetup } from '../../../lib/setup';
 import { supabase } from '../../../lib/supabase';
 import { color, screenTransition } from '../../../theme/v2';
 
-// v2 shell: Analytics, Briefs, the Create button, Review, Messages. Always the
+// v2 shell: Home (the analytics route), Briefs, the Create button, Review, Messages. Always the
 // same five, except Review: it is Setup until the manager's setup list is
 // done. Market stays in the folder, hidden from the bar.
 const POLL_MS = 45_000;
@@ -22,7 +22,7 @@ const POLL_MS = 45_000;
 const countKey = (companyId: string) => `review-count:${companyId}`;
 
 const ADMIN_ENTRIES: TabBarEntry[] = [
-  { kind: 'route', name: 'analytics', icon: 'bar_chart', label: 'Analytics' },
+  { kind: 'route', name: 'analytics', icon: 'home', label: 'Home' },
   { kind: 'route', name: 'briefs', icon: 'list_alt', label: 'Briefs' },
   { kind: 'create', label: 'Create Post' },
   { kind: 'route', name: 'index', icon: 'inbox', label: 'Review' },
@@ -133,7 +133,7 @@ export default function AdminTabsLayout() {
       <Tabs.Screen name="briefs" options={{ title: 'Briefs' }} />
       <Tabs.Screen name="market" options={{ title: 'Market', href: null }} />
       <Tabs.Screen name="messages" options={{ title: 'Messages' }} />
-      <Tabs.Screen name="analytics" options={{ title: 'Analytics' }} />
+      <Tabs.Screen name="analytics" options={{ title: 'Home' }} />
       <Tabs.Screen name="setup" options={{ title: 'Onboarding', href: null }} />
     </Tabs>
   );

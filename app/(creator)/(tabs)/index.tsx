@@ -9,6 +9,9 @@ import { HomeScreen } from '../../../components/creator/v2/HomeScreen';
 import { useAuth } from '../../../lib/auth';
 import { useCompany } from '../../../lib/company-context';
 import { earnedThisMonth } from '../../../lib/creator-earnings';
+import { loadMyCampaigns } from '../../../lib/marketplace-api';
+import { DEFAULT_PER_DAY } from '../../../lib/post-progress';
+import { parseDayKey } from '../../../lib/v2-format';
 import { discardCreatorPost } from '../../../lib/creator-posts-api';
 import { postTapHref } from '../../../lib/creator-resume';
 import { forgetPostDrafts } from '../../../components/creator/v2/record/model';
@@ -65,6 +68,29 @@ export default function CreatorHome() {
     if (meId) void markCreatorIntroSeen(meId).then(refreshProfile).catch(() => undefined);
   };
   const [earned, setEarned] = useState<Record<string, number> | null>(null);
+  // Posts a day and the start date of each campaign the creator is in, for the week on Home.
+  const [pace, setPace] = useState<Record<string, { perDay: number; start: Date | null }>>({});
+  useFocusEffect(
+    useCallback(() => {
+      if (!meId) return;
+      let cancelled = false;
+      void loadMyCampaigns()
+        .then((rows) => {
+          if (cancelled) return;
+          const next: Record<string, { perDay: number; start: Date | null }> = {};
+          for (const c of rows) {
+            if (c.kind !== 'active') continue;
+            next[c.company_id] = { perDay: c.posts_per_week ? Math.max(1, Math.round(c.posts_per_week / 7)) : DEFAULT_PER_DAY, start: c.start_date ? parseDayKey(c.start_date.slice(0, 10)) : null };
+          }
+          setPace(next);
+        })
+        .catch(() => undefined);
+      return () => {
+        cancelled = true;
+      };
+    }, [meId]),
+  );
+  const myPace = pace[creatorFilter] ?? (companyId ? pace[companyId] : undefined);
 
   useEffect(() => {
     if (companyId) void load(companyId);
@@ -134,6 +160,9 @@ export default function CreatorHome() {
         firstName={profile.full_name?.trim().split(/\s+/)[0] || 'there'}
         earnedCents={earnedCents}
         onEarnings={() => router.navigate('/(creator)/(tabs)/earnings')}
+        perDay={myPace?.perDay}
+        startDate={myPace?.start}
+        onCreate={() => router.push('/(creator)/create')}
         onPost={async (p) => {
           const href = postTapHref(p);
           if (!href) return;

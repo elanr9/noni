@@ -40,6 +40,10 @@ export function routeNotificationTap(
         return;
       }
     }
+    if (event === 'creators_behind') {
+      router.push('/(admin)/(tabs)/analytics?tab=posts');
+      return;
+    }
     if (event === 'creator_behind' && creatorId) {
       router.push(`/(admin)/chat/${creatorId}`);
       return;

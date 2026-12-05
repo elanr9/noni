@@ -98,6 +98,7 @@ export const PREF_CATEGORY: Partial<Record<string, string>> = {
   payout_sent: 'earnings',
   daily_posts: 'reminders',
   daily_posts_evening: 'reminders',
+  daily_posts_last: 'reminders',
   fix_post: 'reminders',
   sign_agreement: 'reminders',
   due_today: 'reminders',

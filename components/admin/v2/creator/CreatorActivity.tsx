@@ -9,6 +9,7 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
 
 import { addDays, DAY_LETTERS, dayKey, fmtRange, sameDay, sunday, weekOffset } from '../../../../lib/v2-format';
+import { progressDay } from '../../../../lib/post-progress';
 import type { V2Post } from '../../../../lib/v2-posts';
 import { color, radius, shadow } from '../../../../theme/v2';
 import { Icon, Press, tap } from '../../../v2';
@@ -81,7 +82,7 @@ export function CreatorActivity({
   bottomInset,
   refreshControl,
 }: {
-  /** The creator's live posts. */
+  /** The creator's posts sent for review or live: each counts on the day it was sent. */
   posts: V2Post[];
   /** Posts a day the campaign asks for. */
   perDay: number;
@@ -96,14 +97,15 @@ export function CreatorActivity({
   const byDay = useMemo(() => {
     const m = new Map<string, V2Post[]>();
     for (const p of posts) {
-      if (p.date > now) continue;
-      const k = dayKey(p.date);
+      const d = progressDay(p);
+      if (d > now) continue;
+      const k = dayKey(d);
       m.set(k, [...(m.get(k) ?? []), p]);
     }
     return m;
   }, [posts, now]);
   // Back to the week of the first post, never past this week.
-  const minWeek = useMemo(() => posts.reduce((n, p) => Math.min(n, weekOffset(p.date, now)), 0), [posts, now]);
+  const minWeek = useMemo(() => posts.reduce((n, p) => Math.min(n, weekOffset(progressDay(p), now)), 0), [posts, now]);
 
   const start = addDays(sunday(now), week * 7);
   const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));

@@ -1,11 +1,12 @@
-// Analytics tab shell (ANALYTICS.md 1): no page title. The company pill and a
-// settings disc, the Analytics | Creators | Posts underline tabs, then the
+// Home tab shell (ANALYTICS.md 1): no page title. The company pill and a
+// settings disc, the Analytics | Posts | Creators underline tabs, then the
 // tab's pane. 450ms skeleton on first load.
 import { useEffect, useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { sampleAnalytics } from '../../../../lib/v2-preview-data';
+import { isSent } from '../../../../lib/post-progress';
 import { useV2Data } from '../../../../lib/v2-posts';
 import { color, shadow } from '../../../../theme/v2';
 import { ContextRow } from '../../../shared/ContextRow';
@@ -22,8 +23,8 @@ import { PostsPane } from './PostsPane';
 type Tab = 'analytics' | 'creators' | 'posts';
 const TABS: readonly { key: Tab; label: string }[] = [
   { key: 'analytics', label: 'Analytics' },
-  { key: 'creators', label: 'Creators' },
   { key: 'posts', label: 'Posts' },
+  { key: 'creators', label: 'Creators' },
 ];
 const TAB_KEYS = TABS.map((t) => t.key);
 const SKELETON_MS = 450;
@@ -32,6 +33,10 @@ export interface AnalyticsScreenProps {
   onSettings?: () => void;
   onCreator: (id: string) => void;
   onPost: (id: string) => void;
+  /** Opens the manager's messages with a creator. */
+  onMessage?: (id: string) => void;
+  /** A tab to open on, and to move to when it changes (a push that lands on Posts). */
+  openTab?: string;
   /** Pull to refresh on every pane. */
   refreshing?: boolean;
   onRefresh?: () => void;
@@ -39,14 +44,24 @@ export interface AnalyticsScreenProps {
   onRetry?: () => void;
 }
 
-export function AnalyticsScreen({ onSettings, onCreator, onPost, refreshing = false, onRefresh, onRetry }: AnalyticsScreenProps) {
+export function AnalyticsScreen({ onSettings, onCreator, onPost, onMessage, openTab, refreshing = false, onRefresh, onRetry }: AnalyticsScreenProps) {
   const insets = useSafeAreaInsets();
   const bottomInset = useTabBarInset();
-  const [tab, setTab] = useState<Tab>('analytics');
+  const [tab, setTab] = useState<Tab>(() => TAB_KEYS.find((k) => k === openTab) ?? 'analytics');
+  // A push that names a tab moves an already open screen to it.
+  const [asked, setAsked] = useState(openTab);
+  if (openTab !== asked) {
+    setAsked(openTab);
+    const to = TAB_KEYS.find((k) => k === openTab);
+    if (to) setTab(to);
+  }
   const [ready, setReady] = useState(false);
   const posts = useV2Data((s) => s.posts);
   const creators = useV2Data((s) => s.creators);
   const days = useV2Data((s) => s.days);
+  const perDay = useV2Data((s) => s.perDay);
+  // Progress has something to say as soon as one creator can post, live posts or not.
+  const posting = useMemo(() => creators.some((c) => c.posting || c.warmupEndsAt) || posts.some(isSent), [creators, posts]);
   const view = useSalesView();
   const loaded = useV2Data((s) => s.loaded);
   // A retry after a failure has nothing to show yet: skeleton, never zeros.
@@ -118,7 +133,7 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, refreshing = fa
             <AnalyticsPane posts={sample.live} creators={sample.creators} days={sample.days} onPost={() => undefined} onSeeAll={() => undefined} view={view} bottomInset={bottomInset} />
           </FirstPostVeil>
         </TabPane>
-      ) : sample && tab === 'posts' ? (
+      ) : sample && tab === 'posts' && !posting ? (
         <TabPane k="p0">
           <FirstPostVeil icon="play_circle" title="Your posts land here" bottomInset={bottomInset}>
             <PostsPane posts={sample.live} creators={sample.creators} onPost={() => undefined} bottomInset={bottomInset} />
@@ -134,7 +149,7 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, refreshing = fa
         </TabPane>
       ) : (
         <TabPane k="p">
-          <PostsPane posts={live} creators={creators} onPost={onPost} bottomInset={bottomInset} refreshControl={refresh} />
+          <PostsPane posts={live} all={posts} creators={creators} perDay={perDay} onPost={onPost} onCreator={onCreator} onMessage={onMessage} bottomInset={bottomInset} refreshControl={refresh} />
         </TabPane>
       )}
       </SwipeTabs>

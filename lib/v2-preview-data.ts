@@ -194,6 +194,50 @@ export function sampleAnalytics(): { posts: V2Post[]; creators: V2Creator[]; day
   return { posts, creators, days };
 }
 
+/**
+ * A team mid week for the Posts > Progress preview: seven creators at 2 posts a
+ * day, from one who never misses to one who went quiet, one warming up and one
+ * still setting up.
+ */
+export function sampleTeam(): { posts: V2Post[]; creators: V2Creator[]; perDay: number } {
+  const t0 = today();
+  const names: [string, string, string][] = [
+    ['adri', 'Adrianna Rodger', '@adianna.memes'],
+    ['jess', 'Jessie James', '@jessie.memes'],
+    ['rya', 'Rya Turner', '@rya.memes'],
+    ['noah', 'Noah Kim', '@noahk'],
+    ['lena', 'Lena Ortiz', '@lena.clips'],
+    ['sam', 'Sam Brooks', '@sambrooks'],
+    ['zoe', 'Zoe Hart', '@zoehart'],
+  ];
+  // Posts sent on each of the last seven days, oldest first; today last.
+  const sent: Record<string, number[]> = { adri: [2, 2, 2, 3, 2, 2, 1], jess: [2, 1, 2, 2, 0, 2, 2], rya: [2, 2, 0, 0, 1, 0, 0], noah: [0, 0, 0, 2, 2, 2, 0], lena: [1, 2, 2, 2, 2, 1, 2] };
+  const tones = ['blue', 'purple', 'green', 'amber', 'pink'] as const;
+  const creators: V2Creator[] = names.map(([id, name, handle], i) => ({
+    id, name, handle, photo: `https://i.pravatar.cc/120?img=${i + 20}`, tone: tones[i % tones.length], posts: 0, views: 0, earnedCents: 0, code: null, signups: 0, salesCents: 0,
+    posting: id !== 'zoe' && id !== 'sam',
+    startDate: id === 'noah' ? addDays(t0, -3) : addDays(t0, -30),
+    warmupEndsAt: id === 'sam' ? new Date(Date.now() + 23 * 3600e3).toISOString() : null,
+  }));
+  const posts: V2Post[] = [];
+  for (const [id, days] of Object.entries(sent)) {
+    days.forEach((n, i) => {
+      const date = addDays(t0, i - 6);
+      for (let k = 0; k < n; k++) {
+        const seed = posts.length;
+        const state = i === 6 ? (k === 0 ? 'Posted' : 'Waiting') : 'Posted';
+        const views = state === 'Posted' ? Math.round(1500 + rnd(seed + 5) * 24000) : 0;
+        posts.push({
+          id: `t-${id}-${i}-${k}`, assignmentId: `t-${id}-${i}-${k}`, briefId: null, libraryBriefId: null, title: TITLES[seed % TITLES.length], creatorId: id, creatorName: names.find((x) => x[0] === id)?.[1] ?? '', state, date, sentDay: date,
+          format: 'Reel', type: 'Talking Head', views, tiktok: stats(views, 0.6), instagram: stats(views, 0.4), postUrl: null, signups: 0, salesCents: 0, earnedCents: 0,
+          mediaPath: `https://picsum.photos/seed/noni-t${seed % 40}/360/560`, mediaFormat: 'photo_carousel',
+        });
+      }
+    });
+  }
+  return { posts, creators, perDay: 2 };
+}
+
 let seeded = false;
 /** Seed both stores once. Call from a dev preview route. */
 export function seedPreviewData(): void {

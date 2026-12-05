@@ -1,5 +1,6 @@
-// Creator Home (V2Library.jsx CreatorHomeScreen): three figures and this week's
-// posts with their state for the picked campaign, under the profile button, the
+// Creator Home: this week against the campaign's posts a day (WeekGoal: a ring
+// a day, then today's posts and the ones still to make), three figures and any
+// drafts for the picked campaign, under the profile button, the
 // campaign bar and the bell. Payout figures live under Earnings.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
@@ -8,15 +9,20 @@ import { useFocusEffect } from 'expo-router';
 
 import { useCampaignAttention } from '../../../lib/campaign-attention';
 import { useCompany } from '../../../lib/company-context';
-import { addDays, fmt, money, sunday, today } from '../../../lib/v2-format';
+import { DEFAULT_PER_DAY } from '../../../lib/post-progress';
+import { fmt, money } from '../../../lib/v2-format';
 import { usePostFrame } from '../../../lib/v2-media';
 import { useV2Data, type V2Post } from '../../../lib/v2-posts';
 import { color, num, space, stateTone, text } from '../../../theme/v2';
 import { inCreatorFilter } from '../../shared';
-import { Button, Card, Chip, Empty, Icon, Press, Row, Screen, SectionTitle, Sheet, Skeleton, Thumb, useTabBarInset } from '../../v2';
+import { Button, Card, Chip, Icon, Press, Row, Screen, SectionTitle, Sheet, Skeleton, Thumb, useTabBarInset } from '../../v2';
 import { toast } from '../../v2/Toast';
 import { CreatorBar } from './HomeHeader';
 import { LoadError } from './LoadError';
+import { WeekGoal } from './WeekGoal';
+
+/** Drafts shown at once; more page. */
+const DRAFTS = 2;
 
 export interface HomeScreenProps {
   meId: string;
@@ -32,6 +38,11 @@ export interface HomeScreenProps {
   onProfile?: () => void;
   /** What each campaign still needs from the creator, above the posts. */
   todos?: ReactNode;
+  /** Posts a day the picked campaign asks for, and the first day they are due. */
+  perDay?: number;
+  startDate?: Date | null;
+  /** Starts a new post (the empty frames under Today). */
+  onCreate?: () => void;
 }
 
 function Num({ value, label, tone }: { value: string | number; label: string; tone?: 'amber' }) {
@@ -63,7 +74,7 @@ function PostRow({ p, last, onPress, onDiscard }: { p: V2Post; last: boolean; on
   );
 }
 
-export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarnings, photo = null, onProfile, todos }: HomeScreenProps) {
+export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarnings, photo = null, onProfile, todos, perDay = DEFAULT_PER_DAY, startDate = null, onCreate }: HomeScreenProps) {
   const { openNotifications, unreadNotifications, creatorFilter } = useCompany();
   const posts = useV2Data((s) => s.posts);
   const loaded = useV2Data((s) => s.loaded);
@@ -76,11 +87,10 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
   const mine = useMemo(() => posts.filter((p) => p.creatorId === meId && inCreatorFilter(creatorFilter, p.companyId)), [posts, meId, creatorFilter]);
   // Unfinished posts stay up top until they are sent or discarded, whatever week they started.
   const drafts = useMemo(() => mine.filter((p) => p.state === 'Recording').sort((a, b) => b.date.getTime() - a.date.getTime()), [mine]);
-  const week = useMemo(() => {
-    const start = sunday(today());
-    const end = addDays(start, 7);
-    return mine.filter((p) => p.state !== 'Recording' && p.date >= start && p.date < end).sort((a, b) => a.date.getTime() - b.date.getTime()).slice(0, 6);
-  }, [mine]);
+  const [draftPage, setDraftPage] = useState(0);
+  const draftPages = Math.max(1, Math.ceil(drafts.length / DRAFTS));
+  const draftAt = Math.min(draftPage, draftPages - 1);
+  const shownDrafts = drafts.slice(draftAt * DRAFTS, draftAt * DRAFTS + DRAFTS);
   const [discard, setDiscard] = useState<V2Post | null>(null);
   const [discarding, setDiscarding] = useState(false);
   const confirmDiscard = async () => {
@@ -169,32 +179,38 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
         ) : failed ? (
           <LoadError title="Could not load your posts" onRetry={() => void onRetry()} retrying={retrying} />
         ) : fresh ? (
-          ready ? <Empty>Tap Create to start your first post.</Empty> : null
+          // A first week: the days and today's empty frames, no figures yet.
+          ready ? <WeekGoal posts={mine} perDay={perDay} start={startDate} onPost={onPost} onCreate={onCreate} /> : null
         ) : (
           <Animated.View entering={FadeIn.duration(220)}>
-            <Card style={{ flexDirection: 'row', gap: 12 }}>
+            <WeekGoal posts={mine} perDay={perDay} start={startDate} onPost={onPost} onCreate={onCreate} />
+            <Card style={{ flexDirection: 'row', gap: 12, marginTop: 12 }}>
               <Num value={posted} label="posted" />
               <Num value={fmt(mine.reduce((n, p) => n + p.views, 0))} label="views" />
               <Num value={waiting} label="in review" tone="amber" />
             </Card>
             {drafts.length ? (
               <>
-                <SectionTitle>Drafts</SectionTitle>
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <SectionTitle style={{ flex: 1 }}>Drafts</SectionTitle>
+                  {draftPages > 1 ? (
+                    <View style={{ flexDirection: 'row', gap: 8, paddingTop: 4 }}>
+                      <Press accessibilityRole="button" accessibilityLabel="Drafts before" disabled={draftAt === 0} onPress={() => setDraftPage(draftAt - 1)} hitSlop={8} style={{ width: 28, height: 28, borderRadius: 999, backgroundColor: color.card, alignItems: 'center', justifyContent: 'center', opacity: draftAt === 0 ? 0.3 : 1 }}>
+                        <Icon name="chevron_left" size={20} color={color.ink} />
+                      </Press>
+                      <Press accessibilityRole="button" accessibilityLabel="More drafts" disabled={draftAt === draftPages - 1} onPress={() => setDraftPage(draftAt + 1)} hitSlop={8} style={{ width: 28, height: 28, borderRadius: 999, backgroundColor: color.card, alignItems: 'center', justifyContent: 'center', opacity: draftAt === draftPages - 1 ? 0.3 : 1 }}>
+                        <Icon name="chevron_right" size={20} color={color.ink} />
+                      </Press>
+                    </View>
+                  ) : null}
+                </View>
                 <Card pad={0} style={{ paddingVertical: 4, paddingHorizontal: 16 }}>
-                  {drafts.map((p, i) => (
-                    <PostRow key={p.id} p={p} last={i === drafts.length - 1} onPress={() => onPost(p)} onDiscard={onDiscard ? () => setDiscard(p) : undefined} />
+                  {shownDrafts.map((p, i) => (
+                    <PostRow key={p.id} p={p} last={i === shownDrafts.length - 1} onPress={() => onPost(p)} onDiscard={onDiscard ? () => setDiscard(p) : undefined} />
                   ))}
                 </Card>
               </>
             ) : null}
-            <SectionTitle>This week</SectionTitle>
-            {week.length ? (
-              <Card pad={0} style={{ paddingVertical: 4, paddingHorizontal: 16 }}>
-                {week.map((p, i) => <PostRow key={p.id} p={p} last={i === week.length - 1} onPress={() => onPost(p)} />)}
-              </Card>
-            ) : (
-              <Empty>{drafts.length ? 'Nothing sent this week yet.' : 'Nothing this week. Tap Create to start a post.'}</Empty>
-            )}
           </Animated.View>
         )}
       </ScrollView>
