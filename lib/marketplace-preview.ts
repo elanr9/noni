@@ -1,7 +1,7 @@
 /** Sample marketplace data for the dev-preview routes. Never imported by a real screen. */
 import { DEFAULT_TERMS, type CreatorCampaign, type CreatorResume, type FeedListing, type Listing, type ListingBrief, type MarketCreator, type ThreadMessage, type TopPost } from './marketplace';
 
-const CONTRACT = `1. The work. The Creator makes short videos and posts for the Company from the briefs in Noni and posts them on the Creator's own accounts. The target is 2 to 3 posts a day. The first post is due within 3 days of signing.
+const CONTRACT = `1. The work. The Creator makes short videos and posts for the Company from the briefs in Noni and posts them on the Creator's own accounts. The Creator must post 2 to 3 posts a day. This is required, not a target. If the Creator posts fewer than 2 posts on a day they are due, the Company may end this agreement at once. The first post is due within 3 days of signing.
 
 2. Pay. Noni tracks views and pays the Creator on the Company's behalf.
 Video: $10 once it is live and has 500 views on TikTok or Instagram
