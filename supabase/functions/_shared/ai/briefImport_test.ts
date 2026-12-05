@@ -5,7 +5,7 @@ import { expect } from 'jsr:@std/expect@1';
 import { zipSync } from 'npm:fflate@0.8.2';
 
 import type { AdminClient, GenerateArgs } from './briefEngine.ts';
-import { allowedTypes, arrayItemScanner, type ImportDeps, type ImportGenerate, type ImportPost, ImportUnreadableError, pitchInput, pitchPosts, planUnderstanding, postTarget, readBrief, readUnits, tidyPosts, writeImport } from './briefImport.ts';
+import { allowedTypes, arrayItemScanner, closeIssue, productNames, type ImportDeps, type ImportGenerate, type ImportPost, ImportUnreadableError, pitchInput, pitchPosts, planUnderstanding, postTarget, readBrief, readUnits, tidyPosts, writeImport } from './briefImport.ts';
 import { emptyUnderstanding, mergeReads, type RawRead, type Understanding } from './briefRules.ts';
 import type { ReadDoc } from './docText.ts';
 import type { BrainContext } from './contracts.ts';
@@ -444,5 +444,33 @@ describe('writeImport', () => {
     const old = planUnderstanding({ product: 'Fernly.', guidance: '- Never say guaranteed\n- Tag the brand', claims: [{ wording: 'Reminds you.', qualifier: null }], posts: [] });
     expect(old.rules.map((r) => r.text)).toEqual(['Never say guaranteed', 'Tag the brand']);
     expect(old.facts[0].id).toBe('doc:1');
+  });
+});
+
+describe('the close names the product', () => {
+  const none = { rules: [] };
+  const clipOf = (say: string, onScreen: string, cta: boolean) => ({ say, onScreen, cta, shot: '', demo_moment_id: null, claim_ids: [] });
+
+  it('reads every name the product goes by', () => {
+    expect(productNames('Inkbound AI', null, 'FieldVision (FV)', 'the product')).toEqual(['Inkbound AI', 'Inkbound', 'FieldVision']);
+  });
+
+  it('turns back a close that only asks for comments', () => {
+    const names = productNames('Inkbound AI');
+    const slides = { clips: [clipOf('', 'No coach knew my name', false), clipOf('', "Questions about recruiting? Leave them in the comments and I'll answer", true)] };
+    expect(closeIssue(slides, 'Slideshow', names, none)).toContain('Inkbound AI');
+    const named = { clips: [clipOf('', 'No coach knew my name', false), clipOf('', 'I send mine with Inkbound. Questions? Comments', true)] };
+    expect(closeIssue(named, 'Slideshow', names, none)).toBeNull();
+    const spoken = { clips: [clipOf('Hook.', 'Hook', false), clipOf("It's called inkbound, link's in my bio.", 'One email', true)] };
+    expect(closeIssue(spoken, 'Talking Head', names, none)).toBeNull();
+  });
+
+  it('leaves Long Text and a close the brief fixes word for word alone', () => {
+    const names = productNames('Inkbound');
+    const post = { clips: [clipOf('', 'Comment your grad year', true)] };
+    expect(closeIssue(post, 'Long Text', names, none)).toBeNull();
+    const fixed = { rules: [{ id: 'r1', kind: 'cta', text: 'Close on the line.', need: 'all', where: 'anywhere', exact: ['Plan first. Shop once.'] }] } as unknown as Pick<Understanding, 'rules'>;
+    expect(closeIssue(post, 'Talking Head', names, fixed)).toBeNull();
+    expect(closeIssue(post, 'Talking Head', [], none)).toBeNull();
   });
 });

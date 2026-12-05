@@ -51,6 +51,7 @@ import {
   enforceRules,
   type Example,
   EXAMPLE_KINDS,
+  hasPhrase,
   limitLines,
   mergeReads,
   type RawRead,
@@ -941,7 +942,7 @@ Working title: ${post.title}
 ${post.angle ? `Angle: ${post.angle}\n` : ''}${post.hook ? `Opening: ${post.hook}\n` : ''}${post.creator ? `Who is on camera: ${post.creator}\n` : ''}${post.scene ? `Where, and what happens: ${post.scene}\n` : ''}${post.direction ? `Direction: ${post.direction}\n` : ''}${post.link ? `Example the documents point to: ${post.link}. You have not seen this video. Do not describe it or say the post follows it; write from what the documents say about it.\n` : ''}
 ${origin}
 
-This post is UGC for what the brief is about. That has to be in it, seen or named, as the way through the problem the post is about. Where the documents bring it into this post, do it their way. Where they leave it out, bring it in once where it earns its place (the turn or the close), in the creator's own words. The post never ends as general content about the audience's life with nothing of the brief's in it.
+This post is UGC for what the brief is about. That has to be in it, seen or named, as the way through the problem the post is about. Where the documents bring it into this post, do it their way. Where they leave it out, bring it in once where it earns its place (the turn or the close), in the creator's own words. The post never ends as general content about the audience's life with nothing of the brief's in it. The close (the clip with cta true) names the product by name, said or on screen; a close that only asks for comments, questions or a follow is not a close.
 
 ${RULES_ARE_LAW}
 
@@ -1062,6 +1063,41 @@ function houseIssues(script: Script, ctx: ReturnType<typeof checkContext>, u: Un
   });
 }
 
+/** The names a close can use for the product: the company's own, the product's, and what the brief calls it. */
+export function productNames(...given: (string | null | undefined)[]): string[] {
+  const out: string[] = [];
+  for (const raw of given) {
+    // "FieldVision (FV)" is two names; "Inkbound AI" is also said as "Inkbound".
+    for (const part of String(raw ?? '').split(/[()/,|]/)) {
+      const name = part.trim();
+      const short = name.replace(/\s+(ai|app|inc\.?|llc|co\.?|labs?|hq)$/i, '').trim();
+      for (const n of [name, short]) {
+        if (n.length < 3 || n.toLowerCase() === 'the product') continue;
+        if (!out.some((x) => x.toLowerCase() === n.toLowerCase())) out.push(n);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The close of an uploaded brief's post names the product. Returns what is
+ * wrong, or null. A close that only asks for comments or a follow leaves the
+ * viewer with nothing of the company's. Not asked of Long Text (one clip, no
+ * close) or when the brief fixes the close word for word.
+ */
+export function closeIssue(script: Pick<Script, 'clips'>, type: BriefType, names: string[], u: Pick<Understanding, 'rules'>): string | null {
+  if (type === 'Long Text' || !names.length) return null;
+  if (u.rules.some((r) => r.kind === 'cta' && r.need !== 'none' && r.need !== 'judge' && r.exact.length)) return null;
+  const clips = script.clips ?? [];
+  const close = clips.find((c) => c.cta) ?? clips[clips.length - 1];
+  if (!close) return null;
+  const text = `${close.say ?? ''} ${close.onScreen ?? ''}`;
+  if (names.some((n) => hasPhrase(text, n))) return null;
+  const where = type === 'Slideshow' ? 'The last slide' : 'The last clip';
+  return `${where} is the close and it does not name the product. It names ${names[0]} in the creator's own words, as what got them through the problem this post is about, and only then asks for anything else (a comment, a follow). Nothing is promised that the brief does not give.`;
+}
+
 const breakLine = (b: RuleBreak): string => `- Breaks a rule of the brief: "${b.text}" ${b.problem} ${b.fix}`.trim();
 
 /** Writes one pitched post as a guided brief and holds it to the brief's rules. Throws when the model fails or returns nothing. */
@@ -1164,6 +1200,9 @@ export async function writeImport(
   let judged = false;
   let house = houseIssues(current, ctx, u);
   let ruleBreaks = checkRules(current, u, type, WORDS_PER_SECOND);
+  // The company's own name for it comes first: an old brief can still call the product something else.
+  const names = productNames(ctx.productName, gathered.legacy?.productName, gathered.legacy?.companyName, u.productName);
+  let close = closeIssue(current, type, names, u);
   let verdict = await judge(current);
   judged = !!verdict;
   const found = [
@@ -1171,18 +1210,20 @@ export async function writeImport(
     ...(verdict?.breaks ?? []).map((b) => `rule: ${b.text.slice(0, 120)} | ${b.problem}`),
     ...(verdict?.unsupported ?? []).map((x) => `fact: ${x.text} | ${x.problem}`),
     ...house.map((i) => `copy: ${i.message}`),
+    ...(close ? [`close: ${close}`] : []),
   ];
 
   // A post is rewritten only when it clearly breaks a rule of the brief, states something the brief does not give,
   // or is not built as its kind of post is built. A word count a few words over is left as a note on the post.
-  const mustRewrite = () => !!(ruleBreaks.length || verdict?.breaks.length || verdict?.unsupported.length || misbuilt(current, type, house));
+  const mustRewrite = () => !!(ruleBreaks.length || verdict?.breaks.length || verdict?.unsupported.length || close || misbuilt(current, type, house));
   while (rounds < MAX_ROUNDS && mustRewrite() && left() > REVISE_TIMEOUT_MS + 8_000) {
-    const before = house.length + ruleBreaks.length + (verdict?.breaks.length ?? 0) + (verdict?.unsupported.length ?? 0);
+    const before = house.length + ruleBreaks.length + (verdict?.breaks.length ?? 0) + (verdict?.unsupported.length ?? 0) + (close ? 1 : 0);
     const problems = [
       ...ruleBreaks.map(breakLine),
       ...(verdict?.breaks ?? []).map(breakLine),
       ...(verdict?.unsupported ?? []).map((x) => `- States something the brief does not support: "${x.text}". ${x.problem} Cut it, or say it without the unsupported part.`),
       ...house.map((i) => `- ${i.message}`),
+      ...(close ? [`- ${close}`] : []),
     ].join('\n');
     try {
       const { data: revised } = await call('brief.import.revise', reviseInput(post, type, current, problems), REVISE_TIMEOUT_MS);
@@ -1196,12 +1237,13 @@ export async function writeImport(
     current = settleDraft(raw);
     house = houseIssues(current, ctx, u);
     ruleBreaks = checkRules(current, u, type, WORDS_PER_SECOND);
+    close = closeIssue(current, type, names, u);
     // The model pass runs again only when it had something to say: a clean first read stays clean unless a line it named changed.
     const again = verdict && (verdict.breaks.length || verdict.unsupported.length) ? await judge(current) : verdict ? { breaks: [], unsupported: [] } : await judge(current);
     if (again) judged = true;
     // A second read that could not run leaves the first one's findings standing, so nothing is passed unseen.
     verdict = again ?? verdict;
-    const after = house.length + ruleBreaks.length + (verdict?.breaks.length ?? 0) + (verdict?.unsupported.length ?? 0);
+    const after = house.length + ruleBreaks.length + (verdict?.breaks.length ?? 0) + (verdict?.unsupported.length ?? 0) + (close ? 1 : 0);
     fixed += Math.max(0, before - after);
   }
 
@@ -1210,6 +1252,7 @@ export async function writeImport(
     ...ruleBreaks.map((b): PostFlag => ({ kind: 'rule', rule: b.text, message: b.problem })),
     ...(verdict?.breaks ?? []).map((b): PostFlag => ({ kind: 'rule', rule: b.text, message: b.problem })),
     ...(verdict?.unsupported ?? []).map((x): PostFlag => ({ kind: 'fact', message: `"${x.text}" is not in the brief. ${x.problem}`.trim() })),
+    ...(close ? [{ kind: 'rule', rule: 'The close names the product.', message: `The close does not mention ${names[0]}.` } as PostFlag] : []),
   ];
 
   // The library items the clips cite, signed for the app, as Fill in with AI hands them over.

@@ -374,19 +374,6 @@ export const useV2Data = create<DataState>((set, get) => ({
       // and loading is cleared so the load asked for since can run.
       if (get().companyId !== key) {
         set({ loading: false });
-      } else if (__DEV__ && data.posts.length === 0 && !scope) {
-        // Dev builds only: a company with nothing posted yet shows sample posts, so the analytics screens have something to build against.
-        const { sampleAnalytics } = await import('./v2-preview-data');
-        const sample = sampleAnalytics();
-        // The sample posts hang off the company's own briefs, unevenly, so the Briefs tab has use counts and views to show.
-        const { data: lib } = await supabase.from('library_briefs').select('id').eq('company_id', companyId).order('id');
-        const ids = (lib ?? []).map((r) => r.id);
-        if (get().companyId !== key) {
-          set({ loading: false });
-        } else {
-          if (ids.length) sample.posts.forEach((p, i) => (p.libraryBriefId = ids[Math.floor(Math.pow(((i * 7919) % 97) / 97, 2) * ids.length)]));
-          set({ ...sample, stripeConnected: true, salesConnected: true, loaded: true, loading: false });
-        }
       } else {
         set({ ...data, loaded: true, loading: false });
       }
