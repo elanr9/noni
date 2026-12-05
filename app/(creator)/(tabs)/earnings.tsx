@@ -4,13 +4,13 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { EarningsScreen } from '../../../components/creator/v2/EarningsScreen';
 import { useAuth } from '../../../lib/auth';
 import { useCompany } from '../../../lib/company-context';
-import { loadPayoutSummaryAll, loadPersonBank, type PayoutSummary } from '../../../lib/payouts-api';
+import { cashOut, loadPayoutSummaryAll, loadPersonBank, type PayoutSummary } from '../../../lib/payouts-api';
 import { inCreatorFilter } from '../../../components/shared';
 import { toast } from '../../../components/v2/Toast';
 import { NoCompanyYet } from '../../../components/marketplace/NoCompanyYet';
 import { useV2Data } from '../../../lib/v2-posts';
 
-/** Earnings tab: the creator's own analytics and payout figures. */
+/** Earnings tab: the creator's wallet (cash out, connect bank) and their own views. */
 export default function CreatorEarnings() {
   const router = useRouter();
   const { profile } = useAuth();
@@ -76,6 +76,8 @@ export default function CreatorEarnings() {
         router.push(`/(creator)/posts/${p.assignmentId}`);
       }}
       onPayouts={() => router.push('/(creator)/payouts')}
+      onBank={() => router.push('/(creator)/bank')}
+      onCashOut={() => cashOut(ids.split(',').filter(Boolean))}
     />
   );
 }

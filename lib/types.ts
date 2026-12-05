@@ -14,6 +14,85 @@ export type Database = {
   }
   public: {
     Tables: {
+      agreement_updates: {
+        Row: {
+          application_id: string
+          change_id: string
+          company_id: string
+          contract_body: string
+          contract_sha256: string
+          contract_title: string
+          contract_version: number | null
+          creator_id: string
+          id: string
+          lines: NonNullable<Json>
+          listing_id: string
+          overdue_at: string | null
+          overdue_pushed_at: string | null
+          pay_terms: NonNullable<Json>
+          reminded_on: string | null
+          sent_at: string
+          sign_by: string
+          signed_agreement_id: string | null
+          signed_at: string | null
+          starts_on: string
+          status: string
+          updated_at: string
+          worse: boolean
+        }
+        ComputedFields: never
+        Insert: {
+          application_id: string
+          change_id: string
+          company_id: string
+          contract_body: string
+          contract_sha256: string
+          contract_title: string
+          contract_version?: number | null
+          creator_id: string
+          id?: string
+          lines?: NonNullable<Json>
+          listing_id: string
+          overdue_at?: string | null
+          overdue_pushed_at?: string | null
+          pay_terms: NonNullable<Json>
+          reminded_on?: string | null
+          sent_at?: string
+          sign_by: string
+          signed_agreement_id?: string | null
+          signed_at?: string | null
+          starts_on: string
+          status?: string
+          updated_at?: string
+          worse?: boolean
+        }
+        Update: {
+          application_id?: string
+          change_id?: string
+          company_id?: string
+          contract_body?: string
+          contract_sha256?: string
+          contract_title?: string
+          contract_version?: number | null
+          creator_id?: string
+          id?: string
+          lines?: NonNullable<Json>
+          listing_id?: string
+          overdue_at?: string | null
+          overdue_pushed_at?: string | null
+          pay_terms?: NonNullable<Json>
+          reminded_on?: string | null
+          sent_at?: string
+          sign_by?: string
+          signed_agreement_id?: string | null
+          signed_at?: string | null
+          starts_on?: string
+          status?: string
+          updated_at?: string
+          worse?: boolean
+        }
+        Relationships: []
+      }
       ai_feedback: {
         Row: {
           after: string | null
@@ -353,6 +432,7 @@ export type Database = {
       }
       assignments: {
         Row: {
+          agreement_id: string | null
           base_paid_cents: number
           bounty_amount_cents: number | null
           bounty_credited_at: string | null
@@ -369,6 +449,7 @@ export type Database = {
           music_approved_by: string | null
           music_marked_by_creator_at: string | null
           paid_views: number
+          pay_terms: Json | null
           post_url: string | null
           publish_at: string | null
           publish_attempts: number
@@ -385,6 +466,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          agreement_id?: string | null
           base_paid_cents?: number
           bounty_amount_cents?: number | null
           bounty_credited_at?: string | null
@@ -401,6 +483,7 @@ export type Database = {
           music_approved_by?: string | null
           music_marked_by_creator_at?: string | null
           paid_views?: number
+          pay_terms?: Json | null
           post_url?: string | null
           publish_at?: string | null
           publish_attempts?: number
@@ -416,6 +499,7 @@ export type Database = {
           view_paid_cents?: number
         }
         Update: {
+          agreement_id?: string | null
           base_paid_cents?: number
           bounty_amount_cents?: number | null
           bounty_credited_at?: string | null
@@ -432,6 +516,7 @@ export type Database = {
           music_approved_by?: string | null
           music_marked_by_creator_at?: string | null
           paid_views?: number
+          pay_terms?: Json | null
           post_url?: string | null
           publish_at?: string | null
           publish_attempts?: number
@@ -582,93 +667,6 @@ export type Database = {
             columns: ["task_id"]
             isOneToOne: false
             referencedRelation: "content_tasks"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
-      ban_list: {
-        Row: {
-          company_id: string
-          created_at: string | null
-          id: string
-          phrase: string
-          source_task_id: string | null
-        }
-        ComputedFields: never
-        Insert: {
-          company_id: string
-          created_at?: string | null
-          id?: string
-          phrase: string
-          source_task_id?: string | null
-        }
-        Update: {
-          company_id?: string
-          created_at?: string | null
-          id?: string
-          phrase?: string
-          source_task_id?: string | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "ban_list_company_id_fkey"
-            columns: ["company_id"]
-            isOneToOne: false
-            referencedRelation: "companies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "ban_list_source_task_id_fkey"
-            columns: ["source_task_id"]
-            isOneToOne: false
-            referencedRelation: "content_tasks"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
-      banned_claims: {
-        Row: {
-          claim: string
-          company_id: string
-          created_at: string | null
-          created_by: string | null
-          id: string
-        }
-        ComputedFields: never
-        Insert: {
-          claim: string
-          company_id: string
-          created_at?: string | null
-          created_by?: string | null
-          id?: string
-        }
-        Update: {
-          claim?: string
-          company_id?: string
-          created_at?: string | null
-          created_by?: string | null
-          id?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "banned_claims_company_id_fkey"
-            columns: ["company_id"]
-            isOneToOne: false
-            referencedRelation: "companies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "banned_claims_created_by_fkey"
-            columns: ["created_by"]
-            isOneToOne: false
-            referencedRelation: "company_roster"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "banned_claims_created_by_fkey"
-            columns: ["created_by"]
-            isOneToOne: false
-            referencedRelation: "profiles"
             referencedColumns: ["id"]
           },
         ]
@@ -1522,72 +1520,6 @@ export type Database = {
           },
         ]
       }
-      brief_review_events: {
-        Row: {
-          author_id: string | null
-          brief_id: string
-          check_id: string | null
-          company_id: string
-          created_at: string
-          diff: Json | null
-          event: string
-          id: string
-          tier: number | null
-        }
-        ComputedFields: never
-        Insert: {
-          author_id?: string | null
-          brief_id: string
-          check_id?: string | null
-          company_id: string
-          created_at?: string
-          diff?: Json | null
-          event: string
-          id?: string
-          tier?: number | null
-        }
-        Update: {
-          author_id?: string | null
-          brief_id?: string
-          check_id?: string | null
-          company_id?: string
-          created_at?: string
-          diff?: Json | null
-          event?: string
-          id?: string
-          tier?: number | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "brief_review_events_author_id_fkey"
-            columns: ["author_id"]
-            isOneToOne: false
-            referencedRelation: "company_roster"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "brief_review_events_author_id_fkey"
-            columns: ["author_id"]
-            isOneToOne: false
-            referencedRelation: "profiles"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "brief_review_events_brief_id_fkey"
-            columns: ["brief_id"]
-            isOneToOne: false
-            referencedRelation: "briefs"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "brief_review_events_company_id_fkey"
-            columns: ["company_id"]
-            isOneToOne: false
-            referencedRelation: "companies"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
       brief_segments: {
         Row: {
           brief_id: string
@@ -1938,45 +1870,6 @@ export type Database = {
           },
         ]
       }
-      calendar_events: {
-        Row: {
-          company_id: string
-          created_at: string | null
-          ends_on: string
-          id: string
-          name: string
-          notes: string | null
-          starts_on: string
-        }
-        ComputedFields: never
-        Insert: {
-          company_id: string
-          created_at?: string | null
-          ends_on: string
-          id?: string
-          name: string
-          notes?: string | null
-          starts_on: string
-        }
-        Update: {
-          company_id?: string
-          created_at?: string | null
-          ends_on?: string
-          id?: string
-          name?: string
-          notes?: string | null
-          starts_on?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "calendar_events_company_id_fkey"
-            columns: ["company_id"]
-            isOneToOne: false
-            referencedRelation: "companies"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
       campaign_briefs: {
         Row: {
           brief_id: string
@@ -2026,6 +1919,58 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      campaign_term_changes: {
+        Row: {
+          after: NonNullable<Json>
+          before: NonNullable<Json>
+          changed_by: string | null
+          company_id: string
+          contract_version: number | null
+          created_at: string
+          id: string
+          lines: NonNullable<Json>
+          listing_id: string
+          request_id: string | null
+          sign_by: string
+          starts_on: string
+          via: string
+          worse: boolean
+        }
+        ComputedFields: never
+        Insert: {
+          after: NonNullable<Json>
+          before: NonNullable<Json>
+          changed_by?: string | null
+          company_id: string
+          contract_version?: number | null
+          created_at?: string
+          id?: string
+          lines?: NonNullable<Json>
+          listing_id: string
+          request_id?: string | null
+          sign_by: string
+          starts_on: string
+          via?: string
+          worse?: boolean
+        }
+        Update: {
+          after?: NonNullable<Json>
+          before?: NonNullable<Json>
+          changed_by?: string | null
+          company_id?: string
+          contract_version?: number | null
+          created_at?: string
+          id?: string
+          lines?: NonNullable<Json>
+          listing_id?: string
+          request_id?: string | null
+          sign_by?: string
+          starts_on?: string
+          via?: string
+          worse?: boolean
+        }
+        Relationships: []
       }
       campaigns: {
         Row: {
@@ -2209,13 +2154,6 @@ export type Database = {
           status?: string
         }
         Relationships: [
-          {
-            foreignKeyName: "claims_calendar_event_id_fkey"
-            columns: ["calendar_event_id"]
-            isOneToOne: false
-            referencedRelation: "calendar_events"
-            referencedColumns: ["id"]
-          },
           {
             foreignKeyName: "claims_company_id_fkey"
             columns: ["company_id"]
@@ -2870,6 +2808,7 @@ export type Database = {
           project_name: string | null
           project_ref: string | null
           projects: Json | null
+          sync_paused: boolean
           token: string
         }
         ComputedFields: never
@@ -2882,6 +2821,7 @@ export type Database = {
           project_name?: string | null
           project_ref?: string | null
           projects?: Json | null
+          sync_paused?: boolean
           token: string
         }
         Update: {
@@ -2893,6 +2833,7 @@ export type Database = {
           project_name?: string | null
           project_ref?: string | null
           projects?: Json | null
+          sync_paused?: boolean
           token?: string
         }
         Relationships: [
@@ -3204,64 +3145,6 @@ export type Database = {
             columns: ["weekly_batch_id"]
             isOneToOne: false
             referencedRelation: "weekly_batches"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
-      content_templates: {
-        Row: {
-          beats: Json | null
-          company_id: string
-          created_at: string | null
-          cta: string | null
-          format: string
-          hook_line: string | null
-          hook_visual: string | null
-          id: string
-          niche_tags: string[] | null
-          pattern_type: string
-          source_trend_id: string | null
-        }
-        ComputedFields: never
-        Insert: {
-          beats?: Json | null
-          company_id: string
-          created_at?: string | null
-          cta?: string | null
-          format?: string
-          hook_line?: string | null
-          hook_visual?: string | null
-          id?: string
-          niche_tags?: string[] | null
-          pattern_type: string
-          source_trend_id?: string | null
-        }
-        Update: {
-          beats?: Json | null
-          company_id?: string
-          created_at?: string | null
-          cta?: string | null
-          format?: string
-          hook_line?: string | null
-          hook_visual?: string | null
-          id?: string
-          niche_tags?: string[] | null
-          pattern_type?: string
-          source_trend_id?: string | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "content_templates_company_id_fkey"
-            columns: ["company_id"]
-            isOneToOne: false
-            referencedRelation: "companies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "content_templates_source_trend_id_fkey"
-            columns: ["source_trend_id"]
-            isOneToOne: false
-            referencedRelation: "trend_items"
             referencedColumns: ["id"]
           },
         ]
@@ -3769,6 +3652,106 @@ export type Database = {
           },
         ]
       }
+      creator_setup_progress: {
+        Row: {
+          company_id: string | null
+          creator_id: string
+          nudged_at: string | null
+          nudges: number
+          since: string
+          step: string
+          updated_at: string
+          waiting: boolean
+        }
+        ComputedFields: never
+        Insert: {
+          company_id?: string | null
+          creator_id: string
+          nudged_at?: string | null
+          nudges?: number
+          since?: string
+          step: string
+          updated_at?: string
+          waiting?: boolean
+        }
+        Update: {
+          company_id?: string | null
+          creator_id?: string
+          nudged_at?: string | null
+          nudges?: number
+          since?: string
+          step?: string
+          updated_at?: string
+          waiting?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "creator_setup_progress_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "creator_setup_progress_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "creator_setup_progress_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      creator_social_profiles: {
+        Row: {
+          company_id: string
+          created_at: string
+          creator_id: string
+          upload_post_profile: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          created_at?: string
+          creator_id: string
+          upload_post_profile: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          creator_id?: string
+          upload_post_profile?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "creator_social_profiles_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "creator_social_profiles_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "creator_social_profiles_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       creator_streaks: {
         Row: {
           company_id: string
@@ -3902,6 +3885,59 @@ export type Database = {
           },
         ]
       }
+      creator_warmups: {
+        Row: {
+          company_id: string
+          creator_id: string
+          done_sent: boolean
+          ends_at: string
+          ping_times: string[]
+          pings_sent: number
+          started_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          creator_id: string
+          done_sent?: boolean
+          ends_at: string
+          ping_times?: string[]
+          pings_sent?: number
+          started_at?: string
+        }
+        Update: {
+          company_id?: string
+          creator_id?: string
+          done_sent?: boolean
+          ends_at?: string
+          ping_times?: string[]
+          pings_sent?: number
+          started_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "creator_warmups_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "creator_warmups_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "creator_warmups_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       feature_screenshots: {
         Row: {
           company_id: string
@@ -3997,58 +4033,6 @@ export type Database = {
           },
         ]
       }
-      format_stats: {
-        Row: {
-          baseline_primary_signal: number | null
-          benched_at: string | null
-          company_id: string
-          format_id: string
-          reps: number
-          retry_after: string | null
-          status: string
-          updated_at: string | null
-          weight: number
-        }
-        ComputedFields: never
-        Insert: {
-          baseline_primary_signal?: number | null
-          benched_at?: string | null
-          company_id: string
-          format_id: string
-          reps?: number
-          retry_after?: string | null
-          status?: string
-          updated_at?: string | null
-          weight?: number
-        }
-        Update: {
-          baseline_primary_signal?: number | null
-          benched_at?: string | null
-          company_id?: string
-          format_id?: string
-          reps?: number
-          retry_after?: string | null
-          status?: string
-          updated_at?: string | null
-          weight?: number
-        }
-        Relationships: [
-          {
-            foreignKeyName: "format_stats_company_id_fkey"
-            columns: ["company_id"]
-            isOneToOne: false
-            referencedRelation: "companies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "format_stats_format_id_fkey"
-            columns: ["format_id"]
-            isOneToOne: false
-            referencedRelation: "formats"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
       formats: {
         Row: {
           beat_timing: string | null
@@ -4106,78 +4090,6 @@ export type Database = {
           why_it_works?: string
         }
         Relationships: []
-      }
-      hook_bank: {
-        Row: {
-          company_id: string
-          created_at: string | null
-          format: string
-          format_id: string | null
-          hook: string
-          id: string
-          niche_tags: string[] | null
-          pattern: string | null
-          source: string
-          source_task_id: string | null
-          source_trend_id: string | null
-        }
-        ComputedFields: never
-        Insert: {
-          company_id: string
-          created_at?: string | null
-          format?: string
-          format_id?: string | null
-          hook: string
-          id?: string
-          niche_tags?: string[] | null
-          pattern?: string | null
-          source?: string
-          source_task_id?: string | null
-          source_trend_id?: string | null
-        }
-        Update: {
-          company_id?: string
-          created_at?: string | null
-          format?: string
-          format_id?: string | null
-          hook?: string
-          id?: string
-          niche_tags?: string[] | null
-          pattern?: string | null
-          source?: string
-          source_task_id?: string | null
-          source_trend_id?: string | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "hook_bank_company_id_fkey"
-            columns: ["company_id"]
-            isOneToOne: false
-            referencedRelation: "companies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "hook_bank_format_id_fkey"
-            columns: ["format_id"]
-            isOneToOne: false
-            referencedRelation: "formats"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "hook_bank_source_task_id_fkey"
-            columns: ["source_task_id"]
-            isOneToOne: false
-            referencedRelation: "content_tasks"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "hook_bank_source_trend_id_fkey"
-            columns: ["source_trend_id"]
-            isOneToOne: false
-            referencedRelation: "trend_items"
-            referencedColumns: ["id"]
-          },
-        ]
       }
       leads: {
         Row: {
@@ -4797,6 +4709,7 @@ export type Database = {
           signed_user_agent: string | null
           start_date: string | null
           status: string
+          terms_from: string | null
           updated_at: string
         }
         ComputedFields: never
@@ -4825,6 +4738,7 @@ export type Database = {
           signed_user_agent?: string | null
           start_date?: string | null
           status: string
+          terms_from?: string | null
           updated_at?: string
         }
         Update: {
@@ -4852,6 +4766,7 @@ export type Database = {
           signed_user_agent?: string | null
           start_date?: string | null
           status?: string
+          terms_from?: string | null
           updated_at?: string
         }
         Relationships: [
@@ -4932,6 +4847,7 @@ export type Database = {
           niches: string[]
           opened_at: string | null
           platforms: string[]
+          post_days: number[]
           posts_per_day_max: number
           posts_per_day_min: number
           posts_per_week: number
@@ -4941,6 +4857,7 @@ export type Database = {
           static_post_cents: number
           status: string
           tagline: string | null
+          terms_by_noni: boolean
           tiktok: string | null
           title: string
           updated_at: string
@@ -4948,8 +4865,9 @@ export type Database = {
           view_pay_cap_cents: number
           website: string | null
           listing_pay_terms: Json | null
+          listing_terms: Json | null
         }
-        ComputedFields: "listing_pay_terms"
+        ComputedFields: "listing_pay_terms" | "listing_terms"
         Insert: {
           about?: string | null
           brand_color?: string | null
@@ -4968,6 +4886,7 @@ export type Database = {
           niches?: string[]
           opened_at?: string | null
           platforms?: string[]
+          post_days?: number[]
           posts_per_day_max?: number
           posts_per_day_min?: number
           posts_per_week?: number
@@ -4977,6 +4896,7 @@ export type Database = {
           static_post_cents?: number
           status?: string
           tagline?: string | null
+          terms_by_noni?: boolean
           tiktok?: string | null
           title: string
           updated_at?: string
@@ -5002,6 +4922,7 @@ export type Database = {
           niches?: string[]
           opened_at?: string | null
           platforms?: string[]
+          post_days?: number[]
           posts_per_day_max?: number
           posts_per_day_min?: number
           posts_per_week?: number
@@ -5011,6 +4932,7 @@ export type Database = {
           static_post_cents?: number
           status?: string
           tagline?: string | null
+          terms_by_noni?: boolean
           tiktok?: string | null
           title?: string
           updated_at?: string
@@ -5777,6 +5699,7 @@ export type Database = {
           creator_id: string
           library_brief_id: string
           long_text: string | null
+          sig: string | null
           slot: number
           updated_at: string
         }
@@ -5788,6 +5711,7 @@ export type Database = {
           creator_id: string
           library_brief_id: string
           long_text?: string | null
+          sig?: string | null
           slot: number
           updated_at?: string
         }
@@ -5798,6 +5722,7 @@ export type Database = {
           creator_id?: string
           library_brief_id?: string
           long_text?: string | null
+          sig?: string | null
           slot?: number
           updated_at?: string
         }
@@ -5984,6 +5909,7 @@ export type Database = {
           phone: string | null
           role: string
           script_mode: string
+          timezone: string | null
           upload_post_profile: string | null
         }
         ComputedFields: never
@@ -6013,6 +5939,7 @@ export type Database = {
           phone?: string | null
           role: string
           script_mode?: string
+          timezone?: string | null
           upload_post_profile?: string | null
         }
         Update: {
@@ -6041,6 +5968,7 @@ export type Database = {
           phone?: string | null
           role?: string
           script_mode?: string
+          timezone?: string | null
           upload_post_profile?: string | null
         }
         Relationships: [
@@ -6304,42 +6232,6 @@ export type Database = {
             columns: ["library_item_id"]
             isOneToOne: false
             referencedRelation: "library_items"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
-      revenue_daily: {
-        Row: {
-          company_id: string
-          date: string
-          id: string
-          revenue_cents: number
-          signups: number
-          source: string
-        }
-        ComputedFields: never
-        Insert: {
-          company_id: string
-          date: string
-          id?: string
-          revenue_cents?: number
-          signups?: number
-          source?: string
-        }
-        Update: {
-          company_id?: string
-          date?: string
-          id?: string
-          revenue_cents?: number
-          signups?: number
-          source?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "revenue_daily_company_id_fkey"
-            columns: ["company_id"]
-            isOneToOne: false
-            referencedRelation: "companies"
             referencedColumns: ["id"]
           },
         ]
@@ -6685,6 +6577,42 @@ export type Database = {
         }
         Relationships: []
       }
+      scout_requests: {
+        Row: {
+          brief: string
+          company_id: string
+          created_at: string
+          handled_at: string | null
+          id: string
+          requested_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          brief: string
+          company_id: string
+          created_at?: string
+          handled_at?: string | null
+          id?: string
+          requested_by?: string | null
+        }
+        Update: {
+          brief?: string
+          company_id?: string
+          created_at?: string
+          handled_at?: string | null
+          id?: string
+          requested_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "scout_requests_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       scout_runs: {
         Row: {
           auto: boolean
@@ -6856,6 +6784,7 @@ export type Database = {
           ended_reason: string | null
           id: string
           listing_id: string | null
+          pay_from: string | null
           pay_terms: Json | null
           signature_svg: string | null
           signed_at: string
@@ -6884,6 +6813,7 @@ export type Database = {
           ended_reason?: string | null
           id?: string
           listing_id?: string | null
+          pay_from?: string | null
           pay_terms?: Json | null
           signature_svg?: string | null
           signed_at: string
@@ -6911,6 +6841,7 @@ export type Database = {
           ended_reason?: string | null
           id?: string
           listing_id?: string | null
+          pay_from?: string | null
           pay_terms?: Json | null
           signature_svg?: string | null
           signed_at?: string
@@ -7251,66 +7182,6 @@ export type Database = {
           },
         ]
       }
-      task_comments: {
-        Row: {
-          author_id: string
-          author_role: string
-          body: string
-          company_id: string
-          created_at: string | null
-          id: string
-          task_id: string
-        }
-        ComputedFields: never
-        Insert: {
-          author_id: string
-          author_role: string
-          body: string
-          company_id: string
-          created_at?: string | null
-          id?: string
-          task_id: string
-        }
-        Update: {
-          author_id?: string
-          author_role?: string
-          body?: string
-          company_id?: string
-          created_at?: string | null
-          id?: string
-          task_id?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "task_comments_author_id_fkey"
-            columns: ["author_id"]
-            isOneToOne: false
-            referencedRelation: "company_roster"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "task_comments_author_id_fkey"
-            columns: ["author_id"]
-            isOneToOne: false
-            referencedRelation: "profiles"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "task_comments_company_id_fkey"
-            columns: ["company_id"]
-            isOneToOne: false
-            referencedRelation: "companies"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "task_comments_task_id_fkey"
-            columns: ["task_id"]
-            isOneToOne: false
-            referencedRelation: "content_tasks"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
       terms_acceptances: {
         Row: {
           accepted_at: string
@@ -7344,6 +7215,57 @@ export type Database = {
           version?: string
         }
         Relationships: []
+      }
+      terms_requests: {
+        Row: {
+          body: string
+          change_id: string | null
+          company_id: string
+          created_at: string
+          handled_at: string | null
+          handled_by: string | null
+          id: string
+          listing_id: string | null
+          reply: string | null
+          requested_by: string | null
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          body: string
+          change_id?: string | null
+          company_id: string
+          created_at?: string
+          handled_at?: string | null
+          handled_by?: string | null
+          id?: string
+          listing_id?: string | null
+          reply?: string | null
+          requested_by?: string | null
+          status?: string
+        }
+        Update: {
+          body?: string
+          change_id?: string | null
+          company_id?: string
+          created_at?: string
+          handled_at?: string | null
+          handled_by?: string | null
+          id?: string
+          listing_id?: string | null
+          reply?: string | null
+          requested_by?: string | null
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "terms_requests_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       trend_items: {
         Row: {
@@ -7805,6 +7727,14 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: string
       }
+      agreement_on: {
+        Args: { p_company: string; p_creator: string; p_day: string }
+        Returns: string
+      }
+      agreement_updates_sweep: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       answer_my_invite: {
         Args: { p_accept: boolean; p_invite_id: string }
         Returns: string
@@ -7859,6 +7789,7 @@ export type Database = {
           signed_user_agent: string | null
           start_date: string | null
           status: string
+          terms_from: string | null
           updated_at: string
         }
         SetofOptions: {
@@ -7922,8 +7853,31 @@ export type Database = {
       }
       brief_snapshot_json: { Args: { p_brief_id: string }; Returns: Json }
       campaign_notify_at: { Args: { p_drop_date: string }; Returns: string }
+      campaign_terms_changed: {
+        Args: {
+          p_actor: string
+          p_new: Omit<
+            Database["public"]["Tables"]["marketplace_listings"]["Row"],
+            Database["public"]["Tables"]["marketplace_listings"]["ComputedFields"]
+          >
+          p_old: Omit<
+            Database["public"]["Tables"]["marketplace_listings"]["Row"],
+            Database["public"]["Tables"]["marketplace_listings"]["ComputedFields"]
+          >
+          p_request: string
+          p_start: string
+          p_via: string
+        }
+        Returns: string
+      }
+      campaign_terms_preview: {
+        Args: { p_listing_id: string; p_patch: Json }
+        Returns: Json
+      }
+      campaign_terms_status: { Args: { p_listing_id: string }; Returns: Json }
       can_access_manager_chat: { Args: { p_chat_id: string }; Returns: boolean }
       can_create: { Args: Record<PropertyKey, never>; Returns: boolean }
+      can_create_in: { Args: { p_company_id: string }; Returns: boolean }
       can_email_sign_in: { Args: { p_email: string }; Returns: boolean }
       cents_label: { Args: { p_cents: number }; Returns: string }
       chat_media_chat_id: { Args: { object_name: string }; Returns: string }
@@ -7955,6 +7909,7 @@ export type Database = {
           phone: string | null
           role: string
           script_mode: string
+          timezone: string | null
           upload_post_profile: string | null
         }
         SetofOptions: {
@@ -7977,6 +7932,7 @@ export type Database = {
           creator_id: string
           library_brief_id: string
           long_text: string | null
+          sig: string | null
           slot: number
           updated_at: string
         }
@@ -7999,8 +7955,16 @@ export type Database = {
         }[]
       }
       company_attention: { Args: { p_company_id: string }; Returns: Json }
+      company_creator_timezones: {
+        Args: { p_company_id: string }
+        Returns: {
+          creator_id: string
+          timezone: string
+        }[]
+      }
       company_local_date: { Args: { p_company_id: string }; Returns: string }
       company_pay_rates: { Args: { p_company_id: string }; Returns: Json }
+      company_posting_start: { Args: { p_company: string }; Returns: string }
       company_status_summary: {
         Args: Record<PropertyKey, never>
         Returns: {
@@ -8022,6 +7986,7 @@ export type Database = {
         Args: { p_company_id: string; p_instagram: string; p_tiktok: string }
         Returns: boolean
       }
+      contract_core: { Args: { p_body: string }; Returns: string }
       copy_brief_into: {
         Args: { p_source_brief_id: string; p_target_brief_id: string }
         Returns: undefined
@@ -8162,6 +8127,7 @@ export type Database = {
           signed_user_agent: string | null
           start_date: string | null
           status: string
+          terms_from: string | null
           updated_at: string
         }
         SetofOptions: {
@@ -8215,6 +8181,7 @@ export type Database = {
           phone: string | null
           role: string
           script_mode: string
+          timezone: string | null
           upload_post_profile: string | null
         }
         SetofOptions: {
@@ -8244,6 +8211,7 @@ export type Database = {
           niches: string[]
           opened_at: string | null
           platforms: string[]
+          post_days: number[]
           posts_per_day_max: number
           posts_per_day_min: number
           posts_per_week: number
@@ -8253,6 +8221,7 @@ export type Database = {
           static_post_cents: number
           status: string
           tagline: string | null
+          terms_by_noni: boolean
           tiktok: string | null
           title: string
           updated_at: string
@@ -8308,6 +8277,7 @@ export type Database = {
           signed_user_agent: string | null
           start_date: string | null
           status: string
+          terms_from: string | null
           updated_at: string
         }
         SetofOptions: {
@@ -8401,6 +8371,67 @@ export type Database = {
           >
         }
         Returns: Json
+      }
+      listing_terms: {
+        Args: {
+          l: Omit<
+            Database["public"]["Tables"]["marketplace_listings"]["Row"],
+            Database["public"]["Tables"]["marketplace_listings"]["ComputedFields"]
+          >
+        }
+        Returns: Json
+      }
+      listing_with_terms: {
+        Args: {
+          l: Omit<
+            Database["public"]["Tables"]["marketplace_listings"]["Row"],
+            Database["public"]["Tables"]["marketplace_listings"]["ComputedFields"]
+          >
+          p_floors: boolean
+          p_patch: Json
+        }
+        Returns: {
+          about: string | null
+          brand_color: string | null
+          cents_per_1k_views: number
+          company_id: string
+          contract_body: string
+          contract_title: string
+          contract_version: number
+          created_at: string
+          created_by: string | null
+          extra_terms: string | null
+          id: string
+          instagram: string | null
+          min_age: number
+          min_views: number
+          niches: string[]
+          opened_at: string | null
+          platforms: string[]
+          post_days: number[]
+          posts_per_day_max: number
+          posts_per_day_min: number
+          posts_per_week: number
+          requirements: string | null
+          spots: number | null
+          start_days: number
+          static_post_cents: number
+          status: string
+          tagline: string | null
+          terms_by_noni: boolean
+          tiktok: string | null
+          title: string
+          updated_at: string
+          video_post_cents: number
+          view_pay_cap_cents: number
+          website: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "marketplace_listings"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       mark_all_notifications_read: {
         Args: Record<PropertyKey, never>
@@ -8585,6 +8616,7 @@ export type Database = {
         }[]
       }
       member_role: { Args: { p_company_id: string }; Returns: string }
+      my_agreement_updates: { Args: Record<PropertyKey, never>; Returns: Json }
       my_campaign_setup: { Args: { p_company_id: string }; Returns: Json }
       my_companies: {
         Args: Record<PropertyKey, never>
@@ -8628,9 +8660,23 @@ export type Database = {
           title: string
         }[]
       }
+      ops_close_terms_request: {
+        Args: { p_actor: string; p_id: string; p_reply: string }
+        Returns: undefined
+      }
       ops_delete_company: { Args: { p_company_id: string }; Returns: boolean }
       ops_grant_test_credits: {
         Args: { p_cents: number; p_company: string }
+        Returns: Json
+      }
+      ops_save_campaign_terms: {
+        Args: {
+          p_actor: string
+          p_listing_id: string
+          p_request_id?: string
+          p_starts_on: string
+          p_terms: Json
+        }
         Returns: Json
       }
       ops_simulate_post_views: {
@@ -8653,6 +8699,11 @@ export type Database = {
           p_creator: string
           p_scheduled: string
         }
+        Returns: string
+      }
+      post_days_label: { Args: { p_days: number[] }; Returns: string }
+      post_variant_sig: {
+        Args: { p_clips: Json; p_long_text: string }
         Returns: string
       }
       posts_due_for_metrics: {
@@ -8722,9 +8773,39 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      remind_agreement_updates: {
+        Args: { p_change_id: string }
+        Returns: number
+      }
       rename_creator_post: {
         Args: { p_assignment_id: string; p_title: string }
         Returns: undefined
+      }
+      report_setup_step: {
+        Args: { p_company: string; p_step: string; p_waiting?: boolean }
+        Returns: undefined
+      }
+      request_terms_change: {
+        Args: { p_body: string }
+        Returns: {
+          body: string
+          change_id: string | null
+          company_id: string
+          created_at: string
+          handled_at: string | null
+          handled_by: string | null
+          id: string
+          listing_id: string | null
+          reply: string | null
+          requested_by: string | null
+          status: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "terms_requests"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       reset_broken_streaks: {
         Args: Record<PropertyKey, never>
@@ -8833,6 +8914,7 @@ export type Database = {
           niches: string[]
           opened_at: string | null
           platforms: string[]
+          post_days: number[]
           posts_per_day_max: number
           posts_per_day_min: number
           posts_per_week: number
@@ -8842,6 +8924,7 @@ export type Database = {
           static_post_cents: number
           status: string
           tagline: string | null
+          terms_by_noni: boolean
           tiktok: string | null
           title: string
           updated_at: string
@@ -8859,6 +8942,7 @@ export type Database = {
       save_post_variant: {
         Args: {
           p_clips?: Json
+          p_force?: boolean
           p_library_brief_id: string
           p_long_text?: string
         }
@@ -8869,6 +8953,7 @@ export type Database = {
           creator_id: string
           library_brief_id: string
           long_text: string | null
+          sig: string | null
           slot: number
           updated_at: string
         }
@@ -9027,6 +9112,11 @@ export type Database = {
         Returns: undefined
       }
       shares_company_with: { Args: { p_profile_id: string }; Returns: boolean }
+      short_days: { Args: { p_label: string }; Returns: string }
+      sign_agreement_update: {
+        Args: { p_id: string; p_signature?: string; p_signed_name: string }
+        Returns: Json
+      }
       sign_creator_agreement: {
         Args: {
           p_application_id: string
@@ -9058,6 +9148,7 @@ export type Database = {
           signed_user_agent: string | null
           start_date: string | null
           status: string
+          terms_from: string | null
           updated_at: string
         }
         SetofOptions: {
@@ -9102,6 +9193,7 @@ export type Database = {
           p_title: string
         }
         Returns: {
+          agreement_id: string | null
           base_paid_cents: number
           bounty_amount_cents: number | null
           bounty_credited_at: string | null
@@ -9118,6 +9210,7 @@ export type Database = {
           music_approved_by: string | null
           music_marked_by_creator_at: string | null
           paid_views: number
+          pay_terms: Json | null
           post_url: string | null
           publish_at: string | null
           publish_attempts: number
@@ -9138,6 +9231,14 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      start_warmup: { Args: { p_company_id: string }; Returns: string }
+      storage_sweep_list: {
+        Args: { p_limit?: number }
+        Returns: {
+          bucket: string
+          name: string
+        }[]
       }
       streak_bonus_cents: {
         Args: { p_days: number; p_settings: Json }
@@ -9185,6 +9286,7 @@ export type Database = {
           phone: string | null
           role: string
           script_mode: string
+          timezone: string | null
           upload_post_profile: string | null
         }
         SetofOptions: {
@@ -9221,11 +9323,28 @@ export type Database = {
           isSetofReturn: true
         }
       }
+      terms_lines: { Args: { p_new: Json; p_old: Json }; Returns: Json }
+      terms_preview: {
+        Args: { p_floors: boolean; p_listing_id: string; p_patch: Json }
+        Returns: Json
+      }
       unique_company_slug: { Args: { p_name: string }; Returns: string }
       unread_inbox_count: { Args: Record<PropertyKey, never>; Returns: number }
       unread_inbox_count_for: {
         Args: { p_company_id: string }
         Returns: number
+      }
+      update_contract: {
+        Args: {
+          p_creator: string
+          p_listing: Omit<
+            Database["public"]["Tables"]["marketplace_listings"]["Row"],
+            Database["public"]["Tables"]["marketplace_listings"]["ComputedFields"]
+          >
+          p_prior: string
+          p_starts: string
+        }
+        Returns: string
       }
       wallet_ledger_balance: {
         Args: { p_company: string; p_creator: string }
@@ -9285,6 +9404,7 @@ export type Database = {
           signed_user_agent: string | null
           start_date: string | null
           status: string
+          terms_from: string | null
           updated_at: string
         }
         SetofOptions: {
@@ -9426,3 +9546,4 @@ export const Constants = {
     Enums: {},
   },
 } as const
+

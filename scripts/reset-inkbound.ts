@@ -56,7 +56,6 @@ const C = `'${COMPANY_ID}'`;
 const SCOPES: [string, string][] = [
   ['briefs', `company_id = ${C}`],
   ['brief_segments', `company_id = ${C}`],
-  ['brief_review_events', `brief_id in (select id from briefs where company_id = ${C})`],
   ['brief_validations', `brief_id in (select id from briefs where company_id = ${C})`],
   ['brief_ai_snapshots', `brief_id in (select id from briefs where company_id = ${C})`],
   ['brief_edit_diffs', `brief_id in (select id from briefs where company_id = ${C})`],

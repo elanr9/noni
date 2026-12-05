@@ -1,4 +1,4 @@
-// The Create tab: a transparent modal holding the three-row sheet. Until
+// The Create tab: a transparent modal holding the sheet of three choices. Until
 // setup is done it explains what is left instead. Upload from library goes
 // straight into the editor with the picked videos.
 import { useState } from 'react';
@@ -135,7 +135,6 @@ export default function CreateRoute() {
         }
         router.back();
         if (choice === 'record') router.push({ pathname: '/(creator)/capture', params: { mode: 'free' } });
-        else if (choice === 'slides') router.push({ pathname: '/(creator)/slides/[id]', params: { id: 'new' } });
         else router.push('/(creator)/briefs');
       }}
     />

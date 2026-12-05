@@ -8,6 +8,7 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { countryLabel, languageLabel, nicheLabel, socialAccounts, totalFollowers, type MarketCreator } from '../../../../lib/marketplace';
 import type { CreatorExtras } from '../../../../lib/marketplace-api';
 import { fmt } from '../../../../lib/v2-format';
+import { openVideo } from '../../../../lib/open-video';
 import { isVideoLink } from '../../../../lib/video-thumb';
 import { color, radius, shadow, space, tone, type Tone } from '../../../../theme/v2';
 import { VideoTile } from '../../../creator/v2/profile/VideoTile';
@@ -140,10 +141,10 @@ export function ApplicantProfile({ creator: c, photo, extras, busy = false, onDe
 
         {experience.length > 0 ? (
           <Animated.View entering={FadeIn.duration(200)}>
-            <Text style={styles.sectionTitle}>Experience</Text>
+            <Text style={styles.sectionTitle}>Campaigns</Text>
             <ScrollView horizontal scrollEnabled={experience.length > 1} showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -space.screen, marginTop: -8, marginBottom: -20 }} contentContainerStyle={{ paddingHorizontal: space.screen, gap: 8, paddingTop: 8, paddingBottom: 20, minWidth: '100%' }}>
               {experience.map((e) => {
-                const sub = [count(e.posts, 'post', 'posts'), e.views > 0 ? `${fmt(e.views)} views` : null].filter(Boolean).join(' · ');
+                const sub = [e.active ? 'Active' : 'Past', e.posts > 0 ? count(e.posts, 'post', 'posts') : null, e.views > 0 ? `${fmt(e.views)} views` : null].filter(Boolean).join(' · ');
                 return (
                   <View key={e.id} accessibilityLabel={`${e.name}, ${sub}`} style={[styles.exp, experience.length === 1 ? { flex: 1, maxWidth: '100%' } : null]}>
                     <CompanyMark companyId={e.id} name={e.name} logoPath={e.logo_path} size={42} radius={12} />
@@ -151,9 +152,12 @@ export function ApplicantProfile({ creator: c, photo, extras, busy = false, onDe
                       <Text numberOfLines={1} style={styles.expName}>
                         {e.name}
                       </Text>
-                      <Text numberOfLines={1} style={styles.expSub}>
-                        {sub}
-                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                        <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: e.active ? color.green : color.grey3 }} />
+                        <Text numberOfLines={1} style={styles.expSub}>
+                          {sub}
+                        </Text>
+                      </View>
                     </View>
                   </View>
                 );
@@ -167,7 +171,7 @@ export function ApplicantProfile({ creator: c, photo, extras, busy = false, onDe
             <Text style={styles.sectionTitle}>Videos</Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               {videos.map((url) => (
-                <VideoTile key={url} url={url} ratio={4 / 5} onPress={() => open(url)} />
+                <VideoTile key={url} url={url} ratio={4 / 5} onPress={() => (tap(), void openVideo(url))} />
               ))}
               {Array.from({ length: 3 - videos.length }, (_, i) => (
                 <View key={i} style={{ flex: 1 }} />

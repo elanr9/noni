@@ -6,15 +6,14 @@
 // part, and a tap opens a sheet for that one thing.
 // Takes its data as props so the dev preview renders it with no session.
 import { useMemo, useState, type ReactElement } from 'react';
-import * as Clipboard from 'expo-clipboard';
 import { ActivityIndicator, Linking, RefreshControl, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type RefreshControlProps } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ageFromBirthYear, countryLabel, languageLabel, nicheLabel, socialAccounts, totalFollowers, type CreatorResume } from '../../../../lib/marketplace';
+import { openVideo } from '../../../../lib/open-video';
 import { fmt, today } from '../../../../lib/v2-format';
 import type { V2Post } from '../../../../lib/v2-posts';
-import { isVideoLink } from '../../../../lib/video-thumb';
 import { color, radius, shadow, space } from '../../../../theme/v2';
 import { PostGrid } from '../../../admin/v2/creator/PostGrid';
 import { LoadError } from '../../../admin/v2/posts/LoadError';
@@ -31,8 +30,8 @@ import { VideoTile } from './VideoTile';
 export type ProfilePage = 'profile' | 'posts';
 export type PhotoState = 'idle' | 'uploading' | 'done';
 export type ProfileCompany = { id: string; name: string; logoPath: string | null };
-/** A campaign they posted for. `views` is null when their posts there are not loaded. */
-export type ProfileExperience = ProfileCompany & { posts: number; views: number | null };
+/** A campaign they are in or were in. `views` is null when their posts there are not loaded. */
+export type ProfileExperience = ProfileCompany & { posts: number; views: number | null; /** In it now; false once they have left. */ active: boolean; /** onCampaign has somewhere to take them. */ opens?: boolean };
 
 export interface ProfileViewProps {
   name: string | null;
@@ -50,8 +49,10 @@ export interface ProfileViewProps {
   onRetry?: () => void;
   /** Every company they create for: more than one tags each post with its company. */
   companies: ProfileCompany[];
-  /** The campaigns they have posted for, now and before. */
+  /** Every campaign they are in or were in, the ones they are in now first. Nothing here is typed in by the creator. */
   experience?: ProfileExperience[];
+  /** Opens a campaign from the profile. Without it, a campaign with posts opens those posts. */
+  onCampaign?: (c: ProfileExperience) => void;
   onPost: (p: V2Post) => void;
   /** Saves the parts of the profile given. */
   save: (patch: ResumePatch) => Promise<void>;
@@ -127,9 +128,16 @@ function EditRow({ label, value, lines = 1, last = false, onPress }: { label: st
   );
 }
 
+/** Three phone shaped frames fanned like prints, the middle one in front: the empty state's picture of what goes here. */
+const FAN = [
+  { x: 0, y: 16, w: 84, h: 138, turn: '-8deg', bg: color.blueTint, front: false },
+  { x: 112, y: 16, w: 84, h: 138, turn: '8deg', bg: color.blueTint, front: false },
+  { x: 50, y: 0, w: 96, h: 160, turn: '0deg', bg: color.blue, front: true },
+];
+
 const count = (n: number, one: string, many: string) => `${fmt(n)} ${n === 1 ? one : many}`;
 
-export function ProfileView({ name, photo, photoState = 'idle', onPhoto, saveName, onSettings, resume, posts, failed = false, onRetry, companies, experience = [], onPost, save, startEditing = false, startTarget = null, refreshing = false, onRefresh, startPage = 'profile' }: ProfileViewProps) {
+export function ProfileView({ name, photo, photoState = 'idle', onPhoto, saveName, onSettings, resume, posts, failed = false, onRetry, companies, experience = [], onCampaign, onPost, save, startEditing = false, startTarget = null, refreshing = false, onRefresh, startPage = 'profile' }: ProfileViewProps) {
   const insets = useSafeAreaInsets();
   // null is the profile; 'all' every post; a company id that company's posts.
   const [grid, setGrid] = useState<string | null>(startPage === 'posts' ? 'all' : null);
@@ -175,20 +183,11 @@ export function ProfileView({ name, photo, photoState = 'idle', onPhoto, saveNam
       toast.error('Could not save. Try again.');
     }
   };
-  /** An empty video card takes the link they just copied. With no link copied it opens a field to paste one into. */
-  const addVideo = async () => {
-    let copied = '';
-    try {
-      copied = (await Clipboard.getStringAsync()).trim();
-    } catch {
-      copied = '';
-    }
-    if (isVideoLink(copied) && !videos.includes(copied)) return change({ portfolio: [...saved, { url: copied }] });
-    setTarget('video');
-  };
+  // Someone who told Noni they are brand new has no videos to show: their profile never asks for any. They can still add one from Edit profile.
+  const asksVideos = r?.experience !== 'new';
   const loading = r === undefined || (posts === null && !failed);
   // A creator with nothing live yet gets no row of zeros.
-  const active = mine.length > 0 || experience.length > 0;
+  const active = mine.length > 0;
 
   if (grid !== null) {
     const shown = grid === 'all' ? mine : mine.filter((p) => p.companyId === grid);
@@ -314,60 +313,93 @@ export function ProfileView({ name, photo, photoState = 'idle', onPhoto, saveNam
                 </View>
               ) : null}
 
-              {experience.length > 0 && !editing ? (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.rail} contentContainerStyle={styles.railIn}>
-                  {experience.map((e) => {
-                    const sub = [count(e.posts, 'post', 'posts'), e.views ? `${fmt(e.views)} views` : null].filter(Boolean).join(' · ');
-                    const body = (
-                      <>
-                        <CompanyMark companyId={e.id} name={e.name} logoPath={e.logoPath} size={32} radius={10} />
-                        <View style={{ flexShrink: 1, minWidth: 0 }}>
-                          <Text numberOfLines={1} style={styles.accountHandle}>
-                            {e.name}
-                          </Text>
-                          <Text numberOfLines={1} style={styles.accountSub}>
-                            {sub}
-                          </Text>
+              {/* The videos fill what is left of the page, up to a phone's own shape. With none yet it is one card, not three empty frames. */}
+              {videos.length === 0 ? (
+                asksVideos || editing ? (
+                  <Press accessibilityRole="button" accessibilityLabel="Add your best videos" onPress={() => setTarget('video')} style={styles.invite}>
+                    <View style={styles.fan}>
+                      {FAN.map((f, i) => (
+                        <View key={i} style={[styles.frame, { left: f.x, top: f.y, width: f.w, height: f.h, backgroundColor: f.bg, transform: [{ rotate: f.turn }] }]}>
+                          {f.front ? (
+                            <View style={styles.play}>
+                              <Icon name="play_arrow" size={26} color={color.blue} />
+                            </View>
+                          ) : null}
                         </View>
-                      </>
-                    );
-                    return hasPostsIn.has(e.id) ? (
-                      <Press key={e.id} accessibilityRole="button" accessibilityLabel={`${e.name}, ${sub}`} onPress={() => setGrid(e.id)} style={styles.account}>
-                        {body}
-                      </Press>
-                    ) : (
-                      <View key={e.id} accessibilityLabel={`${e.name}, ${sub}`} style={styles.account}>
-                        {body}
-                      </View>
-                    );
-                  })}
-                </ScrollView>
-              ) : null}
-
-              {/* The videos fill what is left of the page, up to a phone's own shape. */}
-              <View onLayout={onRoom} style={styles.videos}>
-                {room
-                  ? (() => {
-                      const w = (room.w - 16) / 3;
-                      const h = Math.min(room.h, (w * 16) / 9);
-                      return (
-                        <View style={{ flexDirection: 'row', gap: 8, height: h }}>
-                          {videos.map((url) => (
-                            <VideoTile key={url} url={url} ratio={w / h} onPress={editing ? undefined : () => open(url)} onRemove={editing ? () => void change({ portfolio: saved.filter((v) => v.url !== url) }) : undefined} />
-                          ))}
-                          {Array.from({ length: 3 - videos.length }, (_, i) => (
-                            <Press key={i} accessibilityRole="button" accessibilityLabel="Add video" onPress={() => void addVideo()} style={styles.slot}>
-                              <View style={styles.plus}>
-                                <Icon name="videocam" size={20} color={color.blue} />
+                      ))}
+                    </View>
+                    <View style={styles.inviteButton}>
+                      <Icon name="add" size={20} color={color.white} weight={700} />
+                      <Text style={styles.inviteLabel}>Add your best videos</Text>
+                    </View>
+                  </Press>
+                ) : null
+              ) : (
+                <View onLayout={onRoom} style={styles.videos}>
+                  {room
+                    ? (() => {
+                        const w = (room.w - 16) / 3;
+                        const h = Math.min(room.h, (w * 16) / 9);
+                        return (
+                          <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 8, height: h }}>
+                            {videos.map((url) => (
+                              <View key={url} style={{ width: w }}>
+                                <VideoTile url={url} ratio={w / h} onPress={editing ? undefined : () => (tap(), void openVideo(url))} onRemove={editing ? () => void change({ portfolio: saved.filter((v) => v.url !== url) }) : undefined} />
                               </View>
-                              {i === 0 && videos.length === 0 ? <Text style={styles.slotLabel}>Add video</Text> : null}
-                            </Press>
-                          ))}
+                            ))}
+                            {videos.length < 3 ? (
+                              <Press accessibilityRole="button" accessibilityLabel="Add video" onPress={() => setTarget('video')} style={[styles.slot, { width: w }]}>
+                                <View style={styles.plusOn}>
+                                  <Icon name="add" size={22} color={color.white} weight={700} />
+                                </View>
+                                <Text style={styles.slotLabel}>Add video</Text>
+                              </Press>
+                            ) : null}
+                          </View>
+                        );
+                      })()
+                    : null}
+                </View>
+              )}
+
+              {/* Their campaigns, now and before, along the bottom: one row that runs left to right however many there are. */}
+              {experience.length > 0 && !editing ? (
+                <View style={styles.campaigns}>
+                  <Text style={styles.section}>Campaigns</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.campaignRail} contentContainerStyle={styles.campaignRailIn}>
+                    {experience.map((e) => {
+                      const sub = [e.active ? 'Active' : 'Past', e.posts > 0 ? count(e.posts, 'post', 'posts') : null].filter(Boolean).join(' · ');
+                      const go = onCampaign && e.opens ? () => onCampaign(e) : hasPostsIn.has(e.id) ? () => setGrid(e.id) : undefined;
+                      const body = (
+                        <>
+                          <CompanyMark companyId={e.id} name={e.name} logoPath={e.logoPath} size={40} radius={12} />
+                          <View style={{ flexShrink: 1, minWidth: 0 }}>
+                            <Text numberOfLines={1} style={styles.accountHandle}>
+                              {e.name}
+                            </Text>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                              <View style={[styles.dot, { backgroundColor: e.active ? color.green : color.grey3 }]} />
+                              <Text numberOfLines={1} style={styles.accountSub}>
+                                {sub}
+                              </Text>
+                            </View>
+                          </View>
+                          {go ? <Icon name="chevron_right" size={20} color={color.grey3} /> : null}
+                        </>
+                      );
+                      return go ? (
+                        <Press key={e.id} accessibilityRole="button" accessibilityLabel={`${e.name}, ${sub}`} onPress={go} style={styles.campaign}>
+                          {body}
+                        </Press>
+                      ) : (
+                        <View key={e.id} accessibilityLabel={`${e.name}, ${sub}`} style={styles.campaign}>
+                          {body}
                         </View>
                       );
-                    })()
-                  : null}
-              </View>
+                    })}
+                  </ScrollView>
+                </View>
+              ) : null}
             </Animated.View>
           )}
         </ScrollView>
@@ -409,7 +441,20 @@ const styles = StyleSheet.create({
   accountSub: { fontSize: 12, lineHeight: 15, fontWeight: '500', color: color.grey4 },
   plus: { width: 32, height: 32, borderRadius: radius.pill, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' },
   videos: { flex: 1, minHeight: 96, marginTop: 16, justifyContent: 'flex-start' },
-  slot: { flex: 1, borderRadius: radius.card, backgroundColor: color.card, alignItems: 'center', justifyContent: 'center', gap: 8, ...shadow.card },
-  slotLabel: { fontSize: 13, lineHeight: 17, fontWeight: '700', color: color.ink },
+  slot: { borderRadius: radius.card, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center', gap: 10 },
+  slotLabel: { fontSize: 14, lineHeight: 18, fontWeight: '700', color: color.blueDeep },
+  plusOn: { width: 40, height: 40, borderRadius: radius.pill, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center' },
+  invite: { flex: 1, minHeight: 250, marginTop: 8, alignItems: 'center', justifyContent: 'center', gap: 22 },
+  inviteButton: { height: 48, paddingLeft: 16, paddingRight: 22, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: radius.pill, backgroundColor: color.blue },
+  inviteLabel: { fontSize: 16, lineHeight: 20, fontWeight: '700', letterSpacing: -0.2, color: color.white },
+  fan: { width: 196, height: 160 },
+  frame: { position: 'absolute', borderRadius: 18, borderWidth: 4, borderColor: color.card, alignItems: 'center', justifyContent: 'center', ...shadow.card },
+  play: { width: 44, height: 44, borderRadius: radius.pill, backgroundColor: color.card, alignItems: 'center', justifyContent: 'center' },
+  campaigns: { marginTop: 16 },
+  section: { fontSize: 13, lineHeight: 17, fontWeight: '700', color: color.grey4 },
+  campaignRail: { flexGrow: 0, marginHorizontal: -space.screen, marginBottom: -20 },
+  campaignRailIn: { paddingHorizontal: space.screen, gap: 8, paddingTop: 8, paddingBottom: 20 },
+  campaign: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 64, minWidth: 190, maxWidth: 260, paddingLeft: 12, paddingRight: 10, backgroundColor: color.card, borderRadius: 20, ...shadow.card },
+  dot: { width: 7, height: 7, borderRadius: radius.pill },
   tag: { borderWidth: 1.5, borderColor: color.white },
 });

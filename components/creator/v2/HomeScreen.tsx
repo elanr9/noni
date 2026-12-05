@@ -1,30 +1,35 @@
-// Creator Home: this week against the campaign's posts a day (WeekGoal: a ring
-// a day, then today's posts and the ones still to make), three figures and any
-// drafts for the picked campaign, under the profile button, the
-// campaign bar and the bell. Payout figures live under Earnings.
+// Creator Home, one screen that never scrolls: this week against the campaign's
+// posts a day (WeekGoal: a ring a day, then today's posts, drafts and the frames
+// still to fill), then what to make next (Inspiration: the campaign's top posts
+// and its briefs), under the profile button, the campaign bar and the bell.
+// Views and payout figures live under Earnings.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Modal, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Modal, RefreshControl, ScrollView, Text } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useFocusEffect } from 'expo-router';
 
+import type { Brief } from '../../../lib/brief-library';
+import { useLibStore } from '../../../lib/brief-library-api';
 import { useCampaignAttention } from '../../../lib/campaign-attention';
 import { useCompany } from '../../../lib/company-context';
+import { briefPicks, topPosts } from '../../../lib/inspiration';
 import { DEFAULT_PER_DAY, weekProgress } from '../../../lib/post-progress';
-import { dayKey, fmt, money, today } from '../../../lib/v2-format';
-import { usePostFrame } from '../../../lib/v2-media';
+import { dayKey, money, today } from '../../../lib/v2-format';
 import { useV2Data, type V2Post } from '../../../lib/v2-posts';
-import { color, num, space, stateTone, text } from '../../../theme/v2';
+import { color, space, text } from '../../../theme/v2';
 import { inCreatorFilter } from '../../shared';
-import { Button, Card, Chip, Icon, Press, Row, Screen, SectionTitle, Sheet, Skeleton, Thumb, useTabBarInset } from '../../v2';
+import { Button, Chip, Press, Screen, Sheet, Skeleton, useTabBarInset } from '../../v2';
 import { toast } from '../../v2/Toast';
 import { CreatorBar } from './HomeHeader';
 import { DoneScreen } from './campaign/DoneScreen';
+import { Inspiration } from './Inspiration';
 import { LoadError } from './LoadError';
 import { WeekGoal } from './WeekGoal';
 
-/** Drafts shown at once; more page. */
-const DRAFTS = 2;
+/** The week card without its frames, and the inspiration card without its frames (title row, caption, padding). */
+const WEEK_CHROME = 168;
+const INSPO_CHROME = 98;
 
 export interface HomeScreenProps {
   meId: string;
@@ -50,38 +55,14 @@ export interface HomeScreenProps {
   startDate?: Date | null;
   /** Starts a new post (the empty frames under Today). */
   onCreate?: () => void;
+  /** Watch one of the campaign's top posts. */
+  onWatch?: (p: V2Post) => void;
+  /** Start a post from a brief. */
+  onBrief?: (b: Brief) => void;
+  onAllBriefs?: () => void;
 }
 
-function Num({ value, label, tone }: { value: string | number; label: string; tone?: 'amber' }) {
-  return (
-    <View style={{ flex: 1, minWidth: 0 }}>
-      <Text style={[num.lg, tone === 'amber' ? { color: color.amber } : null]}>{value}</Text>
-      <Text numberOfLines={1} style={text.meta}>{label}</Text>
-    </View>
-  );
-}
-
-function PostRow({ p, last, onPress, onDiscard }: { p: V2Post; last: boolean; onPress: () => void; onDiscard?: () => void }) {
-  const frame = usePostFrame(p);
-  return (
-    <Row last={last} chevron={!onDiscard} onPress={onPress}>
-      <Thumb w={40} radius={8} post={{ frame, title: p.title, format: p.format }} />
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text numberOfLines={1} style={text.row}>{p.title}</Text>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
-          <Chip small tone={stateTone[p.state]} label={p.state === 'Recording' ? 'Draft' : p.state === 'Waiting' ? 'In review' : p.state} />
-        </View>
-      </View>
-      {onDiscard ? (
-        <Press accessibilityRole="button" accessibilityLabel={`Discard ${p.title}`} onPress={onDiscard} hitSlop={6} style={{ width: 40, height: 40, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: color.grey1 }}>
-          <Icon name="delete" size={20} color={color.grey4} />
-        </Press>
-      ) : null}
-    </Row>
-  );
-}
-
-export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarnings, photo = null, onProfile, todos, perDay = DEFAULT_PER_DAY, perDayMax, postDays = null, postCents = null, startDate = null, onCreate }: HomeScreenProps) {
+export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarnings, photo = null, onProfile, todos, perDay = DEFAULT_PER_DAY, perDayMax, postDays = null, postCents = null, startDate = null, onCreate, onWatch, onBrief, onAllBriefs }: HomeScreenProps) {
   const { openNotifications, unreadNotifications, creatorFilter } = useCompany();
   const posts = useV2Data((s) => s.posts);
   const loaded = useV2Data((s) => s.loaded);
@@ -94,10 +75,6 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
   const mine = useMemo(() => posts.filter((p) => p.creatorId === meId && inCreatorFilter(creatorFilter, p.companyId)), [posts, meId, creatorFilter]);
   // Unfinished posts stay up top until they are sent or discarded, whatever week they started.
   const drafts = useMemo(() => mine.filter((p) => p.state === 'Recording').sort((a, b) => b.date.getTime() - a.date.getTime()), [mine]);
-  const [draftPage, setDraftPage] = useState(0);
-  const draftPages = Math.max(1, Math.ceil(drafts.length / DRAFTS));
-  const draftAt = Math.min(draftPage, draftPages - 1);
-  const shownDrafts = drafts.slice(draftAt * DRAFTS, draftAt * DRAFTS + DRAFTS);
   // Today's posts are all in: the done screen, once a day for each campaign.
   const todayCell = useMemo(() => weekProgress(mine, { perDay, days: postDays, start: startDate }).today, [mine, perDay, postDays, startDate]);
   // A day the campaign does not post on has nothing to finish.
@@ -136,8 +113,11 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
   // A campaign just joined has no posts: no row of zeros, only what is left to do, then the way to a first post.
   const fresh = mine.length === 0;
   const ready = useCampaignAttention((s) => s.setup[creatorFilter]?.complete === true);
-  const posted = mine.filter((p) => p.state === 'Posted').length;
-  const waiting = mine.filter((p) => p.state === 'Waiting').length;
+  // What to make next: the campaign's most viewed posts this week, anyone's, and its briefs.
+  const campaign = useMemo(() => posts.filter((p) => inCreatorFilter(creatorFilter, p.companyId)), [posts, creatorFilter]);
+  const top = useMemo(() => topPosts(campaign), [campaign]);
+  const library = useLibStore((s) => s.briefs);
+  const picks = useMemo(() => briefPicks(library, campaign, meId), [library, campaign, meId]);
   const failed = loaded && !!error && posts.length === 0;
 
   const refetch = useCallback(async () => {
@@ -177,67 +157,43 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
     setRetrying(false);
   };
 
+  const earned =
+    earnedCents !== null && earnedCents > 0 ? (
+      <Press accessibilityRole="button" accessibilityLabel={`${money(earnedCents)} earned this month. Open earnings`} onPress={onEarnings} disabled={!onEarnings} hitSlop={6}>
+        <Chip tone="green" icon="payments" label={`${money(earnedCents)} this month`} />
+      </Press>
+    ) : null;
+  // The two cards share the room the screen has: frames grow on a tall phone and shrink on a short one, so nothing scrolls.
+  const [room, setRoom] = useState(0);
+  const spare = room - WEEK_CHROME - INSPO_CHROME - space.cardGap;
+  const todayH = room ? Math.round(Math.max(96, Math.min(168, spare * 0.44))) : undefined;
+  const inspoH = room && todayH ? Math.round(Math.max(96, spare - todayH)) : undefined;
+  const weekCard = <WeekGoal tileH={todayH} posts={mine} drafts={drafts} perDay={perDay} perDayMax={perDayMax} postDays={postDays} postCents={postCents} start={startDate} onPost={onPost} onDiscard={onDiscard ? setDiscard : undefined} onCreate={onCreate} right={earned} />;
+
   return (
-    // The list scrolls under the floating tab bar, so the inset rides on the content.
     <Screen>
       <CreatorBar photo={photo} unread={unreadNotifications} onProfile={onProfile} onBell={openNotifications} />
+      {/* Everything fits the screen; the scroll view is only there for pull to refresh. */}
       <ScrollView
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingHorizontal: space.screen, paddingBottom: barInset }}
+        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: space.screen, paddingBottom: barInset }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={color.grey4} />}
       >
-        {/* The row keeps its height while the figure loads, so nothing below it moves. */}
-        <View style={{ flexDirection: 'row', minHeight: fresh ? 0 : 26, marginBottom: fresh ? 0 : 12 }}>
-          {earnedCents !== null && earnedCents > 0 ? (
-            <Press accessibilityRole="button" accessibilityLabel={`${money(earnedCents)} earned this month. Open earnings`} onPress={onEarnings} disabled={!onEarnings}>
-              <Chip tone="green" icon="payments" label={`${money(earnedCents)} this month`} />
-            </Press>
-          ) : null}
-        </View>
         {todos}
         {!loaded ? (
           <>
-            <Skeleton h={92} />
-            <Skeleton h={76} />
-            <Skeleton h={76} />
+            <Skeleton h={300} />
+            <Skeleton h={200} />
           </>
         ) : failed ? (
           <LoadError title="Could not load your posts" onRetry={() => void onRetry()} retrying={retrying} />
-        ) : fresh ? (
-          // A first week: the days and today's empty frames, no figures yet.
-          ready ? <WeekGoal posts={mine} perDay={perDay} perDayMax={perDayMax} postDays={postDays} postCents={postCents} start={startDate} onPost={onPost} onCreate={onCreate} /> : null
         ) : (
-          <Animated.View entering={FadeIn.duration(220)}>
-            <WeekGoal posts={mine} perDay={perDay} perDayMax={perDayMax} postDays={postDays} postCents={postCents} start={startDate} onPost={onPost} onCreate={onCreate} />
-            <Card style={{ flexDirection: 'row', gap: 12, marginTop: 12 }}>
-              <Num value={posted} label="posted" />
-              <Num value={fmt(mine.reduce((n, p) => n + p.views, 0))} label="views" />
-              <Num value={waiting} label="in review" tone="amber" />
-            </Card>
-            {drafts.length ? (
-              <>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <SectionTitle style={{ flex: 1 }}>Drafts</SectionTitle>
-                  {draftPages > 1 ? (
-                    <View style={{ flexDirection: 'row', gap: 8, paddingTop: 4 }}>
-                      <Press accessibilityRole="button" accessibilityLabel="Drafts before" disabled={draftAt === 0} onPress={() => setDraftPage(draftAt - 1)} hitSlop={8} style={{ width: 28, height: 28, borderRadius: 999, backgroundColor: color.card, alignItems: 'center', justifyContent: 'center', opacity: draftAt === 0 ? 0.3 : 1 }}>
-                        <Icon name="chevron_left" size={20} color={color.ink} />
-                      </Press>
-                      <Press accessibilityRole="button" accessibilityLabel="More drafts" disabled={draftAt === draftPages - 1} onPress={() => setDraftPage(draftAt + 1)} hitSlop={8} style={{ width: 28, height: 28, borderRadius: 999, backgroundColor: color.card, alignItems: 'center', justifyContent: 'center', opacity: draftAt === draftPages - 1 ? 0.3 : 1 }}>
-                        <Icon name="chevron_right" size={20} color={color.ink} />
-                      </Press>
-                    </View>
-                  ) : null}
-                </View>
-                <Card pad={0} style={{ paddingVertical: 4, paddingHorizontal: 16 }}>
-                  {shownDrafts.map((p, i) => (
-                    <PostRow key={p.id} p={p} last={i === shownDrafts.length - 1} onPress={() => onPost(p)} onDiscard={onDiscard ? () => setDiscard(p) : undefined} />
-                  ))}
-                </Card>
-              </>
-            ) : null}
+          <Animated.View entering={FadeIn.duration(220)} onLayout={(e) => setRoom(e.nativeEvent.layout.height)} style={{ flex: 1, gap: space.cardGap }}>
+            {/* A campaign just joined shows its week once its setup is done. */}
+            {!fresh || ready ? weekCard : null}
+            <Inspiration tileH={inspoH} top={top} briefs={picks} onPost={(p) => (onWatch ?? onPost)(p)} onBrief={(b) => onBrief?.(b)} onAllBriefs={onAllBriefs} />
           </Animated.View>
         )}
       </ScrollView>

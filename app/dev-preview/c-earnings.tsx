@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { EarningsScreen } from '../../components/creator/v2/EarningsScreen';
 import type { PayoutSummary } from '../../lib/payouts-api';
@@ -16,8 +16,11 @@ const SUMMARY: PayoutSummary = {
 
 export default function Preview() {
   const router = useRouter();
+  // ?new=1: a creator with no posts and no bank. ?bank=0: posts, no bank.
+  const { new: fresh, bank } = useLocalSearchParams<{ new?: string; bank?: string }>();
   const all = useV2Data((s) => s.posts);
-  const posts = useMemo(() => all.filter((p) => p.creatorId === 'fab'), [all]);
+  const posts = useMemo(() => (fresh === '1' ? [] : all.filter((p) => p.creatorId === 'fab')), [all, fresh]);
   const loaded = useV2Data((s) => s.loaded);
-  return <EarningsScreen posts={posts} loaded={loaded} summary={SUMMARY} onPost={() => undefined} onPayouts={() => router.back()} />;
+  const summary: PayoutSummary = fresh === '1' ? { wallet: { available_cents: 0, pending_cents: 0, payout_ready: false } as PayoutSummary['wallet'], payouts: [], paidCents: 0 } : bank === '0' ? { ...SUMMARY, wallet: { ...SUMMARY.wallet, payout_ready: false } } : SUMMARY;
+  return <EarningsScreen posts={posts} loaded={loaded} summary={summary} onPost={() => undefined} onPayouts={() => router.back()} onBank={() => undefined} onCashOut={() => new Promise((r) => setTimeout(() => r(summary.wallet.available_cents), 900))} />;
 }

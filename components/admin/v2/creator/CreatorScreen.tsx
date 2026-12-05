@@ -1,14 +1,17 @@
-// Creator profile: a pinned header (avatar beside the three figures, name and
-// handle under it) and three tabs. Posts is a profile grid of everything they
-// made, views on each tile. Analytics is the company Analytics pane narrowed
-// to this creator. Activity is week by week, a ring a day against the posts a
-// day the campaign asks for.
+// One creator, as a manager opens them. It opens on Profile: the profile the
+// creator made, as they see it themselves. The other tabs are their work for
+// this company under a small header (avatar beside the three figures, name and
+// handle under it). Posts is a grid of everything they made, views on each
+// tile. Analytics is the company Analytics pane narrowed to this creator.
+// Activity is week by week, a ring a day against the posts a day the campaign
+// asks for.
 import { useMemo, useState, type ReactElement } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View, type RefreshControlProps } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { AnalyticsDay } from '../../../../lib/analytics-api';
 import { DEFAULT_TERMS, type MarketCreator } from '../../../../lib/marketplace';
+import type { CreatorExtras } from '../../../../lib/marketplace-api';
 import { isSent } from '../../../../lib/post-progress';
 import { dayKey, fmt, today } from '../../../../lib/v2-format';
 import { creatorById, platformStats, useV2Data, type V2Post } from '../../../../lib/v2-posts';
@@ -18,17 +21,17 @@ import { AnalyticsPane } from '../analytics/AnalyticsPane';
 import { LoadError, StateCard } from '../posts/LoadError';
 import { useV2Failed } from '../posts/useV2Refresh';
 import { useSalesView } from '../useSalesView';
-import { CreatorAbout } from './CreatorAbout';
+import { CreatorProfile } from './CreatorProfile';
 import { CreatorActivity } from './CreatorActivity';
 import { PostGrid } from './PostGrid';
 
-type Page = 'posts' | 'analytics' | 'activity' | 'about';
+type Page = 'profile' | 'posts' | 'analytics' | 'activity';
 const PAGES: { key: Page; label: string }[] = [
   { key: 'posts', label: 'Posts' },
   { key: 'analytics', label: 'Analytics' },
   { key: 'activity', label: 'Activity' },
 ];
-const ABOUT: { key: Page; label: string } = { key: 'about', label: 'About' };
+const PROFILE: { key: Page; label: string } = { key: 'profile', label: 'Profile' };
 
 type Sort = 'new' | 'old' | 'views';
 const SORTS: readonly { key: Sort; label: string }[] = [
@@ -48,10 +51,14 @@ export interface CreatorScreenProps {
   onPost: (p: V2Post) => void;
   /** Posts a day the campaign asks for; the campaign default when not given. */
   postsPerDay?: number;
-  /** Their resume as the company sees it: adds the About tab. undefined while it loads, null when there is none. */
+  /** The Profile tab is on, and the screen opens on it (the company side). */
+  profile?: boolean;
+  /** The profile they made, as the company sees it. undefined while it loads, null when there is none. */
   resume?: MarketCreator | null;
-  /** The About tab is on (the company side). */
-  about?: boolean;
+  /** Their other accounts and their campaigns. undefined while it loads, null when the server could not say. */
+  extras?: CreatorExtras | null;
+  /** Their photo, for a creator the company's posts do not know yet. */
+  photo?: string | null;
   /** Pull to refresh. */
   refreshing?: boolean;
   onRefresh?: () => void;
@@ -98,7 +105,7 @@ function creatorDays(posts: V2Post[]): AnalyticsDay[] {
 
 const NO_MONEY = { sales: false };
 
-export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPost, postsPerDay = DEFAULT_TERMS.posts_per_day_min, resume, about = false, refreshing = false, onRefresh, onRetry }: CreatorScreenProps) {
+export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPost, postsPerDay = DEFAULT_TERMS.posts_per_day_min, profile = false, resume, extras, photo = null, refreshing = false, onRefresh, onRetry }: CreatorScreenProps) {
   const insets = useSafeAreaInsets();
   const posts = useV2Data((s) => s.posts);
   const creators = useV2Data((s) => s.creators);
@@ -109,7 +116,7 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
   const { spend } = useSalesView();
   const money = useMemo(() => ({ sales: false, spend }), [spend]);
   const refresh: ReactElement<RefreshControlProps> | undefined = onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.grey4} colors={[color.blue]} /> : undefined;
-  const [page, setPage] = useState<Page>('posts');
+  const [page, setPage] = useState<Page>(profile ? 'profile' : 'posts');
   const [sort, setSort] = useState<Sort>('new');
   const [sorting, setSorting] = useState(false);
 
@@ -121,7 +128,10 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
     if (sort === 'views') return mine.slice().sort((a, b) => b.views - a.views);
     return sort === 'old' ? mine.slice().reverse() : mine;
   }, [mine, sort]);
-  const tabKeys = (about ? [...PAGES, ABOUT] : PAGES).map((t) => t.key);
+  const tabs = profile ? [PROFILE, ...PAGES] : PAGES;
+  const tabKeys = tabs.map((t) => t.key);
+  // Someone still setting up has made nothing here: they are known by the profile they filled in.
+  const who = c?.name ?? resume?.full_name?.trim() ?? null;
   const campaignDays = useV2Data((st) => st.postDays);
   const live = useMemo(() => mine.filter((p) => p.state === 'Posted'), [mine]);
   // Progress counts a post from the day it was sent, in review or live (the same count as Posts > Progress).
@@ -168,7 +178,7 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
     </View>
   ) : null;
 
-  if (failed || (!tabRoot && loaded && !loading && !c)) {
+  if (failed || (!tabRoot && loaded && !loading && !c && !resume && (!profile || resume === null))) {
     return (
       <Screen back={!tabRoot} tabRoot={tabRoot} right={c ? right : undefined}>
         {header}
@@ -186,7 +196,7 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
     );
   }
 
-  if (!loaded || (loading && !c && !tabRoot)) {
+  if (!loaded || (!c && !tabRoot && (loading || (profile && resume === undefined)))) {
     return (
       <Screen back={!tabRoot} tabRoot={tabRoot} right={right}>
         {header}
@@ -204,30 +214,32 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
       {header}
       {/* One swipe area for the whole page: a sideways swipe anywhere moves to the next or previous tab. */}
       <SwipeTabs keys={tabKeys} value={page} onChange={setPage} style={{ flex: 1 }}>
-        <View style={{ paddingHorizontal: 20, paddingTop: 2 }}>
-          <View style={styles.who}>
-            <Avatar name={c?.name} photo={c?.photo} tone={c?.tone ?? 'grey'} size={64} ring={false} />
-            <View style={styles.figures}>
-              <Figure v={live.length} label="posts" />
-              <Figure v={fmt(views)} label="views" />
-              <Figure v={fmt(likes)} label="likes" />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingTop: 2, marginBottom: 12 }}>
+          <UnderlineTabs items={tabs} value={page} onChange={setPage} style={{ flex: 1 }} />
+          {page === 'posts' ? <FilterButton size={38} active={sort === 'new' ? 0 : 1} onPress={() => setSorting(true)} /> : null}
+        </View>
+        {page === 'profile' ? null : (
+          <View style={{ paddingHorizontal: 20 }}>
+            <View style={styles.who}>
+              <Avatar name={who ?? undefined} photo={c?.photo ?? photo} tone={c?.tone ?? 'grey'} size={64} ring={false} />
+              <View style={styles.figures}>
+                <Figure v={live.length} label="posts" />
+                <Figure v={fmt(views)} label="views" />
+                <Figure v={fmt(likes)} label="likes" />
+              </View>
+            </View>
+            <View style={styles.names}>
+              <Text numberOfLines={1} style={styles.name}>
+                {who ?? 'Creator'}
+              </Text>
+              {c?.handle ? (
+                <Text numberOfLines={1} style={styles.handle}>
+                  {c.handle}
+                </Text>
+              ) : null}
             </View>
           </View>
-          <View style={styles.names}>
-            <Text numberOfLines={1} style={styles.name}>
-              {c?.name ?? 'Creator'}
-            </Text>
-            {c?.handle ? (
-              <Text numberOfLines={1} style={styles.handle}>
-                {c.handle}
-              </Text>
-            ) : null}
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }}>
-            <UnderlineTabs items={about ? [...PAGES, ABOUT] : PAGES} value={page} onChange={setPage} style={{ flex: 1 }} />
-            {page === 'posts' ? <FilterButton size={38} active={sort === 'new' ? 0 : 1} onPress={() => setSorting(true)} /> : null}
-          </View>
-        </View>
+        )}
         <View style={{ flex: 1 }}>
           {page === 'analytics' ? (
             <AnalyticsPane
@@ -242,8 +254,8 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
               bottomInset={bottom}
               refreshControl={refresh}
             />
-          ) : page === 'about' ? (
-            <CreatorAbout resume={resume} bottomInset={bottom} refreshControl={refresh} />
+          ) : page === 'profile' ? (
+            <CreatorProfile name={resume?.full_name?.trim() || who || 'Creator'} photo={c?.photo ?? photo} resume={resume} extras={extras} posts={mine.length} views={views} onPosts={() => setPage('posts')} bottomInset={bottom} />
           ) : page === 'activity' ? (
             <CreatorActivity posts={sent} perDay={Math.max(1, c?.perDay ?? postsPerDay)} postDays={c?.postDays ?? campaignDays} now={now} onPost={onPost} bottomInset={bottom} refreshControl={refresh} />
           ) : (

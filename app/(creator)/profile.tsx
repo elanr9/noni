@@ -19,7 +19,7 @@ import { useV2Data } from '../../lib/v2-posts';
 export default function CreatorProfile() {
   const router = useRouter();
   const { profile, refreshProfile } = useAuth();
-  const { creatorCompanies, enterCompany } = useCompany();
+  const { creatorCompanies, enterCompany, setCreatorFilter } = useCompany();
   const meId = profile?.id ?? null;
   const companyId = profile?.active_company_id ?? null;
 
@@ -107,14 +107,14 @@ export default function CreatorProfile() {
   };
 
   const mine = useMemo(() => (meId ? posts.filter((p) => p.creatorId === meId) : []), [posts, meId]);
-  // Experience: every campaign they are in or left with a post live, most posts first.
+  // Campaigns: every one they are in now, then the ones they left. Applied, declined and withdrawn are not campaigns they were on.
   const experience = useMemo<ProfileExperience[]>(() => {
     const viewsIn = new Map<string, number>();
     for (const p of mine) if (p.companyId && p.state === 'Posted') viewsIn.set(p.companyId, (viewsIn.get(p.companyId) ?? 0) + p.views);
     return campaigns
-      .filter((c) => (c.kind === 'active' || (c.kind === 'past' && c.application_status === 'left')) && c.posted > 0)
-      .map((c) => ({ id: c.company_id, name: c.company_name, logoPath: c.logo_path, posts: c.posted, views: viewsIn.get(c.company_id) ?? null }))
-      .sort((a, b) => b.posts - a.posts);
+      .filter((c) => c.kind === 'active' || (c.kind === 'past' && c.application_status === 'left'))
+      .map((c) => ({ id: c.company_id, name: c.company_name, logoPath: c.logo_path, posts: c.posted, views: viewsIn.get(c.company_id) ?? null, active: c.kind === 'active', opens: c.kind === 'active' || !!c.listing_id }))
+      .sort((a, b) => Number(b.active) - Number(a.active) || b.posts - a.posts);
   }, [campaigns, mine]);
   const failed = !!companyId && loaded && !!error && posts.length === 0;
 
@@ -143,6 +143,16 @@ export default function CreatorProfile() {
       onRetry={() => void onRefresh()}
       companies={creatorCompanies.map((c) => ({ id: c.companyId, name: c.name, logoPath: c.logoPath }))}
       experience={experience}
+      onCampaign={(e) => {
+        const c = campaigns.find((x) => x.company_id === e.id);
+        if (!c) return;
+        tap();
+        // A campaign they are in opens on its Home, picked in the bar; one they left opens its page.
+        if (e.active) {
+          setCreatorFilter(e.id);
+          router.navigate('/(creator)/(tabs)');
+        } else if (c.listing_id) router.push({ pathname: '/(creator)/market/[id]', params: { id: c.listing_id } });
+      }}
       onPost={(p) => {
         const href = postTapHref(p);
         if (!href) return;

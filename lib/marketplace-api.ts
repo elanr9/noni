@@ -198,8 +198,8 @@ export async function loadApplicantLane(companyId: string): Promise<{ applicants
 export type CreatorExtras = {
   linkedin: string | null;
   x: string | null;
-  /** Campaigns they have posts live in, most posts first. */
-  experience: { id: string; name: string; logo_path: string | null; posts: number; views: number }[];
+  /** Every campaign they are in now or were in (migration 230): the ones they are in now first, then most posts. */
+  experience: { id: string; name: string; logo_path: string | null; posts: number; views: number; active: boolean }[];
 };
 
 /** Resolves null when the server cannot say: the profile shows without those parts. */

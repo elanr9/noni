@@ -5,7 +5,6 @@
 // asked again here. Every change saves itself a moment after it is made.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Text, View, type TextStyle, type ViewStyle } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
 
 import {
   COUNTRIES,
@@ -23,8 +22,9 @@ import {
   type Gender,
   type PortfolioLink,
 } from '../../lib/marketplace';
-import { isVideoLink } from '../../lib/video-thumb';
+import { cleanVideoLink, isVideoLink, resolveVideoLink } from '../../lib/video-thumb';
 import { color, radius, shadow } from '../../theme/v2';
+import { VideoLinkField } from '../creator/v2/profile/VideoLinkField';
 import { VideoTile } from '../creator/v2/profile/VideoTile';
 import { CHOICE, CHOICE_ON, Field, FlowScreen, PickRow, PickerField, ROW, ROW_TEXT, StateSheet, Tick, splitHometown } from '../creator/v2/flow/kit';
 import { SocialMark as SharedSocialMark } from '../shared/SocialMark';
@@ -290,13 +290,13 @@ export function ResumeEditor({ resume, onSave, onBack, startTab, name, photo, ph
   };
 
   /** Adds the link in the field. Answers false, with the reason shown, when it cannot. */
-  const addVideo = (raw: string): boolean => {
-    const url = raw.trim();
-    if (!isVideoLink(url)) {
-      setError('Paste a full link');
+  const addVideo = async (raw: string): Promise<boolean> => {
+    const url = await resolveVideoLink(raw);
+    if (!url) {
+      setError(raw.trim() ? 'That is not a video link' : 'Copy a video link first');
       return false;
     }
-    if (d.videos.includes(url)) {
+    if (d.videos.some((v) => cleanVideoLink(v) === url)) {
       setError('Already added');
       return false;
     }
@@ -308,29 +308,15 @@ export function ResumeEditor({ resume, onSave, onBack, startTab, name, photo, ph
     return true;
   };
 
-  /** An empty card takes the link they just copied. With no link copied it opens a field to paste one into. */
-  const fillSlot = async () => {
-    setError(null);
-    let copied = '';
-    try {
-      copied = (await Clipboard.getStringAsync()).trim();
-    } catch {
-      copied = '';
-    }
-    if (isVideoLink(copied) && !d.videos.includes(copied) && addVideo(copied)) return;
+  /** An empty card opens the sheet: Paste brings the copied link over, and nothing reads the clipboard before that. */
+  const fillSlot = () => {
     setError(null);
     setPaste('');
     setLinkOpen(true);
   };
 
-  const onPaste = (v: string) => {
-    setError(null);
-    // A whole link arriving at once is a paste: it goes straight in.
-    if (v.length - paste.length > 8 && isVideoLink(v.trim()) && addVideo(v)) return;
-    setPaste(v);
-  };
-
-  const steps = STEPS.filter((s) => (s === 'photo' ? !!onPhoto : true));
+  // Someone who said they are brand new is never asked for their best videos.
+  const steps = STEPS.filter((s) => (s === 'photo' ? !!onPhoto : s === 'videos' ? resume?.experience !== 'new' || startTab === 'videos' : true));
   const at = Math.max(0, steps.indexOf(step));
   const last = at === steps.length - 1;
 
@@ -492,11 +478,11 @@ export function ResumeEditor({ resume, onSave, onBack, startTab, name, photo, ph
                           </>
                         ) : (
                           // A card behind keeps its plus in the part that shows.
-                          <Press accessibilityRole="button" accessibilityLabel="Add a video" onPress={() => void fillSlot()} style={{ flex: 1, borderRadius: 18, backgroundColor: next ? color.blueTint : color.grey1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingRight: i === 1 ? CARD_W - FAN : 0, paddingLeft: i === 2 ? CARD_W - FAN : 0 }}>
+                          <Press accessibilityRole="button" accessibilityLabel="Add a video" onPress={fillSlot} style={{ flex: 1, borderRadius: 18, backgroundColor: next ? color.blueTint : color.grey1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingRight: i === 1 ? CARD_W - FAN : 0, paddingLeft: i === 2 ? CARD_W - FAN : 0 }}>
                             <View style={{ width: i === 0 ? 52 : 44, height: i === 0 ? 52 : 44, borderRadius: radius.pill, backgroundColor: next ? color.blue : color.grey2, alignItems: 'center', justifyContent: 'center' }}>
                               <Icon name="add" size={30} weight={700} color={color.white} />
                             </View>
-                            {next && i === 0 ? <Text style={{ fontSize: 16, fontWeight: '700', letterSpacing: -0.2, color: color.blueDeep }}>Paste link</Text> : null}
+                            {next && i === 0 ? <Text style={{ fontSize: 16, fontWeight: '700', letterSpacing: -0.2, color: color.blueDeep }}>Add video</Text> : null}
                           </Press>
                         )}
                       </View>
@@ -507,8 +493,16 @@ export function ResumeEditor({ resume, onSave, onBack, startTab, name, photo, ph
             ) : null}
 
       </FlowScreen>
-      <Sheet open={linkOpen} onClose={() => setLinkOpen(false)} title="Add a video" footer={<Button label="Add" disabled={!paste.trim()} onPress={() => void addVideo(paste)} />}>
-        <Field value={paste} onChange={onPaste} placeholder="Paste a TikTok or Instagram link" accessibilityLabel="Video link" autoFocus={linkOpen} autoCapitalize="none" autoCorrect={false} keyboardType="url" returnKeyType="done" onSubmitEditing={() => (paste.trim() ? void addVideo(paste) : undefined)} />
+      <Sheet open={linkOpen} onClose={() => setLinkOpen(false)} title="Add video" footer={paste.trim() ? <Button label="Add" onPress={() => void addVideo(paste)} /> : null}>
+        <VideoLinkField
+          value={paste}
+          onChange={(v) => {
+            setError(null);
+            setPaste(v);
+          }}
+          onPaste={(text) => void addVideo(text)}
+          onSubmit={() => (paste.trim() ? void addVideo(paste) : undefined)}
+        />
         {error ? <Text accessibilityRole="alert" style={{ marginTop: 10, fontSize: 15, fontWeight: '600', color: color.pink }}>{error}</Text> : null}
       </Sheet>
       <StateSheet open={statesOpen} onClose={() => setStatesOpen(false)} value={d.state} onPick={(st) => pickState(st.name)} />

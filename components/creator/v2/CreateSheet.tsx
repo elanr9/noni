@@ -1,14 +1,16 @@
-// The Create tab's sheet (V2Library.jsx CreateSheetScreen): four rows float
-// above the tab bar; the scrim fades and the rows slide up on the sheet curve.
+// The Create tab's sheet: one card floats above the tab bar with a row of
+// three icons. The scrim fades and the card slides up on the sheet curve.
+// Start from scratch opens the camera, where photos make a slideshow, so a
+// slideshow is not a choice of its own.
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { color, motion, radius, shadow, text, tone as tones, type Tone } from '../../../theme/v2';
+import { color, motion, radius, shadow, tone as tones, type Tone } from '../../../theme/v2';
 import { Icon, Press, tabBarHeight, type IconName } from '../../v2';
 
-export type CreateChoice = 'library' | 'record' | 'slides' | 'briefs';
+export type CreateChoice = 'library' | 'record' | 'briefs';
 
 export interface CreateSheetProps {
   onPick: (choice: CreateChoice) => void;
@@ -18,10 +20,9 @@ export interface CreateSheetProps {
 }
 
 const ROWS: { key: CreateChoice; icon: IconName; tone: Tone; label: string }[] = [
-  { key: 'library', icon: 'photo_library', tone: 'purple', label: 'Upload a video' },
-  { key: 'record', icon: 'videocam', tone: 'blue', label: 'Record' },
-  { key: 'slides', icon: 'image', tone: 'pink', label: 'Slideshow' },
-  { key: 'briefs', icon: 'bookmark', tone: 'green', label: 'Briefs' },
+  { key: 'library', icon: 'photo_library', tone: 'purple', label: 'Upload video' },
+  { key: 'record', icon: 'add', tone: 'blue', label: 'Start from scratch' },
+  { key: 'briefs', icon: 'bookmark', tone: 'green', label: 'View briefs' },
 ];
 
 export function CreateSheet({ onPick, onClose, top }: CreateSheetProps) {
@@ -54,19 +55,29 @@ export function CreateSheet({ onPick, onClose, top }: CreateSheetProps) {
       </Animated.View>
       <Animated.View onLayout={(e) => setH(e.nativeEvent.layout.height)} style={[{ position: 'absolute', left: 12, right: 12, bottom: tabBarHeight(insets.bottom) + 12, gap: 10 }, sheet]}>
         {top}
-        {ROWS.map((r) => {
-          const tn = tones[r.tone];
-          return (
-            <Press key={r.key} accessibilityRole="button" accessibilityLabel={r.label} onPress={() => leave(() => onPick(r.key))} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, backgroundColor: color.card, borderRadius: radius.card, ...shadow.card }}>
-              <View style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: tn.tint, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name={r.icon} size={26} color={tn.fg} />
-              </View>
-              <Text style={[text.row, { flex: 1, minWidth: 0 }]}>{r.label}</Text>
-              <Icon name="chevron_right" size={22} color={color.grey3} />
-            </Press>
-          );
-        })}
+        <View style={styles.card}>
+          {ROWS.map((r) => {
+            const tn = tones[r.tone];
+            return (
+              <Press key={r.key} accessibilityRole="button" accessibilityLabel={r.label} onPress={() => leave(() => onPick(r.key))} style={styles.choice}>
+                <View style={[styles.icon, { backgroundColor: tn.tint }]}>
+                  <Icon name={r.icon} size={24} color={tn.fg} weight={r.icon === 'add' ? 700 : undefined} />
+                </View>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={styles.label}>
+                  {r.label}
+                </Text>
+              </Press>
+            );
+          })}
+        </View>
       </Animated.View>
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  card: { flexDirection: 'row', paddingVertical: 16, paddingHorizontal: 6, backgroundColor: color.card, borderRadius: radius.card, ...shadow.card },
+  choice: { flex: 1, minWidth: 0, alignItems: 'center', gap: 8 },
+  icon: { width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  label: { maxWidth: '100%', fontSize: 13, lineHeight: 17, fontWeight: '600', color: color.ink, textAlign: 'center' },
+});

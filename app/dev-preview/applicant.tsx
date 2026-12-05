@@ -5,8 +5,8 @@ import { toast } from '../../components/v2/Toast';
 import { PREVIEW_CREATORS } from '../../lib/marketplace-preview';
 
 const EXPERIENCE = [
-  { id: 'fieldvision', name: 'FieldVision', logo_path: null, posts: 24, views: 612000 },
-  { id: 'lumen-00', name: 'Lumen', logo_path: null, posts: 7, views: 230000 },
+  { id: 'fieldvision', name: 'FieldVision', logo_path: null, posts: 24, views: 612000, active: true },
+  { id: 'lumen-00', name: 'Lumen', logo_path: null, posts: 7, views: 230000, active: false },
 ];
 
 /** Dev only: one creator's application. ?id=c1 picks the creator, ?v=new is a creator with nothing live and one account, ?v=bare has only a name. */

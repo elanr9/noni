@@ -26,6 +26,7 @@ import {
   type RecordDraft,
   type RecordMode,
 } from '../../components/creator/v2/record/model';
+import { loadSlidesDraft, saveSlidesDraft } from '../../components/creator/v2/slides/model';
 import { Icon } from '../../components/v2/Icon';
 import { Press } from '../../components/v2/Press';
 import { toast } from '../../components/v2/Toast';
@@ -41,7 +42,7 @@ import { onVideo, saveProjectNow, useStudioStore } from '../../lib/studio-store'
 import { supabase } from '../../lib/supabase';
 import { captionHints, writePostCaption } from '../../lib/post-caption';
 import { draftClipPath, submitProject, uploadClip } from '../../lib/submissions';
-import type { StText } from '../../lib/brief-library';
+import { uid, type StText } from '../../lib/brief-library';
 import type { Assignment } from '../../lib/tasks';
 import { color } from '../../theme/v2';
 
@@ -304,6 +305,18 @@ export default function CaptureRoute() {
       companyId={companyId}
       onSent={() => router.dismissTo('/(creator)/(tabs)')}
       onClip={onClip}
+      // From scratch only: photos from the camera roll become a slideshow.
+      onPhotos={
+        !brief && !adding
+          ? (photos) => {
+              // The slideshow editor opens on these photos, in the order tapped, after any it was already holding.
+              void loadSlidesDraft('free').then(async (cur) => {
+                await saveSlidesDraft('free', [...(cur ?? []), ...photos.map((photo) => ({ id: uid(), photo, text: '', doc: null, crop: null }))]);
+                router.replace({ pathname: '/(creator)/slides/[id]', params: { id: 'new' } });
+              });
+            }
+          : undefined
+      }
     />
   );
 }

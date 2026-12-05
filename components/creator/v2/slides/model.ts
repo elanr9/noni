@@ -47,8 +47,8 @@ export async function loadSlidesDraft(briefId: string): Promise<Slide[] | null> 
   }
 }
 
-export function saveSlidesDraft(briefId: string, slides: Slide[]): void {
-  AsyncStorage.setItem(KEY(briefId), JSON.stringify(slides)).catch(() => undefined);
+export function saveSlidesDraft(briefId: string, slides: Slide[]): Promise<void> {
+  return AsyncStorage.setItem(KEY(briefId), JSON.stringify(slides)).catch(() => undefined);
 }
 
 export function clearSlidesDraft(briefId: string): void {

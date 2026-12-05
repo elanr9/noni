@@ -53,6 +53,7 @@ export default function Preview() {
       mode="free"
       brief={null}
       draftKey="dev-preview"
+      onPhotos={() => toast.show('Photos')}
       onClose={() => toast.show('Close')}
       onNext={() => toast.show('Next')}
       onSubmit={async () => undefined}

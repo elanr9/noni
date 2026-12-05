@@ -5,10 +5,11 @@ import { CreatorScreen } from '../../../components/admin/v2/creator/CreatorScree
 import { useV2Refresh } from '../../../components/admin/v2/posts/useV2Refresh';
 import { useAuth } from '../../../lib/auth';
 import type { MarketCreator } from '../../../lib/marketplace';
-import { loadCreatorForCompany } from '../../../lib/marketplace-api';
+import { creatorAvatars } from '../../../lib/admin-review-queue';
+import { loadCreatorExtras, loadCreatorForCompany, type CreatorExtras } from '../../../lib/marketplace-api';
 import { creatorById, useV2Data } from '../../../lib/v2-posts';
 
-/** Creator profile: figures, the posts grid, analytics, weekly activity, their resume, Message. */
+/** One creator: the profile they made first, then their posts grid, analytics and weekly activity, and Message. */
 export default function AdminCreatorProfile() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { profile } = useAuth();
@@ -16,10 +17,13 @@ export default function AdminCreatorProfile() {
   const { refreshing, onRefresh, retry } = useV2Refresh(profile?.active_company_id);
   const companyId = profile?.active_company_id;
   const name = useV2Data((s) => creatorById(s.creators, id ?? '')?.name ?? null);
+  const known = useV2Data((s) => !!creatorById(s.creators, id ?? '')?.photo);
   const [resume, setResume] = useState<MarketCreator | null | undefined>(undefined);
   const [postsPerDay, setPostsPerDay] = useState<number | undefined>(undefined);
+  const [extras, setExtras] = useState<CreatorExtras | null | undefined>(undefined);
+  const [photo, setPhoto] = useState<string | null>(null);
 
-  // Their resume and the campaign's posts a day, for About and Activity.
+  // The profile they made and the campaign's posts a day, for Profile and Activity.
   useEffect(() => {
     if (!companyId || !id) return;
     let on = true;
@@ -37,11 +41,39 @@ export default function AdminCreatorProfile() {
     };
   }, [companyId, id, name]);
 
+  // Their other accounts and every campaign they are in or were in.
+  useEffect(() => {
+    if (!companyId || !id) return;
+    let on = true;
+    void loadCreatorExtras(id).then((e) => {
+      if (on) setExtras(e);
+    });
+    return () => {
+      on = false;
+    };
+  }, [companyId, id]);
+
+  // Someone still setting up has no posts here, so the posts do not carry their photo.
+  useEffect(() => {
+    if (!companyId || !id || known) return;
+    let on = true;
+    void creatorAvatars(companyId, [id])
+      .then((a) => {
+        if (on) setPhoto(a[id] ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      on = false;
+    };
+  }, [companyId, id, known]);
+
   return (
     <CreatorScreen
       id={id ?? ''}
-      about
+      profile
       resume={resume}
+      extras={extras}
+      photo={photo}
       postsPerDay={postsPerDay}
       refreshing={refreshing}
       onRefresh={onRefresh}

@@ -10,6 +10,7 @@ import { AgreementLock, AgreementUpdateCard } from '../../../components/creator/
 import { HomeScreen } from '../../../components/creator/v2/HomeScreen';
 import { useAgreementUpdates } from '../../../lib/agreement-updates';
 import { useAuth } from '../../../lib/auth';
+import { useLibStore } from '../../../lib/brief-library-api';
 import { useCompany } from '../../../lib/company-context';
 import { earnedThisMonth } from '../../../lib/creator-earnings';
 import { loadMyCampaigns } from '../../../lib/marketplace-api';
@@ -139,6 +140,11 @@ export default function CreatorHome() {
   useEffect(() => {
     if (companyId) void load(companyId);
   }, [companyId, load]);
+  // The campaign's briefs, for what to make next.
+  const loadBriefs = useLibStore((s) => s.load);
+  useEffect(() => {
+    if (companyId && !noCampaign) void loadBriefs(companyId);
+  }, [companyId, noCampaign, loadBriefs]);
 
   // The chip under the greeting: this month's wallet credits, every company or the one picked.
   const ids = creatorCompanies.map((c) => c.companyId).join(',');
@@ -215,6 +221,13 @@ export default function CreatorHome() {
         postCents={myPace?.postCents}
         startDate={myPace?.start}
         onCreate={() => router.push('/(creator)/create')}
+        onWatch={async (p) => {
+          if (!p.assignmentId) return;
+          if (p.companyId) await enterCompany(p.companyId);
+          router.push({ pathname: '/(creator)/shared-post/[id]', params: { id: p.assignmentId, inspo: '1' } });
+        }}
+        onBrief={(b) => router.push({ pathname: '/(creator)/open-brief/[id]', params: { id: b.id } })}
+        onAllBriefs={() => router.push('/(creator)/briefs')}
         onPost={async (p) => {
           const href = postTapHref(p);
           if (!href) return;

@@ -1,21 +1,39 @@
-// Earnings tab: the creator's own Analytics pane (V2Analytics.jsx scoped to
-// one creator) with payout figures in place of company money. Range pills,
-// the blue hero (views and paid out), the trend chart, Top posts, then the
-// payout card: allowed, pending, status, and the Payouts row.
+// Earnings tab, one screen that never scrolls. On top the wallet: the balance
+// that is theirs, with Cash out (or Connect bank while there is none). Under
+// it the creator's own views as a tool to learn from: range pills, views as
+// bars with a dot for each post that went live, what works best for them, and
+// the top posts of the span picked. Before a first live post the views run on
+// sample numbers under a Mock data label; the wallet is always real.
 import { useMemo, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 
 import type { AnalyticsDay } from '../../../lib/analytics-api';
-import { paidBetween, payoutSetupLabel, type PayoutSummary } from '../../../lib/payouts-api';
-import { dayKey, fmt, money, shortDate } from '../../../lib/v2-format';
+import { CashOutError, payoutSetupLabel, type PayoutSummary } from '../../../lib/payouts-api';
+import { addDays, dayKey, fmt, money, shortDate, sunday, today } from '../../../lib/v2-format';
+import { sampleAnalytics } from '../../../lib/v2-preview-data';
 import type { V2Post } from '../../../lib/v2-posts';
-import { color, editor, radius, text } from '../../../theme/v2';
-import { byViews, chartPoints, firstDate, periodFor, postsBetween, RANGES, scopedPosts, viewsBetween, viewsByDay, type Range } from '../../admin/v2/analytics/periods';
-import { TrendChart } from '../../admin/v2/analytics/TrendChart';
-import { LoadError } from './LoadError';
-import { PostFrame } from '../../admin/v2/posts/PostFrame';
+import { color, radius, shadow, space, tone as tones } from '../../../theme/v2';
+import { chartPoints, firstDate, gainedBetween, periodFor, postsBetween, scopedPosts, viewsBetween, viewsByDay, type ChartPoint, type Range } from '../../admin/v2/analytics/periods';
+import { Button, Chip, Icon, PillTabs, Press, Screen, Sheet, Skeleton, TabPane, tap } from '../../v2';
+import { toast } from '../../v2/Toast';
+import { DoneScreen } from './campaign/DoneScreen';
 import { CreatorBar } from './HomeHeader';
-import { Card, Chip, Icon, PillTabs, Press, Row, Screen, Skeleton, TabPane, tap } from '../../v2';
+import { PostTile } from './Inspiration';
+import { LoadError } from './LoadError';
+import { ViewsBars } from './ViewsBars';
+
+/** All first: what a creator has made in total is what they open this tab for. */
+const RANGES: readonly { key: Range; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'week', label: 'Week' },
+  { key: 'last', label: 'Last week' },
+  { key: 'month', label: 'Month' },
+];
+
+/** Under a dollar waits for the Sunday payout. */
+const MIN_CASH_OUT = 100;
+const POSTS_H = 112;
 
 export interface EarningsScreenProps {
   /** Every post of this creator; the pane scopes to live ones. */
@@ -28,47 +46,127 @@ export interface EarningsScreenProps {
   failed?: boolean;
   onRetry?: () => void;
   onPost: (p: V2Post) => void;
+  /** Payout history. */
   onPayouts: () => void;
+  /** Opens bank setup. */
+  onBank?: () => void;
+  /** Sends the balance to the bank; resolves with the cents sent, rejects with a CashOutError. */
+  onCashOut?: () => Promise<number>;
 }
 
-/** Views per day from the creator's own posts: each post's views land on the day it went live. */
+/**
+ * Views per day from the creator's own posts: the views each post gained that day, where the day by
+ * day record exists; a post without one counts whole on the day it went live.
+ */
 export function daysFromPosts(posts: V2Post[]): AnalyticsDay[] {
   const m = new Map<string, AnalyticsDay>();
+  const at = (day: string) => {
+    let d = m.get(day);
+    if (!d) {
+      d = { day, views: 0, signups: 0, salesCents: 0, codedSignups: 0, codedSalesCents: 0, postIds: [] as string[] };
+      m.set(day, d);
+    }
+    return d;
+  };
   for (const p of posts) {
-    const day = dayKey(p.date);
-    const d = m.get(day) ?? { day, views: 0, signups: 0, salesCents: 0, codedSignups: 0, codedSalesCents: 0, postIds: [] as string[] };
-    d.views += p.views;
-    d.postIds.push(p.id);
-    m.set(day, d);
+    at(dayKey(p.date)).postIds.push(p.id);
+    if (p.daily) for (const day in p.daily) at(day).views += p.daily[day].views;
+    else at(dayKey(p.date)).views += p.views;
   }
-  return [...m.values()].sort((a, b) => a.day.localeCompare(b.day));
+  return [...m.values()].sort((x, y) => x.day.localeCompare(y.day));
 }
 
-function Arrow({ dir, on, onPress }: { dir: 'left' | 'right'; on: boolean; onPress: () => void }) {
+const WEEKDAYS = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
+
+/** Past this many weeks, All time is drawn a month a bar. */
+const ALL_WEEKS = 12;
+
+/** All time a week a bar while it is short (two bars of months say nothing), a month a bar after. */
+function allPoints(since: Date, byDay: Map<string, number>, now = today()): ChartPoint[] | null {
+  const first = sunday(since);
+  const weeks = Math.floor((sunday(now).getTime() - first.getTime()) / (7 * 864e5)) + 1;
+  if (weeks > ALL_WEEKS) return null;
+  return Array.from({ length: Math.max(weeks, 4) }, (_, i) => {
+    // Fewer than four weeks in: the bars still start four weeks back, so one week is not one fat bar.
+    const from = addDays(first, (i - Math.max(0, 4 - weeks)) * 7);
+    const to = addDays(from, 7);
+    return { top: '', bottom: `${from.getMonth() + 1}/${from.getDate()}`, name: `week of ${shortDate(from)}`, from, to, future: false, v: viewsBetween(byDay, from, to) };
+  });
+}
+
+/** What has worked best for this creator: the post type and the weekday with the most views a post, once there is something to compare. */
+export function worksBest(live: V2Post[]): string[] {
+  const avg = (groups: Map<string, number[]>) =>
+    [...groups.entries()]
+      .filter(([, v]) => v.length >= 2)
+      .map(([k, v]) => [k, v.reduce((n, x) => n + x, 0) / v.length] as const)
+      .sort((x, y) => y[1] - x[1]);
+  const types = new Map<string, number[]>();
+  const days = new Map<string, number[]>();
+  for (const p of live) {
+    if (p.type) types.set(p.type, [...(types.get(p.type) ?? []), p.views]);
+    const d = WEEKDAYS[p.date.getDay()];
+    days.set(d, [...(days.get(d) ?? []), p.views]);
+  }
+  const out: string[] = [];
+  const t = avg(types);
+  if (t.length >= 2 && t[0][1] > 0) out.push(t[0][0]);
+  const d = avg(days);
+  if (d.length >= 2 && d[0][1] > 0) out.push(d[0][0]);
+  return out;
+}
+
+function Step({ dir, on, onPress }: { dir: 'left' | 'right'; on: boolean; onPress: () => void }) {
   return (
-    <Press accessibilityRole="button" accessibilityLabel={dir === 'left' ? 'Earlier' : 'Later'} disabled={!on} onPress={onPress} style={[styles.arrow, { opacity: on ? 1 : 0.3 }]}>
-      <Icon name={dir === 'left' ? 'chevron_left' : 'chevron_right'} size={20} color={color.white} />
+    <Press accessibilityRole="button" accessibilityLabel={dir === 'left' ? 'Earlier' : 'Later'} disabled={!on} haptic={false} hitSlop={6} onPress={onPress} style={[styles.step, { opacity: on ? 1 : 0.35 }]}>
+      <Icon name={dir === 'left' ? 'chevron_left' : 'chevron_right'} size={18} color={color.blueDeep} />
     </Press>
   );
 }
 
-export function EarningsScreen({ posts, loaded, summary, refreshing = false, onRefresh, failed = false, onRetry, onPost, onPayouts }: EarningsScreenProps) {
-  const [range, setRange] = useState<Range>('week');
+export function EarningsScreen({ posts, loaded, summary, refreshing = false, onRefresh, failed = false, onRetry, onPost, onPayouts, onBank, onCashOut }: EarningsScreenProps) {
+  const [range, setRange] = useState<Range>('all');
   const [off, setOff] = useState(0);
   const [sel, setSel] = useState<number | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState<number | null>(null);
 
-  const live = useMemo(() => scopedPosts(posts), [posts]);
+  const mine = useMemo(() => scopedPosts(posts), [posts]);
+  // Nothing live yet: the views run on sample numbers, labeled, so the tab shows what it does.
+  const mock = loaded && !failed && mine.length === 0;
+  const live = useMemo(() => (mock ? scopedPosts(sampleAnalytics().posts.filter((p) => p.creatorId === 'fab')) : mine), [mock, mine]);
   const days = useMemo(() => daysFromPosts(live), [live]);
   const byDay = useMemo(() => viewsByDay(days), [days]);
   const since = useMemo(() => firstDate(days, live), [days, live]);
   const period = periodFor(range, off, since);
-  const points = useMemo(() => chartPoints(range, period, byDay), [range, period, byDay]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const points = useMemo(() => (range === 'all' ? allPoints(since, byDay) : null) ?? chartPoints(range, period, byDay), [range, off, since, byDay]);
+  const labels = points.map((pt) => (range === 'all' ? pt.bottom : pt.top));
+  const posted = useMemo(() => points.map((pt) => postsBetween(live, pt.from, pt.to).length), [points, live]);
+  const best = useMemo(() => (mock ? [] : worksBest(live)), [mock, live]);
   const selPt = sel != null ? (points[sel] ?? null) : null;
   const periodKey = `${range}:${off}`;
-  const views = viewsBetween(byDay, period.from, period.to);
-  const inPeriod = postsBetween(live, period.from, period.to);
-  const top = byViews(selPt ? postsBetween(live, selPt.from, selPt.to) : inPeriod).slice(0, 3);
-  const paid = summary ? paidBetween(summary.payouts, period.from, period.to) : 0;
+  const from = selPt?.from ?? period.from;
+  const to = selPt?.to ?? period.to;
+  const views = viewsBetween(byDay, from, to);
+  // Posts ranked by the views they gained in the span, whenever they went live.
+  const top = useMemo(
+    () =>
+      live
+        .map((post) => ({ post, views: range === 'all' && !selPt ? post.views : gainedBetween(post, from, to).views }))
+        .filter((t) => t.views > 0)
+        .sort((x, y) => y.views - x.views)
+        .slice(0, 3),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [live, range, periodKey, sel],
+  );
+  // Against the same number of days one period back, so a week in progress is not set against a whole one.
+  const now = today();
+  const elapsed = Math.max(1, Math.round((Math.min(period.to.getTime(), addDays(now, 1).getTime()) - period.from.getTime()) / 864e5));
+  const span = Math.round((period.to.getTime() - period.from.getTime()) / 864e5);
+  const before = range === 'all' ? 0 : viewsBetween(byDay, addDays(period.from, -span), addDays(period.from, -span + elapsed));
+  const delta = !selPt && before > 0 ? Math.round(((viewsBetween(byDay, period.from, period.to) - before) / before) * 100) : null;
 
   const pickRange = (r: Range) => {
     setRange(r);
@@ -81,117 +179,167 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
     setSel(null);
   };
 
+  const wallet = summary?.wallet;
+  const ready = !!wallet?.payout_ready;
+  const available = wallet?.available_cents ?? 0;
+  const canCash = ready && available >= MIN_CASH_OUT && !!onCashOut;
+  const confirm = async () => {
+    if (!onCashOut || sending) return;
+    setSending(true);
+    try {
+      const cents = await onCashOut();
+      setAsking(false);
+      setSent(cents);
+    } catch (e) {
+      setAsking(false);
+      if (e instanceof CashOutError && e.code === 'no_bank' && onBank) onBank();
+      else toast.error(e instanceof Error && e.message ? e.message : 'Cash out is down. Try again soon.');
+    } finally {
+      setSending(false);
+    }
+  };
+
   return (
     <Screen tabRoot>
       <CreatorBar />
+      {/* Everything fits the screen; the scroll view is only there for pull to refresh. */}
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 12 }}
+        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: space.screen }}
         showsVerticalScrollIndicator={false}
         refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.grey4} /> : undefined}
       >
         {!loaded ? (
           <>
+            <Skeleton h={118} />
             <Skeleton h={44} />
-            <Skeleton h={150} />
-            <Skeleton h={220} />
+            <Skeleton h={240} />
           </>
         ) : failed ? (
           <LoadError title="Could not load your earnings" onRetry={() => (onRetry ?? onRefresh)?.()} retrying={refreshing} />
         ) : (
-          <>
-            <PillTabs items={RANGES} value={range} onChange={pickRange} style={{ marginBottom: 12 }} />
-            <View style={styles.hero}>
-              <View style={styles.heroTop}>
-                {range !== 'all' ? <Arrow dir="left" on={period.canBack} onPress={() => step(-1)} /> : <View style={{ width: 32 }} />}
-                <TabPane k={periodKey} duration={220} style={styles.heroLabel}>
-                  <Text style={styles.heroTitle}>{period.label}</Text>
-                  {period.dates !== period.label ? <Text style={styles.heroDates}>{period.dates}</Text> : null}
-                </TabPane>
-                {range !== 'all' ? <Arrow dir="right" on={period.canFwd} onPress={() => step(1)} /> : <View style={{ width: 32 }} />}
-              </View>
-              <TabPane k={periodKey} style={styles.heroNums}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.big}>{fmt(views)}</Text>
-                  <Text style={styles.bigLabel}>views</Text>
+          <Animated.View entering={FadeIn.duration(220)} style={{ flex: 1, gap: space.cardGap }}>
+            <View style={styles.wallet}>
+              <Press accessibilityRole="button" accessibilityLabel={`Balance ${money(available)}. Open payouts`} onPress={onPayouts} scaleTo={0.99} style={{ flex: 1, minWidth: 0 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+                  <Text style={styles.walletLabel}>Balance</Text>
+                  <Icon name="chevron_right" size={16} color={color.white} />
                 </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.big}>{money(paid)}</Text>
-                  <Text style={styles.bigLabel}>{`paid out · ${inPeriod.length} ${inPeriod.length === 1 ? 'post' : 'posts'}`}</Text>
-                </View>
-              </TabPane>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={styles.balance}>{money(available)}</Text>
+                {wallet && wallet.pending_cents > 0 ? (
+                  <Text numberOfLines={1} style={styles.walletLine}>{`${money(wallet.pending_cents)} on the way`}</Text>
+                ) : summary && summary.paidCents > 0 ? (
+                  <Text numberOfLines={1} style={styles.walletLine}>{`${money(summary.paidCents)} paid out`}</Text>
+                ) : null}
+              </Press>
+              {!summary ? null : ready ? (
+                <Press accessibilityRole="button" accessibilityLabel="Cash out" accessibilityState={{ disabled: !canCash }} disabled={!canCash} onPress={() => setAsking(true)} style={[styles.walletButton, { opacity: canCash ? 1 : 0.45 }]}>
+                  <Text style={styles.walletButtonText}>Cash out</Text>
+                </Press>
+              ) : (
+                <Press accessibilityRole="button" accessibilityLabel={payoutSetupLabel(summary.wallet) === 'Setting up' ? 'Finish bank setup' : 'Connect bank'} onPress={onBank} style={styles.walletButton}>
+                  <Text style={styles.walletButtonText}>{payoutSetupLabel(summary.wallet) === 'Setting up' ? 'Finish setup' : 'Connect bank'}</Text>
+                </Press>
+              )}
             </View>
 
-            <Card style={{ paddingTop: 12, paddingHorizontal: 16, paddingBottom: 8 }}>
-              <TabPane k={periodKey} style={{ flexGrow: 0, flexShrink: 0, flexBasis: 'auto' }}>
-                <TrendChart points={points} title={period.chartTitle} sel={sel} onSel={setSel} />
-              </TabPane>
-            </Card>
+            <PillTabs items={RANGES} value={range} onChange={pickRange} />
 
-            <Card style={{ paddingTop: 14, paddingHorizontal: 16, paddingBottom: 4 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, marginBottom: 2 }}>
-                <Text style={text.card}>Top posts</Text>
-                <TabPane k={`${sel}:${periodKey}`} duration={200} style={{ flex: 1 }}>
-                  <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 18, fontWeight: '600', color: color.grey4 }}>{selPt ? selPt.name : range === 'all' ? '' : period.dates}</Text>
+            <View style={[styles.card, { flex: 1, minHeight: 0 }]}>
+              <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                <TabPane k={`${periodKey}:${sel}`} duration={200} style={{ flex: 1, minWidth: 0 }}>
+                  <Text numberOfLines={1} style={styles.views}>{fmt(views)}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 22 }}>
+                    <Text numberOfLines={1} style={styles.viewsLabel}>{selPt ? `views ${selPt.name}` : 'views'}</Text>
+                    {delta != null && delta !== 0 ? <Chip small tone={delta > 0 ? 'green' : 'grey'} icon={delta > 0 ? 'trending_up' : undefined} label={`${delta > 0 ? '' : '-'}${Math.abs(delta)}%`} /> : null}
+                  </View>
                 </TabPane>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 32 }}>
+                  {range !== 'all' ? <Step dir="left" on={period.canBack} onPress={() => step(-1)} /> : null}
+                  <Text numberOfLines={1} style={styles.dates}>{period.dates}</Text>
+                  {range !== 'all' ? <Step dir="right" on={period.canFwd} onPress={() => step(1)} /> : null}
+                </View>
               </View>
-              {top.length ? (
-                top.map((p, i) => (
-                  <Press key={p.id} accessibilityRole="button" onPress={() => onPost(p)} style={[styles.row, i ? styles.rowLine : null]}>
-                    <PostFrame post={p} width={34} height={44} radius={8} />
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text numberOfLines={1} style={{ fontSize: 14, lineHeight: 18, fontWeight: '600', color: color.ink }}>{p.title}</Text>
-                      <Text numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, fontWeight: '500', color: color.grey4 }}>{shortDate(p.date)}</Text>
-                    </View>
-                    <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.ink }}>{fmt(p.views)}</Text>
-                  </Press>
-                ))
-              ) : (
-                <Text style={{ paddingTop: 10, paddingBottom: 14, fontSize: 14, lineHeight: 18, fontWeight: '500', color: color.grey4 }}>{selPt ? 'No posts in this span' : period.emptyTop}</Text>
-              )}
-            </Card>
+              <TabPane k={periodKey} style={{ marginTop: 4 }}>
+                <ViewsBars points={points} labels={labels} posted={posted} sel={sel} onSel={setSel} />
+              </TabPane>
+              {mock ? (
+                <View accessibilityRole="text" style={styles.mock}>
+                  <Text style={{ fontSize: 13, lineHeight: 18, fontWeight: '700', color: color.amber }}>Mock data until your first post</Text>
+                </View>
+              ) : best.length ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 }}>
+                  <Text style={styles.bestLabel}>Works best</Text>
+                  {best.map((b) => (
+                    <Chip key={b} small tone="blue" label={b} />
+                  ))}
+                </View>
+              ) : null}
+            </View>
 
-            <Card pad={0} style={{ paddingVertical: 4, paddingHorizontal: 16 }}>
-              <Row>
-                <View style={{ flex: 1 }}>
-                  <Text style={text.meta}>Payout allowed</Text>
-                  <Text style={[text.card, { fontVariant: ['tabular-nums'] }]}>{summary ? money(summary.wallet.available_cents) : '$0'}</Text>
-                </View>
-                {summary ? <Chip tone={summary.wallet.payout_ready ? 'green' : 'amber'} label={payoutSetupLabel(summary.wallet)} /> : null}
-              </Row>
-              <Row>
-                <View style={{ flex: 1 }}>
-                  <Text style={text.row}>Pending</Text>
-                  <Text style={text.meta}>{summary && summary.wallet.pending_cents > 0 ? `${money(summary.wallet.pending_cents)} on the way to your bank` : 'Nothing on the way right now'}</Text>
-                </View>
-              </Row>
-              <Row last chevron onPress={onPayouts}>
-                <View style={{ width: 40, height: 40, borderRadius: radius.pill, backgroundColor: color.greenTint, alignItems: 'center', justifyContent: 'center' }}>
-                  <Icon name="payments" size={22} color={color.green} />
-                </View>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={text.row}>Payouts</Text>
-                  <Text style={text.meta}>{summary ? `${money(summary.paidCents)} paid out` : 'Status and history'}</Text>
-                </View>
-              </Row>
-            </Card>
-          </>
+            <View style={styles.card}>
+              <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, marginBottom: 10, paddingHorizontal: 2 }}>
+                <Text style={styles.title}>Top posts</Text>
+                {selPt ? <Text numberOfLines={1} style={[styles.dates, { flex: 1 }]}>{selPt.name}</Text> : null}
+              </View>
+              <TabPane k={`${sel}:${periodKey}`} duration={200} style={{ flexGrow: 0, flexDirection: 'row', gap: 8, height: POSTS_H }}>
+                {top.length ? (
+                  <>
+                    {top.map((t, i) => (
+                      <PostTile key={t.post.id} t={t} rank={i + 1} height={POSTS_H} caption={false} onPress={() => (mock ? undefined : onPost(t.post))} />
+                    ))}
+                    {Array.from({ length: 3 - top.length }, (_, i) => (
+                      <View key={`pad${i}`} style={{ flex: 1 }} />
+                    ))}
+                  </>
+                ) : (
+                  <View style={{ flex: 1, borderRadius: 14, backgroundColor: tones.blue.tint, alignItems: 'center', justifyContent: 'center' }}>
+                    <Text style={{ fontSize: 14, lineHeight: 18, fontWeight: '700', color: color.blueDeep }}>{selPt ? 'No posts in this span' : period.emptyTop}</Text>
+                  </View>
+                )}
+              </TabPane>
+            </View>
+          </Animated.View>
         )}
       </ScrollView>
+
+      <Sheet open={asking} onClose={() => (sending ? undefined : setAsking(false))} footer={<Button label={sending ? 'Sending' : `Cash out ${money(available)}`} disabled={sending} onPress={() => void confirm()} />}>
+        <View style={{ alignItems: 'center', paddingTop: 8, paddingBottom: 4, gap: 14 }}>
+          <Text numberOfLines={1} adjustsFontSizeToFit style={{ fontSize: 60, lineHeight: 68, fontWeight: '800', letterSpacing: -2.4, color: color.ink, fontVariant: ['tabular-nums'] }}>{money(available)}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 40, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: color.greenTint }}>
+            <Icon name="account_balance" size={18} color={color.green} />
+            <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.green }}>To your bank</Text>
+          </View>
+        </View>
+      </Sheet>
+      <Modal visible={sent !== null} animationType="fade" statusBarTranslucent onRequestClose={() => setSent(null)}>
+        {sent !== null ? (
+          <DoneScreen
+            title={`${money(sent)} cashed out!`}
+            onDone={() => {
+              setSent(null);
+              onRefresh?.();
+            }}
+          />
+        ) : null}
+      </Modal>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  hero: { borderRadius: radius.card, backgroundColor: color.blue, paddingTop: 14, paddingHorizontal: 16, paddingBottom: 16, marginBottom: 12 },
-  heroTop: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -6, marginHorizontal: -8 },
-  arrow: { width: 32, height: 32, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: editor.w16 },
-  heroLabel: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 8, minHeight: 0 },
-  heroTitle: { fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.white },
-  heroDates: { fontSize: 13, lineHeight: 20, fontWeight: '600', color: color.white, opacity: 0.85 },
-  heroNums: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', flexDirection: 'row', gap: 12, paddingTop: 12 },
-  big: { fontSize: 36, lineHeight: 40, fontWeight: '800', letterSpacing: -1, color: color.white, fontVariant: ['tabular-nums'] },
-  bigLabel: { fontSize: 13, lineHeight: 18, fontWeight: '500', color: color.white, opacity: 0.85 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 9 },
-  rowLine: { borderTopWidth: 1, borderTopColor: color.grey1 },
+  wallet: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 22, backgroundColor: color.blue, paddingVertical: 16, paddingLeft: 20, paddingRight: 14 },
+  walletLabel: { fontSize: 14, lineHeight: 18, fontWeight: '600', color: color.white, opacity: 0.9 },
+  balance: { fontSize: 40, lineHeight: 46, fontWeight: '800', letterSpacing: -1.4, color: color.white, fontVariant: ['tabular-nums'] },
+  walletLine: { marginTop: 2, fontSize: 14, lineHeight: 18, fontWeight: '600', color: color.white, opacity: 0.9, fontVariant: ['tabular-nums'] },
+  walletButton: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 46, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: color.white },
+  walletButtonText: { fontSize: 16, lineHeight: 20, fontWeight: '800', letterSpacing: -0.2, color: color.blueDeep },
+  card: { padding: 14, borderRadius: radius.card, backgroundColor: color.card, ...shadow.card },
+  title: { fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.2, color: color.ink },
+  views: { fontSize: 34, lineHeight: 38, fontWeight: '800', letterSpacing: -1, color: color.ink, fontVariant: ['tabular-nums'], paddingHorizontal: 2 },
+  viewsLabel: { fontSize: 14, lineHeight: 18, fontWeight: '600', color: color.grey4, paddingHorizontal: 2 },
+  dates: { fontSize: 13, lineHeight: 18, fontWeight: '700', color: color.grey4 },
+  step: { width: 28, height: 28, borderRadius: radius.pill, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' },
+  bestLabel: { fontSize: 13, lineHeight: 18, fontWeight: '700', color: color.grey4, paddingHorizontal: 2 },
+  mock: { alignSelf: 'center', height: 28, marginTop: 10, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: color.amberTint, justifyContent: 'center' },
 });

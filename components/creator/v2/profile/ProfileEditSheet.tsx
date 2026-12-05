@@ -5,11 +5,12 @@ import { useState, type ReactNode } from 'react';
 import { Keyboard, Text, View } from 'react-native';
 
 import { LANGUAGES, MAX_LANGUAGES, MAX_NICHES, MAX_VIDEOS, NICHES, bareHandle, customLanguageKey, languageLabel, type CreatorResume, type PortfolioLink } from '../../../../lib/marketplace';
-import { isVideoLink } from '../../../../lib/video-thumb';
+import { cleanVideoLink, isVideoLink, resolveVideoLink } from '../../../../lib/video-thumb';
 import { color } from '../../../../theme/v2';
 import { MAX_BIO, NICHE_ICON, SOCIALS, cleanHandle, type ResumePatch, type Social } from '../../../marketplace/ResumeEditor';
 import { SocialMark } from '../../../shared/SocialMark';
 import { Button, Icon, Press, Sheet, tap } from '../../../v2';
+import { VideoLinkField } from './VideoLinkField';
 import { CHOICE, CHOICE_ON, Field, PickRow, PickerField, ROW, ROW_TEXT, US_STATES, splitHometown } from '../flow/kit';
 
 /** What the sheet is changing. `account` picks which social to add; a social's own key edits its username. */
@@ -83,10 +84,14 @@ export function ProfileEditSheet({ target, onTarget, resume, save }: { target: E
   };
 
   const videos = profileVideos(resume);
-  const addVideo = (raw: string) => {
-    const url = raw.trim();
-    if (!isVideoLink(url)) return setError('Paste a full link');
-    if (videos.some((v) => v.url === url)) return setError('Already added');
+  const addVideo = async (raw: string) => {
+    if (busy) return;
+    setBusy(true);
+    // A share link is followed to the post it stands for, so the post itself is what is saved.
+    const url = await resolveVideoLink(raw);
+    setBusy(false);
+    if (!url) return setError(raw.trim() ? 'That is not a video link' : 'Copy a video link first');
+    if (videos.some((v) => cleanVideoLink(v.url) === url)) return setError('Already added');
     void run({ portfolio: [...videos, { url }] });
   };
 
@@ -258,27 +263,20 @@ export function ProfileEditSheet({ target, onTarget, resume, save }: { target: E
       </>
     );
   } else if (k === 'video') {
-    title = 'Add a video';
+    title = 'Add video';
     body = (
-      <Field
+      <VideoLinkField
         value={link}
         onChange={(v) => {
           setError(null);
-          // A whole link arriving at once is a paste: it goes straight in.
-          if (v.length - link.length > 8 && isVideoLink(v.trim())) addVideo(v);
           setLink(v);
         }}
-        placeholder="Paste a TikTok or Instagram link"
-        accessibilityLabel="Video link"
-        autoFocus
-        autoCapitalize="none"
-        autoCorrect={false}
-        keyboardType="url"
-        returnKeyType="done"
-        onSubmitEditing={() => (link.trim() ? addVideo(link) : undefined)}
+        onPaste={(text) => void addVideo(text)}
+        onSubmit={() => (link.trim() ? void addVideo(link) : undefined)}
       />
     );
-    footer = <Button label="Add" disabled={busy || !link.trim()} onPress={() => addVideo(link)} />;
+    // Add is only there for a link that was typed.
+    footer = link.trim() ? <Button label="Add" disabled={busy} onPress={() => void addVideo(link)} /> : null;
   }
 
   return (

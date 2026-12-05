@@ -2,7 +2,7 @@
 // settings disc, the Analytics | Posts | Creators underline tabs, then the
 // tab's pane. 450ms skeleton on first load.
 import { useEffect, useMemo, useState } from 'react';
-import { RefreshControl, ScrollView, View } from 'react-native';
+import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { sampleAnalytics } from '../../../../lib/v2-preview-data';
@@ -28,6 +28,8 @@ const TABS: readonly { key: Tab; label: string }[] = [
 ];
 const TAB_KEYS = TABS.map((t) => t.key);
 const SKELETON_MS = 450;
+/** The sample shows every number the tab can hold, whatever is connected yet. */
+const SAMPLE_VIEW = { sales: true, signups: true, spend: true };
 
 export interface AnalyticsScreenProps {
   onSettings?: () => void;
@@ -71,7 +73,7 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, onMessage, onNu
   const empty = useV2Data((s) => s.loading && s.posts.length === 0 && s.creators.length === 0);
   const live = useMemo(() => scopedPosts(posts), [posts]);
   const failed = useV2Failed();
-  // Before the first live post: the Analytics and Posts panes show what they will look like, blurred, never a page of zeros.
+  // Before the first live post: Analytics runs on sample numbers under a Mock data label, and Posts shows what it will look like, blurred. Never a page of zeros.
   const fresh = live.length === 0;
   const sample = useMemo(() => {
     if (!fresh) return null;
@@ -132,9 +134,13 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, onMessage, onNu
         </View>
       ) : sample && tab === 'analytics' ? (
         <TabPane k="a0">
-          <FirstPostVeil icon="bar_chart" title="After your first post" bottomInset={bottomInset}>
-            <AnalyticsPane posts={sample.live} creators={sample.creators} days={sample.days} onPost={() => undefined} onSeeAll={() => undefined} view={view} bottomInset={bottomInset} />
-          </FirstPostVeil>
+          {/* Sample numbers in full, so a new company sees what the tab does; the label stays up the whole time. */}
+          <View accessibilityRole="text" style={{ alignSelf: 'center', height: 28, paddingHorizontal: 12, borderRadius: 999, backgroundColor: color.amberTint, justifyContent: 'center', marginBottom: 10 }}>
+            <Text style={{ fontSize: 13, lineHeight: 18, fontWeight: '700', color: color.amber }}>Mock data until your first post</Text>
+          </View>
+          <View style={{ flex: 1 }}>
+            <AnalyticsPane posts={sample.live} creators={sample.creators} days={sample.days} onPost={() => undefined} onSeeAll={() => setTab('posts')} view={SAMPLE_VIEW} bottomInset={bottomInset} />
+          </View>
         </TabPane>
       ) : sample && tab === 'posts' && !posting ? (
         <TabPane k="p0">

@@ -224,3 +224,36 @@ export async function checkPayoutSetup(): Promise<{ ready: boolean; message: str
     message: res.message ?? (res.ready ? "You're all set. Payouts run Sunday evenings." : 'Not finished yet.'),
   };
 }
+
+/** Why a cash out did not go through. `nothing`: no balance yet. `no_bank`: no bank connected. `checking`: sent, not confirmed yet. */
+export type CashOutCode = 'nothing' | 'no_bank' | 'checking' | 'unavailable';
+
+export class CashOutError extends Error {
+  readonly code: CashOutCode;
+  constructor(message: string, code?: string | null) {
+    super(message);
+    this.name = 'CashOutError';
+    this.code = code === 'nothing' || code === 'no_bank' || code === 'checking' ? code : 'unavailable';
+  }
+}
+
+/**
+ * Sends the creator's balance in these companies to their bank now
+ * (creator-cash-out); the Sunday run still pays whatever is earned after.
+ * Resolves with the cents sent.
+ */
+export async function cashOut(companyIds: string[]): Promise<number> {
+  // A bank connected before a campaign was joined is carried to it first, so its balance can go too.
+  await carryPayoutSetup().catch(() => false);
+  const { data, error } = await supabase.functions.invoke('creator-cash-out', { body: { company_ids: companyIds } });
+  if (!error) {
+    const cents = Number((data as { paid_cents?: unknown } | null)?.paid_cents ?? 0);
+    if (cents > 0) return cents;
+    throw new CashOutError('Cash out is down. Try again soon.');
+  }
+  if (error instanceof FunctionsHttpError) {
+    const body = (await (error.context as Response).json().catch(() => null)) as { error?: string; code?: string } | null;
+    throw new CashOutError(body?.error ?? 'Cash out is down. Try again soon.', body?.code);
+  }
+  throw new CashOutError('Could not reach Noni. Check your connection.');
+}

@@ -1,9 +1,9 @@
 /**
  * Sample data for the v2 preview routes (app/dev-preview): seeds the library
  * and post stores so screens can be checked without a session. sampleAnalytics
- * is also what a brand new company's Analytics and Posts panes draw behind the
- * blur (FirstPostVeil), where none of it can be read. It never goes into the
- * company's own data.
+ * is also what a brand new company sees until its first post: Analytics in
+ * full under a Mock data label, Posts behind the blur (FirstPostVeil). It
+ * never goes into the company's own data.
  */
 import type { AnalyticsDay } from './analytics-api';
 import { newClip, outlineTwinId, stText, type Brief, type BriefKind, type BriefType } from './brief-library';

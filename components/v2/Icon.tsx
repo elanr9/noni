@@ -39,6 +39,8 @@ const CODEPOINTS = {
   calendar_month: 0xebcc,
   cancel: 0xe5c9,
   cameraswitch: 0xefeb,
+  sync: 0xe627,
+  backspace: 0xe14a,
   chat_bubble: 0xe0cb,
   check: 0xe668,
   chevron_left: 0xe5cb,
