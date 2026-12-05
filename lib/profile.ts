@@ -35,6 +35,10 @@ export type AppDestination =
 export const SETUP_COMPLETE_KEY = 'setup_complete_companies';
 export const MANAGER_SETUP_COMPLETE_KEY = 'manager_setup_complete_companies';
 export const CREATOR_INVITED_KEY = 'creator_invited_companies';
+// What a manager did themselves, so their own Onboarding list never reads a teammate's work as theirs.
+export const MADE_GUIDED_KEY = 'made_guided_companies';
+export const MADE_OUTLINE_KEY = 'made_outline_companies';
+export const TEMPLATE_SAVED_KEY = 'template_saved_companies';
 
 function jsonRecord(value: Json | null | undefined): Record<string, Json> {
   return value && typeof value === 'object' && !Array.isArray(value)

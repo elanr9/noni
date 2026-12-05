@@ -5,7 +5,7 @@ import { Image } from 'react-native';
 
 import { create } from 'zustand';
 
-import { parseAccountTemplate } from './account-template';
+import { parseAccountTemplate, type AccountTemplate } from './account-template';
 import { CREATOR_ROSTER_OR } from './active-mode';
 import { getSocialConnectStatus, type SocialConnectStatus } from './admin-api';
 import { getCreatorAccount, type CreatorAccount } from './creator-accounts-api';
@@ -13,8 +13,11 @@ import {
   CREATOR_INVITED_KEY,
   hasCompanyFlag,
   isManagerSetupCompleteFlag,
+  MADE_GUIDED_KEY,
+  MADE_OUTLINE_KEY,
   MANAGER_SETUP_COMPLETE_KEY,
   SETUP_COMPLETE_KEY,
+  TEMPLATE_SAVED_KEY,
   withCompanyFlag,
 } from './profile';
 import { parseSocialAccount } from './social-accounts';
@@ -463,9 +466,9 @@ async function markCompanyFlag(
 
 
 export type ManagerSetupState = {
-  /** The library has a Guided post. */
+  /** This manager made a Guided post. */
   guided: boolean;
-  /** The library has an Outline post of its own, not the twin a Guided post saves. */
+  /** This manager made an Outline post of its own, not the twin a Guided post saves. */
   outline: boolean;
   /** This manager has sent a message. */
   message: boolean;
@@ -475,6 +478,9 @@ export type ManagerSetupState = {
   creators: boolean;
   /** The account template has its bio, link, example account, a username idea and the profile name, so creators know what to set up. */
   template: boolean;
+  /** The company steps this manager sees: one a teammate already finished is not on their list. */
+  showTemplate: boolean;
+  showCreators: boolean;
 };
 
 /** Which steps this person has: one they have no access to is the company admin's. */
@@ -484,20 +490,37 @@ export function managerSetupDone(state: ManagerSetupState, needs: ManagerSetupNe
   return hasPhoto && state.guided && state.outline && state.message && (!needs.template || state.template) && (!needs.creators || state.creators);
 }
 
+/** The template has everything a creator needs to set an account up. */
+export function accountTemplateDone(template: AccountTemplate | null): boolean {
+  return (
+    !!template &&
+    (template.instagramBio.trim() || template.tiktokBio.trim()).length > 0 &&
+    template.instagramLink.trim().length > 0 &&
+    template.exampleScreenshotPath !== null &&
+    template.usernameIdeas.some((u) => u.trim()) &&
+    template.displayName.trim().length > 0
+  );
+}
+
 /**
- * Derived from live company data, like the creator checklist. Invited
- * creators are invisible to managers until they sign in (company_invites is
- * admin-only under RLS), so sending an invite is tracked with a profile flag.
+ * The steps that teach the app (photo, guided post, outline, message) are each
+ * manager's own: a teammate's posts never check them off. The company steps
+ * (account template, first creator) are done once for the company, so a
+ * manager who joins after they are done does not get them.
+ *
+ * Invited creators are invisible to managers until they sign in
+ * (company_invites is admin-only under RLS), so sending an invite is tracked
+ * with a profile flag.
  */
 export async function fetchManagerSetupState(
   companyId: string,
   answers: Json | null,
   meId: string,
 ): Promise<ManagerSetupState> {
-  const [guided, outline, sent, general, creators, company] = await Promise.all([
-    supabase.from('library_briefs').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('kind', 'Guided'),
+  const [guided, outline, sent, general, creators, company, me] = await Promise.all([
+    supabase.from('library_briefs').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('kind', 'Guided').eq('created_by', meId),
     // A Guided brief saves an Outline twin under its id plus "-o": that one is not an Outline post someone made.
-    supabase.from('library_briefs').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('kind', 'Outline').not('id', 'like', '%-o'),
+    supabase.from('library_briefs').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('kind', 'Outline').eq('created_by', meId).not('id', 'like', '%-o'),
     supabase.from('manager_messages').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('author_id', meId),
     supabase.from('manager_chats').select('id').eq('company_id', companyId).eq('is_general', true).limit(1).maybeSingle(),
     supabase
@@ -508,25 +531,40 @@ export async function fetchManagerSetupState(
       .neq('id', meId)
       .or(CREATOR_ROSTER_OR),
     supabase.from('companies').select('settings').eq('id', companyId).maybeSingle(),
+    // Read fresh: a flag set on another screen may not be on the signed-in profile yet.
+    supabase.from('profiles').select('onboarding_answers').eq('id', meId).maybeSingle(),
   ]);
+  const flags = me.data?.onboarding_answers ?? answers;
   const settings = company.data?.settings ?? null;
   const template = parseAccountTemplate(settings);
+  const templateDone = accountTemplateDone(template);
+  const invited = hasCompanyFlag(flags, CREATOR_INVITED_KEY, companyId);
+  const hasCreators = (creators.count ?? 0) > 0;
+  // A post stays theirs for this list once made: a teammate's edit takes over the row's author.
+  const madeGuided = (guided.count ?? 0) > 0;
+  const madeOutline = (outline.count ?? 0) > 0;
+  const guidedFlag = hasCompanyFlag(flags, MADE_GUIDED_KEY, companyId);
+  const outlineFlag = hasCompanyFlag(flags, MADE_OUTLINE_KEY, companyId);
+  void (async () => {
+    // One at a time: each mark rewrites the whole answers record.
+    if (madeGuided && !guidedFlag) await markCompanyFlag(meId, MADE_GUIDED_KEY, companyId).catch(() => undefined);
+    if (madeOutline && !outlineFlag) await markCompanyFlag(meId, MADE_OUTLINE_KEY, companyId).catch(() => undefined);
+  })();
   return {
-    guided: (guided.count ?? 0) > 0,
-    outline: (outline.count ?? 0) > 0,
+    guided: madeGuided || guidedFlag,
+    outline: madeOutline || outlineFlag,
     message: (sent.count ?? 0) > 0,
     generalChatId: general.data?.id ?? null,
-    template:
-      !!template &&
-      (template.instagramBio.trim() || template.tiktokBio.trim()).length > 0 &&
-      template.instagramLink.trim().length > 0 &&
-      template.exampleScreenshotPath !== null &&
-      template.usernameIdeas.some((u) => u.trim()) &&
-      template.displayName.trim().length > 0,
-    creators:
-      (creators.count ?? 0) > 0 ||
-      hasCompanyFlag(answers, CREATOR_INVITED_KEY, companyId),
+    template: templateDone,
+    creators: hasCreators || invited,
+    showTemplate: !templateDone || hasCompanyFlag(flags, TEMPLATE_SAVED_KEY, companyId),
+    showCreators: !hasCreators || invited,
   };
+}
+
+/** This manager saved the account template, so the step stays on their own list, checked. */
+export async function markTemplateSaved(profileId: string, companyId: string): Promise<void> {
+  await markCompanyFlag(profileId, TEMPLATE_SAVED_KEY, companyId);
 }
 
 /**

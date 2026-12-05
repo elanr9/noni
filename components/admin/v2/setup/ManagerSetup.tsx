@@ -224,7 +224,7 @@ export function ManagerSetup() {
       ? []
       : [
           { key: 'photo', icon: 'photo_camera', title: 'Profile photo', done: hasPhoto, onPress: () => void pickPhoto() },
-          ...(needsTemplate ? [{ key: 'template', icon: 'list_alt' as IconName, title: 'Account template', done: state.template, onPress: () => router.push('/(admin)/account-template') }] : []),
+          ...(needsTemplate && state.showTemplate ? [{ key: 'template', icon: 'list_alt' as IconName, title: 'Account template', done: state.template, onPress: () => router.push('/(admin)/account-template') }] : []),
           { key: 'guided', icon: 'format_list_numbered', title: 'Make your first guided post', done: state.guided, onPress: () => router.push({ pathname: '/(admin)/new-brief', params: { slot: 'new', kind: 'Guided' } }) },
           { key: 'outline', icon: 'segment', title: 'Make your first outline post', done: state.outline, onPress: () => router.push({ pathname: '/(admin)/new-brief', params: { slot: 'new', kind: 'Outline' } }) },
           {
@@ -235,7 +235,7 @@ export function ManagerSetup() {
             // Straight into General when it is there: the first message needs no one picked.
             onPress: () => (state.generalChatId ? router.push({ pathname: '/(admin)/messages/[chatId]', params: { chatId: state.generalChatId } }) : router.push('/(admin)/(tabs)/messages')),
           },
-          ...(needsCreators ? [{ key: 'creators', icon: 'person_add' as IconName, title: 'Invite a creator', done: state.creators, onPress: () => setSheet('invite') }] : []),
+          ...(needsCreators && state.showCreators ? [{ key: 'creators', icon: 'person_add' as IconName, title: 'Invite a creator', done: state.creators, onPress: () => setSheet('invite') }] : []),
         ];
   const done = steps.filter((s) => s.done).length;
   const nextKey = steps.find((s) => !s.done)?.key;

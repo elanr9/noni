@@ -13,6 +13,7 @@ import { toast } from '../../components/v2/Toast';
 import { displayNameFromIdea, getAccountTemplate, saveAccountTemplate, uploadTemplateAsset, usernameFromIdea, type AccountTemplate } from '../../lib/account-template';
 import { useAuth } from '../../lib/auth';
 import { signedVerificationUrl } from '../../lib/creator-accounts-api';
+import { accountTemplateDone, markTemplateSaved } from '../../lib/setup';
 import { color, radius, shadow } from '../../theme/v2';
 
 const EMPTY: AccountTemplate = { instagramBio: '', tiktokBio: '', instagramLink: '', profilePicturePath: null, exampleScreenshotPath: null, niche: '', searchPhrases: [], usernameIdeas: [], displayName: '' };
@@ -128,6 +129,8 @@ export default function AccountTemplateScreen() {
       const path = picked ? await uploadTemplateAsset(companyId, 'example-screenshot', picked.uri, picked.mimeType) : template.exampleScreenshotPath;
       // One bio for both apps.
       await saveAccountTemplate(companyId, { ...template, instagramBio: bio.trim(), tiktokBio: bio.trim(), instagramLink: link.trim(), exampleScreenshotPath: path, usernameIdeas: ideas, displayName: name });
+      // Finished by this person: the step stays on their Onboarding list, checked. A later edit to a finished template is not that.
+      if (profile && !accountTemplateDone(template)) await markTemplateSaved(profile.id, companyId).catch(() => undefined);
       toast.success('Saved');
       goBack();
     } catch (e) {
