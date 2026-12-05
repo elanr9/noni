@@ -23,6 +23,8 @@ export interface WeekGoalProps {
   perDay: number;
   /** The most posts a day the campaign pays for; past the day's posts, one more frame stays open up to it. */
   perDayMax?: number;
+  /** Weekdays posts are due on, 0 Sunday to 6 Saturday; every day when absent. */
+  postDays?: readonly number[] | null;
   /** What one video post pays, in cents (the signed terms). Shown on the empty frames. */
   postCents?: number | null;
   /** First day posts are due. */
@@ -36,21 +38,23 @@ function stateLabel(p: V2Post): string {
   return p.state === 'Posted' ? 'Live' : p.state === 'Waiting' ? 'In review' : p.state;
 }
 
-export function WeekGoal({ posts, perDay, perDayMax, postCents = null, start, onPost, onCreate }: WeekGoalProps) {
+export function WeekGoal({ posts, perDay, perDayMax, postDays, postCents = null, start, onPost, onCreate }: WeekGoalProps) {
   const now = today();
   const { width: screen } = useWindowDimensions();
   const TILE_W = Math.floor((screen - space.screen * 2 - 14 * 2 - GAP * (COLS - 1)) / COLS);
   // The shape of the post itself.
   const TILE_H = Math.round((TILE_W * 16) / 9);
-  const week = weekProgress(posts, { perDay, start, now });
+  const week = weekProgress(posts, { perDay, days: postDays, start, now });
   const [picked, setPicked] = useState<Date | null>(null);
   const cell: DayCell = week.days.find((d) => sameDay(d.day, picked ?? now)) ?? week.days[0];
   const isToday = sameDay(cell.day, now);
   const goal = Math.max(1, Math.round(perDay));
-  const met = cell.count >= goal;
+  // A day off asks for nothing: no count to chase and no Done to earn, only room for a bonus post.
+  const dayOff = cell.target === 0;
+  const met = !dayOff && cell.count >= goal;
   // Today leaves room for one more while the campaign still pays for it; a past day shows only what it asked for.
   const most = Math.max(goal, Math.round(perDayMax ?? goal));
-  const open = isToday ? Math.max(goal - cell.count, cell.count < most ? 1 : 0) : Math.max(0, cell.target - cell.count);
+  const open = isToday ? Math.max(cell.target - cell.count, cell.count < most ? 1 : 0) : Math.max(0, cell.target - cell.count);
   const pay = postCents && postCents > 0 ? money(postCents) : null;
   const shown = cell.posts.slice(0, COLS);
   const empty = Math.max(0, Math.min(open, COLS - shown.length));
@@ -83,6 +87,8 @@ export function WeekGoal({ posts, perDay, perDayMax, postCents = null, start, on
         <Text style={styles.title}>{isToday ? 'Today' : DAY_NAMES[cell.day.getDay()]}</Text>
         {met ? (
           <Chip small tone="green" icon="check" label="Done" />
+        ) : dayOff ? (
+          <Text style={[styles.count, { color: color.grey4, fontWeight: '600' }]}>Day off</Text>
         ) : cell.count > 0 || !isToday ? (
           <Text style={styles.count}>
             {cell.count}
@@ -101,7 +107,7 @@ export function WeekGoal({ posts, perDay, perDayMax, postCents = null, start, on
         ))}
         {Array.from({ length: empty }, (_, i) => {
           // The first empty frame past the day's posts is a bonus one: quieter.
-          const extra = isToday && cell.count + i >= goal;
+          const extra = isToday && cell.count + i >= cell.target;
           return isToday && onCreate ? (
             <Press key={`e${i}`} accessibilityRole="button" accessibilityLabel="Create a post" onPress={onCreate} style={[styles.slot, { width: TILE_W, height: TILE_H, borderColor: extra ? color.grey2 : color.blue, backgroundColor: extra ? 'transparent' : color.blueTint }]}>
               <Icon name="add" size={28} weight={700} color={extra ? color.grey3 : color.blue} />

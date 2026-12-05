@@ -122,6 +122,7 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
     return sort === 'old' ? mine.slice().reverse() : mine;
   }, [mine, sort]);
   const tabKeys = (about ? [...PAGES, ABOUT] : PAGES).map((t) => t.key);
+  const campaignDays = useV2Data((st) => st.postDays);
   const live = useMemo(() => mine.filter((p) => p.state === 'Posted'), [mine]);
   // Progress counts a post from the day it was sent, in review or live (the same count as Posts > Progress).
   const sent = useMemo(() => mine.filter(isSent), [mine]);
@@ -244,7 +245,7 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
           ) : page === 'about' ? (
             <CreatorAbout resume={resume} bottomInset={bottom} refreshControl={refresh} />
           ) : page === 'activity' ? (
-            <CreatorActivity posts={sent} perDay={Math.max(1, postsPerDay)} now={now} onPost={onPost} bottomInset={bottom} refreshControl={refresh} />
+            <CreatorActivity posts={sent} perDay={Math.max(1, c?.perDay ?? postsPerDay)} postDays={c?.postDays ?? campaignDays} now={now} onPost={onPost} bottomInset={bottom} refreshControl={refresh} />
           ) : (
             <PostGrid posts={grid} onPost={onPost} empty="No posts yet" bottomInset={bottom} refreshControl={refresh} />
           )}

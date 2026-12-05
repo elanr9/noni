@@ -153,7 +153,27 @@ export type CampaignTerms = {
   view_pay_cap_cents: number;
   /** A post earns its base pay once it has this many views. */
   min_views: number;
+  /** Weekdays the campaign asks for posts on, 0 Sunday to 6 Saturday (migration 224). Absent means every day. */
+  post_days?: number[] | null;
 };
+
+export const ALL_DAYS: readonly number[] = [0, 1, 2, 3, 4, 5, 6];
+const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+
+/** The campaign's posting days, sorted; every day when it names none. */
+export function postDays(l: { post_days?: number[] | null } | null | undefined): number[] {
+  const days = [...new Set((l?.post_days ?? []).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b);
+  return days.length ? days : [...ALL_DAYS];
+}
+
+/** "Mon to Fri", "Mon, Wed and Fri"; empty when the campaign posts every day. */
+export function postDaysLabel(l: { post_days?: number[] | null } | null | undefined): string {
+  const days = postDays(l);
+  if (days.length === 7) return '';
+  if (days.length === 1) return DAY_SHORT[days[0]];
+  if (days.length >= 3 && days[days.length - 1] - days[0] === days.length - 1) return `${DAY_SHORT[days[0]]} to ${DAY_SHORT[days[days.length - 1]]}`;
+  return `${days.slice(0, -1).map((d) => DAY_SHORT[d]).join(', ')} and ${DAY_SHORT[days[days.length - 1]]}`;
+}
 
 /** What a new campaign starts with; the same defaults as the table. */
 export const DEFAULT_TERMS: CampaignTerms = {
@@ -199,11 +219,12 @@ export function isLightColor(hex: string): boolean {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6;
 }
 
-/** "2 to 3 posts a day", "1 post a day", "3 posts a day". */
-export function postsPerDayLabel(l: Pick<CampaignTerms, 'posts_per_day_min' | 'posts_per_day_max'>): string {
+/** "2 to 3 posts a day", "1 post a day", "3 posts a day"; with the days when not every day: "2 to 3 posts a day, Mon to Fri". */
+export function postsPerDayLabel(l: Pick<CampaignTerms, 'posts_per_day_min' | 'posts_per_day_max' | 'post_days'>): string {
   const min = Math.max(1, l.posts_per_day_min);
-  if (l.posts_per_day_max > min) return `${min} to ${l.posts_per_day_max} posts a day`;
-  return min === 1 ? '1 post a day' : `${min} posts a day`;
+  const posts = l.posts_per_day_max > min ? `${min} to ${l.posts_per_day_max} posts a day` : min === 1 ? '1 post a day' : `${min} posts a day`;
+  const days = postDaysLabel(l);
+  return days ? `${posts}, ${days}` : posts;
 }
 
 /** "$10/video" */
@@ -254,6 +275,8 @@ export function applicantStatLine(c: Pick<MarketCreator, 'followers' | 'total_vi
 /** A listing as a creator sees it in the feed (rpc marketplace_feed). */
 export type FeedListing = {
   id: string;
+  /** Weekdays posts are asked for, 0 Sunday to 6 Saturday; absent means every day. */
+  post_days?: number[] | null;
   company_id: string;
   company_name: string;
   company_website: string | null;
@@ -296,6 +319,8 @@ export type FeedListing = {
 /** A company's own listing row (table marketplace_listings). */
 export type Listing = {
   id: string;
+  /** Weekdays posts are asked for, 0 Sunday to 6 Saturday; absent means every day. */
+  post_days?: number[] | null;
   company_id: string;
   status: ListingStatus;
   title: string;
@@ -729,9 +754,11 @@ export const MONTH_CAPPED_POSTS = 2;
 export function monthlyRange(t: CampaignTerms): { low: number; high: number } {
   const min = Math.max(1, t.posts_per_day_min);
   const max = Math.max(min, t.posts_per_day_max);
+  // A campaign that posts Monday to Friday has about 21 posting days in a month, not 30.
+  const days = Math.round((MONTH_DAYS * postDays(t).length) / 7);
   return {
-    low: min * MONTH_DAYS * t.video_post_cents,
-    high: max * MONTH_DAYS * t.video_post_cents + (hasViewPay(t) ? MONTH_CAPPED_POSTS * t.view_pay_cap_cents : 0),
+    low: min * days * t.video_post_cents,
+    high: max * days * t.video_post_cents + (hasViewPay(t) ? MONTH_CAPPED_POSTS * t.view_pay_cap_cents : 0),
   };
 }
 
@@ -753,7 +780,7 @@ export type CampaignFact = { key: string; label: string; value: string };
 
 /** The fact pills on a campaign page, all from the campaign's own numbers. */
 export function campaignFacts(
-  l: PayTerms & Pick<FeedListing, 'posts_per_day_min' | 'posts_per_day_max' | 'platforms' | 'spots' | 'spots_left' | 'start_days' | 'min_age'>,
+  l: PayTerms & Pick<FeedListing, 'posts_per_day_min' | 'posts_per_day_max' | 'post_days' | 'platforms' | 'spots' | 'spots_left' | 'start_days' | 'min_age'>,
 ): CampaignFact[] {
   const out: CampaignFact[] = [
     { key: 'video', label: 'Video', value: money(l.video_post_cents) },
@@ -765,6 +792,7 @@ export function campaignFacts(
   if (l.min_views > 0) out.push({ key: 'min', label: 'Paid at', value: `${fmt(l.min_views)} views` });
   const min = Math.max(1, l.posts_per_day_min);
   out.push({ key: 'posts', label: 'Posts a day', value: l.posts_per_day_max > min ? `${min} to ${l.posts_per_day_max}` : String(min) });
+  if (postDaysLabel(l)) out.push({ key: 'days', label: 'Days', value: postDaysLabel(l) });
   const platforms = l.platforms.map((p) => PLATFORMS.find((x) => x.key === p)?.label ?? p);
   if (platforms.length > 0) out.push({ key: 'platforms', label: platforms.length === 1 ? 'Platform' : 'Platforms', value: platforms.join(', ') });
   if (l.spots !== null && l.spots_left !== null) out.push({ key: 'spots', label: 'Spots left', value: l.spots_left === 0 ? 'Full' : String(l.spots_left) });
@@ -809,7 +837,7 @@ export function campaignLinks(l: Pick<FeedListing, 'company_website' | 'company_
 
 /** The short rundown on a campaign page: what the job asks, one line each. */
 export function campaignAsks(
-  l: Pick<FeedListing, 'posts_per_day_min' | 'posts_per_day_max' | 'start_days' | 'min_age' | 'min_views'>,
+  l: Pick<FeedListing, 'posts_per_day_min' | 'posts_per_day_max' | 'post_days' | 'start_days' | 'min_age' | 'min_views'>,
 ): { key: 'posts' | 'views' | 'start' | 'age'; label: string }[] {
   const out: { key: 'posts' | 'views' | 'start' | 'age'; label: string }[] = [{ key: 'posts', label: postsPerDayLabel(l) }];
   if (l.min_views > 0) out.push({ key: 'views', label: `Paid from ${fmt(l.min_views)} views` });

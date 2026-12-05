@@ -31,7 +31,7 @@ export function progressDay(p: Pick<V2Post, 'date' | 'sentDay'>): Date {
  * missed  a past day with nothing sent
  * open    today, still short (there is time)
  * ahead   a day still to come
- * off     before the creator started: nothing was due
+ * off     nothing was due: before the creator started, or a day the campaign does not post
  */
 export type DayStatus = 'done' | 'part' | 'missed' | 'open' | 'ahead' | 'off';
 
@@ -46,7 +46,7 @@ export type DayCell = {
 
 export type WeekProgress = {
   days: DayCell[];
-  /** Posts sent this week. */
+  /** Posts sent this week that count toward what was owed (bonus posts fill no other day). */
   done: number;
   /** Posts the whole week asks for, days before the start left out. */
   target: number;
@@ -58,6 +58,8 @@ export type WeekProgress = {
 
 export type ProgressOptions = {
   perDay: number;
+  /** Weekdays posts are due on, 0 Sunday to 6 Saturday. Every day when absent. */
+  days?: readonly number[] | null;
   /** First day posts were due. Without one, the day of the first post sent; with neither, today. */
   start?: Date | null;
   /** Weeks from the current one: 0 this week, -1 last week. */
@@ -78,7 +80,8 @@ export function startDay(posts: V2Post[], start: Date | null | undefined, now = 
 }
 
 /** One creator's week. `posts` is every post of theirs; only sent ones count. */
-export function weekProgress(posts: V2Post[], { perDay, start, week = 0, now = today() }: ProgressOptions): WeekProgress {
+export function weekProgress(posts: V2Post[], { perDay, days: postDays, start, week = 0, now = today() }: ProgressOptions): WeekProgress {
+  const on = postDays && postDays.length ? new Set(postDays) : null;
   const goal = Math.max(1, Math.round(perDay));
   const from = startDay(posts, start, now);
   const byDay = new Map<string, V2Post[]>();
@@ -100,16 +103,19 @@ export function weekProgress(posts: V2Post[], { perDay, start, week = 0, now = t
     const list = byDay.get(dayKey(day)) ?? [];
     const count = list.length;
     const isToday = day.getTime() === now.getTime();
-    const due = day >= from ? goal : 0;
+    // Nothing is due before the start, or on a day the campaign does not post.
+    const due = day >= from && (!on || on.has(day.getDay())) ? goal : 0;
     let status: DayStatus;
     if (count >= goal) status = 'done';
     else if (day > now) status = due ? 'ahead' : 'off';
-    else if (!due) status = count ? 'part' : 'off';
+    // A post on a day off is a bonus, never a shortfall.
+    else if (!due) status = count ? 'done' : 'off';
     else if (isToday) status = 'open';
     else status = count ? 'part' : 'missed';
     const cell: DayCell = { day, status, count, target: due, posts: list };
     days.push(cell);
-    done += count;
+    // Toward what was owed: a third post in a day, or one on a day off, is a bonus and fills no other day.
+    done += Math.min(count, due);
     target += due;
     if (due && day < now) behind += Math.max(0, goal - count);
     if (isToday) todayCell = cell;
@@ -127,7 +133,7 @@ export type CreatorProgress = WeekProgress & {
  * Every creator's week, the ones who need a look first: most posts behind,
  * then least sent today, then name. Creators still setting up go last.
  */
-export function teamProgress(creators: V2Creator[], posts: V2Post[], opts: { perDay: number; week?: number; now?: Date }): CreatorProgress[] {
+export function teamProgress(creators: V2Creator[], posts: V2Post[], opts: { perDay: number; days?: readonly number[] | null; week?: number; now?: Date }): CreatorProgress[] {
   const byCreator = new Map<string, V2Post[]>();
   for (const p of posts) {
     if (!p.creatorId) continue;
@@ -141,7 +147,8 @@ export function teamProgress(creators: V2Creator[], posts: V2Post[], opts: { per
     const phase = creator.warmupEndsAt ? 'warming' : creator.posting === false && !sentAny ? 'setup' : 'posting';
     // Their week runs on their own calendar: late at night, a creator two zones away is still on yesterday.
     const now = opts.now ?? dayInZone(new Date(), creator.timezone) ?? today();
-    return { creator, phase, ...weekProgress(mine, { perDay: opts.perDay, start: creator.startDate, week: opts.week, now }) };
+    // What they signed comes first; the campaign's own numbers stand in until an agreement carries them.
+    return { creator, phase, ...weekProgress(mine, { perDay: creator.perDay ?? opts.perDay, days: creator.postDays ?? opts.days, start: creator.startDate, week: opts.week, now }) };
   });
   const order = { posting: 0, warming: 1, setup: 2 } as const;
   return rows.sort(

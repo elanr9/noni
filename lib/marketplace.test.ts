@@ -10,6 +10,7 @@ import {
   coverColor,
   isLightColor,
   payHeadline,
+  postDaysLabel,
   payLines,
   paySub,
   postsPerDayLabel,
@@ -458,5 +459,23 @@ describe('campaignAsks', () => {
   it('gives the rundown one short line each', () => {
     expect(campaignAsks({ ...DEFAULT_TERMS, start_days: 3, min_age: 18 }).map((a) => a.label)).toEqual(['2 to 3 posts a day', 'Paid from 500 views', 'First post in 3 days']);
     expect(campaignAsks({ ...DEFAULT_TERMS, min_views: 0, start_days: 0, min_age: 21 }).map((a) => a.key)).toEqual(['posts', 'start', 'age']);
+  });
+});
+
+describe('posting days', () => {
+  const weekdays = { ...DEFAULT_TERMS, post_days: [1, 2, 3, 4, 5] };
+
+  it('names the days only when the campaign does not post every day', () => {
+    expect(postsPerDayLabel(DEFAULT_TERMS)).toBe('2 to 3 posts a day');
+    expect(postsPerDayLabel(weekdays)).toBe('2 to 3 posts a day, Mon to Fri');
+    expect(postDaysLabel({ post_days: [1, 3, 5] })).toBe('Mon, Wed and Fri');
+    expect(postDaysLabel({ post_days: [0, 1, 2, 3, 4, 5, 6] })).toBe('');
+    expect(postDaysLabel({ post_days: null })).toBe('');
+  });
+
+  it('prices a month on the days the campaign posts', () => {
+    // 30 days at 5 of 7 is 21 posting days.
+    expect(monthlyRange(weekdays).low).toBe(2 * 21 * DEFAULT_TERMS.video_post_cents);
+    expect(monthlyRange(DEFAULT_TERMS).low).toBe(2 * 30 * DEFAULT_TERMS.video_post_cents);
   });
 });

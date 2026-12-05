@@ -62,6 +62,7 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, onMessage, onNu
   const creators = useV2Data((s) => s.creators);
   const days = useV2Data((s) => s.days);
   const perDay = useV2Data((s) => s.perDay);
+  const postDays = useV2Data((s) => s.postDays);
   // Progress has something to say as soon as one creator can post, live posts or not.
   const posting = useMemo(() => creators.some((c) => c.posting || c.warmupEndsAt) || posts.some(isSent), [creators, posts]);
   const view = useSalesView();
@@ -151,7 +152,7 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, onMessage, onNu
         </TabPane>
       ) : (
         <TabPane k="p">
-          <PostsPane posts={live} all={posts} creators={creators} perDay={perDay} onPost={onPost} onCreator={onCreator} onMessage={onMessage} onNudge={onNudge} bottomInset={bottomInset} refreshControl={refresh} />
+          <PostsPane posts={live} all={posts} creators={creators} perDay={perDay} postDays={postDays} onPost={onPost} onCreator={onCreator} onMessage={onMessage} onNudge={onNudge} bottomInset={bottomInset} refreshControl={refresh} />
         </TabPane>
       )}
       </SwipeTabs>

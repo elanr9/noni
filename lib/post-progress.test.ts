@@ -52,6 +52,33 @@ describe('weekProgress', () => {
   });
 });
 
+describe('posting days', () => {
+  // now is a Thursday; the week runs Sunday to Saturday.
+  const weekdays = [1, 2, 3, 4, 5];
+
+  it('asks nothing at the weekend of a Monday to Friday campaign', () => {
+    const w = weekProgress([], { perDay: 2, days: weekdays, start: addDays(now, -30), now });
+    expect(w.days.map((d) => d.status)).toEqual(['off', 'missed', 'missed', 'missed', 'open', 'ahead', 'off']);
+    expect(w.target).toBe(10);
+    // Monday, Tuesday and Wednesday; Sunday was never due.
+    expect(w.behind).toBe(6);
+  });
+
+  it('counts a weekend post as a bonus, never a shortfall', () => {
+    const w = weekProgress([post('a', 4)], { perDay: 2, days: weekdays, start: addDays(now, -30), now });
+    expect(w.days[0].status).toBe('done');
+    expect(w.days[0].target).toBe(0);
+    expect(w.done).toBe(0);
+  });
+
+  it('uses what each creator signed over the campaign', () => {
+    const rows = teamProgress([creator('signed', { perDay: 1, postDays: [1, 2, 3, 4, 5] }), creator('older')], [], { perDay: 2, now });
+    const by = new Map(rows.map((r) => [r.creator.id, r]));
+    expect(by.get('signed')?.target).toBe(5);
+    expect(by.get('older')?.target).toBe(14);
+  });
+});
+
 describe('teamProgress', () => {
   it('puts the creators who need a look first and those still setting up last', () => {
     const creators = [creator('steady'), creator('quiet'), creator('new', { posting: false }), creator('warm', { warmupEndsAt: new Date().toISOString() })];

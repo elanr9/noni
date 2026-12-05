@@ -77,6 +77,7 @@ function DayRing({ count, target, letter, today, future, selected, onPress, labe
 export function CreatorActivity({
   posts,
   perDay,
+  postDays,
   now,
   onPost,
   bottomInset,
@@ -86,6 +87,8 @@ export function CreatorActivity({
   posts: V2Post[];
   /** Posts a day the campaign asks for. */
   perDay: number;
+  /** Weekdays posts are due on, 0 Sunday to 6 Saturday; every day when absent. */
+  postDays?: readonly number[] | null;
   now: Date;
   onPost: (p: V2Post) => void;
   bottomInset: number;
@@ -112,7 +115,8 @@ export function CreatorActivity({
   const on = (d: Date) => byDay.get(dayKey(d)) ?? [];
   const done = days.reduce((n, d) => n + on(d).length, 0);
   // Days still to come this week do not count against them yet.
-  const due = days.filter((d) => d <= now).length * perDay;
+  const posting = (d: Date) => !postDays?.length || postDays.includes(d.getDay());
+  const due = days.filter((d) => d <= now && posting(d)).length * perDay;
   const shown = (sel ? on(sel) : days.flatMap(on)).sort((a, b) => b.date.getTime() - a.date.getTime());
 
   const go = (step: number) => {
@@ -156,7 +160,7 @@ export function CreatorActivity({
                 target={perDay}
                 letter={DAY_LETTERS[i]}
                 today={sameDay(d, now)}
-                future={d > now}
+                future={d > now || (!posting(d) && on(d).length === 0)}
                 selected={!!sel && sameDay(sel, d)}
                 label={d.toDateString()}
                 onPress={() => setSel(sel && sameDay(sel, d) ? null : d)}

@@ -7,10 +7,11 @@ import { useState, type ReactNode } from 'react';
 import { ScrollView, Text, TextInput, View, type KeyboardTypeOptions } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
-import { BRAND_COLORS, NICHES, PAY_FLOORS, PLATFORMS, campaignLinks, coverColor, monthRangeLabel, siteAddress, socialHandle, type CampaignTerms, type Listing } from '../../lib/marketplace';
+import { BRAND_COLORS, NICHES, PAY_FLOORS, PLATFORMS, campaignLinks, coverColor, monthRangeLabel, postDays, siteAddress, socialHandle, type CampaignTerms, type Listing } from '../../lib/marketplace';
 import type { ListingPatch } from '../../lib/marketplace-api';
 import { color, num, radius, shadow, space, text } from '../../theme/v2';
 import { Button, Icon, IconButton, Press, Screen, Sheet, Toggle, tap } from '../v2';
+import { DAY_LETTERS, DAY_NAMES } from '../../lib/v2-format';
 import { brandAccent } from './creator/BrandButton';
 import { CampaignHead, PayCard, Requirements } from './creator/CampaignPage';
 import { Pills } from './parts';
@@ -51,6 +52,7 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
   const [brand, setBrand] = useState<string | null>(listing.brand_color ? coverColor(listing.brand_color) : null);
   const [dayMin, setDayMin] = useState(listing.posts_per_day_min);
   const [dayMax, setDayMax] = useState(Math.max(listing.posts_per_day_min, listing.posts_per_day_max));
+  const [days, setDays] = useState<number[]>(() => postDays(listing));
   const [spots, setSpots] = useState(listing.spots != null ? String(listing.spots) : '');
   const [startDays, setStartDays] = useState(String(listing.start_days));
   const [minAge, setMinAge] = useState(String(listing.min_age));
@@ -70,6 +72,7 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
   const terms: CampaignTerms = {
     posts_per_day_min: dayMin,
     posts_per_day_max: dayMax,
+    post_days: days,
     video_post_cents: toCents(video, PAY_FLOORS.video_post_cents),
     static_post_cents: toCents(slideshow, PAY_FLOORS.static_post_cents),
     cents_per_1k_views: toCents(perK, PAY_FLOORS.cents_per_1k_views),
@@ -77,7 +80,7 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
     min_views: Number(minViews) || 0,
   };
   const spotCount = spots ? Math.max(1, Number(spots)) : null;
-  const days = Math.min(60, Number(startDays) || 0);
+  const firstPostDays = Math.min(60, Number(startDays) || 0);
   const age = Math.max(18, Number(minAge) || 18);
   const accent = brandAccent(brand);
   const links = campaignLinks({ company_website: website, company_tiktok: tiktok, company_instagram: instagram });
@@ -100,7 +103,7 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
         platforms,
         ...(brand ? { brand_color: brand } : {}),
         spots: spotCount,
-        start_days: days,
+        start_days: firstPostDays,
         min_age: age,
         contract_title: contractTitle.trim(),
         // The standard terms are fixed (migration 187); the company adds its own section under them.
@@ -155,7 +158,7 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
         </Editable>
 
         <Editable label="Edit requirements" onPress={() => setPart('requirements')}>
-          <Requirements requirements={requirements} terms={terms} startDays={days} minAge={age} platforms={platforms} spots={spotCount ? `${spotCount} wanted` : null} accent={accent} style={{ marginBottom: 0 }} />
+          <Requirements requirements={requirements} terms={terms} startDays={firstPostDays} minAge={age} platforms={platforms} spots={spotCount ? `${spotCount} wanted` : null} accent={accent} style={{ marginBottom: 0 }} />
         </Editable>
 
         {error ? <Text style={[text.body, { color: color.pink, marginBottom: 12 }]}>{error}</Text> : null}
@@ -187,6 +190,24 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
               if (v < dayMin) setDayMin(v);
             }}
           />
+        </Group>
+        <Group label="On">
+          {DAY_LETTERS.map((letter, d) => {
+            const on = days.includes(d);
+            return (
+              <Press
+                key={d}
+                accessibilityRole="button"
+                accessibilityLabel={DAY_NAMES[d]}
+                accessibilityState={{ selected: on }}
+                // The last day stays on: a campaign posts on at least one.
+                onPress={() => setDays((cur) => (cur.includes(d) ? (cur.length > 1 ? cur.filter((x) => x !== d) : cur) : [...cur, d].sort((a, b) => a - b)))}
+                style={{ flex: 1, height: 44, borderRadius: radius.option, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? color.blue : color.grey1 }}
+              >
+                <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: on ? color.white : color.grey4 }}>{letter}</Text>
+              </Press>
+            );
+          })}
         </Group>
         <View style={{ flexDirection: 'row', gap: 16 }}>
           <Amount label="A video" value={video} onChange={setVideo} floorCents={PAY_FLOORS.video_post_cents} />
@@ -334,7 +355,7 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
   return (
     <View style={{ marginBottom: 16 }}>
       <Text style={[text.meta, { marginBottom: 8 }]}>{label}</Text>
-      <View style={{ flexDirection: 'row', gap: 12 }}>{children}</View>
+      <View style={{ flexDirection: 'row', gap: label === 'On' ? 6 : 12 }}>{children}</View>
     </View>
   );
 }

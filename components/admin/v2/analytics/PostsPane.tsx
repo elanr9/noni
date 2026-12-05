@@ -48,8 +48,9 @@ export interface PostsPaneProps {
   /** Every post, sent or not: Progress counts the ones still in review too. Defaults to `posts`. */
   all?: V2Post[];
   creators: V2Creator[];
-  /** Posts a day the campaign asks for. */
+  /** Posts a day the campaign asks for, and the weekdays it asks on. */
   perDay?: number;
+  postDays?: readonly number[];
   onPost: (id: string) => void;
   onCreator?: (id: string) => void;
   onMessage?: (id: string) => void;
@@ -79,7 +80,7 @@ const FormatPill = memo(function FormatPill({ format, on, onPick }: { format: Fo
   );
 });
 
-export function PostsPane({ posts, all, creators, perDay = DEFAULT_PER_DAY, onPost, onCreator, onMessage, onNudge, bottomInset, refreshControl }: PostsPaneProps) {
+export function PostsPane({ posts, all, creators, perDay = DEFAULT_PER_DAY, postDays, onPost, onCreator, onMessage, onNudge, bottomInset, refreshControl }: PostsPaneProps) {
   const listRef = useRef<FlatList<V2Post>>(null);
   useScrollToTop(listRef);
   const { width: screen } = useWindowDimensions();
@@ -136,7 +137,7 @@ export function PostsPane({ posts, all, creators, perDay = DEFAULT_PER_DAY, onPo
   }, [grid]);
 
   // Progress: each creator's week, and the team's count for the header.
-  const rows = useMemo(() => teamProgress(creators, all ?? posts, { perDay, week: pWeek }), [creators, all, posts, perDay, pWeek]);
+  const rows = useMemo(() => teamProgress(creators, all ?? posts, { perDay, days: postDays, week: pWeek }), [creators, all, posts, perDay, postDays, pWeek]);
   const pDays = useMemo(() => weekDays(pWeek), [pWeek]);
   const team = useMemo(() => {
     const t = pWeek === 0 ? teamDay(rows, today().getDay()) : null;

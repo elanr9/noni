@@ -33,7 +33,12 @@ function fail(error: { message: string } | null): void {
 export async function loadFeed(): Promise<FeedListing[]> {
   const { data, error } = await db.rpc('marketplace_feed');
   fail(error);
-  return (data ?? []) as FeedListing[];
+  const rows = (data ?? []) as FeedListing[];
+  if (rows.length === 0) return rows;
+  // The days a campaign posts on (migration 224) ride beside the feed; a read that fails leaves every day.
+  const { data: days } = await db.from('marketplace_listings').select('id, post_days').in('id', rows.map((r) => r.id));
+  const byId = new Map(((days ?? []) as { id: string; post_days: number[] | null }[]).map((d) => [d.id, d.post_days]));
+  return rows.map((r) => ({ ...r, post_days: byId.get(r.id) ?? null }));
 }
 
 export async function loadMyResume(userId: string): Promise<CreatorResume | null> {
