@@ -77,18 +77,19 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
   const cell: DayCell = week.days.find((d) => sameDay(d.day, picked ?? now)) ?? week.days[0];
   const isToday = sameDay(cell.day, now);
   const goal = Math.max(1, Math.round(perDay));
-  // A day off asks for nothing: no count to chase and no Done to earn, only room for bonus posts.
+  // A day off asks for nothing: no count to chase, no Done to earn and no frames to fill.
   const dayOff = cell.target === 0;
   const met = !dayOff && cell.count >= goal;
   const most = Math.max(goal, Math.round(perDayMax ?? goal));
 
   // Today: what was sent, the drafts, then a frame for every post the day still pays for. The ones
-  // past what the day asks for are bonus frames. A past day shows what it asked for and did not get.
+  // past what the day asks for are bonus frames. A day off has no frames to fill: only what the creator
+  // already sent or left open that day. A past day shows what it asked for and did not get.
   const tiles: Tile[] = cell.posts.map((post) => ({ kind: 'post', post }));
   if (isToday) {
     const started = cell.count + drafts.length;
     // Drafts fill the day's frames, but one empty frame always stays while the day pays for another post.
-    const open = Math.max(most - started, cell.count < most ? 1 : 0);
+    const open = dayOff ? 0 : Math.max(most - started, cell.count < most ? 1 : 0);
     const opens: Tile[] = Array.from({ length: open }, (_, i) => ({ kind: 'open', extra: started + i >= cell.target }));
     const mine: Tile[] = drafts.map((post) => ({ kind: 'draft', post }));
     // The first page keeps one empty frame in sight, however many drafts there are.
@@ -138,9 +139,9 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
       <View style={[styles.head, { marginTop: 12 }]}>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
           <Text style={styles.title}>{isToday ? 'Today' : DAY_NAMES[cell.day.getDay()]}</Text>
-          {dayOff ? (
+          {dayOff && tiles.length > 0 ? (
             <Text style={[styles.count, { color: color.grey4, fontWeight: '600' }]}>Day off</Text>
-          ) : !met && (cell.count > 0 || !isToday) ? (
+          ) : dayOff ? null : !met && (cell.count > 0 || !isToday) ? (
             <Text style={styles.count}>
               {cell.count}
               <Text style={{ color: color.grey4, fontWeight: '600' }}>/{goal}</Text>
@@ -166,8 +167,8 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
             return <PostTile key={t.post.id} post={t.post} draft={t.kind === 'draft'} height={tileH} onPress={() => onPost(t.post)} onDiscard={t.kind === 'draft' && onDiscard ? () => onDiscard(t.post) : undefined} />;
           }
           if (t.kind === 'open') {
-            // A bonus frame is the quieter one, unless it is all the day has.
-            const quiet = t.extra && !dayOff;
+            // A bonus frame is the quieter one.
+            const quiet = t.extra;
             const body = <Icon name="add" size={30} weight={700} color={quiet ? color.blue : color.white} />;
             return onCreate ? (
               <Press key={`o${at}-${i}`} accessibilityRole="button" accessibilityLabel="Create a post" onPress={onCreate} style={[styles.slot, { height: tileH }, quiet ? styles.slotQuiet : styles.slotOn]}>
@@ -185,7 +186,7 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
         })}
         {shown.length === 0 ? (
           <View style={[styles.slot, { height: tileH, backgroundColor: color.grey1 }]}>
-            <Text style={{ fontSize: 13, lineHeight: 16, fontWeight: '600', color: color.grey4 }}>No posts</Text>
+            <Text style={{ fontSize: 13, lineHeight: 16, fontWeight: '600', color: color.grey4 }}>{dayOff ? 'Day off' : 'No posts'}</Text>
           </View>
         ) : null}
       </View>
