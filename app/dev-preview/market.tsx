@@ -23,7 +23,7 @@ import { PREVIEW_CAMPAIGNS, PREVIEW_CREATORS, PREVIEW_BRIEFS, PREVIEW_FEED, PREV
 
 export default function Preview() {
   const router = useRouter();
-  const { view = 'creator', sheet, tab, id, profile, posts, seg, legal, accept, read } = useLocalSearchParams<{ read?: string; view?: string; sheet?: string; tab?: string; id?: string; profile?: string; posts?: string; seg?: string; legal?: string; accept?: string }>();
+  const { view = 'creator', sheet, tab, id, profile, posts, seg, legal, accept, read, leaving: leavingParam } = useLocalSearchParams<{ leaving?: string; read?: string; view?: string; sheet?: string; tab?: string; id?: string; profile?: string; posts?: string; seg?: string; legal?: string; accept?: string }>();
   const [scope, setScope] = useState<MarketScope>(view === 'applicants' ? 'applicants' : 'all');
   const [sort, setSort] = useState<CreatorSort>('match');
   const [filters, setFilters] = useState<CreatorFilters>(NO_FILTERS);
@@ -33,6 +33,8 @@ export default function Preview() {
   const [inviting, setInviting] = useState<MarketCreator | null>(sheet === 'invite' ? PREVIEW_CREATORS[1] : null);
   const [thread, setThread] = useState<MarketCreator | null>(sheet === 'thread' && view !== 'applied' ? PREVIEW_CREATORS[0] : null);
   const [unread, setUnread] = useState<Record<string, number>>({ a1: 1 });
+  // &leaving=1: FieldVision was asked to leave.
+  const [leavingOn, setLeavingOn] = useState<Record<string, string>>(leavingParam === '1' ? { 'c-fv': '2026-12-12' } : {});
   const [companySide] = useState(() => previewThread('company'));
   const [creatorSide] = useState(() => previewThread('creator'));
 
@@ -166,6 +168,9 @@ export default function Preview() {
       initialMine={seg === 'applied' || seg === 'past' ? seg : undefined}
       onOpenCampaign={(c) => (c.kind === 'active' ? undefined : go('applied'))}
       onViewCampaign={(c) => (c.listing_id ? go('member', { id: c.listing_id, read: '1' }) : undefined)}
+      leaving={leavingOn}
+      onAskLeave={async (c) => setLeavingOn((m) => ({ ...m, [c.company_id]: '2026-12-12' }))}
+      onStay={async (c) => setLeavingOn(({ [c.company_id]: _gone, ...rest }) => rest)}
       onEditProfile={() => go('profile')}
     />
   );

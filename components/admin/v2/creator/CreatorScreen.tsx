@@ -9,6 +9,7 @@ import { useMemo, useState, type ReactElement } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View, type RefreshControlProps } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { dayLabel } from '../../../../lib/agreement-updates';
 import type { AnalyticsDay } from '../../../../lib/analytics-api';
 import { DEFAULT_TERMS, type MarketCreator } from '../../../../lib/marketplace';
 import type { CreatorExtras } from '../../../../lib/marketplace-api';
@@ -16,7 +17,7 @@ import { isSent } from '../../../../lib/post-progress';
 import { dayKey, fmt, today } from '../../../../lib/v2-format';
 import { creatorById, platformStats, useV2Data, type V2Post } from '../../../../lib/v2-posts';
 import { color } from '../../../../theme/v2';
-import { Avatar, FilterButton, Icon, Press, Screen, Seg, Sheet, Skeleton, SwipeTabs, UnderlineTabs } from '../../../v2';
+import { Avatar, Button, FilterButton, Icon, Press, Screen, Seg, Sheet, Skeleton, SwipeTabs, UnderlineTabs } from '../../../v2';
 import { AnalyticsPane } from '../analytics/AnalyticsPane';
 import { LoadError, StateCard } from '../posts/LoadError';
 import { useV2Failed } from '../posts/useV2Refresh';
@@ -64,6 +65,10 @@ export interface CreatorScreenProps {
   onRefresh?: () => void;
   /** Try again after a failed load. */
   onRetry?: () => void;
+  /** They asked to leave (migration 234): the day it ends and why. */
+  leaving?: { endsOn: string; reason: string } | null;
+  /** Let them go today instead. Rejects with a message to show. */
+  onRelease?: () => Promise<void>;
 }
 
 function Figure({ v, label }: { v: string | number; label: string }) {
@@ -105,7 +110,7 @@ function creatorDays(posts: V2Post[]): AnalyticsDay[] {
 
 const NO_MONEY = { sales: false };
 
-export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPost, postsPerDay = DEFAULT_TERMS.posts_per_day_min, profile = false, resume, extras, photo = null, refreshing = false, onRefresh, onRetry }: CreatorScreenProps) {
+export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPost, postsPerDay = DEFAULT_TERMS.posts_per_day_min, profile = false, resume, extras, photo = null, refreshing = false, onRefresh, onRetry, leaving, onRelease }: CreatorScreenProps) {
   const insets = useSafeAreaInsets();
   const posts = useV2Data((s) => s.posts);
   const creators = useV2Data((s) => s.creators);
@@ -119,6 +124,9 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
   const [page, setPage] = useState<Page>(profile ? 'profile' : 'posts');
   const [sort, setSort] = useState<Sort>('new');
   const [sorting, setSorting] = useState(false);
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  const [releasing, setReleasing] = useState(false);
+  const [releaseError, setReleaseError] = useState<string | null>(null);
 
   const now = today();
   const c = creatorById(creators, id);
@@ -218,6 +226,13 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
           <UnderlineTabs items={tabs} value={page} onChange={setPage} style={{ flex: 1 }} />
           {page === 'posts' ? <FilterButton size={38} active={sort === 'new' ? 0 : 1} onPress={() => setSorting(true)} /> : null}
         </View>
+        {leaving ? (
+          <Press accessibilityRole="button" accessibilityLabel={`Leaving ${dayLabel(leaving.endsOn)}`} onPress={() => setLeaveOpen(true)} style={styles.leaving}>
+            <Icon name="logout" size={18} color={color.amber} />
+            <Text numberOfLines={1} style={styles.leavingText}>Leaving {dayLabel(leaving.endsOn)}</Text>
+            <Icon name="chevron_right" size={22} color={color.amber} />
+          </Press>
+        ) : null}
         {page === 'profile' ? null : (
           <View style={{ paddingHorizontal: 20 }}>
             <View style={styles.who}>
@@ -266,11 +281,54 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
       <Sheet open={sorting} onClose={() => setSorting(false)} title="Sort">
         <Seg options={SORTS} value={sort} onChange={setSort} />
       </Sheet>
+      {/* Their reason in their words, and the one thing a manager can do about it. */}
+      <Sheet
+        open={leaveOpen && !!leaving}
+        onClose={() => setLeaveOpen(false)}
+        title={leaving ? `Leaving ${dayLabel(leaving.endsOn)}` : undefined}
+        footer={
+          onRelease ? (
+            <Button
+              variant="amber"
+              label={releasing ? 'Letting go' : 'Let go today'}
+              disabled={releasing}
+              onPress={async () => {
+                setReleasing(true);
+                setReleaseError(null);
+                try {
+                  await onRelease();
+                  setLeaveOpen(false);
+                } catch (e) {
+                  setReleaseError(e instanceof Error ? e.message : 'That did not go through. Try again.');
+                } finally {
+                  setReleasing(false);
+                }
+              }}
+            />
+          ) : undefined
+        }
+      >
+        {leaving?.reason ? <Text style={{ fontSize: 18, lineHeight: 26, color: color.ink }}>“{leaving.reason}”</Text> : null}
+        {releaseError ? <Text style={{ fontSize: 15, lineHeight: 20, color: color.pink, marginTop: 8 }}>{releaseError}</Text> : null}
+      </Sheet>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
+  leaving: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 44,
+    paddingLeft: 14,
+    paddingRight: 8,
+    marginHorizontal: 20,
+    marginBottom: 12,
+    borderRadius: 14,
+    backgroundColor: color.amberTint,
+  },
+  leavingText: { flex: 1, fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.amber },
   message: {
     height: 36,
     paddingHorizontal: 14,

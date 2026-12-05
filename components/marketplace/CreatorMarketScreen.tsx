@@ -3,7 +3,7 @@
 // Past) so one creator can run several companies from one place. Data comes
 // in as props so the dev preview can feed it.
 import { useMemo, useState } from 'react';
-import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -28,6 +28,7 @@ import {
   type ExploreQuery,
   type FeedListing,
 } from '../../lib/marketplace';
+import { dayLabel } from '../../lib/agreement-updates';
 import { money } from '../../lib/v2-format';
 import { color, radius, space, text, type Tone } from '../../theme/v2';
 import { Button, Card, Chip, Icon, Press, type IconName, Seg, Sheet, Skeleton, SwipeTabs, UnderlineTabs, useTabBarInset } from '../v2';
@@ -61,6 +62,12 @@ export interface CreatorMarketScreenProps {
   onOpenCampaign: (campaign: CreatorCampaign) => void;
   /** Show the campaign page of a campaign the creator is in, to read only. */
   onViewCampaign: (campaign: CreatorCampaign) => void;
+  /** The day each campaign ends for this creator (YYYY-MM-DD), by company, for the ones they asked to leave. */
+  leaving?: Record<string, string>;
+  /** Asks the company to leave with the creator's reason; it ends 7 days later. Rejects with a message to show. */
+  onAskLeave?: (campaign: CreatorCampaign, reason: string) => Promise<void>;
+  /** Takes the request back. Rejects with a message to show. */
+  onStay?: (campaign: CreatorCampaign) => Promise<void>;
   onEditProfile: () => void;
   /** Legal details are on file; unknown counts as on file. */
   legalReady?: boolean;
@@ -95,6 +102,9 @@ export function CreatorMarketScreen({
   onOpen,
   onOpenCampaign,
   onViewCampaign,
+  leaving,
+  onAskLeave,
+  onStay,
   onEditProfile,
   legalReady = true,
   onLegal,
@@ -255,7 +265,7 @@ export function CreatorMarketScreen({
               />
             ) : mine === 'active' ? (
               groups.active.map((c, i) => (
-                <ActiveCard key={c.company_id} c={c} index={i} brandColor={brandOf.get(c.company_id)} onPress={() => onOpenCampaign(c)} onMore={c.listing_id || !c.is_active ? () => setMenu(c) : undefined} />
+                <ActiveCard key={c.company_id} c={c} index={i} brandColor={brandOf.get(c.company_id)} onPress={() => onOpenCampaign(c)} leavingOn={leaving?.[c.company_id]} onMore={() => setMenu(c)} />
               ))
             ) : (
               <RowList key={mine}>
@@ -289,7 +299,7 @@ export function CreatorMarketScreen({
       </ScrollView>
 
       <ExploreFilterSheet open={filterOpen} query={query} niches={niches} onApply={setPicked} onClose={() => setFilterOpen(false)} />
-      <CampaignSheet campaign={menu} onClose={() => setMenu(null)} onOpen={(c) => (setMenu(null), onOpenCampaign(c))} onView={(c) => (setMenu(null), onViewCampaign(c))} />
+      <CampaignSheet campaign={menu} onClose={() => setMenu(null)} onOpen={onOpenCampaign} onView={onViewCampaign} leavingOn={menu ? leaving?.[menu.company_id] : undefined} onAskLeave={menu?.kind === 'active' ? onAskLeave : undefined} onStay={onStay} />
     </View>
   );
 }
@@ -352,7 +362,7 @@ function LoadFailed({ onRetry }: { onRetry?: () => void }) {
   );
 }
 
-function ActiveCard({ c, index, brandColor, onPress, onMore }: { c: CreatorCampaign; index: number; brandColor?: string | null; onPress: () => void; onMore?: () => void }) {
+function ActiveCard({ c, index, brandColor, leavingOn, onPress, onMore }: { c: CreatorCampaign; index: number; brandColor?: string | null; leavingOn?: string; onPress: () => void; onMore?: () => void }) {
   const todo = campaignTodo(c);
   return (
     <Animated.View entering={FadeIn.delay(index * 40).duration(220)}>
@@ -372,7 +382,8 @@ function ActiveCard({ c, index, brandColor, onPress, onMore }: { c: CreatorCampa
         </View>
 
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 12 }}>
-          {todo.length > 0 ? todo.map((t) => <Chip key={t.label} small label={t.label} tone={t.tone} />) : <Chip small label="Caught up" tone="grey" />}
+          {leavingOn ? <Chip small label={`Leaving ${dayLabel(leavingOn)}`} tone="amber" /> : null}
+          {todo.length > 0 ? todo.map((t) => <Chip key={t.label} small label={t.label} tone={t.tone} />) : leavingOn ? null : <Chip small label="Caught up" tone="grey" />}
         </View>
       </Card>
       {onMore ? <Press
@@ -397,14 +408,83 @@ function Stat({ value, label, green }: { value: string; label: string; green?: b
   );
 }
 
-/** The card's menu: read the campaign page. A creator under a signed agreement does not leave from here. */
-function CampaignSheet({ campaign, onClose, onOpen, onView }: { campaign: CreatorCampaign | null; onClose: () => void; onOpen: (c: CreatorCampaign) => void; onView: (c: CreatorCampaign) => void }) {
+/** The card's menu: read the campaign page, or ask to leave. A signed agreement ends 7 days after asking, so there is no leaving on the spot. */
+function CampaignSheet({
+  campaign,
+  leavingOn,
+  onClose,
+  onOpen,
+  onView,
+  onAskLeave,
+  onStay,
+}: {
+  campaign: CreatorCampaign | null;
+  leavingOn?: string;
+  onClose: () => void;
+  onOpen: (c: CreatorCampaign) => void;
+  onView: (c: CreatorCampaign) => void;
+  onAskLeave?: (c: CreatorCampaign, reason: string) => Promise<void>;
+  onStay?: (c: CreatorCampaign) => Promise<void>;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [why, setWhy] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const close = () => {
+    setAsking(false);
+    setWhy('');
+    setError(null);
+    onClose();
+  };
+  const run = async (work: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+      close();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'That did not go through. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const problem = error ? <Text style={[text.body, { color: color.pink, marginTop: 8 }]}>{error}</Text> : null;
+  // One question, like Apply: why. The button says when it ends.
+  if (campaign && asking && onAskLeave) {
+    return (
+      <Sheet
+        open
+        onClose={close}
+        title="Why leave?"
+        footer={<Button variant="amber" label={busy ? 'Asking' : 'Leave in 7 days'} disabled={busy || why.trim().length < 2} onPress={() => void run(() => onAskLeave(campaign, why.trim()))} />}
+      >
+        <TextInput
+          value={why}
+          onChangeText={(v) => setWhy(v.slice(0, 600))}
+          autoFocus
+          multiline
+          placeholder={`Tell ${campaign.company_name} why`}
+          placeholderTextColor={color.grey3}
+          accessibilityLabel={`Why you are leaving ${campaign.company_name}`}
+          style={{ minHeight: 132, padding: 0, margin: 0, fontSize: 18, lineHeight: 26, color: color.ink, textAlignVertical: 'top' }}
+        />
+        {problem}
+      </Sheet>
+    );
+  }
   return (
-    <Sheet open={campaign !== null} onClose={onClose} title={campaign?.company_name}>
+    <Sheet open={campaign !== null} onClose={close} title={campaign ? (leavingOn ? `Leaving ${dayLabel(leavingOn)}` : campaign.company_name) : undefined}>
       {campaign ? (
         <View style={{ gap: 10 }}>
-          {!campaign.is_active ? <Button label="Open" onPress={() => onOpen(campaign)} /> : null}
-          {campaign.listing_id ? <Button label="View company" variant="quiet" onPress={() => onView(campaign)} /> : null}
+          {!campaign.is_active ? <Button label="Open" onPress={() => (close(), onOpen(campaign))} /> : null}
+          {campaign.listing_id ? <Button label="View company" variant={campaign.is_active ? 'secondary' : 'quiet'} onPress={() => (close(), onView(campaign))} /> : null}
+          {leavingOn ? (
+            onStay ? <Button label={busy ? 'Saving' : 'Stay'} variant="quiet" disabled={busy} onPress={() => void run(() => onStay(campaign))} /> : null
+          ) : onAskLeave ? (
+            <Button label="Ask to leave" variant="quiet" onPress={() => setAsking(true)} />
+          ) : null}
+          {problem}
         </View>
       ) : null}
     </Sheet>

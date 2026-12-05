@@ -100,9 +100,45 @@ export async function loadMyCampaigns(): Promise<CreatorCampaign[]> {
   }));
 }
 
-/** Leaves one campaign; the others stay as they are. */
+/** Leaves one campaign at once. The server allows it only where no notice is owed: no signed agreement, or a new one the creator will not sign (migration 234). */
 export async function leaveCampaign(companyId: string): Promise<void> {
   const { error } = await db.rpc('leave_campaign', { p_company_id: companyId });
+  fail(error);
+}
+
+/** A creator's open request to leave a campaign (migration 234): the agreement ends on `ends_on`, 7 days after asking. */
+export type LeaveRequest = { id: string; company_id: string; creator_id: string; reason: string; ends_on: string };
+
+/** Asks to leave; returns the day the creator is out (YYYY-MM-DD). The managers get a push. */
+export async function requestLeave(companyId: string, reason: string): Promise<string> {
+  const { data, error } = await db.rpc('request_leave', { p_company_id: companyId, p_reason: reason });
+  fail(error);
+  return String(data ?? '');
+}
+
+/** Takes the request back: the creator stays. */
+export async function cancelLeaveRequest(companyId: string): Promise<void> {
+  const { error } = await db.rpc('cancel_leave_request', { p_company_id: companyId });
+  fail(error);
+}
+
+/** The day each campaign ends for this creator, by company, for the ones they asked to leave. Empty when it cannot be read. */
+export async function loadMyLeaving(creatorId: string): Promise<Record<string, string>> {
+  const { data, error } = await db.from('leave_requests').select('company_id, ends_on').eq('creator_id', creatorId).eq('status', 'pending');
+  if (error) return {};
+  return Object.fromEntries(((data ?? []) as Pick<LeaveRequest, 'company_id' | 'ends_on'>[]).map((r) => [r.company_id, r.ends_on]));
+}
+
+/** Company side: this creator's open request to leave, if there is one. */
+export async function loadLeaveRequest(companyId: string, creatorId: string): Promise<LeaveRequest | null> {
+  const { data, error } = await db.from('leave_requests').select('id, company_id, creator_id, reason, ends_on').eq('company_id', companyId).eq('creator_id', creatorId).eq('status', 'pending').maybeSingle();
+  if (error) return null;
+  return (data as LeaveRequest | null) ?? null;
+}
+
+/** A manager lets the creator go today instead of on the 7th day. */
+export async function releaseCreator(requestId: string): Promise<void> {
+  const { error } = await db.rpc('release_creator', { p_request_id: requestId });
   fail(error);
 }
 

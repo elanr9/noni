@@ -6,7 +6,8 @@ import { useV2Refresh } from '../../../components/admin/v2/posts/useV2Refresh';
 import { useAuth } from '../../../lib/auth';
 import type { MarketCreator } from '../../../lib/marketplace';
 import { creatorAvatars } from '../../../lib/admin-review-queue';
-import { loadCreatorExtras, loadCreatorForCompany, type CreatorExtras } from '../../../lib/marketplace-api';
+import { loadCreatorExtras, loadCreatorForCompany, loadLeaveRequest, releaseCreator, type CreatorExtras, type LeaveRequest } from '../../../lib/marketplace-api';
+import { toast } from '../../../components/v2/Toast';
 import { creatorById, useV2Data } from '../../../lib/v2-posts';
 
 /** One creator: the profile they made first, then their posts grid, analytics and weekly activity, and Message. */
@@ -22,6 +23,19 @@ export default function AdminCreatorProfile() {
   const [postsPerDay, setPostsPerDay] = useState<number | undefined>(undefined);
   const [extras, setExtras] = useState<CreatorExtras | null | undefined>(undefined);
   const [photo, setPhoto] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState<LeaveRequest | null>(null);
+
+  // They asked to leave: the day it ends and why, with Let go today.
+  useEffect(() => {
+    if (!companyId || !id) return;
+    let on = true;
+    void loadLeaveRequest(companyId, id).then((r) => {
+      if (on) setLeaving(r);
+    });
+    return () => {
+      on = false;
+    };
+  }, [companyId, id]);
 
   // The profile they made and the campaign's posts a day, for Profile and Activity.
   useEffect(() => {
@@ -78,6 +92,14 @@ export default function AdminCreatorProfile() {
       refreshing={refreshing}
       onRefresh={onRefresh}
       onRetry={retry}
+      leaving={leaving ? { endsOn: leaving.ends_on, reason: leaving.reason } : null}
+      onRelease={async () => {
+        if (!leaving) return;
+        await releaseCreator(leaving.id);
+        toast.show(`${name ?? resume?.full_name?.trim() ?? 'Creator'} left today`);
+        onRefresh();
+        router.back();
+      }}
       onMessage={() =>
         router.push({
           pathname: '/(admin)/chat/[creatorId]',

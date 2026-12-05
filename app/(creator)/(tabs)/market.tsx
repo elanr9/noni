@@ -2,12 +2,14 @@ import { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { CreatorMarketScreen, type MarketTab } from '../../../components/marketplace/CreatorMarketScreen';
+import { toast } from '../../../components/v2/Toast';
+import { dayLabel } from '../../../lib/agreement-updates';
 import { useAuth } from '../../../lib/auth';
 import { useCompany } from '../../../lib/company-context';
 import type { CreatorCampaign, CreatorResume, FeedListing } from '../../../lib/marketplace';
 import { useBlocks } from '../../../lib/moderation';
 import { loadLegalStatus } from '../../../lib/legal';
-import { loadFeed, loadMyCampaigns, loadMyResume, loadThreadUnread } from '../../../lib/marketplace-api';
+import { cancelLeaveRequest, loadFeed, loadMyLeaving, requestLeave, loadMyCampaigns, loadMyResume, loadThreadUnread } from '../../../lib/marketplace-api';
 
 /** Campaigns tab (creator): Explore open campaigns, run every one you are in from My campaigns. */
 export default function CreatorMarket() {
@@ -20,6 +22,7 @@ export default function CreatorMarket() {
   const [resume, setResume] = useState<CreatorResume | null>(null);
   const [campaigns, setCampaigns] = useState<CreatorCampaign[] | null>(null);
   const [messageUnread, setMessageUnread] = useState<Record<string, number>>({});
+  const [leaving, setLeaving] = useState<Record<string, string>>({});
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   // Unknown counts as on file: the server has the last word when they apply.
@@ -33,6 +36,7 @@ export default function CreatorMarket() {
       setResume(mine);
       setCampaigns(list);
       setFailed(false);
+      void loadMyLeaving(meId).then(setLeaving);
       void loadLegalStatus()
         .then((status) => setLegalReady(status.ready))
         .catch(() => undefined);
@@ -85,6 +89,17 @@ export default function CreatorMarket() {
       }}
       onViewCampaign={(c) => {
         if (c.listing_id) router.push({ pathname: '/(creator)/market/[id]', params: { id: c.listing_id, view: '1' } });
+      }}
+      leaving={leaving}
+      onAskLeave={async (c, reason) => {
+        const day = await requestLeave(c.company_id, reason);
+        setLeaving((m) => ({ ...m, [c.company_id]: day }));
+        toast.show(`Leaving ${c.company_name} ${dayLabel(day)}`);
+      }}
+      onStay={async (c) => {
+        await cancelLeaveRequest(c.company_id);
+        setLeaving(({ [c.company_id]: _gone, ...rest }) => rest);
+        toast.success(`Staying with ${c.company_name}`);
       }}
       onEditProfile={() => router.push('/(creator)/market/profile')}
       legalReady={legalReady}
