@@ -141,7 +141,10 @@ export async function loadOrMakeListing(companyId: string): Promise<Listing> {
 }
 
 /** posts_per_week is derived on the server from posts a day; it is never sent. */
-export type ListingPatch = Partial<Omit<Listing, 'id' | 'company_id' | 'contract_body' | 'contract_version' | 'opened_at' | 'posts_per_week'>>;
+export type ListingPatch = Partial<Omit<Listing, 'id' | 'company_id' | 'contract_body' | 'contract_version' | 'opened_at' | 'posts_per_week'>> & {
+  /** YYYY-MM-DD: the day changed terms start for creators already signed (migration 226). The server holds it to its notice rules. */
+  terms_start?: string;
+};
 
 /** Creates the listing when id is null; the server writes the starting agreement. */
 export async function saveListing(id: string | null, patch: ListingPatch): Promise<Listing> {

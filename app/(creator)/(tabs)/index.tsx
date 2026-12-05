@@ -4,15 +4,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
+import type { SupabaseClient } from '@supabase/supabase-js';
 
+import { AgreementLock, AgreementUpdateCard } from '../../../components/creator/v2/agreement/AgreementUpdateScreen';
 import { HomeScreen } from '../../../components/creator/v2/HomeScreen';
+import { useAgreementUpdates } from '../../../lib/agreement-updates';
 import { useAuth } from '../../../lib/auth';
 import { useCompany } from '../../../lib/company-context';
 import { earnedThisMonth } from '../../../lib/creator-earnings';
 import { loadMyCampaigns } from '../../../lib/marketplace-api';
 import { DEFAULT_PER_DAY } from '../../../lib/post-progress';
 import { supabase } from '../../../lib/supabase';
-import { parseDayKey } from '../../../lib/v2-format';
+import { dayKey, parseDayKey } from '../../../lib/v2-format';
 import { discardCreatorPost } from '../../../lib/creator-posts-api';
 import { postTapHref } from '../../../lib/creator-resume';
 import { forgetPostDrafts } from '../../../components/creator/v2/record/model';
@@ -80,7 +83,8 @@ export default function CreatorHome() {
       void Promise.all([
         loadMyCampaigns(),
         // What a post pays is what was signed; the campaign's own numbers stand in until an agreement is on file.
-        supabase.from('signed_agreements').select('company_id, pay_terms, signed_at').eq('creator_id', meId).is('ended_at', null).order('signed_at', { ascending: true }),
+        // A new agreement signed ahead of its start date (migration 226) does not pay yet: the one it replaces still does.
+        (supabase as unknown as SupabaseClient).from('signed_agreements').select('company_id, pay_terms, signed_at, pay_from, ended_reason').eq('creator_id', meId).or('ended_at.is.null,ended_reason.eq.replaced').order('signed_at', { ascending: true }),
         supabase.from('marketplace_listings').select('company_id, posts_per_day_min, posts_per_day_max, post_days, video_post_cents, status, updated_at').order('updated_at', { ascending: true }),
       ])
         .then(([rows, signed, listings]) => {
@@ -97,7 +101,10 @@ export default function CreatorHome() {
             if (l.post_days?.length) days.set(l.company_id, l.post_days);
             if (l.video_post_cents) cents.set(l.company_id, l.video_post_cents);
           }
-          for (const s of signed.data ?? []) {
+          const todayKey = dayKey(new Date());
+          for (const s of (signed.data ?? []) as { company_id: string; pay_terms: unknown; pay_from?: string | null }[]) {
+            const from = s.pay_from;
+            if (from && from > todayKey) continue;
             const terms = s.pay_terms as { video_post_cents?: unknown; posts_per_day_min?: unknown; posts_per_day_max?: unknown; post_days?: unknown } | null;
             if (!terms) continue;
             if (typeof terms.video_post_cents === 'number') cents.set(s.company_id, terms.video_post_cents);
@@ -118,6 +125,14 @@ export default function CreatorHome() {
         cancelled = true;
       };
     }, [meId]),
+  );
+  // A company changed its terms: its new agreement waits above the posts, and locks Home once the time to sign is up.
+  const loadUpdates = useAgreementUpdates((st) => st.load);
+  const update = useAgreementUpdates((st) => (st.meId === meId ? st.rows.find((r) => r.company_id === companyId) : undefined));
+  useFocusEffect(
+    useCallback(() => {
+      if (meId) void loadUpdates(meId);
+    }, [meId, loadUpdates]),
   );
   const myPace = pace[creatorFilter] ?? (companyId ? pace[companyId] : undefined);
 
@@ -175,6 +190,10 @@ export default function CreatorHome() {
     );
   }
 
+  if (update?.status === 'overdue') {
+    return <AgreementLock update={update} onSign={() => router.push(`/(creator)/agreement/${update.id}` as never)} />;
+  }
+
   return (
     <>
       {intro}
@@ -184,6 +203,7 @@ export default function CreatorHome() {
       </Modal>
       <HomeScreen
         meId={profile.id}
+        todos={update ? <AgreementUpdateCard update={update} onPress={() => router.push(`/(creator)/agreement/${update.id}` as never)} /> : undefined}
         photo={photo}
         onProfile={() => router.push('/(creator)/profile')}
         firstName={profile.full_name?.trim().split(/\s+/)[0] || 'there'}

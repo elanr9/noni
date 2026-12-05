@@ -17,7 +17,7 @@ export function isDrawn(path: string): boolean {
 }
 
 /** `bare` leaves the box, the placeholder and Clear to whatever holds the pad. */
-export function SignaturePad({ value, onChange, onDrawing, bare = false }: { value: string; onChange: (path: string) => void; onDrawing?: (drawing: boolean) => void; bare?: boolean }) {
+export function SignaturePad({ value, onChange, onDrawing, bare = false, height = HEIGHT }: { value: string; onChange: (path: string) => void; onDrawing?: (drawing: boolean) => void; bare?: boolean; /** A shorter pad for a short phone. */ height?: number }) {
   const [width, setWidth] = useState(0);
   const origin = useRef({ x: 0, y: 0 });
   // Moves can arrive faster than renders, so the growing path is kept here too.
@@ -25,7 +25,7 @@ export function SignaturePad({ value, onChange, onDrawing, bare = false }: { val
 
   const point = (pageX: number, pageY: number) => {
     const x = Math.min(SIGNATURE_BOX.width, Math.max(0, ((pageX - origin.current.x) / (width || 1)) * SIGNATURE_BOX.width));
-    const y = Math.min(SIGNATURE_BOX.height, Math.max(0, ((pageY - origin.current.y) / HEIGHT) * SIGNATURE_BOX.height));
+    const y = Math.min(SIGNATURE_BOX.height, Math.max(0, ((pageY - origin.current.y) / height) * SIGNATURE_BOX.height));
     return `${Math.round(x * 10) / 10} ${Math.round(y * 10) / 10}`;
   };
   const push = (next: string) => {
@@ -54,7 +54,7 @@ export function SignaturePad({ value, onChange, onDrawing, bare = false }: { val
         onResponderTerminate={end}
         onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
         accessibilityLabel="Draw your signature"
-        style={[{ height: HEIGHT, overflow: 'hidden', justifyContent: 'center' }, bare ? null : { borderRadius: radius.card, backgroundColor: color.card, borderWidth: 2, borderColor: value ? color.blue : color.grey2 }]}
+        style={[{ height, overflow: 'hidden', justifyContent: 'center' }, bare ? null : { borderRadius: radius.card, backgroundColor: color.card, borderWidth: 2, borderColor: value ? color.blue : color.grey2 }]}
       >
         {value || bare ? null : (
           <Text pointerEvents="none" style={[text.body, { color: color.grey3, textAlign: 'center' }]}>
@@ -62,7 +62,7 @@ export function SignaturePad({ value, onChange, onDrawing, bare = false }: { val
           </Text>
         )}
         {bare ? null : <View pointerEvents="none" style={{ position: 'absolute', left: 16, right: 16, bottom: 34, height: 1, backgroundColor: color.grey2 }} />}
-        <Svg pointerEvents="none" width="100%" height={HEIGHT} viewBox={`0 0 ${SIGNATURE_BOX.width} ${SIGNATURE_BOX.height}`} preserveAspectRatio="none" style={{ position: 'absolute', left: 0, top: 0 }}>
+        <Svg pointerEvents="none" width="100%" height={height} viewBox={`0 0 ${SIGNATURE_BOX.width} ${SIGNATURE_BOX.height}`} preserveAspectRatio="none" style={{ position: 'absolute', left: 0, top: 0 }}>
           <Path d={value || 'M0 0'} stroke={color.ink} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" fill="none" />
         </Svg>
       </View>

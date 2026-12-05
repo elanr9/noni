@@ -94,10 +94,12 @@ export function CampaignHead({
 export function PayCard({ terms, accent, side, chartHeight, style }: { terms: CampaignTerms; accent: string; side?: ReactNode; chartHeight?: number; style?: StyleProp<ViewStyle> }) {
   const range = monthRangeLabel(terms);
   const viewPay = hasViewPay(terms);
+  // A rate that is zero is left out: a campaign can pay on views alone (migration 226).
+  const postPay = terms.video_post_cents > 0 || terms.static_post_cents > 0;
   const rates = [
-    { value: money(terms.video_post_cents), label: 'a video' },
-    { value: money(terms.static_post_cents), label: 'a slideshow' },
-    ...(viewPay ? [{ value: `+${money(terms.cents_per_1k_views)}`, label: 'per 1k views' }] : []),
+    ...(terms.video_post_cents > 0 ? [{ value: money(terms.video_post_cents), label: 'a video' }] : []),
+    ...(terms.static_post_cents > 0 ? [{ value: money(terms.static_post_cents), label: 'a slideshow' }] : []),
+    ...(viewPay ? [{ value: `${postPay ? '+' : ''}${money(terms.cents_per_1k_views)}`, label: 'per 1k views' }, ...(postPay ? [] : [{ value: money(terms.view_pay_cap_cents), label: 'most a post' }])] : []),
   ];
   return (
     <Card style={style}>

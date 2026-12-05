@@ -59,6 +59,38 @@ async function scoutRequest(id: string): Promise<Response> {
   return jsonResponse({ ok: true });
 }
 
+/** A company asked Noni to change how it pays creators (trigger on public.terms_requests). */
+async function termsRequest(id: string): Promise<Response> {
+  const admin = adminClient();
+  const { data: request, error } = await admin
+    .from('terms_requests')
+    .select('id, company_id, body')
+    .eq('id', id)
+    .maybeSingle();
+  if (error) throw error;
+  if (!request) return jsonResponse({ error: 'not found' }, 404);
+  const { data: company } = await admin.from('companies').select('name').eq('id', request.company_id).maybeSingle();
+  const name = String(company?.name ?? 'A company');
+
+  const apiKey = Deno.env.get('RESEND_API_KEY');
+  const from = Deno.env.get('INVITE_FROM_EMAIL');
+  if (!apiKey || !from) throw new Error('RESEND_API_KEY / INVITE_FROM_EMAIL missing');
+  const link = `https://usenoni.app/ops/companies/${request.company_id}?tab=pay`;
+  const html = `<div style="font-family:system-ui,sans-serif;font-size:14px;line-height:1.5;color:#0f1720"><p style="white-space:pre-wrap">${esc(request.body)}</p><p><a href="${link}">Open ${esc(name)}'s creator pay</a></p></div>`;
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      from,
+      to: [Deno.env.get('LEADS_TO_EMAIL') ?? DEFAULT_TO],
+      subject: `Creator pay change requested: ${name}`,
+      html,
+    }),
+  });
+  if (!res.ok) throw new Error(`resend ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  return jsonResponse({ ok: true });
+}
+
 Deno.serve(async (req) => {
   const preflight = handleCors(req);
   if (preflight) return preflight;
@@ -67,8 +99,9 @@ Deno.serve(async (req) => {
     if (!secret || req.headers.get('x-cron-secret') !== secret) {
       return jsonResponse({ error: 'unauthorized' }, 401);
     }
-    const body = (await req.json().catch(() => null)) as { lead_id?: string; scout_request_id?: string } | null;
+    const body = (await req.json().catch(() => null)) as { lead_id?: string; scout_request_id?: string; terms_request_id?: string } | null;
     if (body?.scout_request_id) return await scoutRequest(body.scout_request_id);
+    if (body?.terms_request_id) return await termsRequest(body.terms_request_id);
     if (!body?.lead_id) return jsonResponse({ error: 'lead_id required' }, 400);
 
     const admin = adminClient();

@@ -8,9 +8,10 @@ import { ScrollView, Text, TextInput, View, type KeyboardTypeOptions } from 'rea
 import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { BRAND_COLORS, NICHES, PAY_FLOORS, PLATFORMS, campaignLinks, coverColor, monthRangeLabel, postDays, siteAddress, socialHandle, type CampaignTerms, type Listing } from '../../lib/marketplace';
+import { addDays, dayLabel, type TermLine, type TermsPreview, type TermsStatus } from '../../lib/agreement-updates';
 import type { ListingPatch } from '../../lib/marketplace-api';
 import { color, num, radius, shadow, space, text } from '../../theme/v2';
-import { Button, Icon, IconButton, Press, Screen, Sheet, Toggle, tap } from '../v2';
+import { Avatar, Button, Chip, Icon, IconButton, Press, Screen, Sheet, Toggle, tap } from '../v2';
 import { DAY_LETTERS, DAY_NAMES } from '../../lib/v2-format';
 import { brandAccent } from './creator/BrandButton';
 import { CampaignHead, PayCard, Requirements } from './creator/CampaignPage';
@@ -18,7 +19,7 @@ import { Pills } from './parts';
 
 export type { ListingPatch };
 /** The part of the campaign being edited. */
-export type EditorPart = 'company' | 'pay' | 'requirements' | 'more';
+export type EditorPart = 'company' | 'pay' | 'requirements' | 'more' | 'review' | 'ask' | 'signing';
 
 export interface ListingEditorProps {
   listing: Listing;
@@ -27,6 +28,16 @@ export interface ListingEditorProps {
   /** The sheet it opens on (dev preview). */
   startPart?: EditorPart;
   onSave: (patch: ListingPatch) => Promise<void>;
+  /** What saving would change for creators already signed. Without it a save goes straight through. */
+  onPreview?: (patch: ListingPatch) => Promise<TermsPreview>;
+  /** Where the newest change of terms stands: who signed the new agreement, who has not. */
+  status?: TermsStatus | null;
+  /** Pushes everyone who has not signed; resolves with how many were sent. */
+  onRemind?: (changeId: string) => Promise<number>;
+  /** Asks Noni for pay the editor does not offer. */
+  onAsk?: (body: string) => Promise<void>;
+  /** The review step as it opens (dev preview). */
+  startPreview?: TermsPreview;
   onBack: () => void;
 }
 
@@ -39,7 +50,7 @@ const dollars = (v: string) => {
 const fromCents = (cents: number) => (cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2));
 const toCents = (v: string, floor = 0) => Math.max(floor, Math.round((Number(v) || 0) * 100));
 
-export function ListingEditor({ listing, companyName, logoPath, startPart, onSave, onBack }: ListingEditorProps) {
+export function ListingEditor({ listing, companyName, logoPath, startPart, onSave, onPreview, status, onRemind, onAsk, startPreview, onBack }: ListingEditorProps) {
   const [part, setPart] = useState<EditorPart | null>(startPart ?? null);
   const [title, setTitle] = useState(listing.title);
   const [tagline, setTagline] = useState(listing.tagline ?? '');
@@ -66,6 +77,20 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
   const [open, setOpen] = useState(listing.status === 'open');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Changed terms go to creators already signed as a new agreement: what moves and the day it starts are confirmed first.
+  const [preview, setPreview] = useState<TermsPreview | null>(startPreview ?? null);
+  const [startsOn, setStartsOn] = useState(startPreview?.starts_on ?? '');
+  const [ask, setAsk] = useState('');
+  const [asked, setAsked] = useState(status?.request?.status === 'open');
+  const [reminded, setReminded] = useState(false);
+  // Pay Noni set under the usual floors is Noni's to change.
+  const byNoni = listing.terms_by_noni === true;
+  // A number Noni set under a floor is not lifted back to it by a save.
+  const floor = {
+    video_post_cents: Math.min(PAY_FLOORS.video_post_cents, listing.video_post_cents),
+    static_post_cents: Math.min(PAY_FLOORS.static_post_cents, listing.static_post_cents),
+    cents_per_1k_views: Math.min(PAY_FLOORS.cents_per_1k_views, listing.cents_per_1k_views),
+  };
 
   const toggle = (list: string[], set: (v: string[]) => void) => (k: string) => set(list.includes(k) ? list.filter((x) => x !== k) : [...list, k]);
 
@@ -73,9 +98,9 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
     posts_per_day_min: dayMin,
     posts_per_day_max: dayMax,
     post_days: days,
-    video_post_cents: toCents(video, PAY_FLOORS.video_post_cents),
-    static_post_cents: toCents(slideshow, PAY_FLOORS.static_post_cents),
-    cents_per_1k_views: toCents(perK, PAY_FLOORS.cents_per_1k_views),
+    video_post_cents: toCents(video, floor.video_post_cents),
+    static_post_cents: toCents(slideshow, floor.static_post_cents),
+    cents_per_1k_views: toCents(perK, floor.cents_per_1k_views),
     view_pay_cap_cents: toCents(cap),
     min_views: Number(minViews) || 0,
   };
@@ -85,37 +110,80 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
   const accent = brandAccent(brand);
   const links = campaignLinks({ company_website: website, company_tiktok: tiktok, company_instagram: instagram });
 
-  const save = async () => {
-    if (busy) return;
+  const patch = (): ListingPatch => ({
+    ...terms,
+    title: title.trim() || companyName,
+    tagline: tagline.trim(),
+    requirements: requirements.trim(),
+    // The server keeps a bare address and bare handles; a pasted profile link is fine.
+    website: website.trim(),
+    tiktok: tiktok.trim(),
+    instagram: instagram.trim(),
+    niches,
+    platforms,
+    ...(brand ? { brand_color: brand } : {}),
+    spots: spotCount,
+    start_days: firstPostDays,
+    min_age: age,
+    contract_title: contractTitle.trim(),
+    // The standard terms are fixed (migration 187); the company adds its own section under them.
+    extra_terms: extra.trim(),
+    status: open ? 'open' : listing.status === 'open' ? 'paused' : listing.status,
+  });
+
+  const send = async (termsStart?: string) => {
     setBusy(true);
     setError(null);
     try {
-      await onSave({
-        ...terms,
-        title: title.trim() || companyName,
-        tagline: tagline.trim(),
-        requirements: requirements.trim(),
-        // The server keeps a bare address and bare handles; a pasted profile link is fine.
-        website: website.trim(),
-        tiktok: tiktok.trim(),
-        instagram: instagram.trim(),
-        niches,
-        platforms,
-        ...(brand ? { brand_color: brand } : {}),
-        spots: spotCount,
-        start_days: firstPostDays,
-        min_age: age,
-        contract_title: contractTitle.trim(),
-        // The standard terms are fixed (migration 187); the company adds its own section under them.
-        extra_terms: extra.trim(),
-        status: open ? 'open' : listing.status === 'open' ? 'paused' : listing.status,
-      });
+      await onSave(termsStart ? { ...patch(), terms_start: termsStart } : patch());
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save. Try again.');
     } finally {
       setBusy(false);
     }
   };
+
+  const save = async () => {
+    if (busy) return;
+    if (onPreview) {
+      setBusy(true);
+      setError(null);
+      try {
+        const p = await onPreview(patch());
+        // Terms moved and creators have signed the old ones: confirm what they are sent and when it starts.
+        if (p.lines.length > 0 && p.creators > 0) {
+          setPreview(p);
+          setStartsOn(p.starts_on);
+          setPart('review');
+          setBusy(false);
+          return;
+        }
+      } catch {
+        // An older server has no preview: the save itself still applies the notice rules.
+      }
+      setBusy(false);
+    }
+    await send();
+  };
+
+  const sendAsk = async () => {
+    if (busy || !onAsk || ask.trim().length < 2) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onAsk(ask.trim());
+      setAsked(true);
+      setPart(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not send. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const signing = status?.change && status.creators.length > 0 ? status : null;
+  const signedCount = signing ? signing.creators.filter((c) => c.status === 'signed').length : 0;
+  const unsigned = signing ? signing.creators.length - signedCount : 0;
 
   const close = () => setPart(null);
   const done = <Button label="Done" onPress={close} />;
@@ -130,6 +198,13 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
       <ScrollView showsVerticalScrollIndicator={false} alwaysBounceVertical={false} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: space.screen, paddingBottom: 4 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', height: 44, marginBottom: 10 }}>
           <Text style={[text.row, { flex: 1 }]}>Open to creators</Text>
+          {/* A change of terms still being signed: how far along, and who is left. */}
+          {signing && unsigned > 0 ? (
+            <Press accessibilityRole="button" accessibilityLabel={`New agreement, ${signedCount} of ${signing.creators.length} signed`} onPress={() => setPart('signing')} hitSlop={6} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 34, paddingHorizontal: 12, marginRight: 10, borderRadius: radius.pill, backgroundColor: color.card, ...shadow.card }}>
+              <Icon name="edit_note" size={18} color={accent} />
+              <Text style={{ fontSize: 14, fontWeight: '700', color: color.ink, fontVariant: ['tabular-nums'] }}>{signedCount} of {signing.creators.length} signed</Text>
+            </Press>
+          ) : null}
           <Toggle
             on={open}
             onChange={(v) => {
@@ -209,15 +284,93 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
             );
           })}
         </Group>
-        <View style={{ flexDirection: 'row', gap: 16 }}>
-          <Amount label="A video" value={video} onChange={setVideo} floorCents={PAY_FLOORS.video_post_cents} />
-          <Amount label="A slideshow" value={slideshow} onChange={setSlideshow} floorCents={PAY_FLOORS.static_post_cents} />
-        </View>
-        <View style={{ flexDirection: 'row', gap: 16 }}>
-          <Amount label="Per 1,000 views" value={perK} onChange={setPerK} floorCents={PAY_FLOORS.cents_per_1k_views} />
-          <Amount label="View pay cap a post" value={cap} onChange={setCap} floorCents={0} />
-        </View>
-        <Line label="Views before a post is paid" value={minViews} onChange={(v) => setMinViews(digits(v).slice(0, 7))} onBlur={() => setMinViews((v) => String(Number(v) || 0))} keyboardType="number-pad" last />
+        {byNoni ? null : (
+          <>
+            <View style={{ flexDirection: 'row', gap: 16 }}>
+              <Amount label="A video" value={video} onChange={setVideo} floorCents={floor.video_post_cents} />
+              <Amount label="A slideshow" value={slideshow} onChange={setSlideshow} floorCents={floor.static_post_cents} />
+            </View>
+            <View style={{ flexDirection: 'row', gap: 16 }}>
+              <Amount label="Per 1,000 views" value={perK} onChange={setPerK} floorCents={floor.cents_per_1k_views} />
+              <Amount label="View pay cap a post" value={cap} onChange={setCap} floorCents={0} />
+            </View>
+            <Line label="Views before a post is paid" value={minViews} onChange={(v) => setMinViews(digits(v).slice(0, 7))} onBlur={() => setMinViews((v) => String(Number(v) || 0))} keyboardType="number-pad" last={!onAsk} />
+          </>
+        )}
+        {onAsk ? (
+          <Press accessibilityRole="button" accessibilityLabel="Ask Noni to change pay" onPress={() => setPart('ask')} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, height: 48, paddingHorizontal: 14, borderRadius: radius.option, backgroundColor: color.grey1 }}>
+            <Icon name={asked ? 'check_circle' : 'chat_bubble'} size={20} color={asked ? color.green : color.ink} />
+            <Text style={[text.row, { flex: 1 }]}>{asked ? 'Asked Noni' : byNoni ? 'Ask Noni to change pay' : 'Ask Noni for other pay'}</Text>
+            <Icon name="chevron_right" size={22} color={color.grey3} />
+          </Press>
+        ) : null}
+      </Sheet>
+
+      {/* Terms moved and creators already signed the old ones: what they are sent, and the day it starts. */}
+      <Sheet
+        open={part === 'review' && preview !== null}
+        onClose={close}
+        title="Send new agreement"
+        footer={<Button label={busy ? 'Sending' : 'Send'} disabled={busy} onPress={() => void send(startsOn)} />}
+      >
+        {preview ? (
+          <>
+            <View style={{ marginBottom: 16 }}>
+              {preview.lines.map((line, i) => (
+                <ChangeLine key={line.key} line={line} last={i === preview.lines.length - 1} />
+              ))}
+            </View>
+            <View style={{ height: 56, flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 14, paddingRight: 8, marginBottom: 12, backgroundColor: color.grey1, borderRadius: radius.option }}>
+              <Text style={[text.row, { flex: 1 }]}>Starts</Text>
+              <StepButton icon="remove" label="A day sooner" disabled={startsOn <= preview.min_start} onPress={() => setStartsOn((d) => (d > preview.min_start ? addDays(d, -1) : d))} />
+              <Text style={[num.sm, { width: 64, textAlign: 'center' }]}>{dayLabel(startsOn)}</Text>
+              <StepButton icon="add" label="A day later" disabled={startsOn >= preview.max_start} onPress={() => setStartsOn((d) => (d < preview.max_start ? addDays(d, 1) : d))} />
+            </View>
+            <Text style={[text.meta, { fontVariant: ['tabular-nums'] }]}>
+              {preview.creators === 1 ? '1 creator signs' : `${preview.creators} creators sign`} before {dayLabel(startsOn > addDays(preview.today, 7) ? startsOn : addDays(preview.today, 7))}
+            </Text>
+            {error ? <Text style={[text.body, { color: color.pink, marginTop: 10 }]}>{error}</Text> : null}
+          </>
+        ) : null}
+      </Sheet>
+
+      <Sheet open={part === 'ask'} onClose={close} title="Ask Noni" footer={<Button label={busy ? 'Sending' : 'Send'} disabled={busy || ask.trim().length < 2} onPress={() => void sendAsk()} />}>
+        <Line label="How you want to pay creators" value={ask} onChange={(v) => setAsk(v.slice(0, 2000))} multiline tall autoFocus last />
+        {error ? <Text style={[text.body, { color: color.pink, marginTop: 10 }]}>{error}</Text> : null}
+      </Sheet>
+
+      <Sheet
+        open={part === 'signing' && signing !== null}
+        onClose={close}
+        title={signing?.change ? `Starts ${dayLabel(signing.change.starts_on)}` : undefined}
+        footer={
+          onRemind && signing?.change && unsigned > 0 ? (
+            <Button
+              label={reminded ? 'Reminded' : 'Remind'}
+              disabled={reminded || busy}
+              onPress={() => {
+                const id = signing.change?.id;
+                if (!id) return;
+                setBusy(true);
+                void onRemind(id)
+                  .then(() => setReminded(true))
+                  .catch(() => undefined)
+                  .finally(() => setBusy(false));
+              }}
+            />
+          ) : (
+            done
+          )
+        }
+      >
+        {(signing?.creators ?? []).slice(0, 8).map((c) => (
+          <View key={c.update_id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, height: 52 }}>
+            <Avatar name={c.name} size={36} />
+            <Text numberOfLines={1} style={[text.row, { flex: 1 }]}>{c.name}</Text>
+            <Chip small style={{ alignSelf: 'center' }} tone={c.status === 'signed' ? 'green' : c.status === 'overdue' ? 'pink' : 'amber'} label={c.status === 'signed' ? 'Signed' : c.status === 'overdue' ? 'Late' : 'Waiting'} />
+          </View>
+        ))}
+        {signing && signing.creators.length > 8 ? <Text style={text.meta}>{signing.creators.length - 8} more</Text> : null}
       </Sheet>
 
       <Sheet open={part === 'requirements'} onClose={close} title="Requirements" footer={done}>
@@ -256,6 +409,22 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
         </Text>
       </Sheet>
     </Screen>
+  );
+}
+
+/** One term that moved: what it was, struck through, and what it becomes. */
+function ChangeLine({ line, last }: { line: TermLine; last: boolean }) {
+  return (
+    <View accessibilityLabel={`${line.label}, ${line.from ?? ''} to ${line.to ?? ''}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, borderBottomWidth: last ? 0 : 1, borderBottomColor: color.grey2 }}>
+      <Text numberOfLines={1} style={[text.row, { flex: 1 }]}>{line.label}</Text>
+      {line.from ? (
+        <>
+          <Text numberOfLines={1} style={[num.sm, { fontWeight: '600', color: color.grey3, textDecorationLine: 'line-through' }]}>{line.from}</Text>
+          <Icon name="arrow_forward" size={16} color={color.grey3} />
+        </>
+      ) : null}
+      <Text numberOfLines={1} style={num.sm}>{line.to}</Text>
+    </View>
   );
 }
 

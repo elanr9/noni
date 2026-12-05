@@ -42,6 +42,8 @@ const SETUP_EXEMPT = [
   '/market',
   // Legal details and the agreement are steps of setup itself.
   '/legal',
+  // A company's new agreement is signed from anywhere.
+  '/agreement',
 ];
 
 function isSetupExempt(pathname: string): boolean {
@@ -161,6 +163,7 @@ export default function CreatorLayout() {
           <Stack.Screen name="briefs" />
           <Stack.Screen name="market/[id]" />
           <Stack.Screen name="market/profile" />
+          <Stack.Screen name="agreement/[id]" />
           <Stack.Screen name="resume/[id]" options={{ presentation: 'transparentModal', animation: 'fade', animationDuration: motion.press * 2, contentStyle: { backgroundColor: 'transparent' } }} />
           <Stack.Screen name="assignment/[id]" />
           <Stack.Screen name="outline/[id]" />

@@ -228,13 +228,17 @@ export function postsPerDayLabel(l: Pick<CampaignTerms, 'posts_per_day_min' | 'p
 }
 
 /** "$10/video" */
-export function payHeadline(l: Pick<CampaignTerms, 'video_post_cents'>): string {
+export function payHeadline(l: Pick<CampaignTerms, 'video_post_cents'> & Partial<Pick<CampaignTerms, 'cents_per_1k_views'>>): string {
+  // A campaign that pays on views alone (migration 226) leads with the view rate.
+  if (l.video_post_cents <= 0 && l.cents_per_1k_views) return `${money(l.cents_per_1k_views)}/1k views`;
   return `${money(l.video_post_cents)}/video`;
 }
 
 /** "+$1/1k views", or null when the campaign pays nothing for views. */
-export function paySub(l: Pick<CampaignTerms, 'cents_per_1k_views' | 'view_pay_cap_cents'>): string | null {
-  if (l.view_pay_cap_cents <= 0) return null;
+export function paySub(l: Pick<CampaignTerms, 'cents_per_1k_views' | 'view_pay_cap_cents'> & Partial<Pick<CampaignTerms, 'video_post_cents'>>): string | null {
+  if (l.view_pay_cap_cents <= 0 || l.cents_per_1k_views <= 0) return null;
+  // The view rate is already the headline when nothing is paid per post.
+  if (l.video_post_cents !== undefined && l.video_post_cents <= 0) return `up to ${money(l.view_pay_cap_cents)} a post`;
   return `+${money(l.cents_per_1k_views)}/1k views`;
 }
 
@@ -247,19 +251,21 @@ type PayNoteTerms = Omit<CampaignTerms, 'posts_per_day_min' | 'posts_per_day_max
  */
 export function payNotes(l: PayNoteTerms): { figures: { value: string; label: string }[]; foot: string | null } {
   const views = l.view_pay_cap_cents > 0;
+  // A rate that is zero is left out: a campaign can pay on views alone (migration 226).
   const figures = [
-    { value: money(l.video_post_cents), label: views ? 'minimum per video' : 'per video' },
-    { value: money(l.static_post_cents), label: views ? 'minimum per slideshow' : 'per slideshow' },
+    ...(l.video_post_cents > 0 ? [{ value: money(l.video_post_cents), label: views ? 'minimum per video' : 'per video' }] : []),
+    ...(l.static_post_cents > 0 ? [{ value: money(l.static_post_cents), label: views ? 'minimum per slideshow' : 'per slideshow' }] : []),
   ];
   if (views) figures.push({ value: money(l.cents_per_1k_views), label: 'per 1,000 views' }, { value: money(l.view_pay_cap_cents), label: 'max per post' });
-  return { figures, foot: l.min_views > 0 ? `Paid at ${l.min_views.toLocaleString('en-US')} views on either platform` : null };
+  return { figures, foot: l.min_views > 0 && (l.video_post_cents > 0 || l.static_post_cents > 0) ? `Paid at ${l.min_views.toLocaleString('en-US')} views on either platform` : null };
 }
 
 /** The pay terms, one short line each. */
 export function payLines(l: PayNoteTerms): string[] {
   const { figures, foot } = payNotes(l);
   const line = (f: { value: string; label: string }) => (f.label === 'max per post' ? `Max ${f.value} per post` : `${f.value} ${f.label}`);
-  return [...figures.slice(0, 2).map(line), ...(foot ? [foot] : []), ...figures.slice(2).map(line)];
+  const perPost = (f: { label: string }) => f.label.endsWith('video') || f.label.endsWith('slideshow');
+  return [...figures.filter(perPost).map(line), ...(foot ? [foot] : []), ...figures.filter((f) => !perPost(f)).map(line)];
 }
 
 /** One line of numbers for an applicant: "24.6k followers · 842k views · 31 posts". */
@@ -345,6 +351,8 @@ export type Listing = {
   website?: string | null;
   tiktok?: string | null;
   instagram?: string | null;
+  /** Noni set this campaign's pay under the usual floors (migration 226): the editor leaves pay alone and asks Noni. */
+  terms_by_noni?: boolean;
 } & CampaignTerms;
 
 export type PortfolioLink = { url: string; note?: string };
@@ -765,6 +773,8 @@ export function monthlyRange(t: CampaignTerms): { low: number; high: number } {
 /** "$600–$1.5k", or "$600" when both ends are the same. */
 export function monthRangeLabel(t: CampaignTerms): string {
   const { low, high } = monthlyRange(t);
+  // Pay on views alone has no floor: the month is what it can reach.
+  if (low <= 0) return high > 0 ? `Up to ${sales(high)}` : sales(0);
   return high > low ? `${sales(low)}–${sales(high)}` : sales(low);
 }
 
@@ -773,7 +783,7 @@ export function monthRangeEnds(t: CampaignTerms): { low: string; high: string } 
   const min = Math.max(1, t.posts_per_day_min);
   const max = Math.max(min, t.posts_per_day_max);
   const posts = (n: number) => (n === 1 ? '1 post a day' : `${n} posts a day`);
-  return { low: posts(min), high: hasViewPay(t) ? `${posts(max)} + view pay` : posts(max) };
+  return { low: posts(min), high: hasViewPay(t) && t.video_post_cents > 0 ? `${posts(max)} + view pay` : posts(max) };
 }
 
 export type CampaignFact = { key: string; label: string; value: string };

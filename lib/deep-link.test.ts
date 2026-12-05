@@ -30,6 +30,12 @@ describe('parseDeepLink', () => {
     });
   });
 
+  it('opens a new agreement to sign', () => {
+    const link = parseDeepLink(`noni://creator/${A}/agreement/${ASSIGNMENT}`);
+    expect(link).not.toBeNull();
+    expect(routeForDeepLink(link!)).toBe(`/(creator)/agreement/${ASSIGNMENT}`);
+  });
+
   it('rejects bad input', () => {
     expect(parseDeepLink(undefined)).toBeNull();
     expect(parseDeepLink('https://usenoni.app/x')).toBeNull();

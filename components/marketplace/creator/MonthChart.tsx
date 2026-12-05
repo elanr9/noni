@@ -23,13 +23,14 @@ export function MonthChart({ terms, accent, minHeight = MIN_H }: { terms: Campai
   const [box, setBox] = useState({ w: 0, h: minHeight });
   const { low, high } = monthlyRange(terms);
   const ends = monthRangeEnds(terms);
-  const flat = high <= low;
+  // A campaign that pays on views alone has no floor to draw: one line, the top end.
+  const flat = high <= low || low <= 0;
 
   const { w, h } = box;
   const base = h - AXIS;
   const x1 = Math.max(1, w - DOT - 1);
   const yHigh = TOP;
-  const yLow = flat ? TOP : TOP + (1 - low / high) * (base - TOP);
+  const yLow = high <= low ? TOP : TOP + (1 - low / high) * (base - TOP);
   const weeks = [7, 14, 21].map((d) => (d / MONTH_DAYS) * x1);
 
   return (
@@ -39,7 +40,7 @@ export function MonthChart({ terms, accent, minHeight = MIN_H }: { terms: Campai
         setBox((b) => (b.w === next.w && b.h === next.h ? b : next));
       }}
       accessible
-      accessibilityLabel={flat ? `${sales(low)} a month, ${ends.low}` : `${sales(low)} a month at ${ends.low}, up to ${sales(high)} at ${ends.high}`}
+      accessibilityLabel={low <= 0 ? `Up to ${sales(high)} a month at ${ends.high}` : flat ? `${sales(low)} a month, ${ends.low}` : `${sales(low)} a month at ${ends.low}, up to ${sales(high)} at ${ends.high}`}
       style={{ flex: 1, minHeight, marginTop: 10 }}
     >
       {w > 0 ? (
