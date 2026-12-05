@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { sampleAnalytics } from '../../../../lib/v2-preview-data';
 import { useV2Data } from '../../../../lib/v2-posts';
 import { color, shadow } from '../../../../theme/v2';
 import { ContextRow } from '../../../shared/ContextRow';
@@ -14,6 +15,7 @@ import { useV2Failed } from '../posts/useV2Refresh';
 import { useSalesView } from '../useSalesView';
 import { AnalyticsPane } from './AnalyticsPane';
 import { CreatorsPane } from './CreatorsPane';
+import { FirstPostVeil } from './FirstPostVeil';
 import { scopedPosts } from './periods';
 import { PostsPane } from './PostsPane';
 
@@ -51,6 +53,13 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, refreshing = fa
   const empty = useV2Data((s) => s.loading && s.posts.length === 0 && s.creators.length === 0);
   const live = useMemo(() => scopedPosts(posts), [posts]);
   const failed = useV2Failed();
+  // Before the first live post: the Analytics and Posts panes show what they will look like, blurred, never a page of zeros.
+  const fresh = live.length === 0;
+  const sample = useMemo(() => {
+    if (!fresh) return null;
+    const s = sampleAnalytics();
+    return { ...s, live: scopedPosts(s.posts) };
+  }, [fresh]);
   const refresh = onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.grey4} colors={[color.blue]} /> : undefined;
 
   useEffect(() => {
@@ -103,6 +112,18 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, refreshing = fa
           <Skeleton h={290} />
           <Skeleton h={190} />
         </View>
+      ) : sample && tab === 'analytics' ? (
+        <TabPane k="a0">
+          <FirstPostVeil icon="bar_chart" title="After your first post" bottomInset={bottomInset}>
+            <AnalyticsPane posts={sample.live} creators={sample.creators} days={sample.days} onPost={() => undefined} onSeeAll={() => undefined} view={view} bottomInset={bottomInset} />
+          </FirstPostVeil>
+        </TabPane>
+      ) : sample && tab === 'posts' ? (
+        <TabPane k="p0">
+          <FirstPostVeil icon="play_circle" title="Your posts land here" bottomInset={bottomInset}>
+            <PostsPane posts={sample.live} creators={sample.creators} onPost={() => undefined} bottomInset={bottomInset} />
+          </FirstPostVeil>
+        </TabPane>
       ) : tab === 'analytics' ? (
         <TabPane k="a">
           <AnalyticsPane posts={live} creators={creators} days={days} onPost={onPost} onSeeAll={() => setTab('posts')} view={view} bottomInset={bottomInset} refreshControl={refresh} />

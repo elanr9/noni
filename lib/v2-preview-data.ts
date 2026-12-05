@@ -1,8 +1,9 @@
 /**
- * Dev-only sample data for the v2 preview routes (app/dev-preview). Seeds the
- * library and post stores so screens can be checked without a session. A dev
- * build also shows the sample posts for a company with nothing posted yet
- * (v2-posts load). Never shown in a release build.
+ * Sample data for the v2 preview routes (app/dev-preview): seeds the library
+ * and post stores so screens can be checked without a session. sampleAnalytics
+ * is also what a brand new company's Analytics and Posts panes draw behind the
+ * blur (FirstPostVeil), where none of it can be read. It never goes into the
+ * company's own data.
  */
 import type { AnalyticsDay } from './analytics-api';
 import { newClip, outlineTwinId, stText, type Brief, type BriefKind, type BriefType } from './brief-library';
