@@ -1135,7 +1135,7 @@ async function keepImages(admin: SupabaseClient, run: ScoutRun, rows: Unkept[]):
   // Pictures are not kept: the website asks the platform for a cover or a TikTok profile picture when it shows
   // one, the way a link preview does. Two small things are still copied. An Instagram profile picture, which
   // Instagram gives no address to ask for later. And one cover per person, because vetting looks at it once in
-  // the next few minutes; the storage sweep (migration 221) deletes it a day later.
+  // the next few minutes; the storage sweep (migration 222) deletes it a day later.
   for (const r of rows) {
     if (r.platform === 'instagram') jobs.push({ url: r.avatar_url, path: `${base(r)}/avatar` });
     const first = r.videos.findIndex((v) => Boolean(v.cover));
