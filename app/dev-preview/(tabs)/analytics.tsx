@@ -23,6 +23,7 @@ export default function AnalyticsPreview() {
     <AnalyticsScreen
       openTab={q.tab}
       onMessage={() => undefined}
+      onNudge={async () => undefined}
       onCreator={(id) => router.push({ pathname: '/dev-preview/creator/[id]', params: { id } })}
       onPost={(id) => router.push({ pathname: '/dev-preview/brief-post/[id]', params: { id } })}
     />

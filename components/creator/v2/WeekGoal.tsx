@@ -1,12 +1,12 @@
 // The top of a creator's Home: this week against the posts a day the campaign
 // asks for. A ring for each day, then the picked day (today to start) as its
 // posts: the ones sent as frames, the ones still to make as empty frames with
-// a plus that opens Create.
+// a plus and what the post pays, which open Create.
 import { useState } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import { weekProgress, type DayCell } from '../../../lib/post-progress';
-import { DAY_LETTERS, DAY_NAMES, sameDay, today } from '../../../lib/v2-format';
+import { DAY_LETTERS, DAY_NAMES, money, sameDay, today } from '../../../lib/v2-format';
 import type { V2Post } from '../../../lib/v2-posts';
 import { color, radius, shadow, space } from '../../../theme/v2';
 import { PostFrame } from '../../admin/v2/posts/PostFrame';
@@ -21,6 +21,10 @@ export interface WeekGoalProps {
   posts: V2Post[];
   /** Posts a day the campaign asks for. */
   perDay: number;
+  /** The most posts a day the campaign pays for; past the day's posts, one more frame stays open up to it. */
+  perDayMax?: number;
+  /** What one video post pays, in cents (the signed terms). Shown on the empty frames. */
+  postCents?: number | null;
   /** First day posts are due. */
   start?: Date | null;
   onPost: (p: V2Post) => void;
@@ -32,19 +36,22 @@ function stateLabel(p: V2Post): string {
   return p.state === 'Posted' ? 'Live' : p.state === 'Waiting' ? 'In review' : p.state;
 }
 
-export function WeekGoal({ posts, perDay, start, onPost, onCreate }: WeekGoalProps) {
+export function WeekGoal({ posts, perDay, perDayMax, postCents = null, start, onPost, onCreate }: WeekGoalProps) {
   const now = today();
   const { width: screen } = useWindowDimensions();
   const TILE_W = Math.floor((screen - space.screen * 2 - 14 * 2 - GAP * (COLS - 1)) / COLS);
-  const TILE_H = Math.round((TILE_W * 4) / 3);
+  // The shape of the post itself.
+  const TILE_H = Math.round((TILE_W * 16) / 9);
   const week = weekProgress(posts, { perDay, start, now });
   const [picked, setPicked] = useState<Date | null>(null);
   const cell: DayCell = week.days.find((d) => sameDay(d.day, picked ?? now)) ?? week.days[0];
   const isToday = sameDay(cell.day, now);
   const goal = Math.max(1, Math.round(perDay));
   const met = cell.count >= goal;
-  // Today always leaves room for one more; a past day shows only what it asked for.
-  const open = isToday ? Math.max(goal - cell.count, cell.count < goal + 1 ? 1 : 0) : Math.max(0, cell.target - cell.count);
+  // Today leaves room for one more while the campaign still pays for it; a past day shows only what it asked for.
+  const most = Math.max(goal, Math.round(perDayMax ?? goal));
+  const open = isToday ? Math.max(goal - cell.count, cell.count < most ? 1 : 0) : Math.max(0, cell.target - cell.count);
+  const pay = postCents && postCents > 0 ? money(postCents) : null;
   const shown = cell.posts.slice(0, COLS);
   const empty = Math.max(0, Math.min(open, COLS - shown.length));
 
@@ -97,7 +104,8 @@ export function WeekGoal({ posts, perDay, start, onPost, onCreate }: WeekGoalPro
           const extra = isToday && cell.count + i >= goal;
           return isToday && onCreate ? (
             <Press key={`e${i}`} accessibilityRole="button" accessibilityLabel="Create a post" onPress={onCreate} style={[styles.slot, { width: TILE_W, height: TILE_H, borderColor: extra ? color.grey2 : color.blue, backgroundColor: extra ? 'transparent' : color.blueTint }]}>
-              <Icon name="add" size={26} weight={700} color={extra ? color.grey3 : color.blue} />
+              <Icon name="add" size={28} weight={700} color={extra ? color.grey3 : color.blue} />
+              {pay ? <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '800', color: extra ? color.grey3 : color.blueDeep, fontVariant: ['tabular-nums'] }}>{pay}</Text> : null}
             </Press>
           ) : (
             <View key={`e${i}`} style={[styles.slot, { width: TILE_W, height: TILE_H, borderColor: color.grey2 }]}>
@@ -116,7 +124,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.2, color: color.ink },
   count: { fontSize: 15, lineHeight: 20, fontWeight: '800', color: color.ink, fontVariant: ['tabular-nums'] },
   rule: { height: StyleSheet.hairlineWidth, backgroundColor: color.grey2, marginTop: 8, marginBottom: 12 },
-  slot: { borderRadius: 12, borderWidth: 1.5, borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center' },
+  slot: { borderRadius: 12, borderWidth: 1.5, borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center', gap: 4 },
   pill: { position: 'absolute', left: 6, bottom: 6, height: 20, paddingHorizontal: 7, borderRadius: radius.pill, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center' },
   pillText: { fontSize: 11, lineHeight: 15, fontWeight: '700', color: color.white },
 });

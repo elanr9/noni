@@ -8,7 +8,7 @@
  * creator did their part that day. One sent back for changes does not count
  * until it is sent again.
  */
-import { addDays, dayKey, sunday, today } from './v2-format';
+import { addDays, dayInZone, dayKey, sunday, today } from './v2-format';
 import type { V2Creator, V2Post } from './v2-posts';
 
 /** A company with no campaign card yet still expects 2 a day (the server reminders use the same). */
@@ -139,7 +139,9 @@ export function teamProgress(creators: V2Creator[], posts: V2Post[], opts: { per
     const mine = byCreator.get(creator.id) ?? [];
     const sentAny = mine.some(isSent);
     const phase = creator.warmupEndsAt ? 'warming' : creator.posting === false && !sentAny ? 'setup' : 'posting';
-    return { creator, phase, ...weekProgress(mine, { perDay: opts.perDay, start: creator.startDate, week: opts.week, now: opts.now }) };
+    // Their week runs on their own calendar: late at night, a creator two zones away is still on yesterday.
+    const now = opts.now ?? dayInZone(new Date(), creator.timezone) ?? today();
+    return { creator, phase, ...weekProgress(mine, { perDay: opts.perDay, start: creator.startDate, week: opts.week, now }) };
   });
   const order = { posting: 0, warming: 1, setup: 2 } as const;
   return rows.sort(

@@ -53,6 +53,7 @@ export interface PostsPaneProps {
   onPost: (id: string) => void;
   onCreator?: (id: string) => void;
   onMessage?: (id: string) => void;
+  onNudge?: (id: string, body: string) => Promise<void>;
   bottomInset: number;
   refreshControl?: ReactElement<RefreshControlProps>;
 }
@@ -78,7 +79,7 @@ const FormatPill = memo(function FormatPill({ format, on, onPick }: { format: Fo
   );
 });
 
-export function PostsPane({ posts, all, creators, perDay = DEFAULT_PER_DAY, onPost, onCreator, onMessage, bottomInset, refreshControl }: PostsPaneProps) {
+export function PostsPane({ posts, all, creators, perDay = DEFAULT_PER_DAY, onPost, onCreator, onMessage, onNudge, bottomInset, refreshControl }: PostsPaneProps) {
   const listRef = useRef<FlatList<V2Post>>(null);
   useScrollToTop(listRef);
   const { width: screen } = useWindowDimensions();
@@ -209,7 +210,7 @@ export function PostsPane({ posts, all, creators, perDay = DEFAULT_PER_DAY, onPo
         ) : null}
       </View>
       {mode === 'progress' ? (
-        <ProgressPane rows={rows} week={pWeek} onCreator={onCreator ?? (() => undefined)} onMessage={onMessage} onPost={onPost} bottomInset={bottomInset} />
+        <ProgressPane rows={rows} week={pWeek} onCreator={onCreator ?? (() => undefined)} onMessage={onMessage} onNudge={onNudge} onPost={onPost} bottomInset={bottomInset} />
       ) : (
       <FlatList
         ref={listRef}

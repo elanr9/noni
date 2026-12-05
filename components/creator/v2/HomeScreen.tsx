@@ -3,14 +3,15 @@
 // drafts for the picked campaign, under the profile button, the
 // campaign bar and the bell. Payout figures live under Earnings.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Modal, RefreshControl, ScrollView, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useFocusEffect } from 'expo-router';
 
 import { useCampaignAttention } from '../../../lib/campaign-attention';
 import { useCompany } from '../../../lib/company-context';
-import { DEFAULT_PER_DAY } from '../../../lib/post-progress';
-import { fmt, money } from '../../../lib/v2-format';
+import { DEFAULT_PER_DAY, weekProgress } from '../../../lib/post-progress';
+import { dayKey, fmt, money, today } from '../../../lib/v2-format';
 import { usePostFrame } from '../../../lib/v2-media';
 import { useV2Data, type V2Post } from '../../../lib/v2-posts';
 import { color, num, space, stateTone, text } from '../../../theme/v2';
@@ -18,6 +19,7 @@ import { inCreatorFilter } from '../../shared';
 import { Button, Card, Chip, Icon, Press, Row, Screen, SectionTitle, Sheet, Skeleton, Thumb, useTabBarInset } from '../../v2';
 import { toast } from '../../v2/Toast';
 import { CreatorBar } from './HomeHeader';
+import { DoneScreen } from './campaign/DoneScreen';
 import { LoadError } from './LoadError';
 import { WeekGoal } from './WeekGoal';
 
@@ -40,6 +42,9 @@ export interface HomeScreenProps {
   todos?: ReactNode;
   /** Posts a day the picked campaign asks for, and the first day they are due. */
   perDay?: number;
+  perDayMax?: number;
+  /** What one video post pays in the picked campaign, cents. */
+  postCents?: number | null;
   startDate?: Date | null;
   /** Starts a new post (the empty frames under Today). */
   onCreate?: () => void;
@@ -74,7 +79,7 @@ function PostRow({ p, last, onPress, onDiscard }: { p: V2Post; last: boolean; on
   );
 }
 
-export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarnings, photo = null, onProfile, todos, perDay = DEFAULT_PER_DAY, startDate = null, onCreate }: HomeScreenProps) {
+export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarnings, photo = null, onProfile, todos, perDay = DEFAULT_PER_DAY, perDayMax, postCents = null, startDate = null, onCreate }: HomeScreenProps) {
   const { openNotifications, unreadNotifications, creatorFilter } = useCompany();
   const posts = useV2Data((s) => s.posts);
   const loaded = useV2Data((s) => s.loaded);
@@ -91,6 +96,25 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
   const draftPages = Math.max(1, Math.ceil(drafts.length / DRAFTS));
   const draftAt = Math.min(draftPage, draftPages - 1);
   const shownDrafts = drafts.slice(draftAt * DRAFTS, draftAt * DRAFTS + DRAFTS);
+  // Today's posts are all in: the done screen, once a day for each campaign.
+  const todayCount = useMemo(() => weekProgress(mine, { perDay, start: startDate }).today?.count ?? 0, [mine, perDay, startDate]);
+  const goalMet = loaded && todayCount >= Math.max(1, Math.round(perDay));
+  const [goalHit, setGoalHit] = useState(false);
+  useEffect(() => {
+    if (!goalMet) return;
+    const key = `goal-hit:${meId}:${creatorFilter}:${dayKey(today())}`;
+    let live = true;
+    void AsyncStorage.getItem(key)
+      .then((seen) => {
+        if (seen || !live) return;
+        setGoalHit(true);
+        return AsyncStorage.setItem(key, '1');
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [goalMet, meId, creatorFilter]);
   const [discard, setDiscard] = useState<V2Post | null>(null);
   const [discarding, setDiscarding] = useState(false);
   const confirmDiscard = async () => {
@@ -180,10 +204,10 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
           <LoadError title="Could not load your posts" onRetry={() => void onRetry()} retrying={retrying} />
         ) : fresh ? (
           // A first week: the days and today's empty frames, no figures yet.
-          ready ? <WeekGoal posts={mine} perDay={perDay} start={startDate} onPost={onPost} onCreate={onCreate} /> : null
+          ready ? <WeekGoal posts={mine} perDay={perDay} perDayMax={perDayMax} postCents={postCents} start={startDate} onPost={onPost} onCreate={onCreate} /> : null
         ) : (
           <Animated.View entering={FadeIn.duration(220)}>
-            <WeekGoal posts={mine} perDay={perDay} start={startDate} onPost={onPost} onCreate={onCreate} />
+            <WeekGoal posts={mine} perDay={perDay} perDayMax={perDayMax} postCents={postCents} start={startDate} onPost={onPost} onCreate={onCreate} />
             <Card style={{ flexDirection: 'row', gap: 12, marginTop: 12 }}>
               <Num value={posted} label="posted" />
               <Num value={fmt(mine.reduce((n, p) => n + p.views, 0))} label="views" />
@@ -214,6 +238,9 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
           </Animated.View>
         )}
       </ScrollView>
+      <Modal visible={goalHit} animationType="fade" statusBarTranslucent onRequestClose={() => setGoalHit(false)}>
+        {goalHit ? <DoneScreen title="Today's posts done!" onDone={() => setGoalHit(false)} /> : null}
+      </Modal>
       <Sheet
         open={discard !== null}
         onClose={() => (discarding ? undefined : setDiscard(null))}

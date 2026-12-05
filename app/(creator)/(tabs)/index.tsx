@@ -11,6 +11,7 @@ import { useCompany } from '../../../lib/company-context';
 import { earnedThisMonth } from '../../../lib/creator-earnings';
 import { loadMyCampaigns } from '../../../lib/marketplace-api';
 import { DEFAULT_PER_DAY } from '../../../lib/post-progress';
+import { supabase } from '../../../lib/supabase';
 import { parseDayKey } from '../../../lib/v2-format';
 import { discardCreatorPost } from '../../../lib/creator-posts-api';
 import { postTapHref } from '../../../lib/creator-resume';
@@ -69,18 +70,35 @@ export default function CreatorHome() {
   };
   const [earned, setEarned] = useState<Record<string, number> | null>(null);
   // Posts a day and the start date of each campaign the creator is in, for the week on Home.
-  const [pace, setPace] = useState<Record<string, { perDay: number; start: Date | null }>>({});
+  const [pace, setPace] = useState<Record<string, { perDay: number; perDayMax: number; postCents: number | null; start: Date | null }>>({});
   useFocusEffect(
     useCallback(() => {
       if (!meId) return;
       let cancelled = false;
-      void loadMyCampaigns()
-        .then((rows) => {
+      void Promise.all([
+        loadMyCampaigns(),
+        // What a post pays is what was signed; the campaign's own numbers stand in until an agreement is on file.
+        supabase.from('signed_agreements').select('company_id, pay_terms, signed_at').eq('creator_id', meId).is('ended_at', null).order('signed_at', { ascending: true }),
+        supabase.from('marketplace_listings').select('company_id, posts_per_day_max, video_post_cents, status, updated_at').order('updated_at', { ascending: true }),
+      ])
+        .then(([rows, signed, listings]) => {
           if (cancelled) return;
-          const next: Record<string, { perDay: number; start: Date | null }> = {};
+          const cents = new Map<string, number>();
+          const most = new Map<string, number>();
+          // Later rows win: the open campaign, then the newest agreement.
+          for (const l of (listings.data ?? []).slice().sort((a, b) => Number(a.status === 'open') - Number(b.status === 'open'))) {
+            if (l.posts_per_day_max) most.set(l.company_id, l.posts_per_day_max);
+            if (l.video_post_cents) cents.set(l.company_id, l.video_post_cents);
+          }
+          for (const s of signed.data ?? []) {
+            const terms = s.pay_terms as { video_post_cents?: unknown } | null;
+            if (terms && typeof terms.video_post_cents === 'number') cents.set(s.company_id, terms.video_post_cents);
+          }
+          const next: typeof pace = {};
           for (const c of rows) {
             if (c.kind !== 'active') continue;
-            next[c.company_id] = { perDay: c.posts_per_week ? Math.max(1, Math.round(c.posts_per_week / 7)) : DEFAULT_PER_DAY, start: c.start_date ? parseDayKey(c.start_date.slice(0, 10)) : null };
+            const perDay = c.posts_per_week ? Math.max(1, Math.round(c.posts_per_week / 7)) : DEFAULT_PER_DAY;
+            next[c.company_id] = { perDay, perDayMax: Math.max(perDay, most.get(c.company_id) ?? perDay), postCents: cents.get(c.company_id) ?? null, start: c.start_date ? parseDayKey(c.start_date.slice(0, 10)) : null };
           }
           setPace(next);
         })
@@ -161,6 +179,8 @@ export default function CreatorHome() {
         earnedCents={earnedCents}
         onEarnings={() => router.navigate('/(creator)/(tabs)/earnings')}
         perDay={myPace?.perDay}
+        perDayMax={myPace?.perDayMax}
+        postCents={myPace?.postCents}
         startDate={myPace?.start}
         onCreate={() => router.push('/(creator)/create')}
         onPost={async (p) => {

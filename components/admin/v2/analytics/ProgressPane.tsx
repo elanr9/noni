@@ -1,7 +1,9 @@
 // Posts > Progress: is every creator sending the posts a day the campaign asks
 // for. One card a creator, the ones who need a look first: a ring for each day
 // of the week, the week's count, and a button straight into their messages.
-// A day opens that day's posts. The cards page; nothing here scrolls.
+// A day opens that day's posts. The message button offers a few lines that
+// send on one tap (a nudge when they are behind, a well done when they are
+// not) or the thread itself. The cards page; nothing here scrolls.
 import { memo, useState } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -9,10 +11,11 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 
 import type { CreatorProgress, DayCell } from '../../../../lib/post-progress';
 import { warmingLabel } from '../../../../lib/setup';
-import { DAY_LETTERS, DAY_NAMES, MONTHS_SHORT, sameDay, today } from '../../../../lib/v2-format';
+import { DAY_LETTERS, DAY_NAMES, MONTHS_SHORT, sameDay } from '../../../../lib/v2-format';
 import type { V2Creator } from '../../../../lib/v2-posts';
 import { color, radius, shadow } from '../../../../theme/v2';
 import { Avatar, Button, Chip, GoalRing, Icon, Press, Sheet, tap } from '../../../v2';
+import { toast } from '../../../v2/Toast';
 import { PostTile } from '../creator/PostGrid';
 
 const SIDE = 20;
@@ -27,11 +30,26 @@ export interface ProgressPaneProps {
   week: number;
   onCreator: (id: string) => void;
   onMessage?: (id: string) => void;
+  /** Sends one line to a creator as a message from the manager. Without it the button opens the thread. */
+  onNudge?: (id: string, body: string) => Promise<void>;
   onPost: (id: string) => void;
   bottomInset: number;
 }
 
-const Card = memo(function Card({ row, now, onOpen, onMessage, onDay }: { row: CreatorProgress; now: Date; onOpen: (id: string) => void; onMessage?: (id: string) => void; onDay: (row: CreatorProgress, cell: DayCell) => void }) {
+/** Lines a manager can send on one tap, picked for where the creator stands. */
+export function nudgeLines(row: CreatorProgress): string[] {
+  const first = row.creator.name.trim().split(/\s+/)[0] || 'there';
+  if (row.phase !== 'posting') return [`Hey ${first}, how's setup going?`, `Need any help getting set up, ${first}?`];
+  const short = row.today ? row.today.count < row.today.target : false;
+  if (row.behind === 0 && !short) return [`Great work this week, ${first}!`, `Love the consistency ${first}, keep it up!`];
+  return [
+    `Hey ${first}, how are today's posts coming?`,
+    ...(row.behind > 0 ? [`Hey ${first}, everything good? Haven't seen your posts in a bit`] : []),
+    `Need anything from me for your posts, ${first}?`,
+  ];
+}
+
+const Card = memo(function Card({ row, onOpen, onMessage, onDay }: { row: CreatorProgress; onOpen: (id: string) => void; onMessage?: (row: CreatorProgress) => void; onDay: (row: CreatorProgress, cell: DayCell) => void }) {
   const c = row.creator;
   const first = c.name.trim().split(/\s+/)[0] || 'Creator';
   return (
@@ -55,7 +73,7 @@ const Card = memo(function Card({ row, now, onOpen, onMessage, onDay }: { row: C
         ) : null}
         </Press>
         {onMessage ? (
-          <Press accessibilityRole="button" accessibilityLabel={`Message ${first}`} onPress={() => onMessage(c.id)} hitSlop={6} style={styles.disc}>
+          <Press accessibilityRole="button" accessibilityLabel={`Message ${first}`} onPress={() => onMessage(row)} hitSlop={6} style={styles.disc}>
             <Icon name="chat_bubble" size={18} color={color.blueDeep} />
           </Press>
         ) : null}
@@ -63,7 +81,7 @@ const Card = memo(function Card({ row, now, onOpen, onMessage, onDay }: { row: C
       {row.phase === 'posting' ? (
         <View style={{ flexDirection: 'row', marginTop: 12 }}>
           {row.days.map((cell, i) => {
-            const isToday = sameDay(cell.day, now);
+            const isToday = row.today !== null && sameDay(cell.day, row.today.day);
             const closed = cell.status === 'ahead' || cell.status === 'off';
             return (
               <Press key={i} accessibilityRole="button" accessibilityLabel={`${cell.day.toDateString()}, ${cell.count} of ${cell.target}`} disabled={closed} haptic={!closed} onPress={() => onDay(row, cell)} hitSlop={{ top: 6, bottom: 6 }} style={{ flex: 1, alignItems: 'center', gap: 5 }}>
@@ -86,12 +104,29 @@ const Card = memo(function Card({ row, now, onOpen, onMessage, onDay }: { row: C
   );
 });
 
-export function ProgressPane({ rows, week, onCreator, onMessage, onPost, bottomInset }: ProgressPaneProps) {
-  const now = today();
+export function ProgressPane({ rows, week, onCreator, onMessage, onNudge, onPost, bottomInset }: ProgressPaneProps) {
   const { width: screen } = useWindowDimensions();
   const [height, setHeight] = useState(0);
   const [page, setPage] = useState(0);
-  const [open, setOpen] = useState<{ creator: V2Creator; cell: DayCell } | null>(null);
+  const [open, setOpen] = useState<{ row: CreatorProgress; creator: V2Creator; cell: DayCell } | null>(null);
+  const [nudge, setNudge] = useState<CreatorProgress | null>(null);
+  const [sending, setSending] = useState<string | null>(null);
+  // With lines to send, the button offers them; without, it opens the thread.
+  const message = onMessage ? (row: CreatorProgress) => (onNudge ? setNudge(row) : onMessage(row.creator.id)) : undefined;
+  const send = async (line: string) => {
+    if (!nudge || !onNudge || sending) return;
+    setSending(line);
+    try {
+      await onNudge(nudge.creator.id, line);
+      setNudge(null);
+      toast.success('Sent');
+    } catch {
+      toast.error('Could not send. Try again.');
+    } finally {
+      setSending(null);
+    }
+  };
+  const nudgeFirst = nudge ? nudge.creator.name.trim().split(/\s+/)[0] || 'Creator' : '';
 
   const room = Math.max(0, height - bottomInset);
   const fitsAll = rows.length * (CARD_H + GAP) - GAP <= room;
@@ -127,7 +162,7 @@ export function ProgressPane({ rows, week, onCreator, onMessage, onPost, bottomI
           <View style={{ flex: 1, paddingHorizontal: SIDE }}>
             <Animated.View key={`${week}:${at}`} entering={FadeIn.duration(180)} style={{ gap: GAP, minHeight: pages > 1 ? per * (CARD_H + GAP) - GAP : undefined }}>
               {shown.map((row) => (
-                <Card key={row.creator.id} row={row} now={now} onOpen={onCreator} onMessage={onMessage} onDay={(r, cell) => setOpen({ creator: r.creator, cell })} />
+                <Card key={row.creator.id} row={row} onOpen={onCreator} onMessage={message} onDay={(r, cell) => setOpen({ row: r, creator: r.creator, cell })} />
               ))}
             </Animated.View>
             {pages > 1 ? (
@@ -150,16 +185,16 @@ export function ProgressPane({ rows, week, onCreator, onMessage, onPost, bottomI
       <Sheet
         open={open !== null}
         onClose={() => setOpen(null)}
-        title={day ? `${first} · ${sameDay(day, now) ? 'Today' : `${DAY_NAMES[day.getDay()]}, ${MONTHS_SHORT[day.getMonth()]} ${day.getDate()}`}` : undefined}
+        title={day ? `${first} · ${open?.row.today && sameDay(day, open.row.today.day) ? 'Today' : `${DAY_NAMES[day.getDay()]}, ${MONTHS_SHORT[day.getMonth()]} ${day.getDate()}`}` : undefined}
         footer={
-          open && onMessage ? (
+          open && message ? (
             <Button
               variant={open.cell.status === 'done' ? 'secondary' : 'primary'}
               label={`Message ${first}`}
               onPress={() => {
-                const id = open.creator.id;
+                const row = open.row;
                 setOpen(null);
-                onMessage(id);
+                message(row);
               }}
             />
           ) : undefined
@@ -182,9 +217,38 @@ export function ProgressPane({ rows, week, onCreator, onMessage, onPost, bottomI
             {/* What the day still asked for, as empty frames. */}
             {Array.from({ length: Math.max(0, Math.min(3, open.cell.target) - open.cell.posts.length) }, (_, i) => (
               <View key={`empty-${i}`} style={{ width: tile, height: Math.round((tile * 4) / 3), borderRadius: 12, borderWidth: 1.5, borderStyle: 'dashed', borderColor: color.grey2, alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ fontSize: 13, lineHeight: 18, fontWeight: '600', color: color.grey3 }}>{sameDay(open.cell.day, now) ? 'Not sent' : 'Missed'}</Text>
+                <Text style={{ fontSize: 13, lineHeight: 18, fontWeight: '600', color: color.grey3 }}>{open.cell.status === 'open' ? 'Not sent' : 'Missed'}</Text>
               </View>
             ))}
+          </View>
+        ) : null}
+      </Sheet>
+      <Sheet open={nudge !== null} onClose={() => (sending ? undefined : setNudge(null))} title={nudge ? `Message ${nudgeFirst}` : undefined}>
+        {nudge ? (
+          <View style={{ gap: 8, paddingBottom: 6 }}>
+            {nudgeLines(nudge).map((line) => (
+              <Press key={line} accessibilityRole="button" accessibilityLabel={`Send: ${line}`} disabled={sending !== null} onPress={() => void send(line)} style={[styles.line, sending && sending !== line ? { opacity: 0.4 } : null]}>
+                <Text style={styles.lineText}>{line}</Text>
+                <View style={styles.send}>
+                  <Icon name="arrow_upward" size={18} weight={700} color={color.white} />
+                </View>
+              </Press>
+            ))}
+            {onMessage ? (
+              <Press
+                accessibilityRole="button"
+                disabled={sending !== null}
+                onPress={() => {
+                  const id = nudge.creator.id;
+                  setNudge(null);
+                  onMessage(id);
+                }}
+                style={[styles.line, { backgroundColor: 'transparent' }]}
+              >
+                <Text style={[styles.lineText, { color: color.blueDeep, fontWeight: '700' }]}>Write your own</Text>
+                <Icon name="chevron_right" size={22} color={color.blueDeep} />
+              </Press>
+            ) : null}
           </View>
         ) : null}
       </Sheet>
@@ -198,6 +262,9 @@ const styles = StyleSheet.create({
   meta: { fontSize: 13, lineHeight: 17, fontWeight: '500', color: color.grey4 },
   count: { fontSize: 17, lineHeight: 20, fontWeight: '800', letterSpacing: -0.2, color: color.ink, fontVariant: ['tabular-nums'] },
   disc: { width: 36, height: 36, marginLeft: 2, borderRadius: radius.pill, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' },
+  line: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingLeft: 16, paddingRight: 10, borderRadius: radius.card, backgroundColor: color.grey1 },
+  lineText: { flex: 1, fontSize: 16, lineHeight: 21, fontWeight: '600', color: color.ink },
+  send: { width: 34, height: 34, borderRadius: radius.pill, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center' },
   pager: { height: PAGER_H, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center', gap: 14 },
   arrow: { width: 28, height: 28, borderRadius: radius.pill, backgroundColor: color.card, alignItems: 'center', justifyContent: 'center', ...shadow.card },
   pageText: { minWidth: 52, textAlign: 'center', fontSize: 14, lineHeight: 28, fontWeight: '800', color: color.ink, fontVariant: ['tabular-nums'] },

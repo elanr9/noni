@@ -35,6 +35,8 @@ export interface AnalyticsScreenProps {
   onPost: (id: string) => void;
   /** Opens the manager's messages with a creator. */
   onMessage?: (id: string) => void;
+  /** Sends one line to a creator from Posts > Progress. */
+  onNudge?: (id: string, body: string) => Promise<void>;
   /** A tab to open on, and to move to when it changes (a push that lands on Posts). */
   openTab?: string;
   /** Pull to refresh on every pane. */
@@ -44,7 +46,7 @@ export interface AnalyticsScreenProps {
   onRetry?: () => void;
 }
 
-export function AnalyticsScreen({ onSettings, onCreator, onPost, onMessage, openTab, refreshing = false, onRefresh, onRetry }: AnalyticsScreenProps) {
+export function AnalyticsScreen({ onSettings, onCreator, onPost, onMessage, onNudge, openTab, refreshing = false, onRefresh, onRetry }: AnalyticsScreenProps) {
   const insets = useSafeAreaInsets();
   const bottomInset = useTabBarInset();
   const [tab, setTab] = useState<Tab>(() => TAB_KEYS.find((k) => k === openTab) ?? 'analytics');
@@ -149,7 +151,7 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, onMessage, open
         </TabPane>
       ) : (
         <TabPane k="p">
-          <PostsPane posts={live} all={posts} creators={creators} perDay={perDay} onPost={onPost} onCreator={onCreator} onMessage={onMessage} bottomInset={bottomInset} refreshControl={refresh} />
+          <PostsPane posts={live} all={posts} creators={creators} perDay={perDay} onPost={onPost} onCreator={onCreator} onMessage={onMessage} onNudge={onNudge} bottomInset={bottomInset} refreshControl={refresh} />
         </TabPane>
       )}
       </SwipeTabs>

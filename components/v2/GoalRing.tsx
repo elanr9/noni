@@ -26,7 +26,8 @@ export function GoalRing({ count, target, status, size = 34, stroke = 4 }: GoalR
   const full = status === 'done';
   const short = status === 'missed' || status === 'part';
   const quiet = status === 'ahead' || status === 'off';
-  const track = full ? color.blue : short ? color.pinkTint : quiet ? color.grey2 : color.blueTint;
+  // Today, still open, wears a fuller blue track than a day with posts in: it is the one to act on.
+  const track = full ? color.blue : short ? color.pinkTint : quiet ? color.grey2 : status === 'open' && count === 0 ? color.blueSoft : color.blueTint;
   return (
     <View style={{ width: size, height: size }}>
       <Svg width={size} height={size}>
@@ -37,7 +38,7 @@ export function GoalRing({ count, target, status, size = 34, stroke = 4 }: GoalR
       </Svg>
       {quiet && count === 0 ? null : (
         <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
-          <Text style={{ fontSize: Math.round(size * 0.38), lineHeight: Math.round(size * 0.5), fontWeight: '800', color: full ? color.white : status === 'missed' ? color.pink : count ? color.ink : color.grey3, fontVariant: ['tabular-nums'] }}>{count}</Text>
+          <Text style={{ fontSize: Math.round(size * 0.38), lineHeight: Math.round(size * 0.5), fontWeight: '800', color: full ? color.white : status === 'missed' ? color.pink : count ? color.ink : status === 'open' ? color.blueDeep : color.grey3, fontVariant: ['tabular-nums'] }}>{count}</Text>
         </View>
       )}
     </View>

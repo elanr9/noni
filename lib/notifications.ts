@@ -129,6 +129,20 @@ function easProjectId(): string | undefined {
   return extra?.eas?.projectId ?? Constants.easConfig?.projectId ?? undefined;
 }
 
+let savedZone: string | null = null;
+
+/** Saves the phone's IANA time zone on the profile, once per zone per app run. */
+async function saveTimezone(userId: string): Promise<void> {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (!zone || savedZone === `${userId}:${zone}`) return;
+    const { error } = await supabase.from('profiles').update({ timezone: zone } as never).eq('id', userId);
+    if (!error) savedZone = `${userId}:${zone}`;
+  } catch {
+    // A phone that cannot name its zone keeps the default.
+  }
+}
+
 // No-ops on simulators, Android Expo Go (push removed in SDK 53+),
 // and until an EAS projectId exists (npx eas init).
 export async function registerPushToken(
@@ -136,6 +150,8 @@ export async function registerPushToken(
   options: { ask?: boolean } = {},
 ): Promise<void> {
   const ask = options.ask ?? true;
+  // The phone's zone rides along, push or no push: reminders and the week's rings run on the person's own day.
+  void saveTimezone(userId);
   try {
     if (!Device.isDevice) return;
     if (Platform.OS === 'android' && Constants.appOwnership === 'expo') return;

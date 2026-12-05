@@ -11,5 +11,5 @@ export default function Preview() {
   useEffect(() => {
     if (as) useV2Data.setState(sampleTeam());
   }, [as]);
-  return <HomeScreen meId={as ?? 'fab'} firstName="Fabrizio" photo="https://i.pravatar.cc/120?img=12" earnedCents={18450} onPost={() => undefined} onCreate={() => undefined} />;
+  return <HomeScreen meId={as ?? 'fab'} firstName="Fabrizio" photo="https://i.pravatar.cc/120?img=12" earnedCents={18450} onPost={() => undefined} perDayMax={3} postCents={1000} onCreate={() => undefined} />;
 }

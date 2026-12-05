@@ -10,6 +10,8 @@ export const color = {
   bg: '#F2F3F5', card: '#FFFFFF',
   ink: '#111114', grey4: '#6B6B76', grey3: '#AEAEB7', grey2: '#E4E4E9', grey1: '#F2F3F5',
   blue: '#1BA6EE', blueDeep: '#0A7FC2', blueTint: '#E3F4FD',
+  /** A fuller tint than blueTint: the ring of a day still open. */
+  blueSoft: '#BFE4FA',
   green: '#1F9D5B', greenTint: '#E2F5EA',
   amber: '#D97E0B', amberTint: '#FDF1DC',
   purple: '#7C5CE6', purpleTint: '#EEE9FB',

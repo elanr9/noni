@@ -1,7 +1,9 @@
 // Creator reminders, all in America/New_York hours, cron at :00 and :15.
 //
 // Creators on a campaign start their own posts, so nothing is scheduled for
-// them ahead of time. They are reminded against the campaign's posts a day:
+// them ahead of time. They are reminded against the campaign's posts a day.
+// The three post reminders (11, 18, 21) fire at the creator's own hour, from
+// the zone their phone saved (Eastern until it has); the rest are Eastern:
 //   11  daily_posts          nothing sent yet today
 //   12  sign_agreement       accepted or invited, agreement still unsigned
 //   13  fix_post             a post was sent back and is still waiting
@@ -9,9 +11,10 @@
 //   21  daily_posts_last     last call, with the number still to send
 //   20  stay_active          every other day, accounts approved: scroll, like, comment
 //
-// Managers hear about it once a day, at 19, while there is still time to ask:
-// one push naming the creator when one is short of today's posts (it opens
-// their messages), one with the count when several are (it opens Posts).
+// Managers hear about it in the company's own time. At 19, while there is
+// still time to ask: one push naming the creator when one is short of today's
+// posts (it opens their messages), one with the count when several are (it
+// opens Posts). At 10: a creator who has sent nothing for 2, 4 or 7 days.
 //
 // Posts a manager scheduled ahead (assignments with a campaign_id) keep the
 // older reminders: due-today at 8–9, one per slot, a 4pm nudge. Account warm-up pushes fire in hour 14
@@ -420,6 +423,8 @@ const DAILY_HOUR = 11;
 const SIGN_HOUR = 12;
 const FIX_HOUR = 13;
 const EVENING_HOUR = 18;
+/** Managers, in the company's own time. */
+const QUIET_HOUR = 10;
 const MANAGER_HOUR = 19;
 const LAST_HOUR = 21;
 /** A company with no campaign card yet still expects the default 2 a day. */
@@ -453,14 +458,56 @@ async function companyNames(admin: Admin, ids: string[]): Promise<Map<string, st
 }
 
 type DailyCreator = { id: string; company_id: string; expo_push_token: string | null; full_name: string | null };
-type DailyStatus = { creator: DailyCreator; goal: number; sent: number };
+type DailyStatus = {
+  creator: DailyCreator;
+  /** The creator's own day and hour (their phone's zone, Eastern until the app has saved one). */
+  today: string;
+  hour: number;
+  goal: number;
+  /** Posts sent for review today. */
+  sent: number;
+  /** Whole days in a row before today with nothing sent, up to 7; null when nobody knows when they started. */
+  quietDays: number | null;
+};
+
+const FALLBACK_TZ = 'America/New_York';
+const QUIET_LOOKBACK = 7;
+
+function validTz(tz: string | null | undefined): string {
+  const zone = tz?.trim();
+  if (!zone) return FALLBACK_TZ;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone });
+    return zone;
+  } catch {
+    return FALLBACK_TZ;
+  }
+}
+
+function hourInTz(tz: string, d = new Date()): number {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: '2-digit', hourCycle: 'h23' }).formatToParts(d);
+  return Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
+}
+
+/** A calendar day moved by whole days: '2026-12-05', -1 -> '2026-12-04'. */
+function shiftDay(day: string, by: number): string {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + by)).toISOString().slice(0, 10);
+}
+
+function daysBetween(from: string, to: string): number {
+  const [fy, fm, fd] = from.split('-').map(Number);
+  const [ty, tm, td] = to.split('-').map(Number);
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86_400_000);
+}
 
 /**
  * Every creator with posts due today and how many they have sent: accounts
  * approved, start date reached, and nothing scheduled ahead for them today
  * (those get the slot reminders). A post counts once it is sent for review.
+ * Each creator's day is their own: the zone their phone saved.
  */
-async function loadDailyStatus(admin: Admin, today: string): Promise<DailyStatus[]> {
+async function loadDailyStatus(admin: Admin): Promise<DailyStatus[]> {
   const creators = await fetchAll<DailyCreator>(
     (from, to) =>
       admin
@@ -472,13 +519,20 @@ async function loadDailyStatus(admin: Admin, today: string): Promise<DailyStatus
   if (creators.length === 0) return [];
 
   // Posting is gated on account setup; the warm-up reminder covers the rest.
-  const ready = new Set(
-    (
-      await fetchAll<{ company_id: string; creator_id: string }>((from, to) =>
-        admin.from('creator_accounts').select('company_id, creator_id').eq('status', 'approved').range(from, to),
-      )
-    ).map((r) => `${r.company_id}:${r.creator_id}`),
-  );
+  const ready = new Map<string, string | null>();
+  for (const r of await fetchAll<{ company_id: string; creator_id: string; decided_at: string | null }>((from, to) =>
+    admin.from('creator_accounts').select('company_id, creator_id, decided_at').eq('status', 'approved').range(from, to),
+  )) {
+    ready.set(`${r.company_id}:${r.creator_id}`, r.decided_at);
+  }
+
+  const zones = new Map<string, string>();
+  const ids = [...new Set(creators.map((c) => c.id))];
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await admin.from('profiles').select('id, timezone').in('id', ids.slice(i, i + 200));
+    if (error) throw new Error(error.message);
+    for (const row of data ?? []) zones.set(row.id as string, validTz(row.timezone as string | null));
+  }
 
   // Posts a day, from the company's campaign (the open one first).
   const listings = await fetchAll<{ company_id: string; posts_per_day_min: number | null; status: string; updated_at: string }>(
@@ -494,84 +548,102 @@ async function loadDailyStatus(admin: Admin, today: string): Promise<DailyStatus
   }
 
   // A signed creator who has not reached their start date is not due yet.
-  const notStarted = new Set(
-    (
-      await fetchAll<{ company_id: string; creator_id: string }>((from, to) =>
-        admin
-          .from('marketplace_applications')
-          .select('company_id, creator_id')
-          .eq('status', 'accepted')
-          .gt('start_date', today)
-          .range(from, to),
-      )
-    ).map((r) => `${r.company_id}:${r.creator_id}`),
-  );
+  const starts = new Map<string, string>();
+  for (const r of await fetchAll<{ company_id: string; creator_id: string; start_date: string | null }>((from, to) =>
+    admin
+      .from('marketplace_applications')
+      .select('company_id, creator_id, start_date')
+      .eq('status', 'accepted')
+      .not('start_date', 'is', null)
+      .range(from, to),
+  )) {
+    if (r.start_date) starts.set(`${r.company_id}:${r.creator_id}`, r.start_date);
+  }
 
   // Creators with posts scheduled ahead for today get the slot reminders.
+  const eastern = todayInTz(FALLBACK_TZ);
   const scheduled = new Set(
     (
-      await fetchAll<{ company_id: string; creator_id: string }>((from, to) =>
+      await fetchAll<{ company_id: string; creator_id: string; scheduled_date: string }>((from, to) =>
         admin
           .from('assignments')
-          .select('company_id, creator_id')
-          .eq('scheduled_date', today)
+          .select('company_id, creator_id, scheduled_date')
+          .gte('scheduled_date', shiftDay(eastern, -1))
+          .lte('scheduled_date', shiftDay(eastern, 1))
           .not('campaign_id', 'is', null)
           .range(from, to),
       )
-    ).map((r) => `${r.company_id}:${r.creator_id}`),
+    ).map((r) => `${r.company_id}:${r.creator_id}:${r.scheduled_date}`),
   );
 
-  // Posts sent today: any submission made since midnight Eastern.
+  // Posts sent, by the creator's own day, back far enough to see who has gone quiet.
   type Sent = { assignment_id: string | null; created_at: string; assignments: { company_id: string; creator_id: string } | { company_id: string; creator_id: string }[] | null };
   const recent = await fetchAll<Sent>((from, to) =>
     admin
       .from('submissions')
       // assignments also points back at submissions, so the embed names its key.
       .select('assignment_id, created_at, assignments!submissions_assignment_id_fkey!inner(company_id, creator_id)')
-      .gte('created_at', new Date(Date.now() - 30 * HOUR_MS).toISOString())
+      .gte('created_at', new Date(Date.now() - (QUIET_LOOKBACK + 2) * 24 * HOUR_MS).toISOString())
       .range(from, to),
   );
-  const sentToday = new Map<string, Set<string>>();
+  const sentOn = new Map<string, Map<string, Set<string>>>();
   for (const row of recent) {
     if (!row.assignment_id) continue;
-    if (todayInTz('America/New_York', new Date(row.created_at)) !== today) continue;
     const a = Array.isArray(row.assignments) ? row.assignments[0] : row.assignments;
     if (!a) continue;
     const key = `${a.company_id}:${a.creator_id}`;
-    const set = sentToday.get(key) ?? new Set<string>();
-    set.add(row.assignment_id);
-    sentToday.set(key, set);
+    const day = todayInTz(zones.get(a.creator_id) ?? FALLBACK_TZ, new Date(row.created_at));
+    const days = sentOn.get(key) ?? new Map<string, Set<string>>();
+    days.set(day, (days.get(day) ?? new Set<string>()).add(row.assignment_id));
+    sentOn.set(key, days);
   }
 
   const out: DailyStatus[] = [];
   for (const creator of creators) {
     const key = `${creator.company_id}:${creator.id}`;
-    if (!ready.has(key) || notStarted.has(key) || scheduled.has(key)) continue;
-    out.push({ creator, goal: target.get(creator.company_id) ?? DEFAULT_POSTS_PER_DAY, sent: sentToday.get(key)?.size ?? 0 });
+    if (!ready.has(key)) continue;
+    const tz = zones.get(creator.id) ?? FALLBACK_TZ;
+    const today = todayInTz(tz);
+    const start = starts.get(key) ?? null;
+    if ((start && start > today) || scheduled.has(`${key}:${today}`)) continue;
+    const days = sentOn.get(key);
+    let quiet = 0;
+    while (quiet < QUIET_LOOKBACK && !days?.get(shiftDay(today, -(quiet + 1)))?.size) quiet += 1;
+    // Never quiet for longer than they have been able to post.
+    const decided = ready.get(key);
+    const since = [start, decided ? todayInTz(tz, new Date(decided)) : null].filter((d): d is string => !!d).sort().pop() ?? null;
+    out.push({
+      creator,
+      today,
+      hour: hourInTz(tz),
+      goal: target.get(creator.company_id) ?? DEFAULT_POSTS_PER_DAY,
+      sent: days?.get(today)?.size ?? 0,
+      quietDays: since ? Math.min(quiet, Math.max(0, daysBetween(since, today))) : null,
+    });
   }
   return out;
 }
 
 /**
- * Creators short of their campaign's posts for today. Morning goes to those
- * who have sent nothing; evening to anyone still short; the last call at 21
- * says how many are left.
+ * Creators short of their campaign's posts for today, at their own hour.
+ * Morning (11) goes to those who have sent nothing; evening (18) to anyone
+ * still short; the last call (21) says how many are left.
  */
 async function sendDailyPosts(
   admin: Admin,
+  status: DailyStatus[],
   when: 'morning' | 'evening' | 'last',
-): Promise<{ daily_claimed: number; daily_pushes: number }> {
-  const today = todayInTz('America/New_York');
+  force: boolean,
+): Promise<{ claimed: number; pushes: number }> {
   const kind = when === 'evening' ? 'daily_posts_evening' : when === 'last' ? 'daily_posts_last' : 'daily_posts';
-  const status = await loadDailyStatus(admin, today);
-  if (status.length === 0) return { daily_claimed: 0, daily_pushes: 0 };
+  const at = when === 'evening' ? EVENING_HOUR : when === 'last' ? LAST_HOUR : DAILY_HOUR;
+  const due = status.filter((s) => (force || s.hour === at) && s.sent < s.goal && !(when === 'morning' && s.sent > 0));
+  if (due.length === 0) return { claimed: 0, pushes: 0 };
 
-  const names = await companyNames(admin, [...new Set(status.map((s) => s.creator.company_id))]);
+  const names = await companyNames(admin, [...new Set(due.map((s) => s.creator.company_id))]);
   let claimed = 0;
   let pushes = 0;
-  for (const { creator, goal, sent } of status) {
-    if (sent >= goal) continue;
-    if (when === 'morning' && sent > 0) continue;
+  for (const { creator, goal, sent, today } of due) {
     if (!(await claimReminder(admin, creator.company_id, creator.id, kind, today))) continue;
     claimed += 1;
     // Same voice as the older reminders: first name, one line, title and body alike.
@@ -595,43 +667,59 @@ async function sendDailyPosts(
       },
     });
   }
-  return { daily_claimed: claimed, daily_pushes: pushes };
+  return { claimed, pushes };
+}
+
+/** him, her or them, from the creator's profile. */
+async function pronounFor(admin: Admin, creatorId: string): Promise<string> {
+  const { data } = await admin.from('creator_profiles').select('gender').eq('user_id', creatorId).maybeSingle();
+  const gender = ((data?.gender as string | null) ?? '').toLowerCase();
+  return gender === 'male' ? 'him' : gender === 'female' ? 'her' : 'them';
+}
+
+/** Each company's hour right now: its own zone when it set one, Eastern otherwise. */
+async function companyHours(admin: Admin, ids: string[]): Promise<Map<string, number>> {
+  const hours = new Map<string, number>();
+  if (ids.length === 0) return hours;
+  const { data, error } = await admin.from('companies').select('id, settings').in('id', ids);
+  if (error) throw new Error(error.message);
+  for (const c of data ?? []) {
+    const settings = (c.settings ?? {}) as { timezone?: string };
+    hours.set(c.id as string, hourInTz(validTz(settings.timezone)));
+  }
+  return hours;
 }
 
 /**
- * Managers, once a day at 19 Eastern: who is short of today's posts, while
- * there is still an evening to ask. One creator short is named and the tap
- * opens their messages; several are counted and the tap opens Posts, where
- * each one's week is laid out. Each creator is claimed, so a second run the
- * same day only speaks up about someone new.
+ * Tells a company's managers about creators, once each a day: one creator is
+ * named and the tap opens their messages; several are counted and the tap
+ * opens Posts, where each one's week is laid out. Each creator is claimed, so
+ * a second run the same day only speaks up about someone new.
  */
-async function sendManagersBehind(admin: Admin): Promise<{ behind_creators: number; behind_pushes: number }> {
-  const today = todayInTz('America/New_York');
-  const status = await loadDailyStatus(admin, today);
+async function tellManagers(
+  admin: Admin,
+  list: DailyStatus[],
+  kind: 'creator_behind' | 'creator_quiet',
+  one: (s: DailyStatus, name: string) => string,
+  many: (count: number) => string,
+): Promise<{ creators: number; pushes: number }> {
   const byCompany = new Map<string, DailyStatus[]>();
-  for (const s of status) {
-    if (s.sent >= s.goal) continue;
-    if (!(await claimReminder(admin, s.creator.company_id, s.creator.id, 'creator_behind', today))) continue;
+  for (const s of list) {
+    if (!(await claimReminder(admin, s.creator.company_id, s.creator.id, kind, s.today))) continue;
     byCompany.set(s.creator.company_id, [...(byCompany.get(s.creator.company_id) ?? []), s]);
   }
-
   let creators = 0;
   let pushes = 0;
-  for (const [companyId, list] of byCompany) {
-    creators += list.length;
+  for (const [companyId, rows] of byCompany) {
+    creators += rows.length;
     // A manager who also creates here is not told about themselves.
-    const recipients = await adminRecipients(admin, companyId, list.length === 1 ? new Set([list[0].creator.id]) : undefined);
+    const recipients = await adminRecipients(admin, companyId, rows.length === 1 ? new Set([rows[0].creator.id]) : undefined);
     if (recipients.length === 0) continue;
-    if (list.length === 1) {
-      const { creator, goal, sent } = list[0];
-      const name = creator.full_name?.trim() || 'A creator';
-      const left = goal - sent;
-      const { data: pronoun } = await admin.from('creator_profiles').select('gender').eq('user_id', creator.id).maybeSingle();
-      const gender = ((pronoun?.gender as string | null) ?? '').toLowerCase();
-      const them = gender === 'male' ? 'him' : gender === 'female' ? 'her' : 'them';
+    if (rows.length === 1) {
+      const creator = rows[0].creator;
       pushes += await sendPush(admin, recipients, {
-        title: sent === 0 ? `${name} hasn't posted today!` : `${name} has ${left} more ${left === 1 ? 'post' : 'posts'} to send today!`,
-        body: `Click here to message ${them}`,
+        title: one(rows[0], creator.full_name?.trim() || 'A creator'),
+        body: `Click here to message ${await pronounFor(admin, creator.id)}`,
         data: {
           event: 'creator_behind',
           company_id: companyId,
@@ -642,7 +730,7 @@ async function sendManagersBehind(admin: Admin): Promise<{ behind_creators: numb
       continue;
     }
     pushes += await sendPush(admin, recipients, {
-      title: `${list.length} creators are behind on today's posts!`,
+      title: many(rows.length),
       body: 'Click here to see who',
       data: {
         event: 'creators_behind',
@@ -651,7 +739,41 @@ async function sendManagersBehind(admin: Admin): Promise<{ behind_creators: numb
       },
     });
   }
-  return { behind_creators: creators, behind_pushes: pushes };
+  return { creators, pushes };
+}
+
+/** Managers at 19, the company's time: who is short of today's posts, while there is still an evening to ask. */
+async function sendManagersBehind(admin: Admin, status: DailyStatus[], force: boolean): Promise<{ behind_creators: number; behind_pushes: number }> {
+  const short = status.filter((s) => s.sent < s.goal);
+  const hours = await companyHours(admin, [...new Set(short.map((s) => s.creator.company_id))]);
+  const r = await tellManagers(
+    admin,
+    short.filter((s) => force || hours.get(s.creator.company_id) === MANAGER_HOUR),
+    'creator_behind',
+    (s, name) => {
+      const left = s.goal - s.sent;
+      return s.sent === 0 ? `${name} hasn't posted today!` : `${name} has ${left} more ${left === 1 ? 'post' : 'posts'} to send today!`;
+    },
+    (n) => `${n} creators are behind on today's posts!`,
+  );
+  return { behind_creators: r.creators, behind_pushes: r.pushes };
+}
+
+/** Days of silence a manager hears about: the second, the fourth and a week. */
+const QUIET_DAYS = [2, 4, 7];
+
+/** Managers at 10, the company's time: a creator who has sent nothing for days, today included so far. */
+async function sendManagersQuiet(admin: Admin, status: DailyStatus[], force: boolean): Promise<{ quiet_creators: number; quiet_pushes: number }> {
+  const quiet = status.filter((s) => s.sent === 0 && s.quietDays !== null && QUIET_DAYS.includes(s.quietDays));
+  const hours = await companyHours(admin, [...new Set(quiet.map((s) => s.creator.company_id))]);
+  const r = await tellManagers(
+    admin,
+    quiet.filter((s) => force || hours.get(s.creator.company_id) === QUIET_HOUR),
+    'creator_quiet',
+    (s, name) => `${name} hasn't posted in ${s.quietDays} days!`,
+    (n) => `${n} creators have gone quiet!`,
+  );
+  return { quiet_creators: r.creators, quiet_pushes: r.pushes };
 }
 
 /**
@@ -967,7 +1089,7 @@ Deno.serve(async (req) => {
   let force = false;
   let warmupForce = false;
   let ready = false;
-  // Manual run of one campaign reminder, whatever the hour: daily | evening | last | managers | sign | fix | active.
+  // Manual run of one campaign reminder, whatever the hour: daily | evening | last | managers | quiet | sign | fix | active.
   let run: string | null = null;
   try {
     const body = (await req.json()) as { force?: boolean; warmup?: boolean; ready?: boolean; run?: string };
@@ -990,11 +1112,14 @@ Deno.serve(async (req) => {
 
     const slotResult = await sendSlotReminders(admin, nyHour);
     const afternoonResult = nyHour === 16 ? await sendAfternoonNudge(admin) : null;
+    // Who has posts due today and what they have sent: read once, each reminder picks its own hour from it.
+    const daily = await loadDailyStatus(admin);
     const campaignResult = {
-      ...(nyHour === DAILY_HOUR || run === 'daily' ? await sendDailyPosts(admin, 'morning') : {}),
-      ...(nyHour === EVENING_HOUR || run === 'evening' ? await sendDailyPosts(admin, 'evening') : {}),
-      ...(nyHour === LAST_HOUR || run === 'last' ? await sendDailyPosts(admin, 'last') : {}),
-      ...(nyHour === MANAGER_HOUR || run === 'managers' ? await sendManagersBehind(admin) : {}),
+      daily_morning: await sendDailyPosts(admin, daily, 'morning', run === 'daily'),
+      daily_evening: await sendDailyPosts(admin, daily, 'evening', run === 'evening'),
+      daily_last: await sendDailyPosts(admin, daily, 'last', run === 'last'),
+      ...(await sendManagersBehind(admin, daily, run === 'managers')),
+      ...(await sendManagersQuiet(admin, daily, run === 'quiet')),
       ...(nyHour === SIGN_HOUR || run === 'sign' ? await sendSignAgreement(admin) : {}),
       ...(nyHour === FIX_HOUR || run === 'fix' ? await sendFixPost(admin) : {}),
       ...(nyHour === ACTIVE_HOUR || run === 'active' ? await sendStayActive(admin, run === 'active') : {}),

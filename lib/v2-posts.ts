@@ -11,7 +11,7 @@ import { BRIEF_TYPES, type Brief, type BriefType } from './brief-library';
 import { DEFAULT_PER_DAY } from './post-progress';
 import { loadWarmingCreators } from './setup';
 import { supabase } from './supabase';
-import { parseDayKey, today } from './v2-format';
+import { dayInZone, parseDayKey, today } from './v2-format';
 import type { Tone } from '../theme/v2';
 
 export type PostState = 'Posted' | 'Waiting' | 'Approved' | 'Changes requested' | 'Recording' | 'Open';
@@ -72,6 +72,8 @@ export type V2Creator = {
   posting?: boolean;
   /** First day posts are due (the signed start date); null when none is set. */
   startDate?: Date | null;
+  /** The creator's own time zone (their phone's); their day runs on it. Null when not saved yet. */
+  timezone?: string | null;
 };
 
 const TONES: Tone[] = ['blue', 'purple', 'green', 'amber', 'pink'];
@@ -117,8 +119,9 @@ type DataState = {
   creators: V2Creator[];
   /** Views per local day, ascending from the first activity to today (analytics feed). */
   days: AnalyticsDay[];
-  /** Posts a day the company's campaign asks of each creator. */
+  /** Posts a day the company's campaign asks of each creator, and the most it pays for. */
   perDay: number;
+  perDayMax: number;
   /** The company linked Stripe on the web: sign-ups and sales exist. */
   stripeConnected: boolean;
   /** Stripe itself is linked: sales in dollars exist. */
@@ -129,7 +132,7 @@ type DataState = {
   loading: boolean;
   error: string | null;
   load(companyId: string, force?: boolean): Promise<void>;
-  seed(data: { posts: V2Post[]; creators: V2Creator[]; days: AnalyticsDay[]; perDay?: number; stripeConnected?: boolean; salesConnected?: boolean }): void;
+  seed(data: { posts: V2Post[]; creators: V2Creator[]; days: AnalyticsDay[]; perDay?: number; perDayMax?: number; stripeConnected?: boolean; salesConnected?: boolean }): void;
   /** Sets or clears a creator's promo code. Returns an error message, or null when saved. */
   setCreatorCode(creatorId: string, code: string): Promise<string | null>;
 };
@@ -151,7 +154,15 @@ function mediaOf(sub: AssignmentRow['submissions']): string | null {
   return sub.segment_paths?.[0] ?? sub.video_path;
 }
 
-type CompanyData = { posts: V2Post[]; creators: V2Creator[]; days: AnalyticsDay[]; perDay: number; stripeConnected: boolean; salesConnected: boolean };
+type CompanyData = { posts: V2Post[]; creators: V2Creator[]; days: AnalyticsDay[]; perDay: number; perDayMax: number; stripeConnected: boolean; salesConnected: boolean };
+
+/** The day a post was sent, on the creator's own calendar when their zone is known, else this phone's. */
+function sentDayOf(iso: string | null | undefined, zone: string | undefined): Date | null {
+  if (!iso) return null;
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return null;
+  return dayInZone(at, zone) ?? localDay(iso);
+}
 
 /** Local midnight of the day a timestamp falls on. */
 function localDay(iso: string | null | undefined): Date | null {
@@ -164,7 +175,7 @@ function localDay(iso: string | null | undefined): Date | null {
 
 /** Posts, roster and daily views for one company. */
 async function fetchCompanyData(companyId: string): Promise<CompanyData> {
-  const [analytics, assignmentRows, rosterRes, accountsRes, ledgerRes, codesRes, briefsRes, warming, listingsRes, startsRes] = await Promise.all([
+  const [analytics, assignmentRows, rosterRes, accountsRes, ledgerRes, codesRes, briefsRes, warming, listingsRes, startsRes, zonesRes] = await Promise.all([
       fetchCompanyAnalytics(companyId),
     fetchAllRows<AssignmentRow>((from, to) =>
       supabase
@@ -182,9 +193,13 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
     supabase.from('library_briefs').select('id, type, title').eq('company_id', companyId),
     loadWarmingCreators(companyId),
     // Posts a day comes from the company's campaign, the open one first. A read that fails leaves the default.
-    supabase.from('marketplace_listings').select('posts_per_day_min, status, updated_at').eq('company_id', companyId),
+    supabase.from('marketplace_listings').select('posts_per_day_min, posts_per_day_max, status, updated_at').eq('company_id', companyId),
     supabase.from('marketplace_applications').select('creator_id, start_date').eq('company_id', companyId).eq('status', 'accepted').not('start_date', 'is', null),
+    // Each creator's own time zone (migration 223). A read that fails leaves this phone's.
+    (supabase.rpc as unknown as (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>)('company_creator_timezones', { p_company_id: companyId }),
   ]);
+  const zones = new Map<string, string>();
+  for (const row of (Array.isArray(zonesRes.data) ? zonesRes.data : []) as { creator_id: string; timezone: string | null }[]) if (row.timezone) zones.set(row.creator_id, row.timezone);
   if (rosterRes.error) throw rosterRes.error;
 
   const types: BriefTypes = { byId: new Map(), byTitle: new Map() };
@@ -217,7 +232,7 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
       creatorName: a.profiles?.full_name?.trim() || live?.creatorName || 'Creator',
       state,
       date,
-      sentDay: state === 'Posted' || state === 'Approved' || state === 'Waiting' ? localDay(a.submissions?.created_at) : null,
+      sentDay: state === 'Posted' || state === 'Approved' || state === 'Waiting' ? sentDayOf(a.submissions?.created_at, zones.get(a.creator_id)) : null,
       format: formatOf(a.briefs?.format),
       type: typeOf(types, a.library_brief_id ?? live?.libraryBriefId ?? null, a.briefs?.title ?? live?.title ?? '', a.briefs?.format),
       views: live?.views ?? 0,
@@ -279,10 +294,11 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
   const earned = new Map<string, number>();
   for (const e of ledgerRes.data ?? []) earned.set(e.creator_id, (earned.get(e.creator_id) ?? 0) + e.amount_cents);
 
-  const listings = ((listingsRes.data ?? []) as { posts_per_day_min: number | null; status: string; updated_at: string }[])
+  const listings = ((listingsRes.data ?? []) as { posts_per_day_min: number | null; posts_per_day_max: number | null; status: string; updated_at: string }[])
     .slice()
     .sort((a, b) => Number(b.status === 'open') - Number(a.status === 'open') || b.updated_at.localeCompare(a.updated_at));
   const perDay = Math.max(1, listings[0]?.posts_per_day_min ?? DEFAULT_PER_DAY);
+  const perDayMax = Math.max(perDay, listings[0]?.posts_per_day_max ?? perDay);
   const starts = new Map<string, Date>();
   for (const row of (startsRes.data ?? []) as { creator_id: string; start_date: string }[]) starts.set(row.creator_id, parseDayKey(row.start_date));
 
@@ -308,11 +324,12 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
         warmupEndsAt: warming.get(r.id) ?? null,
         posting: approved.has(r.id),
         startDate: starts.get(r.id) ?? null,
+        timezone: zones.get(r.id) ?? null,
       };
     });
 
   for (const p of posts) p.companyId = companyId;
-  return { posts, creators, days: analytics.days, perDay, stripeConnected: analytics.stripeConnected, salesConnected: analytics.salesConnected };
+  return { posts, creators, days: analytics.days, perDay, perDayMax, stripeConnected: analytics.stripeConnected, salesConnected: analytics.salesConnected };
 }
 
 function mergeDay(a: AnalyticsDay, b: AnalyticsDay): AnalyticsDay {
@@ -351,6 +368,7 @@ function mergeCompanyData(parts: CompanyData[]): CompanyData {
     creators: [...byId.values()],
     days: [...dayViews.values()].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0)),
     perDay: parts[0]?.perDay ?? DEFAULT_PER_DAY,
+    perDayMax: parts[0]?.perDayMax ?? DEFAULT_PER_DAY,
     stripeConnected: parts.some((p) => p.stripeConnected),
     salesConnected: parts.some((p) => p.salesConnected),
   };
@@ -369,6 +387,7 @@ export const useV2Data = create<DataState>((set, get) => ({
   creators: [],
   days: [],
   perDay: DEFAULT_PER_DAY,
+  perDayMax: DEFAULT_PER_DAY,
   stripeConnected: false,
   salesConnected: false,
   previewAccess: null,
@@ -427,7 +446,7 @@ export const useV2Data = create<DataState>((set, get) => ({
   },
 
   seed(data) {
-    set({ ...data, perDay: data.perDay ?? DEFAULT_PER_DAY, stripeConnected: data.stripeConnected ?? false, salesConnected: data.salesConnected ?? data.stripeConnected ?? false, loaded: true, loading: false, companyId: get().companyId ?? 'preview' });
+    set({ ...data, perDay: data.perDay ?? DEFAULT_PER_DAY, perDayMax: data.perDayMax ?? data.perDay ?? DEFAULT_PER_DAY, stripeConnected: data.stripeConnected ?? false, salesConnected: data.salesConnected ?? data.stripeConnected ?? false, loaded: true, loading: false, companyId: get().companyId ?? 'preview' });
   },
 
   async setCreatorCode(creatorId, raw) {

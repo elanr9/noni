@@ -74,6 +74,16 @@ export function dayKey(d: Date): string {
 }
 
 /** Local midnight for a "YYYY-MM-DD" key. */
+/** The calendar day a moment falls on in a time zone, as local midnight. Null when the zone is unknown to this phone. */
+export function dayInZone(at: Date, zone: string | null | undefined): Date | null {
+  if (!zone) return null;
+  try {
+    return parseDayKey(new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at));
+  } catch {
+    return null;
+  }
+}
+
 export function parseDayKey(key: string): Date {
   const [y, m, d] = key.split('-').map((n) => parseInt(n, 10));
   return new Date(y, (m || 1) - 1, d || 1);
