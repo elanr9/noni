@@ -20,6 +20,8 @@ export type AccountSubmissionStatus = 'idle' | 'sending' | 'failed';
 export type AccountSubmission = {
   status: AccountSubmissionStatus;
   error: string | null;
+  /** The campaign it was sent for: no other campaign shows its progress or its failure. */
+  companyId: string | null;
 };
 
 type LocalFile = { uri: string; mimeType: string };
@@ -37,7 +39,7 @@ export type AccountSubmissionInput = {
   tiktokRecording: LocalFile | { path: string };
 };
 
-const IDLE: AccountSubmission = { status: 'idle', error: null };
+const IDLE: AccountSubmission = { status: 'idle', error: null, companyId: null };
 
 let snapshot: AccountSubmission = IDLE;
 let lastInput: AccountSubmissionInput | null = null;
@@ -111,13 +113,16 @@ async function run(input: AccountSubmissionInput): Promise<void> {
 /** Returns immediately. Progress and failure are read from the store. */
 export function startAccountSubmission(input: AccountSubmissionInput): void {
   lastInput = input;
-  setSnapshot({ status: 'sending', error: null });
+  setSnapshot({ status: 'sending', error: null, companyId: input.companyId });
   void run(input)
     .then(() => setSnapshot(IDLE))
     .catch((e: unknown) => {
+      const raw = e instanceof Error ? e.message : '';
       setSnapshot({
         status: 'failed',
-        error: e instanceof Error ? e.message : 'The upload did not finish.',
+        // Storage's own words for a file past its limit mean nothing to a creator.
+        error: /maximum allowed size|too large|413/i.test(raw) ? 'That recording is too big. Pick a shorter one.' : raw || 'The upload did not finish.',
+        companyId: input.companyId,
       });
     });
 }

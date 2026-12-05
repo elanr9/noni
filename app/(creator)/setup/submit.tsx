@@ -1,13 +1,13 @@
 // The last step of a campaign's setup: the connected accounts with a screen
 // recording of each feed, sent to the campaign manager. The account names come
 // from the connection (Upload-Post), so the creator types nothing.
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useRouter } from 'expo-router';
 
 import { SubmitView, type SubmitAccount } from '../../../components/creator/v2/campaign/SubmitView';
 import { toast } from '../../../components/v2/Toast';
-import { startAccountSubmission } from '../../../lib/account-submission';
+import { clearAccountSubmission, startAccountSubmission, useAccountSubmission } from '../../../lib/account-submission';
 import { getSocialConnectStatus, type SocialConnectStatus } from '../../../lib/admin-api';
 import { useAuth } from '../../../lib/auth';
 import { getCreatorAccount, type CreatorAccount } from '../../../lib/creator-accounts-api';
@@ -31,6 +31,21 @@ export default function SubmitScreen() {
   const [social, setSocial] = useState<SocialConnectStatus | null>(known?.social ?? null);
   const [loading, setLoading] = useState(known === null);
   const [sent, setSent] = useState(false);
+  // Sent is only ever shown once the recordings and the request have reached the server.
+  const [sending, setSending] = useState(false);
+  const submission = useAccountSubmission();
+  useEffect(() => {
+    if (!sending || submission.status === 'sending') return;
+    setSending(false);
+    if (submission.status === 'failed') {
+      toast.error(submission.error ? `That did not send. ${submission.error}` : 'That did not send. Try again.');
+      // Said here, so Home does not say it again.
+      clearAccountSubmission();
+      return;
+    }
+    setPicked({});
+    setSent(true);
+  }, [sending, submission.status, submission.error]);
   const [picked, setPicked] = useState<Partial<Record<Key, { uri: string; mimeType: string }>>>({});
 
   const load = useCallback(async () => {
@@ -63,8 +78,9 @@ export default function SubmitScreen() {
     try {
       result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['videos'],
-        // Skip the slow iOS re-encode; screen recordings upload as they are.
-        preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
+        // A screen recording straight off the phone is far past what storage takes (a 33 second one did not send).
+        // The picker hands over a smaller copy, still sharp enough to read the feed, so nobody trims or shrinks anything.
+        videoExportPreset: ImagePicker.VideoExportPreset.H264_1920x1080,
       });
     } catch (e) {
       toast.error(e instanceof Error && e.message ? `Could not open your videos. ${e.message}` : 'Could not open your videos. Try again.');
@@ -81,7 +97,7 @@ export default function SubmitScreen() {
   };
 
   const submit = () => {
-    if (!profile) return;
+    if (!profile || sending) return;
     const source = (key: Key) => picked[key] ?? { path: stored(key) ?? '' };
     // The upload keeps running after this screen closes, so nobody waits on a spinner while a recording goes up.
     startAccountSubmission({
@@ -95,8 +111,7 @@ export default function SubmitScreen() {
       instagramRecording: source('instagram'),
       tiktokRecording: source('tiktok'),
     });
-    setPicked({});
-    setSent(true);
+    setSending(true);
   };
 
   const status = account?.status === 'pending' || account?.status === 'approved' ? account.status : account?.reason ? 'needs_changes' : null;
@@ -108,6 +123,7 @@ export default function SubmitScreen() {
       status={status}
       reason={account?.reason}
       sent={sent}
+      sending={sending}
       onConnect={() => router.push('/(creator)/setup/connect')}
       onPick={(key) => void pick(key)}
       onSubmit={submit}

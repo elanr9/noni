@@ -291,22 +291,31 @@ export function finishStepLocally(companyId: string, creatorId: string, patch: P
   return { settle: () => finishing.delete(key) };
 }
 
+/**
+ * The last state read for each campaign, so moving between campaigns draws the
+ * one being opened at once (as it stood when last seen) and reads it again
+ * behind. Kept for the session only.
+ */
+const seen = new Map<string, SetupState>();
+
 export async function refreshSetupState(
   companyId: string,
   creatorId: string,
 ): Promise<SetupState> {
+  const key = `${companyId}:${creatorId}`;
   const sameKey =
     snapshot.creatorId === creatorId && snapshot.companyId === companyId;
   setSnapshot({
     creatorId,
     companyId,
-    // Another company's state must never show while this one loads.
-    state: sameKey ? snapshot.state : null,
+    // Another company's state must never show while this one loads: only this company's own last read.
+    state: sameKey ? snapshot.state : (seen.get(key) ?? null),
     loading: true,
   });
   const loaded = await loadSetupState(companyId, creatorId);
-  const pending = finishing.get(`${companyId}:${creatorId}`);
+  const pending = finishing.get(key);
   const state = pending ? { ...loaded, ...pending } : loaded;
+  seen.set(key, state);
   // The creator switched company while this was loading: the newer request
   // owns the snapshot.
   if (snapshot.creatorId !== creatorId || snapshot.companyId !== companyId) {
@@ -337,6 +346,7 @@ export function useSetupState(
 
   const current = snap.creatorId === creatorId && snap.companyId === companyId;
   const stale = snap.state === null || !current;
+  // (A campaign drawn from its last read is still loading, so it is read again by the switch that drew it.)
   useEffect(() => {
     // A load for another company does not hold this one back.
     if (creatorId !== null && stale && !(current && snap.loading)) void refresh();

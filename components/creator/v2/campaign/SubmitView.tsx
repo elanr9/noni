@@ -8,6 +8,7 @@ import { color, radius, shadow, space } from '../../../../theme/v2';
 import { Button, Chip, Icon, Press, Screen, Skeleton } from '../../../v2';
 import { AccountPhoto } from '../setup/AccountPhoto';
 import { SentBackNote } from '../setup/SetupParts';
+import { DoneScreen } from './DoneScreen';
 import { GuideTitle } from './GuideParts';
 
 export type SubmitAccount = {
@@ -30,27 +31,19 @@ export interface SubmitViewProps {
   /** Where the review stands; null before anything was sent. */
   status: 'pending' | 'approved' | 'needs_changes' | null;
   reason?: string | null;
-  /** Just sent from this screen. */
+  /** Sent from this screen and it reached the server. */
   sent?: boolean;
+  /** On its way up: nothing is called sent yet. */
+  sending?: boolean;
   onConnect: () => void;
   onPick: (key: SubmitAccount['key']) => void;
   onSubmit: () => void;
   onDone: () => void;
 }
 
-export function SubmitView({ loading = false, accounts, status, reason, sent = false, onConnect, onPick, onSubmit, onDone }: SubmitViewProps) {
-  if (sent) {
-    return (
-      <Screen footer={<Button label="Done" onPress={onDone} />}>
-        <Animated.View entering={FadeIn.duration(220)} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.screen }}>
-          <View style={styles.check}>
-            <Icon name="check" size={48} weight={700} color={color.white} />
-          </View>
-          <Text style={styles.big}>Sent for review</Text>
-        </Animated.View>
-      </Screen>
-    );
-  }
+export function SubmitView({ loading = false, accounts, status, reason, sent = false, sending = false, onConnect, onPick, onSubmit, onDone }: SubmitViewProps) {
+  // Sent: the same blue done page as every other finished step.
+  if (sent) return <DoneScreen title="Sent for review!" onDone={onDone} />;
 
   const open = status === null || status === 'needs_changes';
   const connected = accounts.every((a) => a.connected);
@@ -60,7 +53,7 @@ export function SubmitView({ loading = false, accounts, status, reason, sent = f
   ) : !connected ? (
     <Button icon="link" label={accounts.some((a) => a.connected) ? 'Connect the other' : 'Connect accounts'} onPress={onConnect} />
   ) : (
-    <Button icon="send" label="Send for review" disabled={!ready} onPress={onSubmit} />
+    <Button icon={sending ? undefined : 'send'} label={sending ? 'Sending' : 'Send for review'} disabled={!ready || sending} onPress={onSubmit} />
   );
 
   return (
@@ -94,7 +87,7 @@ export function SubmitView({ loading = false, accounts, status, reason, sent = f
                     {status === 'pending' ? <Chip small tone="amber" label="In review" /> : status === 'approved' ? <Icon name="check_circle" size={24} color={color.green} /> : null}
                   </View>
                   {open && a.connected ? (
-                    <Press accessibilityRole="button" accessibilityLabel={`${a.name} screen recording, ${filled ? 'added' : 'to add'}`} onPress={() => onPick(a.key)} style={[styles.slot, filled ? { backgroundColor: color.greenTint } : null]}>
+                    <Press accessibilityRole="button" accessibilityLabel={`${a.name} screen recording, ${filled ? 'added' : 'to add'}`} disabled={sending} onPress={() => onPick(a.key)} style={[styles.slot, filled ? { backgroundColor: color.greenTint } : null]}>
                       <Icon name={filled ? 'check_circle' : 'videocam'} size={22} color={filled ? color.green : color.blueDeep} />
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={[styles.slotTitle, filled ? { color: color.green } : null]}>{filled ? 'Recording added' : 'Add screen recording'}</Text>
@@ -120,8 +113,6 @@ export function SubmitView({ loading = false, accounts, status, reason, sent = f
 }
 
 const styles = StyleSheet.create({
-  check: { width: 104, height: 104, borderRadius: radius.pill, backgroundColor: color.green, alignItems: 'center', justifyContent: 'center' },
-  big: { marginTop: 28, fontSize: 30, lineHeight: 36, fontWeight: '800', letterSpacing: -0.7, color: color.ink, textAlign: 'center' },
   card: { padding: 16, marginBottom: space.cardGap, borderRadius: 20, backgroundColor: color.card, ...shadow.card },
   handle: { fontSize: 18, lineHeight: 23, fontWeight: '800', letterSpacing: -0.3, color: color.ink },
   state: { marginTop: 2, fontSize: 15, lineHeight: 19, fontWeight: '500', color: color.grey4 },

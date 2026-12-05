@@ -127,9 +127,11 @@ export function CampaignSetupHome() {
   const router = useRouter();
   const { profile, activeCompany } = useAuth();
   const { state, refresh } = useSetupState(profile);
-  const submission = useAccountSubmission();
+  const sentAnywhere = useAccountSubmission();
   const [busy, setBusy] = useState(false);
   const companyId = profile?.active_company_id ?? null;
+  // Only the campaign the accounts were sent for shows them sending, or not sent.
+  const submission = sentAnywhere.companyId === companyId ? sentAnywhere : { status: 'idle' as const, error: null };
   const meId = profile?.id ?? null;
   const [warmedUp, setWarmedUp] = useState(false);
 
