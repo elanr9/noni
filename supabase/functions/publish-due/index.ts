@@ -319,6 +319,38 @@ async function cleanPostedStorage(admin: Admin): Promise<void> {
   }
 }
 
+/**
+ * Removes what storage_sweep_list (migration 220) says is no longer needed:
+ * the feed recordings of approved accounts, uploads nothing points at, and
+ * brief documents already written from. An approved account then forgets the
+ * paths, so nothing tries to play a file that is gone.
+ */
+async function sweepStorage(admin: Admin): Promise<void> {
+  try {
+    const { data, error } = await admin.rpc('storage_sweep_list', { p_limit: 200 });
+    if (error) throw error;
+    const byBucket = new Map<string, string[]>();
+    for (const row of (data ?? []) as Array<{ bucket: string; name: string }>) {
+      byBucket.set(row.bucket, [...(byBucket.get(row.bucket) ?? []), row.name]);
+    }
+    for (const [bucket, names] of byBucket) {
+      for (let i = 0; i < names.length; i += 100) {
+        const { error: removeError } = await admin.storage.from(bucket).remove(names.slice(i, i + 100));
+        if (removeError) throw removeError;
+      }
+    }
+    // Only after the files are gone; a failed removal leaves the paths for the next pass.
+    const { error: clearError } = await admin
+      .from('creator_accounts')
+      .update({ instagram_recording_path: null, tiktok_recording_path: null, instagram_screenshot_path: null, tiktok_screenshot_path: null })
+      .eq('status', 'approved')
+      .or('instagram_recording_path.not.is.null,tiktok_recording_path.not.is.null,instagram_screenshot_path.not.is.null,tiktok_screenshot_path.not.is.null');
+    if (clearError) throw clearError;
+  } catch (e) {
+    console.error('publish-due storage sweep error:', e instanceof Error ? e.message : e);
+  }
+}
+
 async function notifyPostLive(assignmentId: string): Promise<void> {
   try {
     await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/notify`, {
@@ -414,7 +446,7 @@ Deno.serve(async (req) => {
     // Posts left 'pending' when the approve-time poll ran out: ask Upload-Post
     // how each request ended and record the live URL or the failure. Then
     // free the storage of posts that are live everywhere.
-    EdgeRuntime.waitUntil(reconcilePending(admin).then(() => cleanPostedStorage(admin)));
+    EdgeRuntime.waitUntil(reconcilePending(admin).then(() => cleanPostedStorage(admin)).then(() => sweepStorage(admin)));
 
     return jsonResponse({ due: rows.length, claimed: claimed.length });
   } catch (e) {

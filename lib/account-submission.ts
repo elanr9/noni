@@ -39,6 +39,9 @@ export type AccountSubmissionInput = {
   tiktokRecording: LocalFile | { path: string };
 };
 
+/** What a creator is told when storage turns a recording away for its size. Sending the same file again cannot work. */
+export const TOO_BIG = 'That recording is too big. Pick it again.';
+
 const IDLE: AccountSubmission = { status: 'idle', error: null, companyId: null };
 
 let snapshot: AccountSubmission = IDLE;
@@ -121,7 +124,7 @@ export function startAccountSubmission(input: AccountSubmissionInput): void {
       setSnapshot({
         status: 'failed',
         // Storage's own words for a file past its limit mean nothing to a creator.
-        error: /maximum allowed size|too large|413/i.test(raw) ? 'That recording is too big. Pick a shorter one.' : raw || 'The upload did not finish.',
+        error: /maximum allowed size|too large|413/i.test(raw) ? TOO_BIG : raw || 'The upload did not finish.',
         companyId: input.companyId,
       });
     });

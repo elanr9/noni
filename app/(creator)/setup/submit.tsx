@@ -21,6 +21,8 @@ const ASK: Record<Key, { name: string; ask: string; minSeconds: number }> = {
   instagram: { name: 'Instagram', ask: '15 seconds of your Explore tab', minSeconds: 15 },
 };
 const KEYS: Key[] = ['tiktok', 'instagram'];
+/** Storage takes 50 MB a file; a 720p copy reaches this at about a minute and a half. */
+const MAX_RECORDING_BYTES = 45 * 1024 * 1024;
 
 export default function SubmitScreen() {
   const router = useRouter();
@@ -79,8 +81,9 @@ export default function SubmitScreen() {
       result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['videos'],
         // A screen recording straight off the phone is far past what storage takes (a 33 second one did not send).
-        // The picker hands over a smaller copy, still sharp enough to read the feed, so nobody trims or shrinks anything.
-        videoExportPreset: ImagePicker.VideoExportPreset.H264_1920x1080,
+        // The picker hands over a smaller copy (720p, a few megabytes for half a minute), still sharp enough to read
+        // the feed, so nobody trims or shrinks anything.
+        videoExportPreset: ImagePicker.VideoExportPreset.H264_1280x720,
       });
     } catch (e) {
       toast.error(e instanceof Error && e.message ? `Could not open your videos. ${e.message}` : 'Could not open your videos. Try again.');
@@ -91,6 +94,11 @@ export default function SubmitScreen() {
     const seconds = (asset.duration ?? 0) / 1000;
     if (seconds > 0 && seconds < ASK[key].minSeconds - 1) {
       toast.error(`That recording is too short. ${ASK[key].name} needs at least ${ASK[key].minSeconds} seconds.`);
+      return;
+    }
+    // Caught here, where another can be picked, never after Send.
+    if ((asset.fileSize ?? 0) > MAX_RECORDING_BYTES) {
+      toast.error('That recording is too long. Pick one under a minute.');
       return;
     }
     setPicked((prev) => ({ ...prev, [key]: { uri: asset.uri, mimeType: asset.mimeType ?? 'video/mp4' } }));
