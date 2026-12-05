@@ -87,10 +87,7 @@ async function carryFinished(admin: ReturnType<typeof adminClient>): Promise<Rec
     companies: { payout_test_mode: boolean | null } | { payout_test_mode: boolean | null }[] | null;
   }[])
     .filter((m) => m.role === 'creator' || m.can_create === true)
-    .filter((m) => {
-      const company = Array.isArray(m.companies) ? m.companies[0] : m.companies;
-      return company?.payout_test_mode !== true;
-    })
+    // A test company's wallet gets the real bank too: its payouts stay on paper (the payout run's rule).
     .filter((m) => !ready.has(`${m.company_id}:${m.profile_id}`))
     .map((m) => {
       const setup = done.get(m.profile_id) as DoneSetup;
