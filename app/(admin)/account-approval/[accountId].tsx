@@ -189,7 +189,13 @@ export default function AccountApprovalScreen() {
           setSheet(false);
         }}
       />
-      <ClipPopup clip={clip} onClose={() => setClip(null)} />
+      <ClipPopup
+        clip={clip}
+        // Every recording the creator sent, so the viewer can flip between them.
+        clips={CLIPS.flatMap((c) => (urls[c.url] ? [{ uri: urls[c.url] as string, label: c.label }] : []))}
+        onPick={setClip}
+        onClose={() => setClip(null)}
+      />
     </Screen>
   );
 }

@@ -5,11 +5,12 @@ import { useEffect, useState } from 'react';
 import { Linking, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useVideoPlayer, VideoView } from 'expo-video';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { posterForVideo } from '../../../ui/MediaThumb';
-import { color, radius, shadow, text } from '../../../../theme/v2';
-import { Button, Icon, InstagramFill, InstagramMark, Press, Sheet, TikTokMark } from '../../../v2';
+import { color, editor, radius, shadow, text } from '../../../../theme/v2';
+import { Button, Icon, InstagramFill, InstagramMark, Press, Sheet, TikTokMark, tap } from '../../../v2';
 import { toast } from '../../../v2/Toast';
 
 export type Platform = 'tiktok' | 'instagram';
@@ -174,21 +175,35 @@ export function ClipCard({ label, sub, uri, onPress }: { label: string; sub: str
   );
 }
 
-function PopupBody({ uri, label, onClose }: { uri: string; label: string; onClose: () => void }) {
-  const player = useVideoPlayer(uri, (p) => {
+/** Hold this long on the right side and the recording runs at double speed until the finger lifts. */
+const HOLD_MS = 220;
+const FAST = 2;
+
+type Clip = { uri: string; label: string };
+
+/**
+ * A feed recording, watched the way a feed is: the whole screen, black, the
+ * recording whole and untouched in the middle (nothing is drawn over it, since
+ * it is a recording of a phone screen with its own bars). A tap pauses. Holding
+ * the right side plays at 2x until the finger lifts. The bar under it scrubs.
+ */
+function PopupBody({ clip, clips, onPick, onClose }: { clip: Clip; clips: Clip[]; onPick?: (c: Clip) => void; onClose: () => void }) {
+  const insets = useSafeAreaInsets();
+  const player = useVideoPlayer(clip.uri, (p) => {
     p.loop = true;
-    p.timeUpdateEventInterval = 0.25;
+    p.timeUpdateEventInterval = 0.1;
     p.play();
   });
   const [playing, setPlaying] = useState(true);
+  const [fast, setFast] = useState(false);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [stageW, setStageW] = useState(0);
+  const [barW, setBarW] = useState(0);
   const fade = useSharedValue(0);
-  const scale = useSharedValue(0.94);
 
   useEffect(() => {
-    fade.set(withTiming(1, { duration: 220 }));
-    scale.set(withTiming(1, { duration: 260, easing: Easing.bezier(0.22, 0.61, 0.36, 1) }));
+    fade.set(withTiming(1, { duration: 200 }));
     const a = player.addListener('timeUpdate', (e) => {
       setTime(e.currentTime);
       if (player.duration > 0) setDuration(player.duration);
@@ -198,55 +213,117 @@ function PopupBody({ uri, label, onClose }: { uri: string; label: string; onClos
       a.remove();
       b.remove();
     };
-  }, [player, fade, scale]);
+  }, [player, fade]);
 
-  const scrim = useAnimatedStyle(() => ({ opacity: fade.get() }));
-  const frame = useAnimatedStyle(() => ({ opacity: fade.get(), transform: [{ scale: scale.get() }] }));
+  const shown = useAnimatedStyle(() => ({ opacity: fade.get() }));
   const close = () => {
-    fade.set(withTiming(0, { duration: 180 }));
-    setTimeout(onClose, 180);
+    fade.set(withTiming(0, { duration: 160 }));
+    setTimeout(onClose, 160);
+  };
+  const speed = (on: boolean) => {
+    if (on === fast) return;
+    if (on) {
+      tap();
+      // A paused recording starts again under the finger, as a feed does.
+      if (!player.playing) player.play();
+    }
+    player.playbackRate = on ? FAST : 1;
+    setFast(on);
+  };
+  const seek = (x: number) => {
+    if (barW <= 0 || duration <= 0) return;
+    const to = Math.min(1, Math.max(0, x / barW)) * duration;
+    player.currentTime = to;
+    setTime(to);
   };
   const progress = duration > 0 ? Math.min(1, time / duration) : 0;
 
   return (
-    <View style={{ flex: 1 }}>
-      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: color.ink, opacity: 0.92 }, scrim]}>
-        <Pressable accessibilityLabel="Close" style={{ flex: 1 }} onPress={close} />
-      </Animated.View>
-      <View pointerEvents="box-none" style={{ flex: 1, paddingTop: 72, paddingHorizontal: 24, paddingBottom: 48, alignItems: 'center', justifyContent: 'center' }}>
-        <Animated.View style={[styles.popupFrame, frame]}>
-          <Pressable accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} style={StyleSheet.absoluteFill} onPress={() => (playing ? player.pause() : player.play())}>
-            <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="cover" nativeControls={false} />
-            {!playing ? (
-              <View style={{ ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' }}>
-                <View style={[styles.clipPlay, { width: 64, height: 64, position: 'relative', top: 0, left: 0, marginTop: 0, marginLeft: 0 }]}>
-                  <Icon name="play_arrow" size={36} color={color.ink} />
-                </View>
-              </View>
-            ) : null}
-          </Pressable>
-          <Text style={{ position: 'absolute', top: 14, left: 14, fontSize: 14, fontWeight: '700', color: color.white }}>{label}</Text>
-          <Press accessibilityRole="button" accessibilityLabel="Close" onPress={close} style={styles.popupClose}>
-            <Icon name="close" size={20} color={color.white} />
-          </Press>
-          <View pointerEvents="none" style={{ position: 'absolute', left: 14, right: 14, bottom: 14, gap: 6 }}>
-            <Text style={{ fontSize: 12, fontWeight: '600', color: color.white }}>{fmtTime(time)}</Text>
-            <View style={{ height: 3, borderRadius: radius.pill, backgroundColor: color.grey4 }}>
-              <View style={{ height: 3, width: `${progress * 100}%`, borderRadius: radius.pill, backgroundColor: color.white }} />
-            </View>
-          </View>
-        </Animated.View>
+    <Animated.View style={[{ flex: 1, backgroundColor: editor.black, paddingTop: insets.top + 6, paddingBottom: insets.bottom + 10 }, shown]}>
+      <View style={{ height: 44, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12 }}>
+        <Press accessibilityRole="button" accessibilityLabel="Close" onPress={close} hitSlop={8} style={styles.viewerClose}>
+          <Icon name="close" size={22} color={editor.white} />
+        </Press>
+        <View style={{ flex: 1, flexDirection: 'row', justifyContent: 'center', gap: 6 }}>
+          {clips.length > 1 && onPick ? (
+            clips.map((c) => {
+              const on = c.uri === clip.uri;
+              return (
+                <Press key={c.uri} accessibilityRole="button" accessibilityLabel={c.label} accessibilityState={{ selected: on }} haptic={!on} onPress={() => (on ? undefined : onPick(c))} style={[styles.viewerTab, on ? { backgroundColor: editor.w16 } : null]}>
+                  <Text numberOfLines={1} style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: on ? editor.white : editor.w55 }}>{c.label}</Text>
+                </Press>
+              );
+            })
+          ) : (
+            <Text numberOfLines={1} style={{ fontSize: 16, lineHeight: 20, fontWeight: '700', color: editor.white }}>{clip.label}</Text>
+          )}
+        </View>
+        {/* Holds the title in the middle. */}
+        <View style={{ width: 40 }} />
       </View>
-    </View>
+
+      <View style={{ flex: 1, marginTop: 8, marginHorizontal: 12, borderRadius: 16, overflow: 'hidden', backgroundColor: editor.stage }} onLayout={(e) => setStageW(e.nativeEvent.layout.width)}>
+        <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="contain" nativeControls={false} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={playing ? 'Pause' : 'Play'}
+          accessibilityHint="Hold the right side to play at double speed"
+          style={StyleSheet.absoluteFill}
+          delayLongPress={HOLD_MS}
+          onPress={() => (playing ? player.pause() : player.play())}
+          onLongPress={(e) => {
+            if (stageW > 0 && e.nativeEvent.locationX >= stageW / 2) speed(true);
+          }}
+          onPressOut={() => speed(false)}
+        >
+          {!playing && !fast ? (
+            <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
+              <Icon name="play_arrow" size={84} color={editor.w70} />
+            </View>
+          ) : null}
+        </Pressable>
+        {fast ? (
+          <View pointerEvents="none" style={styles.viewerFast}>
+            <Text style={{ fontSize: 14, lineHeight: 18, fontWeight: '800', color: editor.white }}>2x</Text>
+            <Icon name="fast_forward" size={18} color={editor.white} />
+          </View>
+        ) : null}
+      </View>
+
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 6 }}>
+        <Text style={styles.viewerTime}>{fmtTime(time)}</Text>
+        {/* The track is thin; the strip a finger lands on is not. */}
+        <View
+          accessibilityRole="adjustable"
+          accessibilityLabel="Position"
+          style={{ flex: 1, height: 36, justifyContent: 'center' }}
+          onLayout={(e) => setBarW(e.nativeEvent.layout.width)}
+          onStartShouldSetResponder={() => true}
+          onMoveShouldSetResponder={() => true}
+          onResponderGrant={(e) => seek(e.nativeEvent.locationX)}
+          onResponderMove={(e) => seek(e.nativeEvent.locationX)}
+        >
+          <View pointerEvents="none" style={{ height: 4, borderRadius: radius.pill, backgroundColor: editor.w25 }}>
+            <View style={{ height: 4, width: `${progress * 100}%`, borderRadius: radius.pill, backgroundColor: editor.white }} />
+          </View>
+        </View>
+        <Text style={[styles.viewerTime, { textAlign: 'right', color: editor.w55 }]}>{fmtTime(duration)}</Text>
+      </View>
+    </Animated.View>
   );
 }
 
-/** Popup player over the screen: scrim fades in, the 9:16 frame scales up, autoplay, tap to pause. */
-export function ClipPopup({ clip, onClose }: { clip: { uri: string; label: string } | null; onClose: () => void }) {
+/**
+ * The feed recording viewer, over the whole screen. `clips` is every recording
+ * of the account: with more than one, the top of the viewer switches between
+ * them (`onPick`) without closing.
+ */
+export function ClipPopup({ clip, clips, onPick, onClose }: { clip: Clip | null; clips?: Clip[]; onPick?: (c: Clip) => void; onClose: () => void }) {
   if (!clip) return null;
   return (
-    <Modal visible transparent animationType="none" statusBarTranslucent onRequestClose={onClose}>
-      <PopupBody uri={clip.uri} label={clip.label} onClose={onClose} />
+    <Modal visible animationType="none" statusBarTranslucent onRequestClose={onClose}>
+      {/* Keyed by the recording: switching makes a fresh player at normal speed. */}
+      <PopupBody key={clip.uri} clip={clip} clips={clips?.length ? clips : [clip]} onPick={onPick} onClose={onClose} />
     </Modal>
   );
 }
@@ -259,6 +336,8 @@ const styles = StyleSheet.create({
   noteCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: radius.card, backgroundColor: color.amberTint, marginTop: 12 },
   clip: { flex: 1, aspectRatio: 9 / 12, borderRadius: radius.card, overflow: 'hidden', backgroundColor: color.ink },
   clipPlay: { position: 'absolute', top: '50%', left: '50%', marginTop: -24, marginLeft: -24, width: 48, height: 48, borderRadius: radius.pill, backgroundColor: color.white, opacity: 0.92, alignItems: 'center', justifyContent: 'center' },
-  popupFrame: { width: '100%', maxWidth: 320, aspectRatio: 9 / 16, borderRadius: 20, overflow: 'hidden', backgroundColor: color.ink },
-  popupClose: { position: 'absolute', top: 10, right: 10, width: 36, height: 36, borderRadius: radius.pill, backgroundColor: color.grey4, alignItems: 'center', justifyContent: 'center' },
+  viewerClose: { width: 40, height: 40, borderRadius: radius.pill, backgroundColor: editor.w16, alignItems: 'center', justifyContent: 'center' },
+  viewerTab: { height: 36, paddingHorizontal: 14, borderRadius: radius.pill, justifyContent: 'center' },
+  viewerFast: { position: 'absolute', top: 14, alignSelf: 'center', height: 32, paddingLeft: 12, paddingRight: 8, borderRadius: radius.pill, backgroundColor: editor.k60, flexDirection: 'row', alignItems: 'center', gap: 2 },
+  viewerTime: { width: 40, fontSize: 13, lineHeight: 18, fontWeight: '700', color: editor.white, fontVariant: ['tabular-nums'] },
 });
