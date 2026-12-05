@@ -38,7 +38,8 @@ ProtectControlGroups=yes
 RestrictAddressFamilies=AF_INET AF_INET6
 RestrictNamespaces=yes
 LockPersonality=yes
-MemoryDenyWriteExecute=yes
+# NOT MemoryDenyWriteExecute: V8's JIT needs writable+executable pages, and
+# with it set Node aborts at startup ("Check failed: 12 == errno", SIGTRAP).
 ReadWritePaths=/opt/mercury-proxy
 
 [Install]

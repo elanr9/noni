@@ -129,6 +129,10 @@ export function routeNotificationTap(
     }
     return;
   }
+  if (event === 'payout_missed') {
+    router.push('/(creator)/bank');
+    return;
+  }
   if (event === 'payout_sent' || event === 'views_earned') {
     router.push('/(creator)/(tabs)/earnings');
     return;

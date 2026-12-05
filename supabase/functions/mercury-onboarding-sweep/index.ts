@@ -177,6 +177,12 @@ async function sweepCompleted(
   for (const invite of matched) {
     const wallet = pending.get(invite.id);
     if (!wallet) continue;
+    // No payout run can pay a creator with no recipient id; leave the row
+    // pending and report it rather than marking a dead end ready.
+    if (!invite.recipientId) {
+      failures.push(`${wallet.creator_id}: invite ${invite.id} completed with no recipientId`);
+      continue;
+    }
     const done = {
       mercury_invite_status: 'completed',
       mercury_recipient_id: invite.recipientId,

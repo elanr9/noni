@@ -1,7 +1,8 @@
 /**
  * The creator's own payouts (Earnings tab): the wallet balance that may be
  * paid out, what is still clearing, and the payout history. Payout rails run
- * through the wallet row (Mercury onboarding URL, payout_ready).
+ * through the wallet row (invite sent, payout_ready); the onboarding link
+ * itself is server only and never read here.
  */
 import { FunctionsHttpError } from '@supabase/supabase-js';
 
@@ -42,7 +43,7 @@ export function payoutStatusLabel(s: PayoutStatus): string {
 /** "Not set up", "Setting up" or "Ready": where the creator's payout account stands. */
 export function payoutSetupLabel(w: CreatorWallet): 'Not set up' | 'Setting up' | 'Ready' {
   if (w.payout_ready) return 'Ready';
-  if (w.mercury_onboarding_url || w.mercury_invite_sent_at) return 'Setting up';
+  if (w.mercury_invite_sent_at) return 'Setting up';
   return 'Not set up';
 }
 
@@ -103,7 +104,6 @@ export async function loadPayoutSummaryAll(companyIds: string[], creatorId: stri
     available_cents: parts.reduce((n, p) => n + p.wallet.available_cents, 0),
     pending_cents: parts.reduce((n, p) => n + p.wallet.pending_cents, 0),
     payout_ready: parts.every((p) => p.wallet.payout_ready),
-    mercury_onboarding_url: parts.find((p) => p.wallet.mercury_onboarding_url)?.wallet.mercury_onboarding_url ?? null,
     mercury_invite_sent_at: parts.find((p) => p.wallet.mercury_invite_sent_at)?.wallet.mercury_invite_sent_at ?? null,
   };
   const payouts = parts.flatMap((p) => p.payouts).sort((x, y) => (y.created_at ?? '').localeCompare(x.created_at ?? ''));

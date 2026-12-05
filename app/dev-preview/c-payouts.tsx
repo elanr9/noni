@@ -9,7 +9,7 @@ import type { WalletLedgerRow } from '../../lib/wallet-api';
 
 // Dev only: Payouts. ?s=new (nothing yet), sent (link out, the default), ready (bank connected, with history),
 // none (no campaign, bank to connect; &b=sent link out, &b=ready connected, &b=legal legal details missing). ?d=report or ?d=confirm opens the app's own sheet over it.
-const wallet = (w: Partial<PayoutSummary['wallet']>) => ({ available_cents: 6000, pending_cents: 0, payout_ready: false, mercury_invite_sent_at: null, mercury_onboarding_url: null, ...w }) as PayoutSummary['wallet'];
+const wallet = (w: Partial<PayoutSummary['wallet']>) => ({ available_cents: 6000, pending_cents: 0, payout_ready: false, mercury_invite_sent_at: null, ...w }) as PayoutSummary['wallet'];
 const DAY = 86_400_000;
 const ago = (n: number) => new Date(Date.now() - n * DAY).toISOString();
 

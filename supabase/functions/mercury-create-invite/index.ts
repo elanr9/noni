@@ -11,7 +11,7 @@
 
 import { adminClient, handleCors, jsonResponse } from '../_shared/wp8.ts';
 import { bankSetupDone, bankSetupOpen, isMissingTable, mirrorBankSetup, readBankSetup, writeBankSetup } from '../_shared/bank-setup.ts';
-import { createInviteForCreator } from '../_shared/mercury-invite.ts';
+import { createInviteForCreator, resendOpenInvite } from '../_shared/mercury-invite.ts';
 import { callProxy, MercuryProxyError } from '../_shared/mercury.ts';
 import { payoutCaller } from '../_shared/payout-caller.ts';
 
@@ -200,6 +200,13 @@ Deno.serve(async (req) => {
     } catch (e) {
       if (!(e instanceof MercuryProxyError) || e.isRetryable) throw e;
     }
+    // An invite that is still open is reused: same link, nothing orphaned, and
+    // no more than one email per cooldown however often the button is tapped.
+    const open = await resendOpenInvite(admin, me.userId, holder);
+    if (open === 'recently_sent') return jsonResponse({ success: true, recently_sent: true });
+    if (open === 'resent') return jsonResponse({ success: true, resent: true });
+    if (open === 'completed') return jsonResponse({ success: true, completed: true });
+
     await createInviteForCreator(admin, me.userId, holder);
 
     // Deliberately no onboardingUrl in the response.
@@ -225,6 +232,7 @@ Deno.serve(async (req) => {
     if (/MERCURY_PROXY/.test(message)) {
       return jsonResponse({ error: 'Bank setup is down. Try again soon.', code: 'unavailable' }, 503);
     }
-    return jsonResponse({ error: message }, 500);
+    // Details stay in the log; the app gets a message a creator can act on.
+    return jsonResponse({ error: 'Bank setup could not start. Try again soon.' }, 500);
   }
 });

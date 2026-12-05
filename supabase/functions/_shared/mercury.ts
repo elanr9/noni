@@ -154,10 +154,14 @@ export async function callProxy<T = unknown>(
  * it lives in auth.users, which PostgREST does not expose. This needs the
  * service-role client.
  *
- * Google sign-in sometimes lands the address in user_metadata rather than the
- * top-level column, so both are checked. That mirrors the SQL already used in
- * claim_pending_invite (061) and manager_invite_onboarded (062):
- *   coalesce(u.email, u.raw_user_meta_data ->> 'email')
+ * This address receives the onboarding link, which binds a bank account to the
+ * creator's payout identity. So it must come from somewhere the user cannot
+ * rewrite from a session:
+ *   - user.email: changing it goes through Supabase's email confirmation.
+ *   - identity_data.email on a linked OAuth identity: written by the provider.
+ * user_metadata is NOT used. A signed-in client can set any field there with
+ * auth.updateUser({ data }), so a stolen session could point the link at an
+ * attacker's inbox.
  */
 export async function getCreatorEmail(
   admin: SupabaseClient,
@@ -170,10 +174,14 @@ export async function getCreatorEmail(
   const user = data?.user;
   if (!user) throw new Error(`No auth user for creator ${creatorId}`);
 
-  const metadata = (user.user_metadata ?? {}) as { email?: unknown };
+  const identityEmail = (user.identities ?? [])
+    .map((i) => (i.identity_data ?? {}) as { email?: unknown; email_verified?: unknown })
+    .find((d) => typeof d.email === 'string' && d.email && d.email_verified !== false)
+    ?.email as string | undefined;
+
   const raw =
     (typeof user.email === 'string' && user.email) ||
-    (typeof metadata.email === 'string' && metadata.email) ||
+    identityEmail ||
     '';
 
   const email = raw.trim().toLowerCase();
