@@ -5,7 +5,7 @@ import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 
 import { ClipCard, ClipPopup, NoteCard, NoteSheet, PlatformGrid, profileUrl } from '../../../components/admin/v2/review/ApprovalParts';
 import { ErrorCard } from '../../../components/admin/v2/review/ReviewStates';
-import { Avatar, Button, Card, Chip, Icon, Screen, Skeleton } from '../../../components/v2';
+import { Avatar, Button, Card, Chip, Icon, Press, Screen, Skeleton } from '../../../components/v2';
 import { toast } from '../../../components/v2/Toast';
 import { useAuth } from '../../../lib/auth';
 import { feedMeta } from '../../../lib/company-copy';
@@ -76,7 +76,6 @@ export default function AccountApprovalScreen() {
   const short = firstName(creatorName);
   const sentBack = account?.status === 'needs_changes';
   const decided = account?.status === 'approved';
-  const platform = account?.tiktok_handle && account.instagram_handle ? 'TikTok and Instagram' : account?.instagram_handle ? 'Instagram' : 'TikTok';
   const at = (handle: string | null | undefined) => (typeof handle === 'string' && handle.length > 0 ? `@${handle.replace(/^@/, '')}` : 'Handle not set');
 
   /** Leaves the queue at once and pops; puts it back and says so if the server refuses. */
@@ -114,7 +113,7 @@ export default function AccountApprovalScreen() {
     );
 
   return (
-    <Screen back title={account ? `${creatorName} · ${platform}` : 'Account approval'} footer={footer}>
+    <Screen back title={account ? `${short} review` : 'Review'} footer={footer}>
       <Stack.Screen options={{ headerShown: false }} />
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 24 }}>
         {state === 'loading' ? (
@@ -138,6 +137,8 @@ export default function AccountApprovalScreen() {
           />
         ) : (
           <Animated.View entering={FadeIn.duration(220)}>
+            {/* The creator opens their profile; its back chevron returns here. */}
+            <Press accessibilityRole="button" accessibilityLabel={`${creatorName}, open profile`} onPress={() => router.push({ pathname: '/(admin)/creator/[id]', params: { id: account.creator_id } })}>
             <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
               <Avatar name={creatorName} photo={photo} size={46} tone={sentBack ? 'amber' : 'blue'} />
               <View style={{ flex: 1, minWidth: 0 }}>
@@ -149,7 +150,9 @@ export default function AccountApprovalScreen() {
                 </Text>
               </View>
               <Chip small tone={decided ? 'green' : sentBack ? 'amber' : 'grey'} label={decided ? 'Approved' : sentBack ? 'Needs changes' : 'Pending'} />
+              <Icon name="chevron_right" size={20} color={color.grey3} />
             </Card>
+            </Press>
 
             {sentBack && account.reason !== null ? (
               <View style={{ flexDirection: 'row', gap: 10, padding: 14, marginBottom: 12, borderRadius: radius.card, backgroundColor: color.amberTint }}>
