@@ -321,13 +321,13 @@ async function cleanPostedStorage(admin: Admin): Promise<void> {
 
 /**
  * Removes what storage_sweep_list (migration 220) says is no longer needed:
- * the feed recordings of approved accounts, uploads nothing points at, and
- * brief documents already written from. An approved account then forgets the
+ * the feed recordings of approved accounts, uploads nothing points at, brief
+ * documents already written from, and Scout pictures (migration 221). An approved account then forgets the
  * paths, so nothing tries to play a file that is gone.
  */
 async function sweepStorage(admin: Admin): Promise<void> {
   try {
-    const { data, error } = await admin.rpc('storage_sweep_list', { p_limit: 200 });
+    const { data, error } = await admin.rpc('storage_sweep_list', { p_limit: 500 });
     if (error) throw error;
     const byBucket = new Map<string, string[]>();
     for (const row of (data ?? []) as Array<{ bucket: string; name: string }>) {

@@ -13,8 +13,10 @@
 //   enriching  Apify reads each shortlisted profile and its latest videos.
 //              How often they post, how recently and how their audience
 //              responds are worked out here.
-//   vetting    Avatars and covers are copied to storage (platform links
-//              expire). Claude says who each new person is (once, kept in
+//   vetting    Pictures are not kept: the website asks the platforms for
+//              them when shown. Only an Instagram profile picture and the
+//              one cover vetting looks at are copied, the cover for a day.
+//              Claude says who each new person is (once, kept in
 //              the pool) and scores how well they fit this company.
 //   done
 //
@@ -448,7 +450,7 @@ function instagramAccount(item: Record<string, unknown>): { handle: string; patc
     patch: {
       name: str(item.fullName),
       followers: num(item.followersCount),
-      avatar: str(item.profilePicUrlHD) ?? str(item.profilePicUrl),
+      avatar: str(item.profilePicUrl) ?? str(item.profilePicUrlHD),
       bio: str(item.biography),
     },
   };
@@ -1046,7 +1048,8 @@ async function mergeEnrich(run: ScoutRun): Promise<Enriched[]> {
       if (p) {
         name = str(p.fullName) ?? name;
         followers = num(p.followersCount) ?? followers;
-        avatar = str(p.profilePicUrlHD) ?? str(p.profilePicUrl) ?? avatar;
+        // The small one: it is shown at 56 points at most, and it is the one picture Scout keeps.
+        avatar = str(p.profilePicUrl) ?? str(p.profilePicUrlHD) ?? avatar;
         bio = str(p.biography) ?? bio;
         email = str(p.businessEmail) ?? str(p.publicEmail) ?? emailIn(bio);
         const latest = Array.isArray(p.latestPosts) ? (p.latestPosts as Record<string, unknown>[]) : [];
@@ -1124,14 +1127,19 @@ async function saveFound(admin: SupabaseClient, run: ScoutRun, list: Enriched[])
 
 type Unkept = { id: string; platform: Platform; handle: string; avatar_url: string | null; videos: Video[] };
 
-/** Copies a batch's avatars and covers into storage and hands the rows to vetting. */
+/** Copies the little that has to be kept (see below) and hands the rows to vetting. */
 async function keepImages(admin: SupabaseClient, run: ScoutRun, rows: Unkept[]): Promise<void> {
   const kept = new Map<string, string | null>();
   const jobs: { url: string | null; path: string }[] = [];
   const base = (r: Unkept) => `${run.company_id}/${r.platform}/${r.handle.replace(/[^a-z0-9._-]/g, '_')}`;
+  // Pictures are not kept: the website asks the platform for a cover or a TikTok profile picture when it shows
+  // one, the way a link preview does. Two small things are still copied. An Instagram profile picture, which
+  // Instagram gives no address to ask for later. And one cover per person, because vetting looks at it once in
+  // the next few minutes; the storage sweep (migration 221) deletes it a day later.
   for (const r of rows) {
-    jobs.push({ url: r.avatar_url, path: `${base(r)}/avatar` });
-    r.videos.slice(0, VIDEOS_PER_PROFILE).forEach((v, i) => jobs.push({ url: v.cover, path: `${base(r)}/v${i}` }));
+    if (r.platform === 'instagram') jobs.push({ url: r.avatar_url, path: `${base(r)}/avatar` });
+    const first = r.videos.findIndex((v) => Boolean(v.cover));
+    if (first >= 0) jobs.push({ url: r.videos[first].cover, path: `${base(r)}/v${first}` });
   }
   await pool(jobs, IMAGE_POOL, async (j) => {
     kept.set(j.path, await keepImage(admin, j.url, j.path));

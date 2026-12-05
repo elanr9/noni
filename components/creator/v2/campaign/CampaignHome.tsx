@@ -7,8 +7,7 @@ import { AppState, Modal, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 
-import { DoneScreen } from './DoneScreen';
-import { clearAccountSubmission, retryAccountSubmission, TOO_BIG, useAccountSubmission } from '../../../../lib/account-submission';
+import { clearAccountSubmission, useAccountSubmission } from '../../../../lib/account-submission';
 import { useAuth } from '../../../../lib/auth';
 import { CalendlyPreload } from './CallView';
 import type { CreatorCampaign } from '../../../../lib/marketplace';
@@ -135,23 +134,11 @@ export function CampaignSetupHome() {
   const submission = sentAnywhere.companyId === companyId ? sentAnywhere : { status: 'idle' as const, error: null };
   const meId = profile?.id ?? null;
   const [warmedUp, setWarmedUp] = useState(false);
-  // Try again from the notice: it sends, and the same blue page as a first send shows once it has landed.
-  const [retried, setRetried] = useState(false);
-  const [resent, setResent] = useState(false);
-  useEffect(() => {
-    if (!retried || sentAnywhere.status === 'sending') return;
-    setRetried(false);
-    if (sentAnywhere.status === 'idle') setResent(true);
-  }, [retried, sentAnywhere.status]);
+  // The notice opens the feeds page: the recordings are picked there (as small copies), Send shows Sending,
+  // and the blue page comes up once they have really landed. The same files are never just sent again.
   const retrySend = () => {
-    // The same file would be turned away again: back to the page where it is picked.
-    if (submission.error === TOO_BIG) {
-      clearAccountSubmission();
-      router.push('/(creator)/setup/submit' as Href);
-      return;
-    }
-    setRetried(true);
-    retryAccountSubmission();
+    clearAccountSubmission();
+    router.push('/(creator)/setup/submit' as Href);
   };
 
   // Back from a step, the app opened again, or a review that came in: the path is read again.
@@ -230,9 +217,6 @@ export function CampaignSetupHome() {
         notice={submission.status === 'failed' ? { title: 'Your accounts did not send', body: submission.error ?? 'Tap to try again.', onPress: retrySend } : null}
       />
       {state?.full && state.call !== 'done' ? <CalendlyPreload /> : null}
-      <Modal visible={resent} animationType="fade" statusBarTranslucent onRequestClose={() => setResent(false)}>
-        {resent ? <DoneScreen title="Sent for review!" onDone={() => setResent(false)} /> : null}
-      </Modal>
       <Modal visible={warmedUp && justWarmed} animationType="fade" statusBarTranslucent onRequestClose={closeWarmedUp}>
         <View style={{ flex: 1 }}>
           {warmedUp && justWarmed ? (

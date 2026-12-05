@@ -113,24 +113,29 @@ async function run(input: AccountSubmissionInput): Promise<void> {
   await refreshSetupState(input.companyId, input.creatorId);
 }
 
-/** Returns immediately. Progress and failure are read from the store. */
-export function startAccountSubmission(input: AccountSubmissionInput): void {
+/**
+ * Starts the send. The store carries its progress for screens that only watch;
+ * the promise tells the screen that started it how it ended: null once the
+ * recordings and the request are on the server, else what to tell the creator.
+ */
+export function startAccountSubmission(input: AccountSubmissionInput): Promise<string | null> {
   lastInput = input;
   setSnapshot({ status: 'sending', error: null, companyId: input.companyId });
-  void run(input)
-    .then(() => setSnapshot(IDLE))
+  return run(input)
+    .then(() => {
+      setSnapshot(IDLE);
+      return null;
+    })
     .catch((e: unknown) => {
       const raw = e instanceof Error ? e.message : '';
-      setSnapshot({
-        status: 'failed',
-        // Storage's own words for a file past its limit mean nothing to a creator.
-        error: /maximum allowed size|too large|413/i.test(raw) ? TOO_BIG : raw || 'The upload did not finish.',
-        companyId: input.companyId,
-      });
+      // Storage's own words for a file past its limit mean nothing to a creator.
+      const error = /maximum allowed size|too large|413/i.test(raw) ? TOO_BIG : raw || 'The upload did not finish.';
+      setSnapshot({ status: 'failed', error, companyId: input.companyId });
+      return error;
     });
 }
 
 export function retryAccountSubmission(): void {
   if (lastInput === null) return;
-  startAccountSubmission(lastInput);
+  void startAccountSubmission(lastInput);
 }

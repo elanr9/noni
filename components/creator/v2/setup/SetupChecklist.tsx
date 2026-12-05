@@ -78,7 +78,7 @@ export function campaignSteps(state: SetupState, submitting = false): SetupStep[
   steps.push({ ...STEP.warmed, done: state.warmed === 'done', waiting: state.warmed === 'in_review', waitingLabel: state.warmupEndsAt ? warmupLeftLabel(state.warmupEndsAt) : undefined });
   // While the recordings are still uploading there is no review yet, so the step would read as open.
   const proof = submitting ? 'in_review' : state.warmup;
-  steps.push({ ...submitStep(state.feeds), done: proof === 'done', waiting: proof === 'in_review' });
+  steps.push({ ...submitStep(state.feeds), done: proof === 'done', waiting: proof === 'in_review', ...(submitting ? { waitingLabel: 'Sending' } : {}) });
   return steps;
 }
 
