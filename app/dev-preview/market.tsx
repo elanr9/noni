@@ -6,7 +6,7 @@
 // Creator list states: creator, incomplete, loading, failed, none (no campaigns),
 // mine (&seg=active|applied|past), mine-loading, mine-none.
 // Campaign page states: listing (&id=l1..l12 picks the campaign, &profile=missing,
-// &posts=0 hides top posts, &legal=missing asks for legal details before Apply, &accept=1 accepts on Apply), member, declined, closed, full, legal (legal details
+// &read=1 is the page as opened from View company (nothing to act on), &posts=0 hides top posts, &legal=missing asks for legal details before Apply, &accept=1 accepts on Apply), member, declined, closed, full, legal (legal details
 // missing at signing), plus offered, sign, invite, applied from above.
 import { useState } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -23,7 +23,7 @@ import { PREVIEW_CAMPAIGNS, PREVIEW_CREATORS, PREVIEW_BRIEFS, PREVIEW_FEED, PREV
 
 export default function Preview() {
   const router = useRouter();
-  const { view = 'creator', sheet, tab, id, profile, posts, seg, legal, accept } = useLocalSearchParams<{ view?: string; sheet?: string; tab?: string; id?: string; profile?: string; posts?: string; seg?: string; legal?: string; accept?: string }>();
+  const { view = 'creator', sheet, tab, id, profile, posts, seg, legal, accept, read } = useLocalSearchParams<{ read?: string; view?: string; sheet?: string; tab?: string; id?: string; profile?: string; posts?: string; seg?: string; legal?: string; accept?: string }>();
   const [scope, setScope] = useState<MarketScope>(view === 'applicants' ? 'applicants' : 'all');
   const [sort, setSort] = useState<CreatorSort>('match');
   const [filters, setFilters] = useState<CreatorFilters>(NO_FILTERS);
@@ -66,6 +66,7 @@ export default function Preview() {
         resume={profile === 'missing' ? { ...PREVIEW_RESUME, birth_year: null } : PREVIEW_RESUME}
         defaultName="Maya Torres"
         initialStep={view === 'sign' || view === 'legal' ? 'sign' : 'view'}
+        readOnly={read === '1'}
         legalReady={view !== 'legal' && legal !== 'missing'}
         onLegal={() => undefined}
         onBack={() => router.back()}
@@ -164,7 +165,7 @@ export default function Preview() {
       initialFilterOpen={sheet === 'explore'}
       initialMine={seg === 'applied' || seg === 'past' ? seg : undefined}
       onOpenCampaign={(c) => (c.kind === 'active' ? undefined : go('applied'))}
-      onLeave={async () => undefined}
+      onViewCampaign={(c) => (c.listing_id ? go('member', { id: c.listing_id, read: '1' }) : undefined)}
       onEditProfile={() => go('profile')}
     />
   );

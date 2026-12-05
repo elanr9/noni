@@ -59,8 +59,8 @@ export interface CreatorMarketScreenProps {
   onOpen: (listing: FeedListing) => void;
   /** Active: switch to the company and go Home. Applied or past: show the listing. */
   onOpenCampaign: (campaign: CreatorCampaign) => void;
-  /** Rejects with a message to show. */
-  onLeave: (campaign: CreatorCampaign) => Promise<void>;
+  /** Show the campaign page of a campaign the creator is in, to read only. */
+  onViewCampaign: (campaign: CreatorCampaign) => void;
   onEditProfile: () => void;
   /** Legal details are on file; unknown counts as on file. */
   legalReady?: boolean;
@@ -94,7 +94,7 @@ export function CreatorMarketScreen({
   onRefresh,
   onOpen,
   onOpenCampaign,
-  onLeave,
+  onViewCampaign,
   onEditProfile,
   legalReady = true,
   onLegal,
@@ -255,7 +255,7 @@ export function CreatorMarketScreen({
               />
             ) : mine === 'active' ? (
               groups.active.map((c, i) => (
-                <ActiveCard key={c.company_id} c={c} index={i} brandColor={brandOf.get(c.company_id)} onPress={() => onOpenCampaign(c)} onMore={() => setMenu(c)} />
+                <ActiveCard key={c.company_id} c={c} index={i} brandColor={brandOf.get(c.company_id)} onPress={() => onOpenCampaign(c)} onMore={c.listing_id || !c.is_active ? () => setMenu(c) : undefined} />
               ))
             ) : (
               <RowList key={mine}>
@@ -289,7 +289,7 @@ export function CreatorMarketScreen({
       </ScrollView>
 
       <ExploreFilterSheet open={filterOpen} query={query} niches={niches} onApply={setPicked} onClose={() => setFilterOpen(false)} />
-      <LeaveSheet campaign={menu} onClose={() => setMenu(null)} onOpen={(c) => (setMenu(null), onOpenCampaign(c))} onLeave={onLeave} />
+      <CampaignSheet campaign={menu} onClose={() => setMenu(null)} onOpen={(c) => (setMenu(null), onOpenCampaign(c))} onView={(c) => (setMenu(null), onViewCampaign(c))} />
     </View>
   );
 }
@@ -352,12 +352,12 @@ function LoadFailed({ onRetry }: { onRetry?: () => void }) {
   );
 }
 
-function ActiveCard({ c, index, brandColor, onPress, onMore }: { c: CreatorCampaign; index: number; brandColor?: string | null; onPress: () => void; onMore: () => void }) {
+function ActiveCard({ c, index, brandColor, onPress, onMore }: { c: CreatorCampaign; index: number; brandColor?: string | null; onPress: () => void; onMore?: () => void }) {
   const todo = campaignTodo(c);
   return (
     <Animated.View entering={FadeIn.delay(index * 40).duration(220)}>
       <Card onPress={onPress} accessibilityLabel={`Open ${c.company_name}`} pad={14}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingRight: 36 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingRight: onMore ? 36 : 0 }}>
           <LogoTile name={c.company_name} logoPath={c.logo_path} brandColor={brandColor} companyId={c.company_id} size={48} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text numberOfLines={1} style={text.row}>{c.company_name}</Text>
@@ -375,7 +375,7 @@ function ActiveCard({ c, index, brandColor, onPress, onMore }: { c: CreatorCampa
           {todo.length > 0 ? todo.map((t) => <Chip key={t.label} small label={t.label} tone={t.tone} />) : <Chip small label="Caught up" tone="grey" />}
         </View>
       </Card>
-      <Press
+      {onMore ? <Press
         accessibilityRole="button"
         accessibilityLabel={`More for ${c.company_name}`}
         onPress={onMore}
@@ -383,7 +383,7 @@ function ActiveCard({ c, index, brandColor, onPress, onMore }: { c: CreatorCampa
         style={{ position: 'absolute', top: 20, right: 8, width: 36, height: 36, borderRadius: 999, alignItems: 'center', justifyContent: 'center' }}
       >
         <Icon name="more_horiz" size={22} color={color.grey4} />
-      </Press>
+      </Press> : null}
     </Animated.View>
   );
 }
@@ -397,52 +397,14 @@ function Stat({ value, label, green }: { value: string; label: string; green?: b
   );
 }
 
-function LeaveSheet({
-  campaign,
-  onClose,
-  onOpen,
-  onLeave,
-}: {
-  campaign: CreatorCampaign | null;
-  onClose: () => void;
-  onOpen: (c: CreatorCampaign) => void;
-  onLeave: (c: CreatorCampaign) => Promise<void>;
-}) {
-  const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const close = () => {
-    setConfirm(false);
-    setError(null);
-    onClose();
-  };
+/** The card's menu: read the campaign page. A creator under a signed agreement does not leave from here. */
+function CampaignSheet({ campaign, onClose, onOpen, onView }: { campaign: CreatorCampaign | null; onClose: () => void; onOpen: (c: CreatorCampaign) => void; onView: (c: CreatorCampaign) => void }) {
   return (
-    <Sheet open={campaign !== null} onClose={close} title={campaign?.company_name}>
+    <Sheet open={campaign !== null} onClose={onClose} title={campaign?.company_name}>
       {campaign ? (
         <View style={{ gap: 10 }}>
-          {!campaign.is_active ? <Button label="Open" onPress={() => (setConfirm(false), onOpen(campaign))} /> : null}
-          <Button
-            label={busy ? 'Leaving' : confirm ? 'Tap again to leave' : 'Leave campaign'}
-            variant={confirm ? 'amber' : 'quiet'}
-            disabled={busy}
-            onPress={async () => {
-              if (!confirm) {
-                setConfirm(true);
-                return;
-              }
-              setBusy(true);
-              setError(null);
-              try {
-                await onLeave(campaign);
-                close();
-              } catch (e) {
-                setError(e instanceof Error ? e.message : 'Could not leave');
-              } finally {
-                setBusy(false);
-              }
-            }}
-          />
-          {error ? <Text style={[text.meta, { color: color.amber, textAlign: 'center' }]}>{error}</Text> : null}
+          {!campaign.is_active ? <Button label="Open" onPress={() => onOpen(campaign)} /> : null}
+          {campaign.listing_id ? <Button label="View company" variant="quiet" onPress={() => onView(campaign)} /> : null}
         </View>
       ) : null}
     </Sheet>

@@ -2,20 +2,19 @@ import { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { CreatorMarketScreen, type MarketTab } from '../../../components/marketplace/CreatorMarketScreen';
-import { toast } from '../../../components/v2/Toast';
 import { useAuth } from '../../../lib/auth';
 import { useCompany } from '../../../lib/company-context';
 import type { CreatorCampaign, CreatorResume, FeedListing } from '../../../lib/marketplace';
 import { useBlocks } from '../../../lib/moderation';
 import { loadLegalStatus } from '../../../lib/legal';
-import { leaveCampaign, loadFeed, loadMyCampaigns, loadMyResume, loadThreadUnread } from '../../../lib/marketplace-api';
+import { loadFeed, loadMyCampaigns, loadMyResume, loadThreadUnread } from '../../../lib/marketplace-api';
 
 /** Campaigns tab (creator): Explore open campaigns, run every one you are in from My campaigns. */
 export default function CreatorMarket() {
   const router = useRouter();
   const { tab } = useLocalSearchParams<{ tab?: string }>();
-  const { profile, refreshProfile, refreshCompanies } = useAuth();
-  const { refreshSummary, setCreatorFilter } = useCompany();
+  const { profile } = useAuth();
+  const { setCreatorFilter } = useCompany();
   const meId = profile?.id;
   const [listings, setListings] = useState<FeedListing[] | null>(null);
   const [resume, setResume] = useState<CreatorResume | null>(null);
@@ -84,11 +83,8 @@ export default function CreatorMarket() {
         setCreatorFilter(c.company_id);
         router.navigate('/(creator)/(tabs)');
       }}
-      onLeave={async (c) => {
-        await leaveCampaign(c.company_id);
-        await Promise.all([refreshProfile(), refreshCompanies(), refreshSummary()]);
-        toast.success(`Left ${c.company_name}`);
-        await load();
+      onViewCampaign={(c) => {
+        if (c.listing_id) router.push({ pathname: '/(creator)/market/[id]', params: { id: c.listing_id, view: '1' } });
       }}
       onEditProfile={() => router.push('/(creator)/market/profile')}
       legalReady={legalReady}

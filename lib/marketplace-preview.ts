@@ -445,7 +445,7 @@ const CAMPAIGN_BASE: Omit<CreatorCampaign, 'kind' | 'company_id' | 'company_name
 
 /** My campaigns sample: three live companies, two applications, one past. */
 export const PREVIEW_CAMPAIGNS: CreatorCampaign[] = [
-  { ...CAMPAIGN_BASE, kind: 'active', company_id: 'c-ink', company_name: 'Inkbound AI', logo_path: LOGOS.ink, title: 'Tattoo ideas in seconds', is_active: true, to_make: 2, unread: 1, in_review: 1, posted: 14, earned_month_cents: 18400 },
+  { ...CAMPAIGN_BASE, kind: 'active', company_id: 'c-ink', company_name: 'Inkbound AI', logo_path: LOGOS.ink, title: 'Tattoo ideas in seconds', listing_id: 'l1', is_active: true, to_make: 2, unread: 1, in_review: 1, posted: 14, earned_month_cents: 18400 },
   { ...CAMPAIGN_BASE, kind: 'active', company_id: 'c-fv', company_name: 'FieldVision', logo_path: null, title: 'Soccer film breakdowns', to_fix: 1, posted: 6, earned_month_cents: 7600 },
   { ...CAMPAIGN_BASE, kind: 'active', company_id: 'c-crumbs', company_name: 'socialcrumbs', logo_path: null, title: 'socialcrumbs', posted: 3, earned_month_cents: 3100 },
   { ...CAMPAIGN_BASE, kind: 'invited', company_id: 'c-glow', company_name: 'Glowday', logo_path: null, title: 'Morning skincare in 30 seconds', listing_id: 'l-glow', application_id: 'a-glow', application_status: 'invited', invite_message: 'Loved your GRWM videos. Want in?' },

@@ -74,6 +74,8 @@ export interface ListingScreenProps {
   initialBrief?: boolean;
   /** Start with the apply question open (dev preview). */
   initialApply?: boolean;
+  /** Opened from a campaign the creator is in, to read: the page and Back, nothing to act on. */
+  readOnly?: boolean;
 }
 
 /** The server keeps this much of the answer. */
@@ -81,9 +83,9 @@ const WHY_MAX = 600;
 
 type Step = 'view' | 'sign' | 'done';
 
-export function ListingScreen({ listing: l, resume, defaultName, legalReady = true, onLegal, initialStep = 'view', onApply, onSign, onWithdraw, onEditProfile, onEnterCompany, onBack, unread = 0, onMessagesRead, messages, initialThread = false, topPosts, topPostThumb, briefs, initialBrief = false, initialApply = false }: ListingScreenProps) {
+export function ListingScreen({ listing: l, resume, defaultName, legalReady = true, onLegal, initialStep = 'view', onApply, onSign, onWithdraw, onEditProfile, onEnterCompany, onBack, unread = 0, onMessagesRead, messages, initialThread = false, topPosts, topPostThumb, briefs, initialBrief = false, initialApply = false, readOnly = false }: ListingScreenProps) {
   // Accepted and not signed yet: the agreement is the first thing they see.
-  const [step, setStep] = useState<Step>(l.application_status === 'offered' ? 'sign' : initialStep);
+  const [step, setStep] = useState<Step>(readOnly ? 'view' : l.application_status === 'offered' ? 'sign' : initialStep);
   const [name, setName] = useState(defaultName);
   const [signature, setSignature] = useState('');
   const [drawing, setDrawing] = useState(false);
@@ -249,9 +251,11 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
   const full = l.spots_left === 0;
   const accent = brandAccent(l.brand_color);
   // One thread per application: there is one to open once the creator applied or was invited.
-  const canMessage = !!l.application_id && (l.application_status === 'applied' || signing || l.application_status === 'accepted');
+  const canMessage = !readOnly && !!l.application_id && (l.application_status === 'applied' || signing || l.application_status === 'accepted');
   let footer: React.ReactNode = null;
-  if (l.application_status === 'accepted' || l.is_member) {
+  if (readOnly) {
+    footer = null;
+  } else if (l.application_status === 'accepted' || l.is_member) {
     footer = <BrandButton brand={l.brand_color} label={`Open ${l.company_name}`} onPress={onEnterCompany} />;
   } else if (l.application_status === 'applied') {
     footer = (
@@ -302,7 +306,7 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
     <Screen
       back={onBack}
       footer={footer}
-      right={<IconButton name="flag" label="Report or block" onPress={() => openReport({ kind: 'listing', targetId: l.id, block: { companyId: l.company_id, label: l.company_name }, onBlocked: onBack })} />}
+      right={readOnly ? undefined : <IconButton name="flag" label="Report or block" onPress={() => openReport({ kind: 'listing', targetId: l.id, block: { companyId: l.company_id, label: l.company_name }, onBlocked: onBack })} />}
     >
       {/* One page: the pay card takes the height that is left. It only scrolls on a screen too short to hold it. */}
       <ScrollView showsVerticalScrollIndicator={false} alwaysBounceVertical={false} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: space.screen, paddingBottom: 4 }}>
@@ -319,7 +323,7 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
           style={{ marginTop: 2, marginBottom: 16 }}
         />
 
-        {offered ? (
+        {offered && !readOnly ? (
           <Card pad={12} onPress={() => setStep('sign')} style={{ backgroundColor: color.greenTint, flexDirection: 'row', alignItems: 'center' }}>
             <Text style={[text.row, { color: color.green, flex: 1 }]}>{l.company_name} accepted you</Text>
             <Icon name="chevron_right" size={22} color={color.green} />

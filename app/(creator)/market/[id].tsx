@@ -16,7 +16,7 @@ import { space, text } from '../../../theme/v2';
 /** One campaign: read it and apply; once accepted, sign the agreement made for you. */
 export default function CreatorListing() {
   const router = useRouter();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, view } = useLocalSearchParams<{ id: string; view?: string }>();
   const { profile, switchCompany, refreshCompanies, refreshProfile } = useAuth();
   const meId = profile?.id;
   const [listing, setListing] = useState<FeedListing | null | undefined>(undefined);
@@ -123,6 +123,7 @@ export default function CreatorListing() {
     <ListingScreen
       key={legal?.ready === false ? 'legal' : `sign:${legal?.name ?? ''}`}
       listing={listing}
+      readOnly={view === '1'}
       resume={resume}
       defaultName={legal?.name || (profile?.full_name?.trim() ?? '')}
       legalReady={legal?.ready !== false}
