@@ -18,8 +18,8 @@ import { postTapHref } from '../../../lib/creator-resume';
 import { forgetPostDrafts } from '../../../components/creator/v2/record/model';
 import { creatorIntroSeen, isSetupCompleteFlag, markCreatorIntroSeen, personReady, profileConfirmed, useSetupState } from '../../../lib/setup';
 import { useV2Data } from '../../../lib/v2-posts';
-import { Celebration } from '../../../components/admin/v2/newbrief/Celebration';
 import { CampaignSetupHome, FirstCampaignHome } from '../../../components/creator/v2/campaign/CampaignHome';
+import { ReadyScreen } from '../../../components/creator/v2/campaign/ReadyScreen';
 import { CreatorIntro } from '../../../components/creator/v2/setup/CreatorIntro';
 import { CreatorSetupChecklist, StarterChecklist } from '../../../components/creator/v2/setup/CreatorSetup';
 import { useMyAvatar } from '../../../lib/my-avatar';
@@ -48,8 +48,10 @@ export default function CreatorHome() {
   useEffect(() => {
     if (!companyId || setupFlagged) return;
     if (setup.state && !setup.state.complete) sawPending.current = companyId;
-    else if (complete && sawPending.current === companyId) {
-      sawPending.current = null;
+    // Finished with Home open, or found finished on the first open since (the accounts were approved while
+    // the app was shut): the account has not been marked set up yet, so this is the first time it is seen.
+    else if (complete && sawPending.current !== `seen:${companyId}`) {
+      sawPending.current = `seen:${companyId}`;
       setFinale(true);
     }
   }, [companyId, setupFlagged, setup.state, complete]);
@@ -169,7 +171,7 @@ export default function CreatorHome() {
       {intro}
       {/* A campaign's last step landed while Home was open. */}
       <Modal visible={finale} animationType="fade" statusBarTranslucent onRequestClose={closeFinale}>
-        <View style={{ flex: 1 }}>{finale ? <Celebration big title="You are set up!" sub="" action={{ label: 'Start posting', onPress: closeFinale }} /> : null}</View>
+        <View style={{ flex: 1 }}>{finale ? <ReadyScreen onStart={closeFinale} /> : null}</View>
       </Modal>
       <HomeScreen
         meId={profile.id}

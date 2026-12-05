@@ -4,6 +4,7 @@ import { useLocalSearchParams } from 'expo-router';
 
 import { Celebration } from '../../components/admin/v2/newbrief/Celebration';
 import { DoneScreen } from '../../components/creator/v2/campaign/DoneScreen';
+import { ReadyScreen } from '../../components/creator/v2/campaign/ReadyScreen';
 import { Accepted } from '../../components/creator/v2/campaign/Accepted';
 import { AccountsGuide } from '../../components/creator/v2/campaign/AccountsGuide';
 import { CallView, calendlyUrl } from '../../components/creator/v2/campaign/CallView';
@@ -31,6 +32,7 @@ export default function Preview() {
 
   if (v === 'picks') return <PicksHome preview={s === 'none' ? [] : PREVIEW_FEED} />;
   if (v === 'warmed') return <Celebration big title="All warmed up!" sub="Time to upload your fyp's!" action={{ label: 'Continue', onPress: none }} />;
+  if (v === 'ready') return <ReadyScreen onStart={none} />;
   if (v === 'accepted') return <Accepted company={COMPANY} onStart={none} />;
   if (v === 'done') return <DoneScreen title="Call booked!" onDone={none} />;
   if (v === 'call') return <CallView state={s === 'booked' ? 'booked' : 'todo'} url={calendlyUrl({ name: 'Elan' })} onBooked={none} onDone={none} />;
