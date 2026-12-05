@@ -106,7 +106,9 @@ export function destinationForProfile(
   if (!profile.active_company_id) {
     return profileCanCreate(profile) && profile.onboarded ? '/(creator)/(tabs)' : '/(auth)/invite-required';
   }
-  if (!profile.onboarded) return '/(onboarding)';
+  // A creator whose profile is not finished does the Get Started chat, which
+  // finishes it (migration 233). Only a manager is ever sent to the manager tour.
+  if (!profile.onboarded) return profileIsCampaignManager(profile) ? '/(onboarding)' : '/(auth)/get-started';
   const active = mode ?? defaultMode(profile);
   if (
     profileIsCampaignManager(profile) &&

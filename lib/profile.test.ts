@@ -84,3 +84,18 @@ describe('destinationForProfile with no company', () => {
     expect(destinationForProfile(null, true, null)).toBe('/(auth)/get-started');
   });
 });
+
+describe('destinationForProfile for a profile that is not finished', () => {
+  const C = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
+  const who = (role: string) =>
+    ({ id: 'u1', role, can_create: false, onboarded: false, active_company_id: C, onboarding_answers: null }) as unknown as Profile;
+
+  it('sends a creator to the Get Started chat, never the old onboarding screens', () => {
+    expect(destinationForProfile(who('creator'), true, 'creator')).toBe('/(auth)/get-started');
+    expect(destinationForProfile(who('creator'), true, null)).toBe('/(auth)/get-started');
+  });
+
+  it('keeps the manager tour for a manager', () => {
+    expect(destinationForProfile(who('campaign_manager'), true, 'admin')).toBe('/(onboarding)');
+  });
+});

@@ -9,6 +9,7 @@ import {
 } from '../../lib/active-mode';
 import { useAuth } from '../../lib/auth';
 import { useCompany } from '../../lib/company-context';
+import { destinationForProfile } from '../../lib/profile';
 import { CreatorQueueProvider } from '../../lib/creator-queue';
 import { usePendingAgreement } from '../../lib/pending-agreement';
 import { trackPresence } from '../../lib/presence';
@@ -124,7 +125,7 @@ export default function CreatorLayout() {
     );
   }
   if (!profile || !profile.onboarded) {
-    return <Redirect href="/(onboarding)" />;
+    return <Redirect href={destinationForProfile(profile, true, activeMode)} />;
   }
   if (!inCreatorMode) {
     if (profileIsPlatformAdmin(profile)) {

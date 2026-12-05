@@ -24,7 +24,6 @@ export default function OnboardingIndex() {
     return <Redirect href="/(onboarding)/manager" />;
   }
 
-  // Creators: name, how pay works, camera and mic, notifications, connect, a practice take,
-  // then the finish screen.
-  return <Redirect href="/(onboarding)/name" />;
+  // Creators never onboard here: the Get Started chat is their only way in.
+  return <Redirect href="/(auth)/get-started" />;
 }

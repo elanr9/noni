@@ -27,7 +27,7 @@ export default function AdminLayout() {
     );
   }
   if (!profile || !profile.onboarded) {
-    return <Redirect href="/(onboarding)" />;
+    return <Redirect href={destinationForProfile(profile, true, activeMode)} />;
   }
   // The manager side never opens without a company: every screen here reads one.
   if (!profile.active_company_id) {

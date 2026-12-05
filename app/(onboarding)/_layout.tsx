@@ -15,8 +15,9 @@ function Loading() {
   );
 }
 
-// Onboarding runs after an invited sign-in. Users without a session or
+// The manager tour after an invited sign-in. Users without a session or
 // without a profile get bounced to sign in; onboarded users go to their app.
+// Creators never come here: the Get Started chat is their onboarding.
 export default function OnboardingLayout() {
   const { session, profile, loading, activeMode } = useAuth();
   const [hydrated, setHydrated] = useState(false);
@@ -39,8 +40,6 @@ export default function OnboardingLayout() {
         animation: screenTransition.push,
         animationDuration: motion.push,
       }}
-    >
-      <Stack.Screen name="done" options={{ animation: screenTransition.fade, gestureEnabled: false }} />
-    </Stack>
+    />
   );
 }

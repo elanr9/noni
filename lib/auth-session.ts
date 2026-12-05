@@ -148,7 +148,7 @@ export async function routeAfterSignIn(): Promise<void> {
   router.replace(destinationForProfile(profile, true, mode));
 }
 
-/** True when this signed-in user already has a Noni account (an invite waiting for them is claimed first). */
+/** True when this signed-in user already has a Noni account (an invite waiting for them is claimed first). A creator profile the chat has not finished yet does not count: the chat still runs. */
 export async function hasNoniAccount(): Promise<boolean> {
   const { data } = await supabase.auth.getUser();
   const userId = data.user?.id;
@@ -157,7 +157,8 @@ export async function hasNoniAccount(): Promise<boolean> {
     () => undefined,
     () => undefined,
   );
-  return (await loadProfile(userId)) !== null;
+  const profile = await loadProfile(userId);
+  return profile !== null && destinationForProfile(profile, true) !== '/(auth)/get-started';
 }
 
 export async function signInWithGoogle(): Promise<boolean> {
