@@ -14,6 +14,8 @@ import {
   tidyAnswers,
   budgetFor,
   buildContext,
+  tallyBriefViews,
+  workedBlock,
   checkScript,
   countWords,
   enforceScript,
@@ -229,6 +231,33 @@ describe('buildContext', () => {
     // Per-request material never leaks into the stable company block.
     expect(blocks[2]).not.toContain('Old one');
     expect(blocks[2]).not.toContain('I have killed three ferns');
+  });
+
+  it('tells the engine what has worked once two briefs have views, best views a post first', () => {
+    const made = (title: string, posts?: number, views?: number) => ({ title, type: 'Talking Head', hook: '', angle: '', posts, views });
+    expect(workedBlock([made('Only one', 3, 900), made('No posts yet')])).toBe('');
+    const block = workedBlock([made('Steady', 4, 4000), made('Hit', 2, 24800), made('No posts yet'), made('Dead', 1, 0)]);
+    expect(block.indexOf('"Hit"')).toBeGreaterThan(0);
+    expect(block.indexOf('"Hit"')).toBeLessThan(block.indexOf('"Steady"'));
+    expect(block).toContain('12.4k views a post over 2 posts');
+    expect(block).toContain('1k views a post over 4 posts');
+    expect(block).not.toContain('No posts yet');
+    expect(block).not.toContain('Dead');
+    const blocks = buildContext({ ...base, recent: [made('Steady', 4, 4000), made('Hit', 2, 24800)] });
+    expect(blocks[3]).toContain('What has worked for this company');
+    expect(blocks[2]).not.toContain('What has worked');
+  });
+
+  it('counts a post from an outline twin on its guided brief and skips posts with no views read', () => {
+    const tally = tallyBriefViews([
+      { assignments: { library_brief_id: 'b1' }, post_metrics: [{ views: 500 }] },
+      { assignments: [{ library_brief_id: 'b1-o' }], post_metrics: [{ views: 1500 }] },
+      { assignments: { library_brief_id: 'b2' }, post_metrics: [] },
+      { assignments: { library_brief_id: null }, post_metrics: [{ views: 9 }] },
+    ]);
+    expect(tally.get('b1')).toEqual({ posts: 2, views: 2000 });
+    expect(tally.has('b2')).toBe(false);
+    expect(tally.size).toBe(1);
   });
 
   it('keeps the stable blocks byte-identical when only the request changes', () => {

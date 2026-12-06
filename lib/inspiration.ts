@@ -65,6 +65,39 @@ export function briefPicks(briefs: Brief[], posts: V2Post[], meId: string, count
     .slice(0, count);
 }
 
+/** One poster under Trending: someone's live post, or a brief nobody here has a live post for yet. */
+export type TrendItem =
+  | { kind: 'post'; key: string; post: V2Post; views: number; /** The brief it was made from, when the campaign still has it. */ brief: Brief | null }
+  | { kind: 'brief'; key: string; brief: Brief; views: number };
+
+/**
+ * What Home offers to copy, best first: the campaign's most viewed posts, then
+ * its briefs (see briefPicks) for the places left. A brief already on show
+ * through one of those posts is not offered a second time.
+ */
+export function trending(posts: V2Post[], briefs: Brief[], meId: string, count = 6, now = today()): TrendItem[] {
+  const byId = new Map(briefs.map((b) => [b.id, b]));
+  const out: TrendItem[] = topPosts(posts, count, now).map((t) => ({ kind: 'post', key: `p:${t.post.id}`, post: t.post, views: t.views, brief: (t.post.libraryBriefId && byId.get(t.post.libraryBriefId)) || null }));
+  const shown = new Set<string>();
+  for (const t of out) {
+    if (t.kind !== 'post' || !t.brief) continue;
+    shown.add(t.brief.id);
+    if (t.brief.from) shown.add(t.brief.from);
+  }
+  for (const pick of briefPicks(briefs, posts, meId, briefs.length)) {
+    if (out.length >= count) break;
+    if (shown.has(pick.brief.id)) continue;
+    out.push({ kind: 'brief', key: `b:${pick.brief.id}`, brief: pick.brief, views: pick.views });
+  }
+  return out.slice(0, count);
+}
+
+/** The words a brief opens on: its first on screen line when it has a short one, else its title. */
+export function briefHook(b: Pick<Brief, 'title' | 'g' | 'clips'>): string {
+  const line = (b.g?.clips ?? b.clips ?? [])[0]?.onScreen?.trim() ?? '';
+  return line && line.length <= 90 ? line : b.title;
+}
+
 /** How a brief is made, in the words on its button and chip. */
 export function briefHow(b: Pick<Brief, 'type' | 'kind'>): string {
   if (b.type === 'Slideshow') return 'Slideshow';

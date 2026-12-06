@@ -19,7 +19,7 @@ import { Button, Chip, Icon, PillTabs, Press, Screen, Sheet, Skeleton, TabPane, 
 import { toast } from '../../v2/Toast';
 import { DoneScreen } from './campaign/DoneScreen';
 import { CreatorBar } from './HomeHeader';
-import { PostTile } from './Inspiration';
+import { PostTile } from './Trending';
 import { LoadError } from './LoadError';
 import { ViewsBars } from './ViewsBars';
 

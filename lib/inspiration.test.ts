@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Brief } from './brief-library';
-import { briefPicks, topPosts } from './inspiration';
+import { briefHook, briefPicks, topPosts, trending } from './inspiration';
 import { addDays, dayKey, sunday } from './v2-format';
 import type { V2Post } from './v2-posts';
 
@@ -37,5 +37,30 @@ describe('briefPicks', () => {
     const briefs = [brief('made'), brief('big'), brief('small'), brief('twin', { kind: 'Outline', from: 'big' })];
     const posts = [post('1', { libraryBriefId: 'made', creatorId: 'me', views: 900 }), post('2', { libraryBriefId: 'big', views: 500 }), post('3', { libraryBriefId: 'small', views: 20 })];
     expect(briefPicks(briefs, posts, 'me', 4).map((p) => p.brief.id)).toEqual(['big', 'small', 'made']);
+  });
+});
+
+describe('trending', () => {
+  it('leads with the most viewed posts, each with its brief, then fills with briefs not already on show', () => {
+    const briefs = [brief('g'), brief('twin', { kind: 'Outline', from: 'g' }), brief('other'), brief('gone-twin', { kind: 'Outline', from: 'x' })];
+    const posts = [post('1', { libraryBriefId: 'twin', views: 900 }), post('2', { libraryBriefId: 'removed', views: 50 })];
+    const items = trending(posts, briefs, 'me', 6, NOW);
+    expect(items.map((t) => t.key)).toEqual(['p:1', 'p:2', 'b:other', 'b:gone-twin']);
+    expect(items[0].brief?.id).toBe('twin');
+    expect(items[1].brief).toBeNull();
+  });
+
+  it('is only briefs for a campaign with nothing live, and stops at the count', () => {
+    const items = trending([], [brief('a', { ts: 3 }), brief('b', { ts: 2 }), brief('c', { ts: 1 })], 'me', 2, NOW);
+    expect(items.map((t) => t.key)).toEqual(['b:a', 'b:b']);
+  });
+});
+
+describe('briefHook', () => {
+  const clip = (onScreen: string) => ({ id: 'c', text: '', onScreen, cta: false, green: false, gs: null, doc: null });
+  it('is the first on screen line when it is short, else the title', () => {
+    expect(briefHook(brief('t', { clips: [clip(' Nobody tells you this about film ')] }))).toBe('Nobody tells you this about film');
+    expect(briefHook(brief('t', { clips: [clip('x'.repeat(91))] }))).toBe('t');
+    expect(briefHook(brief('t'))).toBe('t');
   });
 });

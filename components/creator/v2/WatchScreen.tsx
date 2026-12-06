@@ -1,6 +1,6 @@
 // Watching someone else's post (from Home's top posts, or one shared in chat):
 // the post plays, with whose it is and its views, and one tap makes the same
-// post: "Use this template" opens the brief it was made from the way that brief
+// post: "Use this format" opens the brief it was made from the way that brief
 // is made (guided, outline or slideshow). One screen, nothing scrolls.
 import type { ReactNode } from 'react';
 import { Text, View, useWindowDimensions } from 'react-native';
@@ -69,7 +69,7 @@ export function WatchScreen({ title, creatorName, views = 0, postUrl, brief, med
         </View>
       </View>
       <View style={{ height: 104, paddingHorizontal: 20, marginBottom: Math.max(insets.bottom, 16), gap: 4 }}>
-        {canUse ? <Button icon="bolt" label="Use this template" onPress={onUse} /> : null}
+        {canUse ? <Button icon="bolt" label="Use this format" onPress={onUse} /> : null}
         {onScratch ? (
           canUse ? (
             <Press accessibilityRole="button" accessibilityLabel="Start from scratch" onPress={onScratch} style={{ height: 44, alignItems: 'center', justifyContent: 'center' }}>

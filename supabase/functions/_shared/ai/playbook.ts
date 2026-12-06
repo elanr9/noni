@@ -15,7 +15,7 @@
 
 import type { BriefType } from './contracts.ts';
 
-export const PLAYBOOK_VERSION = '2026-11-28.1';
+export const PLAYBOOK_VERSION = '2026-12-06.1';
 
 export const PLAYBOOK_CORE = `# How short videos for apps and software work
 
@@ -289,5 +289,19 @@ Write the notes as one short line, the way a manager would tell a creator what t
 
 Everything in the core playbook about truth still applies: no feature, price or number that is not in the company context.`;
 
-/** Title ideas. Small on purpose: it runs on the fast tier in its own short prompt. */
-export const PLAYBOOK_TITLES = `A working title for a short video is the idea in a few words, the way the manager would say it to a creator: the outcome or the situation, concrete, four to nine words, sentence case. Good titles come from the customer's side: a pain in their words, a moment they would recognise, a result they want, a mistake they make. Weak titles name the product, a feature or a category, or could belong to any company ("5 productivity tips"). Vary the kind across the set: a how-to, a mistake, a story, a comparison with the old way, a specific result. Use only what the company context supports; a title that promises something the product cannot show is a brief that will have to be thrown away. No dashes, no emoji, no exclamation marks, no hype words.`;
+/**
+ * Title ideas. Small on purpose: it runs on the fast tier in its own short
+ * prompt. A title is the hook (see "The hook is the title" in the core), so
+ * this teaches titles as the line a stranger reads first, not as a label.
+ */
+export const PLAYBOOK_TITLES = `A title in Noni is not a label for the manager's library. It is the hook. The first clip shows it on screen word for word and the creator says it as their opening line, so it is the first thing a stranger reads in a feed, and often the only thing before their thumb moves. Write every title as that line.
+
+A stranger stops on a title for two reasons at once. They can tell at a glance it is about them: it names their situation in the words they would use themselves ("when a coach finally writes back", "splitting rent with a roommate"), never a category ("recruiting tips", "productivity"). And it promises one exact thing they would want before the video ends: a count of things, a mistake they might be making right now, a result, something they could do tonight. The more exact the promise, the stronger the title. "3 things a landlord checks before reading your application" beats "Tips for renting your first flat". A number that is not round, a named moment, a time limit or the stakes said plainly ("so they actually reply") each give the eye something to hold.
+
+Shapes that carry on these platforms, and that search also finds, because people type them: the how-to for one exact moment ("How to ask for a raise when you just got a bad review"); the count ("4 mistakes on a first tax return"); what nobody says ("What nobody tells you about a first marathon"); starting again ("What I'd do if I were learning Spanish from zero"); the thing that changed it ("The one email that got me the interview"), only when any creator could say it truthfully; the old way against the new. These are shapes, not templates. The subject, the moment and the words come from this company's customers, and none of the example subjects above may be reused.
+
+A title is a promise the video has to keep with real advice or a real event. Nothing a creator could not truthfully say, no result nobody can show, no fear bait, no invented "stop doing X", no cliffhanger the video does not pay off. A title that tricks people into watching holds the wrong people and sells nothing.
+
+It is said aloud in one breath and read in one glance: four to ten words, sentence case, the important words early. It has to work with the sound off, and it should hold the words this viewer would type into search when that does not bend it out of shape. It never names the product, a feature or the company. Weak titles could belong to any company ("5 productivity tips") or read as a lesson plan ("An introduction to budgeting").
+
+Vary the shape across the set so the manager has real choices. When the material lists what has worked for this company, that list is the best evidence there is and outranks everything general here: offer more ideas in the shapes and subjects that are winning, as new ideas, never as repeats. Use only what the company context supports. No dashes, no emoji, no exclamation marks, no hype words.`;

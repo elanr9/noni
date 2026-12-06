@@ -1,9 +1,10 @@
-// The top of a creator's Home: this week against the posts a day the campaign
-// asks for. A ring for each day, then the picked day (today to start) as a row
-// of frames: the posts sent, the drafts still open, and an empty frame for each
-// post still to make, with a plus. Three frames fill the row; more than three
-// page.
-import { useState } from 'react';
+// The week card on a creator's Home: this week against the posts a day the
+// campaign asks for. A ring for each day, then the picked day (today to start)
+// as a row of frames: the posts sent, the drafts still open, and an empty frame
+// for each post still to make, with a plus. Three frames fill the row; more
+// than three page. A day with nothing to show (a day off) is one line, and the
+// room goes to what is under the card.
+import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { weekProgress, type DayCell } from '../../../lib/post-progress';
@@ -40,7 +41,13 @@ export interface WeekGoalProps {
   onCreate?: () => void;
   /** Height of the frames; Home sets it from the room the screen has. */
   tileH?: number;
+  /** Told whether the picked day has frames on show, so Home can hand the room on when it has none. */
+  onFrames?: (shown: boolean) => void;
 }
+
+/** The card around its frames, and the card with no frames at all. */
+export const WEEK_CHROME = 140;
+export const WEEK_BARE = 130;
 
 function stateLabel(p: V2Post): string {
   return p.state === 'Posted' ? 'Live' : p.state === 'Waiting' ? 'In review' : p.state === 'Recording' ? 'Draft' : p.state;
@@ -51,7 +58,7 @@ function PostTile({ post: p, draft, height, onPress, onDiscard }: { post: V2Post
   const cover = usePostFrame(p);
   return (
     <Press accessibilityRole="button" accessibilityLabel={`${p.title}, ${stateLabel(p)}`} onPress={onPress} style={{ flex: 1, height }}>
-      <PostFrame post={p} width="100%" height={height} radius={14} />
+      <PostFrame post={p} width="100%" height={height} radius={16} />
       {draft && !cover ? (
         <Text numberOfLines={3} style={styles.draftTitle}>{p.title}</Text>
       ) : null}
@@ -69,7 +76,7 @@ function PostTile({ post: p, draft, height, onPress, onDiscard }: { post: V2Post
 
 type Tile = { kind: 'post'; post: V2Post } | { kind: 'draft'; post: V2Post } | { kind: 'open'; extra: boolean } | { kind: 'missed' };
 
-export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [], onPost, onDiscard, onCreate, tileH = TILE_H }: WeekGoalProps) {
+export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [], onPost, onDiscard, onCreate, tileH = TILE_H, onFrames }: WeekGoalProps) {
   const now = today();
   const week = weekProgress(posts, { perDay, days: postDays, start, now });
   const [picked, setPicked] = useState<Date | null>(null);
@@ -98,6 +105,10 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
   } else {
     for (let i = cell.count; i < cell.target; i++) tiles.push({ kind: 'missed' });
   }
+  const bare = tiles.length === 0;
+  useEffect(() => {
+    onFrames?.(!bare);
+  }, [bare, onFrames]);
   const pages = Math.max(1, Math.ceil(tiles.length / COLS));
   const at = Math.min(page, pages - 1);
   const shown = tiles.slice(at * COLS, at * COLS + COLS);
@@ -112,18 +123,7 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
 
   return (
     <View style={styles.card}>
-      <View style={styles.head}>
-        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-          <Text style={styles.title}>This week</Text>
-          {week.done > 0 ? (
-            <Text style={styles.count}>
-              {week.done}
-              <Text style={{ color: color.grey4, fontWeight: '600' }}>/{week.target}</Text>
-            </Text>
-          ) : null}
-        </View>
-      </View>
-      <View style={{ flexDirection: 'row', marginTop: 8 }}>
+      <View style={{ flexDirection: 'row' }}>
         {week.days.map((d, i) => {
           const on = sameDay(d.day, cell.day);
           const closed = d.status === 'ahead' || d.status === 'off';
@@ -136,7 +136,7 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
           );
         })}
       </View>
-      <View style={[styles.head, { marginTop: 12 }]}>
+      <View style={[styles.head, { marginTop: 14 }]}>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
           <Text style={styles.title}>{isToday ? 'Today' : DAY_NAMES[cell.day.getDay()]}</Text>
           {dayOff && tiles.length > 0 ? (
@@ -159,16 +159,18 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
           </View>
         ) : met ? (
           <Chip small tone="green" icon="check" label="Done" />
+        ) : bare ? (
+          <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '600', color: color.grey4 }}>{dayOff ? 'Day off' : 'No posts'}</Text>
         ) : null}
       </View>
-      <View style={{ flexDirection: 'row', gap: GAP, marginTop: 8, height: tileH }}>
+      {bare ? null : <View style={{ flexDirection: 'row', gap: GAP, marginTop: 10, height: tileH }}>
         {shown.map((t, i) => {
           if (t.kind === 'post' || t.kind === 'draft') {
             return <PostTile key={t.post.id} post={t.post} draft={t.kind === 'draft'} height={tileH} onPress={() => onPost(t.post)} onDiscard={t.kind === 'draft' && onDiscard ? () => onDiscard(t.post) : undefined} />;
           }
           if (t.kind === 'open') {
-            // A bonus frame is the quieter one.
-            const quiet = t.extra;
+            // One frame asks to be filled: the next post due. Bonus frames and the ones after it are quieter.
+            const quiet = t.extra || shown.findIndex((x) => x.kind === 'open') !== i;
             const body = <Icon name="add" size={30} weight={700} color={quiet ? color.blue : color.white} />;
             return onCreate ? (
               <Press key={`o${at}-${i}`} accessibilityRole="button" accessibilityLabel="Create a post" onPress={onCreate} style={[styles.slot, { height: tileH }, quiet ? styles.slotQuiet : styles.slotOn]}>
@@ -184,23 +186,22 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
             </View>
           );
         })}
-        {shown.length === 0 ? (
-          <View style={[styles.slot, { height: tileH, backgroundColor: color.grey1 }]}>
-            <Text style={{ fontSize: 13, lineHeight: 16, fontWeight: '600', color: color.grey4 }}>{dayOff ? 'Day off' : 'No posts'}</Text>
-          </View>
-        ) : null}
-      </View>
+        {/* A short row keeps the frames their size. */}
+        {Array.from({ length: Math.max(0, COLS - shown.length) }, (_, i) => (
+          <View key={`pad${i}`} style={{ flex: 1 }} />
+        ))}
+      </View>}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: { padding: 14, borderRadius: radius.card, backgroundColor: color.card, ...shadow.card },
+  card: { padding: 14, borderRadius: 22, backgroundColor: color.card, ...shadow.card },
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 24, paddingHorizontal: 2 },
-  title: { fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.2, color: color.ink },
+  title: { fontSize: 18, lineHeight: 24, fontWeight: '800', letterSpacing: -0.3, color: color.ink },
   count: { fontSize: 15, lineHeight: 20, fontWeight: '800', color: color.ink, fontVariant: ['tabular-nums'] },
   turn: { width: 26, height: 26, borderRadius: radius.pill, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' },
-  slot: { flex: 1, borderRadius: 14, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  slot: { flex: 1, borderRadius: 16, alignItems: 'center', justifyContent: 'center', gap: 2 },
   slotOn: { backgroundColor: color.blue },
   slotQuiet: { backgroundColor: color.blueTint },
   pill: { position: 'absolute', left: 6, bottom: 6, height: 22, paddingHorizontal: 8, borderRadius: radius.pill, backgroundColor: editor.k55, justifyContent: 'center', maxWidth: '85%' },
