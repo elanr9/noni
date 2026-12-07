@@ -10,7 +10,7 @@ import type { AppMode } from './active-mode';
  * role   creator | manager
  * screen creator: home | posts | chat | profile | earnings | bank | assignment/<id> | post/<id>
  *                 | posts/<id> | channel/<id> | briefs[/<id>] | market[/<listing id>]
- *                 | agreement/<update id>
+ *                 | agreement/<update id> | noni (the thread with Noni, any company id)
  *        manager: home | settings | analytics | posts | briefs | market[/<creator id>] | review/<id>
  *                 | chat/<id> | messages/<id> | account-approval/<id>
  *                 | creator/<id> | music/<id> | link-post/<id>
@@ -61,6 +61,7 @@ export function routeForDeepLink(link: DeepLink): string {
     // A company changed its terms: the new agreement to sign.
     if (screen === 'agreement' && id) return `${CREATOR_ROOT}/agreement/${id}`;
     if (screen === 'chat') return `${CREATOR_ROOT}/chat`;
+    if (screen === 'noni') return `${CREATOR_ROOT}/noni-chat`;
     if (screen === 'briefs') return id ? `${CREATOR_ROOT}/open-brief/${id}` : `${CREATOR_ROOT}/briefs`;
     if (id && (screen === 'assignment' || screen === 'posts' || screen === 'channel')) {
       return `${CREATOR_ROOT}/${screen}/${id}`;
@@ -108,7 +109,7 @@ export type OpenDeepLinkOptions = {
 export async function openDeepLink(options: OpenDeepLinkOptions): Promise<string> {
   const { link, activeCompanyId, switchCompany, router } = options;
   // A creator's Market links name a company they have not joined yet: no switch.
-  const personal = link.role === 'creator' && link.screen === 'market';
+  const personal = link.role === 'creator' && (link.screen === 'market' || link.screen === 'noni');
   if (!personal && link.companyId !== activeCompanyId) {
     await switchCompany(link.companyId);
   }

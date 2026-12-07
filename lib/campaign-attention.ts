@@ -3,6 +3,7 @@
 import { create } from 'zustand';
 
 import { unreadCreatorDmCount } from './creator-inbox-api';
+import { ensureNoniWelcome, loadNoniInbox } from './noni-chat-api';
 import { loadSetupState, refreshSetupState, type SetupState } from './setup';
 
 type Attention = {
@@ -11,15 +12,31 @@ type Attention = {
   dm: Record<string, number>;
   /** Setup state per campaign. */
   setup: Record<string, SetupState>;
+  /** Unread in the thread with Noni, which belongs to no campaign. */
+  noni: number;
   loadDms(ids: string[], meId: string): Promise<void>;
+  /** Writes Jake's welcome the first time, then counts the unread. */
+  loadNoni(meId: string): Promise<void>;
   /** activeId: the campaign the app is on, read through the shared setup state. */
   loadSetup(ids: string[], meId: string, activeId: string | null | undefined): Promise<void>;
 };
+
+/** The person the welcome was checked for this session. */
+let welcomed: string | null = null;
 
 export const useCampaignAttention = create<Attention>((set, get) => ({
   meId: null,
   dm: {},
   setup: {},
+  noni: 0,
+  async loadNoni(meId) {
+    if (welcomed !== meId) {
+      await ensureNoniWelcome();
+      welcomed = meId;
+    }
+    const row = await loadNoniInbox(meId);
+    set({ noni: row.unread });
+  },
   async loadDms(ids, meId) {
     const rows = await Promise.all(ids.map(async (id) => [id, await unreadCreatorDmCount(id, meId).catch(() => get().dm[id] ?? 0)] as const));
     set((s) => ({ meId, dm: Object.fromEntries(rows), setup: s.meId === meId ? s.setup : {} }));

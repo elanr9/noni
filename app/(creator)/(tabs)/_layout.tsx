@@ -30,17 +30,26 @@ export default function CreatorTabsLayout() {
   const locked = useStarter((s) => noCampaign && !(s.meId === meId && starterUnlocked(s.starter)));
   // Red dot on Home when the manager side has something waiting.
   // The Messages count is the picked campaign's; the others show as a dot on their chip.
-  const unread = useCampaignAttention((s) => s.dm[creatorFilter] ?? 0);
+  const unread = useCampaignAttention((s) => (s.dm[creatorFilter] ?? 0) + s.noni);
   const managerWaiting = elsewhere.some((s) => s.role !== 'creator');
   const ids = creatorCompanies.map((c) => c.companyId).join(',');
 
   useFocusEffect(
     useCallback(() => {
-      // A creator no company has taken on yet has no inbox to count.
-      if (!ids || meId === undefined) return;
-      const list = ids.split(',');
+      if (meId === undefined) return;
       const attention = useCampaignAttention.getState();
-      const read = () => void attention.loadDms(list, meId).catch(() => undefined);
+      // The thread with Noni is there before any campaign.
+      const noni = () => void attention.loadNoni(meId).catch(() => undefined);
+      if (!ids) {
+        noni();
+        const only = setInterval(noni, POLL_MS);
+        return () => clearInterval(only);
+      }
+      const list = ids.split(',');
+      const read = () => {
+        noni();
+        void attention.loadDms(list, meId).catch(() => undefined);
+      };
       read();
       // What each campaign still needs, for the dot on its chip.
       void attention.loadSetup(list, meId, companyId).catch(() => undefined);

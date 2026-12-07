@@ -9,6 +9,8 @@
 import { adminClient, handleCors, jsonResponse } from '../_shared/wp8.ts';
 
 const DEFAULT_TO = 'founders@usenoni.app';
+/** The Noni thread belongs to no company; the link grammar still wants an id. */
+const NO_COMPANY = '00000000-0000-0000-0000-000000000000';
 
 const SUBJECT: Record<string, (name: string, company: string | null) => string> = {
   creator: (name) => `New creator applied to Noni: ${name}`,
@@ -91,6 +93,66 @@ async function termsRequest(id: string): Promise<Response> {
   return jsonResponse({ ok: true });
 }
 
+/**
+ * A message in a creator's thread with Noni (trigger on public.noni_messages):
+ * the creator's goes to the founders by email, Noni's answer pushes the creator.
+ */
+async function noniMessage(id: string): Promise<Response> {
+  const admin = adminClient();
+  const { data: message, error } = await admin
+    .from('noni_messages')
+    .select('id, creator_id, from_noni, body, welcome')
+    .eq('id', id)
+    .maybeSingle();
+  if (error) throw error;
+  if (!message) return jsonResponse({ error: 'not found' }, 404);
+  if (message.welcome) return jsonResponse({ ok: true, skipped: 'welcome' });
+  const { data: creator } = await admin
+    .from('profiles')
+    .select('full_name, expo_push_token')
+    .eq('id', message.creator_id)
+    .maybeSingle();
+
+  if (message.from_noni) {
+    const token = creator?.expo_push_token as string | null | undefined;
+    if (!token) return jsonResponse({ ok: true, pushed: 0 });
+    const res = await fetch('https://exp.host/--/api/v2/push/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify([
+        {
+          to: token,
+          title: 'Jake from Noni',
+          body: String(message.body).slice(0, 160),
+          sound: 'default',
+          data: { event: 'noni_message', deep_link: `noni://creator/${NO_COMPANY}/noni` },
+        },
+      ]),
+    });
+    if (!res.ok) throw new Error(`expo push failed: ${res.status} ${(await res.text()).slice(0, 200)}`);
+    return jsonResponse({ ok: true, pushed: 1 });
+  }
+
+  const name = String(creator?.full_name ?? '').trim() || 'A creator';
+  const apiKey = Deno.env.get('RESEND_API_KEY');
+  const from = Deno.env.get('INVITE_FROM_EMAIL');
+  if (!apiKey || !from) throw new Error('RESEND_API_KEY / INVITE_FROM_EMAIL missing');
+  const link = `https://usenoni.app/ops/messages?creator=${message.creator_id}`;
+  const html = `<div style="font-family:system-ui,sans-serif;font-size:14px;line-height:1.5;color:#0f1720"><p style="white-space:pre-wrap">${esc(message.body)}</p><p><a href="${link}">Answer ${esc(name)}</a></p></div>`;
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      from,
+      to: [Deno.env.get('LEADS_TO_EMAIL') ?? DEFAULT_TO],
+      subject: `${name} messaged Jake`,
+      html,
+    }),
+  });
+  if (!res.ok) throw new Error(`resend ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  return jsonResponse({ ok: true });
+}
+
 Deno.serve(async (req) => {
   const preflight = handleCors(req);
   if (preflight) return preflight;
@@ -99,9 +161,10 @@ Deno.serve(async (req) => {
     if (!secret || req.headers.get('x-cron-secret') !== secret) {
       return jsonResponse({ error: 'unauthorized' }, 401);
     }
-    const body = (await req.json().catch(() => null)) as { lead_id?: string; scout_request_id?: string; terms_request_id?: string } | null;
+    const body = (await req.json().catch(() => null)) as { lead_id?: string; scout_request_id?: string; terms_request_id?: string; noni_message_id?: string } | null;
     if (body?.scout_request_id) return await scoutRequest(body.scout_request_id);
     if (body?.terms_request_id) return await termsRequest(body.terms_request_id);
+    if (body?.noni_message_id) return await noniMessage(body.noni_message_id);
     if (!body?.lead_id) return jsonResponse({ error: 'lead_id required' }, 400);
 
     const admin = adminClient();

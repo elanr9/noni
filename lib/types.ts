@@ -5383,6 +5383,56 @@ export type Database = {
           },
         ]
       }
+      noni_message_reads: {
+        Row: {
+          creator_id: string
+          creator_read_at: string | null
+          noni_read_at: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          creator_id: string
+          creator_read_at?: string | null
+          noni_read_at?: string | null
+        }
+        Update: {
+          creator_id?: string
+          creator_read_at?: string | null
+          noni_read_at?: string | null
+        }
+        Relationships: []
+      }
+      noni_messages: {
+        Row: {
+          author_id: string | null
+          body: string
+          created_at: string
+          creator_id: string
+          from_noni: boolean
+          id: string
+          welcome: boolean
+        }
+        ComputedFields: never
+        Insert: {
+          author_id?: string | null
+          body: string
+          created_at?: string
+          creator_id: string
+          from_noni: boolean
+          id?: string
+          welcome?: boolean
+        }
+        Update: {
+          author_id?: string | null
+          body?: string
+          created_at?: string
+          creator_id?: string
+          from_noni?: boolean
+          id?: string
+          welcome?: boolean
+        }
+        Relationships: []
+      }
       notifications: {
         Row: {
           body: string
@@ -9073,6 +9123,8 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      noni_mark_read: { Args: Record<PropertyKey, never>; Returns: undefined }
+      noni_welcome: { Args: Record<PropertyKey, never>; Returns: undefined }
       set_active_company: {
         Args: { p_company_id: string }
         Returns: {
