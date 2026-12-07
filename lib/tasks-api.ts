@@ -1,3 +1,4 @@
+import { budgetBlocked, isBudgetError } from './budget-gate';
 import { RELEVANCE_THRESHOLD } from '../supabase/functions/_shared/relevance';
 import { clearDraft } from './recording-drafts';
 import { recordStreakDay } from './streaks';
@@ -320,6 +321,12 @@ export async function transitionAssignment(
     .select('*')
     .single();
 
+  // The company's creator budget is used up (migration 238): say so, with the reminder one tap away.
+  if (error && isBudgetError(error)) {
+    const { data: row } = await supabase.from('assignments').select('company_id').eq('id', assignmentId).maybeSingle();
+    if (row?.company_id) void budgetBlocked(row.company_id as string);
+    throw new Error('Out of budget');
+  }
   if (error) throw error;
 
   const assignment = data as Assignment;

@@ -215,7 +215,7 @@ const CREATOR: Slot[] = [
     key: 'niches',
     kind: 'multi',
     max: 5,
-    ask: 'Ask what they post about, up to five. Say brands use these to find them.',
+    ask: 'Ask exactly: "What content are you interested in?" Nothing else.',
     // One word each, so all fifteen fit on a phone without scrolling.
     options: [
       { value: 'social', label: 'Social' },
@@ -516,7 +516,7 @@ function fallbackLine(slot: Slot, s: State): string {
     best_campaign: "What's the campaign you're proudest of?",
     portfolio: 'Paste links to your best videos. Brands see them when you apply.',
     starter_videos: 'Any videos you are proud of? Paste links, or skip.',
-    niches: 'What do you make content about?',
+    niches: 'What content are you interested in?',
     languages: 'What languages do you speak?',
     done: "That's it. Your application is in and we'll email you soon.",
   };
