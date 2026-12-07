@@ -1144,7 +1144,7 @@ export async function ensureSnapshotShorts(
           },
         },
       },
-      maxTokens: 600,
+      maxTokens: 2_000,
       companyId,
       timeoutMs: 30_000,
     });
@@ -1213,7 +1213,7 @@ async function reviseSnapshotLine(
         required: ['text', 'short'],
         properties: { text: { type: 'string' }, short: { type: 'string' } },
       },
-      maxTokens: 500,
+      maxTokens: 2_000,
       companyId,
       timeoutMs: 30_000,
     });
