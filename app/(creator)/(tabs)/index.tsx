@@ -77,7 +77,8 @@ export default function CreatorHome() {
   const applying = useStarter((s) => s.meId === meId && starterUnlocked(s.starter) && s.starter?.campaign !== 'none');
   // The welcome pages: open until read, for a creator who has not finished setup. Closing them is remembered on the account.
   const [introClosed, setIntroClosed] = useState(false);
-  const introOpen = !introClosed && profile !== null && !creatorIntroSeen(profile.onboarding_answers) && (noCampaign || (!setupFlagged && !setup.state?.complete));
+  // In a development build an account whose flag was cleared sees it again whatever its setup, so the pages can be looked over on a phone.
+  const introOpen = !introClosed && profile !== null && !creatorIntroSeen(profile.onboarding_answers) && (__DEV__ || noCampaign || (!setupFlagged && !setup.state?.complete));
   const closeIntro = () => {
     setIntroClosed(true);
     if (meId) void markCreatorIntroSeen(meId).then(refreshProfile).catch(() => undefined);
