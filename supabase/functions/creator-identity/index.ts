@@ -1,7 +1,7 @@
-// creator-identity: the ID and selfie check in a creator's one-time legal
+// creator-identity: the ID check (no selfie since 2026-12-08) in a creator's one-time legal
 // setup (migration 181), run by Stripe Identity on Stripe's own page.
 //
-// Noni never sees the document or the selfie. It keeps the session id and the
+// Noni never sees the document. It keeps the session id and the
 // result on creator_legal: verified or not, and the name on the ID, which is
 // the creator's legal name from then on (migration 202: the app no longer asks
 // for it). A creator who typed a name before 202 keeps it, with whether the ID
@@ -167,14 +167,16 @@ Deno.serve(async (req) => {
           const problem = await markVerified(admin, user.id, legal, open);
           return jsonResponse(problem ? { status: 'failed', message: problem } : { verified: true });
         }
-        if (open.status === 'requires_input' && open.url) {
+        // A check started when the selfie was still asked for is left behind: a new one is made without it.
+        const wantsSelfie = (open as { options?: { document?: { require_matching_selfie?: boolean } } }).options?.document?.require_matching_selfie === true;
+        if (open.status === 'requires_input' && open.url && !wantsSelfie) {
           await admin.from('creator_legal').update({ identity_status: 'pending', identity_error: null, updated_at: new Date().toISOString() }).eq('user_id', user.id);
           return jsonResponse({ url: open.url });
         }
       }
       const session = await stripe('/identity/verification_sessions', 'POST', {
         type: 'document',
-        'options[document][require_matching_selfie]': 'true',
+        // No selfie: the owner dropped the face match on 2026-12-08, it made the check slow. The ID is still photographed live.
         'options[document][require_live_capture]': 'true',
         // US creators also give their SSN to Stripe, which checks it against the
         // name and birth date on the ID. Noni never receives the number.

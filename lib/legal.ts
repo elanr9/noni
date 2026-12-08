@@ -3,7 +3,7 @@
  * birth and home address, a confirmation that they are an independent
  * contractor, and an ID check run by Stripe. Signing an agreement and setting
  * up payouts both need it. The SSN, the tax form and the bank account are
- * taken by Mercury; the ID and selfie by Stripe. Noni keeps none of those.
+ * taken by Mercury; the ID by Stripe. Noni keeps none of those.
  */
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import * as WebBrowser from 'expo-web-browser';

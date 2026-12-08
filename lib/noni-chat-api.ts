@@ -7,10 +7,10 @@ import { supabase } from './supabase';
 
 export const NONI_CHAT = { name: 'Jake', meta: 'CEO of Noni' } as const;
 
-/** The Noni mark, for the thread's avatar. */
+/** Jake's own picture, for the thread's avatar wherever it shows. */
 export function noniChatPhoto(): string | null {
   try {
-    return Image.resolveAssetSource(require('../assets/icon.png'))?.uri ?? null;
+    return Image.resolveAssetSource(require('../assets/jake-ceo.jpg'))?.uri ?? null;
   } catch {
     return null;
   }

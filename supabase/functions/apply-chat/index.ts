@@ -130,6 +130,16 @@ const UNAVAILABLE = 'Sorry, Noni only works with creators in the United States r
 const UGC_BASICS =
   'No problem! Everyone starts somewhere. UGC stands for user-generated content: any text, photo, video, or review made by everyday people or customers rather than by a brand itself. It feels like a real recommendation from a peer instead of a polished ad. Make sense?';
 
+/** The phone question, word for word. The app shows a number pad and writes it as (555) 123-4567. */
+const PHONE_ASK = "What's your phone number?";
+/** The ten digits of a US number, or null. A leading 1 (autofill adds it) is dropped. */
+function phoneDigits(raw: string): string | null {
+  let d = raw.replace(/\D/g, '');
+  if (d.length === 11 && d.startsWith('1')) d = d.slice(1);
+  return d.length === 10 ? d : null;
+}
+const phoneText = (d: string) => `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
+
 /** The last question, word for word. */
 const FOUND_VIA = 'Last one. How did you hear about Noni?';
 /** A guest's last line in the app: Google saves the answers and makes the account. */
@@ -206,6 +216,14 @@ const CREATOR: Slot[] = [
   },
   // The proudest campaign and video links are not asked here: creators add
   // them on their profile afterwards.
+  {
+    key: 'phone',
+    kind: 'text',
+    ask: 'Ask for their phone number.',
+    // Fixed words: nothing to react to, and no wait on a model.
+    say: PHONE_ASK,
+    placeholder: '(555) 555-5555',
+  },
   {
     key: 'found_via',
     kind: 'choice',
@@ -320,6 +338,7 @@ async function saveAnswer(admin: SupabaseClient, s: State, slot: Slot, value: st
   if (slot.kind === 'multi') stored = Array.isArray(value) ? value : [value];
   if (slot.key === 'website') stored = wwwHost(text || one);
   if (slot.key === 'company_name') stored = (text || one).trim().slice(0, 80);
+  if (slot.key === 'phone') stored = phoneDigits(text || one) ?? '';
   s.app.answers = { ...s.app.answers, [slot.key]: stored };
 
   // A guest has no account yet: the profile is written when they claim it.
@@ -408,11 +427,18 @@ async function submit(admin: SupabaseClient, s: State): Promise<void> {
     else s.app.status = 'approved';
   }
   const a = s.app.answers;
+  const phone = phoneDigits(String(a.phone ?? ''));
+  // The account exists now (approve made it): the number goes on it, as the app stores phones.
+  if (phone && s.userId && s.app.status === 'approved') {
+    const { error } = await admin.from('profiles').update({ phone: `+1${phone}` }).eq('id', s.userId);
+    if (error) console.error('apply-chat phone', error.message);
+  }
   const lines = Object.entries(a).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v}`);
   await admin.from('leads').insert({
     kind: s.app.kind === 'company' ? 'business' : 'creator',
     name: s.app.full_name ?? s.app.email ?? 'Applicant',
     email: s.app.email,
+    phone: phone ? phoneText(phone) : null,
     company: s.app.kind === 'company' ? String(a.company_name ?? '') || null : null,
     website: s.app.kind === 'company' ? String(a.website ?? '') || null : null,
     message: s.app.kind === 'company'
@@ -873,8 +899,13 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: 'The conversation is finished' }, 400);
   }
   if (body.answer && open && body.answer.slot === open.key) {
-    const text = String(body.answer.text ?? '').trim();
+    let text = String(body.answer.text ?? '').trim();
     const value = body.answer.value ?? text;
+    if (open.key === 'phone') {
+      const digits = phoneDigits(text || String(value));
+      if (!digits) return jsonResponse({ error: 'Enter your 10 digit phone number.' }, 400);
+      text = phoneText(digits);
+    }
     try {
       await saveAnswer(admin, s, open, value, text);
     } catch (e) {

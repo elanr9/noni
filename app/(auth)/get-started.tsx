@@ -76,6 +76,18 @@ const KIND_OPTIONS: { value: 'company' | 'creator'; label: string; icon: IconNam
 const AGE_MIN = 18;
 const AGE_MAX = 65;
 
+/** Ten digits at most, from anything typed, pasted or autofilled (a leading 1 from autofill is dropped). */
+function phoneDigits(raw: string): string {
+  const d = raw.replace(/\D/g, '');
+  return (d.length > 10 && d.startsWith('1') ? d.slice(1) : d).slice(0, 10);
+}
+/** (555) 123-4567 as it is typed. Never ends on punctuation, so backspace always takes a digit. */
+function phoneText(d: string): string {
+  if (d.length <= 3) return d ? `(${d}` : '';
+  if (d.length <= 6) return `(${d.slice(0, 3)}) ${d.slice(3)}`;
+  return `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
+}
+
 const LINE_TEXT = { flex: 1, fontSize: 17, lineHeight: 25, fontWeight: '500', color: color.ink } as const;
 
 function NoniLine({ text }: { text: string }) {
@@ -483,6 +495,11 @@ export default function GetStartedScreen() {
   };
 
   const sendTyped = () => {
+    if (isPhone) {
+      // The draft is the digits; the chat shows them written out.
+      if (draft.length === 10 && !busy) answer(draft, phoneText(draft));
+      return;
+    }
     const text = isHandle && draft.trim() ? `@${draft.trim()}` : draft.trim();
     if (!text || busy) return;
     if (phase === 'name') {
@@ -563,6 +580,9 @@ export default function GetStartedScreen() {
   }, [toEnd]);
   // An Instagram or TikTok handle: the @ is already in the field, so it is never typed twice.
   const isHandle = phase === 'chat' && (pending?.key === 'instagram' || pending?.key === 'tiktok');
+  // A phone number: the number pad, ten digits and nothing else, written as (555) 123-4567.
+  const isPhone = phase === 'chat' && pending?.key === 'phone';
+  const canSend = isPhone ? draft.length === 10 : draft.trim().length > 0;
 
   // The chips never take more than the room that leaves Noni's question in sight above them.
   const optionsMax = Math.max(150, Math.round(winH * 0.3));
@@ -670,23 +690,29 @@ export default function GetStartedScreen() {
             {isHandle ? <Text style={{ fontSize: 17, fontWeight: '600', color: color.ink, marginRight: -6 }}>@</Text> : null}
             <TextInput
               ref={field}
-              value={draft}
-              onChangeText={(t) => setDraft(isHandle ? t.replace(/^[@\s]+/, '') : t)}
+              // Keyed, so the keyboard swaps to the number pad for this one question.
+              key={isPhone ? 'phone' : 'text'}
+              autoFocus={isPhone}
+              value={isPhone ? phoneText(draft) : draft}
+              onChangeText={(t) => setDraft(isPhone ? phoneDigits(t) : isHandle ? t.replace(/^[@\s]+/, '') : t)}
+              keyboardType={isPhone ? 'number-pad' : 'default'}
+              textContentType={isPhone ? 'telephoneNumber' : 'none'}
+              autoComplete={isPhone ? 'tel' : 'off'}
               onFocus={() => toEnd(true)}
               autoCapitalize={phase === 'name' ? 'words' : 'none'}
               autoCorrect={false}
               returnKeyType="send"
               onSubmitEditing={sendTyped}
-              placeholder={phase === 'name' ? 'Full name' : isHandle ? 'yourhandle' : (pending?.placeholder ?? 'Type your answer')}
+              placeholder={phase === 'name' ? 'Full name' : isPhone ? '(555) 555-5555' : isHandle ? 'yourhandle' : (pending?.placeholder ?? 'Type your answer')}
               placeholderTextColor={color.grey3}
               style={{ flex: 1, fontSize: 17, color: color.ink, paddingVertical: 12 }}
             />
             <Press
               accessibilityRole="button"
               accessibilityLabel="Send"
-              disabled={!draft.trim()}
+              disabled={!canSend}
               onPress={sendTyped}
-              style={{ width: 40, height: 40, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: draft.trim() ? color.blue : color.grey2 }}
+              style={{ width: 40, height: 40, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: canSend ? color.blue : color.grey2 }}
             >
               <Icon name="arrow_upward" size={22} weight={700} color={color.white} />
             </Press>
