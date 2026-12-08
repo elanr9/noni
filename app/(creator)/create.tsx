@@ -1,9 +1,8 @@
 // The Create tab: a transparent modal holding the sheet of three choices. Until
 // setup is done it explains what is left instead. Upload from library goes
 // straight into the editor with the picked videos.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ActivityIndicator, Linking, Text, View } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
@@ -51,19 +50,6 @@ export default function CreateRoute() {
   const setup = useSetupState(!setupFlagged ? profile : null);
   const gated = !setupFlagged && setup.state !== null && !setup.state.complete;
   const [preparing, setPreparing] = useState(false);
-  // Before a creator's first post the sheet says what each way is; once they have picked one, it is the plain row.
-  const explainKey = profile ? `noni.create.explained.2.${profile.id}` : null;
-  const [explain, setExplain] = useState<boolean | null>(null);
-  useEffect(() => {
-    if (!explainKey) return;
-    let live = true;
-    void AsyncStorage.getItem(explainKey)
-      .then((v) => live && setExplain(v === null))
-      .catch(() => live && setExplain(false));
-    return () => {
-      live = false;
-    };
-  }, [explainKey]);
 
   const fromLibrary = async () => {
     const companyId = profile?.active_company_id;
@@ -134,16 +120,11 @@ export default function CreateRoute() {
     );
   }
 
-  // One beat while the phone says whether this is the first time: nothing is drawn and then swapped.
-  if (explain === null) return null;
-
   return (
     <CreateSheet
       top={<CompanyPicker />}
-      explain={explain}
       onClose={() => router.back()}
       onPick={(choice) => {
-        if (explain && explainKey) void AsyncStorage.setItem(explainKey, '1').catch(() => undefined);
         if (choice === 'library') {
           void fromLibrary();
           return;

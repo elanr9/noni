@@ -22,6 +22,7 @@ import { planResume, postTapHref } from '../../../lib/creator-resume';
 import { draftReady, warmDraft } from '../../../lib/draft-warm';
 import { forgetPostDrafts } from '../../../components/creator/v2/record/model';
 import { creatorIntroSeen, isSetupCompleteFlag, markCreatorIntroSeen, personReady, profileConfirmed, useSetupState } from '../../../lib/setup';
+import { FIRST_POST_TOUR, tourSeen, useTour } from '../../../lib/tour';
 import { useV2Data } from '../../../lib/v2-posts';
 import { CampaignSetupHome, FirstCampaignHome } from '../../../components/creator/v2/campaign/CampaignHome';
 import { ReadyScreen } from '../../../components/creator/v2/campaign/ReadyScreen';
@@ -36,6 +37,27 @@ import { starterUnlocked, useStarter } from '../../../lib/starter';
  * in place of the campaign's own top performers. Set to false to see the campaign's real week.
  */
 const FAKE_DUE = __DEV__;
+
+/**
+ * Starts the first post walkthrough the first time the real Home is up for this person, on this phone. It waits
+ * for anything already covering Home, and a beat for Home's own frames to land, so the spotlight has its target.
+ */
+function FirstPostTour({ meId, hold }: { meId: string; hold: boolean }) {
+  useEffect(() => {
+    if (hold) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      void tourSeen(FIRST_POST_TOUR.id, meId).then((seen) => {
+        if (live && !seen && useTour.getState().tour === null) useTour.getState().start(FIRST_POST_TOUR);
+      });
+    }, 900);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [meId, hold]);
+  return null;
+}
 
 export default function CreatorHome() {
   const { profile, refreshProfile } = useAuth();
@@ -253,6 +275,7 @@ export default function CreatorHome() {
   return (
     <>
       {intro}
+      <FirstPostTour meId={profile.id} hold={introOpen || finale} />
       {/* A campaign's last step landed while Home was open. */}
       <Modal visible={finale} animationType="fade" statusBarTranslucent onRequestClose={closeFinale}>
         <View style={{ flex: 1 }}>{finale ? <ReadyScreen onStart={closeFinale} /> : null}</View>

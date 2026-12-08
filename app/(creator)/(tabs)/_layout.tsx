@@ -1,7 +1,9 @@
 import { useCallback, useMemo } from 'react';
+import { View } from 'react-native';
 import { Tabs, useFocusEffect, useRouter } from 'expo-router';
 
 import { TabBar, type TabBarEntry, type TabFace } from '../../../components/v2';
+import { TourLayer } from '../../../components/v2/tour/TourLayer';
 import { useAuth } from '../../../lib/auth';
 import { useCompany } from '../../../lib/company-context';
 import { useCampaignAttention } from '../../../lib/campaign-attention';
@@ -77,6 +79,7 @@ export default function CreatorTabsLayout() {
   );
 
   return (
+    <View style={{ flex: 1 }}>
     <Tabs
       tabBar={(props) => (locked ? null : <TabBar {...props} entries={ENTRIES} onCreate={() => (noCampaign ? router.navigate('/(creator)/(tabs)/market') : router.push('/(creator)/create'))} counts={{ messages: unread || undefined }} faces={{ messages: face }} dots={{ index: managerWaiting }} />)}
       screenOptions={{
@@ -90,5 +93,8 @@ export default function CreatorTabsLayout() {
       <Tabs.Screen name="messages" options={{ title: 'Messages' }} />
       <Tabs.Screen name="earnings" options={{ title: 'Earnings' }} />
     </Tabs>
+      {/* Walkthroughs that start on Home are drawn over the tabs and the tab bar alike. */}
+      <TourLayer screen="home" />
+    </View>
   );
 }

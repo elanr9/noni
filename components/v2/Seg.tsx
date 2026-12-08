@@ -18,12 +18,14 @@ export interface SegProps<K extends string> {
   value: K;
   onChange: (key: K) => void;
   style?: StyleProp<ViewStyle>;
+  /** A ref for one option's pill, for a walkthrough that points at it. */
+  optionRef?: (key: K) => ((node: unknown) => void) | undefined;
 }
 
 const PAD = 4;
 
 /** Pill group with a sliding blue indicator on the push timing. Counts sit in tinted badges. */
-export function Seg<K extends string>({ options, value, onChange, style }: SegProps<K>) {
+export function Seg<K extends string>({ options, value, onChange, style, optionRef }: SegProps<K>) {
   // Where each item landed: the indicator takes the selected one's place and size.
   const [spots, setSpots] = useState<Record<string, { x: number; w: number }>>({});
   const n = options.length;
@@ -64,6 +66,7 @@ export function Seg<K extends string>({ options, value, onChange, style }: SegPr
         return (
           <Press
             key={o.key}
+            ref={optionRef?.(o.key)}
             onPress={() => onChange(o.key)}
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}

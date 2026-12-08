@@ -12,6 +12,7 @@ import { weekProgress, type DayCell } from '../../../lib/post-progress';
 import { DAY_LETTERS, DAY_NAMES, fmt, sameDay, today } from '../../../lib/v2-format';
 import { useDraftMedia, usePostFrame } from '../../../lib/v2-media';
 import type { V2Post } from '../../../lib/v2-posts';
+import { tourRef } from '../../../lib/tour';
 import { color, editor, radius, shadow } from '../../../theme/v2';
 import { PostFrame } from '../../admin/v2/posts/PostFrame';
 import { Chip, GoalRing, Icon, Press, Sheet, tap } from '../../v2';
@@ -259,7 +260,7 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
               </>
             );
             return onCreate && !locked ? (
-              <Press key={key} accessibilityRole="button" accessibilityLabel={`Create ${label.toLowerCase()}${optional ? ', optional' : ''}`} onPress={onCreate} style={[styles.slot, { height: tileH }]}>
+              <Press key={key} ref={tourRef('home.post1')} accessibilityRole="button" accessibilityLabel={`Create ${label.toLowerCase()}${optional ? ', optional' : ''}`} onPress={onCreate} style={[styles.slot, { height: tileH }]}>
                 {body}
               </Press>
             ) : (

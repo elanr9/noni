@@ -6,6 +6,7 @@ import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withDelay, withTimi
 import { JUST_MADE_MS, freshJustMade, useLibStore } from '../../../../lib/brief-library-api';
 import { BRIEF_TYPES, TYPE_META, briefHay, type Brief, type BriefKind, type BriefType } from '../../../../lib/brief-library';
 import { color, motion, radius, shadow, space, text } from '../../../../theme/v2';
+import { tourRef } from '../../../../lib/tour';
 import { Button, Chip, Empty, FilterButton, Icon, Label, Press, RootTitle, Seg, Sheet, Skeleton, useTabBarInset } from '../../../v2';
 import { BriefCard, markWords } from './BriefCard';
 import { TypeTile } from './TypeTile';
@@ -39,10 +40,12 @@ export interface BriefListProps {
   loading?: boolean;
   /** A button under the empty copy (no query), e.g. a way to start without a brief. */
   emptyAction?: { label: string; onPress: () => void };
+  /** The creator's list: its two tabs and first card can be pointed at by the first post walkthrough. */
+  tour?: boolean;
 }
 
 /** Pinned title, search, Guided / Outlines Seg and filter; only the cards scroll. */
-export function BriefList({ title, right, onOpen, uses, views, back = false, empty, loading = false, emptyAction }: BriefListProps) {
+export function BriefList({ title, right, onOpen, uses, views, back = false, empty, loading = false, emptyAction, tour = false }: BriefListProps) {
   const briefs = useLibStore((s) => s.briefs);
   const justMadeRaw = useLibStore((s) => s.justMade);
   const clearJustMade = useLibStore((s) => s.clearJustMade);
@@ -190,7 +193,7 @@ export function BriefList({ title, right, onOpen, uses, views, back = false, emp
         </View>
         <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
           <View style={{ flex: 1, opacity: qKind ? 0.5 : 1 }} pointerEvents={qKind ? 'none' : 'auto'}>
-            <Seg options={segOptions} value={effKind} onChange={setKind} />
+            <Seg options={segOptions} value={effKind} onChange={setKind} optionRef={tour ? (k) => (k === 'Guided' ? tourRef('briefs.guided') : k === 'Outline' ? tourRef('briefs.outline') : undefined) : undefined} />
           </View>
           <FilterButton size={48} radiusOverride={16} active={active} onPress={() => setFilt(true)} />
         </View>
@@ -210,7 +213,9 @@ export function BriefList({ title, right, onOpen, uses, views, back = false, emp
         ) : (
           list.map((b, i) => {
             const fresh = !!jm && jm.ids.includes(b.id);
-            const card = <BriefCard b={b} onPress={() => onOpen(b)} words={free} used={usedCount(b)} views={views?.(b) ?? 0} />;
+            const made = <BriefCard b={b} onPress={() => onOpen(b)} words={free} used={usedCount(b)} views={views?.(b) ?? 0} />;
+            // The first card is what the first post walkthrough ends on.
+            const card = tour && i === 0 ? <View ref={tourRef('briefs.first')} collapsable={false}>{made}</View> : made;
             return fresh ? (
               <PopIn key={b.id} delay={i * 90} style={{ borderRadius: 20, marginBottom: 12, boxShadow: `0 0 0 2px ${color.blue}` }}>
                 <View style={{ marginBottom: -12 }}>{card}</View>
