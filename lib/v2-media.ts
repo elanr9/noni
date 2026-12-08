@@ -4,7 +4,11 @@
  */
 import { useEffect, useState } from 'react';
 
+import { loadRecordDraft, postDraftKey } from '../components/creator/v2/record/model';
 import { posterForVideo } from '../components/ui/MediaThumb';
+import type { MediaAsset } from './edit-document';
+import { loadProject } from './projects-api';
+import { resolveLocalUri } from './studio-uploads';
 import { supabase } from './supabase';
 import type { V2Post } from './v2-posts';
 
@@ -37,6 +41,8 @@ export function postFrame(p: Pick<V2Post, 'mediaPath' | 'mediaFormat'>): Promise
   const hit = frames.get(path);
   if (hit) return hit;
   const job = (async () => {
+    // A draft's own take, still on this phone.
+    if (/^(file:|\/)/.test(path)) return isVideo(path, p.mediaFormat) ? poster(path) : path;
     if (/^https?:/.test(path)) return isVideo(path, p.mediaFormat) ? poster(path) : path;
     const { data, error } = await supabase.storage.from('videos').createSignedUrl(path, 3600);
     if (error || !data) return null;
@@ -69,4 +75,60 @@ export function usePostFrame(p: Pick<V2Post, 'mediaPath' | 'mediaFormat'>): stri
     };
   }, [path, format]);
   return uri;
+}
+
+type DraftMedia = Pick<V2Post, 'mediaPath' | 'mediaFormat'>;
+
+/** How long a draft's cover is trusted: it changes when the first clip does. */
+const DRAFT_TTL_MS = 30_000;
+const draftMedia = new Map<string, { at: number; job: Promise<DraftMedia | null>; got?: DraftMedia | null }>();
+
+function mediaOf(asset: MediaAsset | null | undefined): DraftMedia | null {
+  if (!asset) return null;
+  // The file on this phone first: it is there before the upload is, and costs no download.
+  const path = resolveLocalUri(asset.localUri) ?? asset.storagePath;
+  return path ? { mediaPath: path, mediaFormat: asset.kind === 'video' ? 'video' : 'photo_carousel' } : null;
+}
+
+/** What a draft opens on: the first clip of its edit, else the first take still in the camera. */
+async function findDraftMedia(companyId: string, assignmentId: string): Promise<DraftMedia | null> {
+  const project = await loadProject(companyId, assignmentId).catch(() => null);
+  const doc = project?.document;
+  if (doc?.format === 'video') {
+    const first = doc.blocks[0]?.cells[0]?.assetId;
+    const hit = mediaOf(doc.assets.find((a) => a.id === first) ?? doc.assets.find((a) => a.kind === 'video'));
+    if (hit) return hit;
+  } else if (doc) {
+    const hit = mediaOf(doc.assets.find((a) => a.kind === 'image'));
+    if (hit) return hit;
+  }
+  const draft = await loadRecordDraft(postDraftKey(assignmentId));
+  return mediaOf(draft?.clips.find((c) => !!c)?.asset);
+}
+
+/**
+ * A draft has nothing sent yet, so no media of its own to show: this finds the first clip the creator recorded for it,
+ * so each draft's frame is a picture of that draft. The post as it was when it already has media, or is not a draft.
+ */
+export function useDraftMedia<P extends Pick<V2Post, 'mediaPath' | 'mediaFormat' | 'state' | 'assignmentId' | 'companyId'>>(post: P): P {
+  const { assignmentId, companyId } = post;
+  const wanted = post.state === 'Recording' && !post.mediaPath && !!assignmentId && !!companyId;
+  const [found, setFound] = useState<{ id: string; media: DraftMedia | null } | null>(null);
+  useEffect(() => {
+    if (!wanted || !assignmentId || !companyId) return;
+    let live = true;
+    let entry = draftMedia.get(assignmentId);
+    if (!entry || Date.now() - entry.at > DRAFT_TTL_MS) {
+      entry = { at: Date.now(), job: findDraftMedia(companyId, assignmentId).catch(() => null) };
+      draftMedia.set(assignmentId, entry);
+    }
+    void entry.job.then((media) => {
+      if (live) setFound({ id: assignmentId, media });
+    });
+    return () => {
+      live = false;
+    };
+  }, [wanted, assignmentId, companyId]);
+  const media = wanted && found?.id === assignmentId ? found.media : null;
+  return media ? { ...post, ...media } : post;
 }

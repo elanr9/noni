@@ -63,6 +63,8 @@ export type TimelineImage = {
   x: number;
   y: number;
   width: number;
+  /** The part of the file that shows, as fractions of its width and height; absent shows it all. `width` is then the width of that part. */
+  crop?: { x: number; y: number; width: number; height: number };
 };
 
 /** Mirror of the client TextOverlay config stored on briefs.text_overlay. */

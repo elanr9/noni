@@ -325,6 +325,8 @@ export type FeedListing = {
 /** A company's own listing row (table marketplace_listings). */
 export type Listing = {
   id: string;
+  /** The winning post (assignment id) to copy for each post of the day, in order; '' is any (migration 235). Absent before that migration. */
+  post_formats?: string[] | null;
   /** Weekdays posts are asked for, 0 Sunday to 6 Saturday; absent means every day. */
   post_days?: number[] | null;
   company_id: string;

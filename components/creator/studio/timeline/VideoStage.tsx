@@ -1,10 +1,13 @@
 // The 9:16 preview frame: player underneath (native composition on iOS,
 // expo-video elsewhere), image cells over it, then the caller's overlay
 // layer. A tap on the frame lets go of a selected overlay, else toggles
-// playback. Drives playheadMs and playing in the store.
-import { forwardRef, useImperativeHandle, useMemo, useState, type JSX, type ReactNode } from 'react';
+// playback. Drives playheadMs and playing in the store. In watch mode a finger
+// held on the frame plays at double speed until it lifts.
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useState, type JSX, type ReactNode } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { stagePinchGesture, useStagePinch } from '../overlays/stage-pinch';
+import { usePlaybackRate } from './playback-rate';
 import { runOnJS } from 'react-native-reanimated';
 
 import { documentDurationMs, type VideoDocument } from '../../../../lib/edit-document';
@@ -20,7 +23,7 @@ import { editor } from '../../../../theme/v2';
 
 export type VideoStageHandle = { seekTo(ms: number): void };
 
-export type VideoStageProps = { doc: VideoDocument; children?: ReactNode };
+export type VideoStageProps = { doc: VideoDocument; children?: ReactNode; /** The editing tools are put away: the video is only watched. */ watch?: boolean };
 
 const useNative = Platform.OS === 'ios' && isVideoEditorAvailable();
 
@@ -44,7 +47,7 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
   props,
   ref,
 ): JSX.Element {
-  const { doc, children } = props;
+  const { doc, children, watch = false } = props;
   const playing = useStudioStore((s) => s.playing);
   const setPlayhead = useStudioStore((s) => s.setPlayhead);
   const totalMs = documentDurationMs(doc);
@@ -74,10 +77,34 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
         }),
     [onTap],
   );
+  // Two fingers anywhere on the video size the selected text or picture.
+  const pinchTarget = useStagePinch((st) => st.target);
+  // Watching: a finger held on the video plays it at double speed until it lifts.
+  const onHold = useEvent((on: boolean) => {
+    const store = useStudioStore.getState();
+    usePlaybackRate.getState().setRate(on ? 2 : 1);
+    if (on && !store.playing) togglePlayback();
+  });
+  const hold = useMemo(
+    () =>
+      Gesture.LongPress()
+        .enabled(watch)
+        .minDuration(220)
+        .maxDistance(10000)
+        .onStart(() => {
+          runOnJS(onHold)(true);
+        })
+        .onEnd(() => {
+          runOnJS(onHold)(false);
+        }),
+    [watch, onHold],
+  );
+  useEffect(() => () => usePlaybackRate.getState().setRate(1), []);
+  const gesture = useMemo(() => Gesture.Race(stagePinchGesture(pinchTarget), hold, tap), [pinchTarget, hold, tap]);
 
   return (
     <FrameFit style={styles.area} frameStyle={styles.card}>
-      <GestureDetector gesture={tap}>
+      <GestureDetector gesture={gesture}>
         <View
           accessibilityLabel={playing ? 'Pause preview' : 'Play preview'}
           onLayout={(e) => setCard({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}

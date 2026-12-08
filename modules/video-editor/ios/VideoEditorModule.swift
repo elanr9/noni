@@ -286,6 +286,10 @@ public class VideoEditorModule: Module {
         view.playing = playing
       }
 
+      Prop("rate") { (view: VideoEditorPreviewView, rate: Double) in
+        view.rate = Float(max(0.25, min(4, rate)))
+      }
+
       AsyncFunction("seekTo") { (view: VideoEditorPreviewView, positionMs: Double, precise: Bool) in
         view.seek(toMs: positionMs, precise: precise)
       }

@@ -24,6 +24,7 @@ import { useStudioStore } from '../../../../lib/studio-store';
 import { rigid, soft, tick } from '../haptics';
 import { beginGesture, endGesture } from './overlay-actions';
 import { useOverlayUi } from './overlay-ui-store';
+import { useStagePinch } from './stage-pinch';
 
 const TAP_SLOP_PX = 4;
 const TAP_MAX_MS = 350;
@@ -44,6 +45,9 @@ export type StageGestureParams = {
   onTap: () => void;
   /** Let go over the bin. Called inside the open gesture, so it is one undo step. */
   onDrop: () => void;
+  /** The selected item: a pinch anywhere on the stage sizes it. `id` names it. */
+  selected?: boolean;
+  id?: string;
 };
 
 export type StageGesture = {
@@ -69,7 +73,8 @@ export function useStageGesture(params: StageGestureParams): StageGesture {
   const startY = useSharedValue(y);
   const startScale = useSharedValue(1);
 
-  useEffect(() => {
+  // Before the frame is drawn: the new size and the settled scale land together, so a pinch let go never flashes at double size.
+  useLayoutEffect(() => {
     if (activeCount.value > 0) return;
     liveX.value = x;
     liveY.value = y;
@@ -123,6 +128,13 @@ export function useStageGesture(params: StageGestureParams): StageGesture {
     else endGesture();
   }, []);
   const tap = useCallback(() => latest.current.onTap(), []);
+
+  const { selected = false, id } = params;
+  useEffect(() => {
+    if (!selected || !id) return;
+    useStagePinch.getState().set({ id, scale, startScale, activeCount, liveX, liveY, minRatio, maxRatio, begin, finish });
+    return () => useStagePinch.getState().clear(id);
+  }, [selected, id, scale, startScale, activeCount, liveX, liveY, minRatio, maxRatio, begin, finish]);
 
   const pan = Gesture.Pan()
     .minDistance(TAP_SLOP_PX)

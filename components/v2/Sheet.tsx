@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Keyboard, Modal, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
@@ -36,6 +36,15 @@ export function Sheet({ open, onClose, title, children, footer }: SheetProps) {
   const lift = useSharedValue(typeof Keyboard.metrics === 'function' ? (Keyboard.metrics()?.height ?? 0) : 0);
 
   const wasOpen = useRef(false);
+  const openNow = useRef(open);
+  useEffect(() => {
+    openNow.current = open;
+  }, [open]);
+  // The closed sheet always leaves the screen, even when its slide down was cut short: a sheet left up unseen
+  // would take every touch.
+  const leave = useCallback(() => {
+    if (!openNow.current) setShown(false);
+  }, []);
 
   if (open && !shown) setShown(true);
 
@@ -61,13 +70,13 @@ export function Sheet({ open, onClose, title, children, footer }: SheetProps) {
       // The keys drop with the sheet, not after it. Only a sheet that was open does this: a closed one mounting leaves the keyboard alone.
       if (wasOpen.current) Keyboard.dismiss();
       progress.set(
-        withTiming(0, timing, (done) => {
-          if (done) runOnJS(setShown)(false);
+        withTiming(0, timing, () => {
+          runOnJS(leave)();
         }),
       );
       wasOpen.current = false;
     }
-  }, [open, progress, drag]);
+  }, [open, progress, drag, leave]);
 
   const pan = Gesture.Pan()
     .activeOffsetY(6)

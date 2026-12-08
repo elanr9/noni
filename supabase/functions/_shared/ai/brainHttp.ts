@@ -24,9 +24,15 @@ export async function brainCaller(req: Request): Promise<BrainCaller | Response>
   const admin = adminClient();
   const caller = await authenticate(req, admin);
   if (!caller || caller.kind !== 'user') return jsonResponse({ error: 'unauthorized' }, 401);
+  const body = ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+  // Noni's own account can act for a company it names: ops starts a new
+  // company's site read the moment it is invited, before anyone is in it.
+  const named = typeof body.company_id === 'string' && /^[0-9a-f-]{36}$/i.test(body.company_id) ? body.company_id : null;
+  if (caller.platformAdmin && named) {
+    return { admin, userId: caller.userId, companyId: named, canWrite: true, body };
+  }
   if (caller.role !== 'campaign_manager') return jsonResponse({ error: 'forbidden' }, 403);
   if (!caller.companyId) return jsonResponse({ error: 'No active company' }, 400);
-  const body = ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   const canWrite = await hasPermission(admin, caller, 'manage_brand');
   return { admin, userId: caller.userId, companyId: caller.companyId, canWrite, body };
 }

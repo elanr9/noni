@@ -339,7 +339,7 @@ export async function askClaude(
   maxTokens = 2048,
   options: AskClaudeOptions = {},
 ): Promise<string> {
-  const apiKey = Deno.env.get('ANTHROPIC_API_KEY');
+  const apiKey = (Deno.env.get('ANTHROPIC-TEST-KEY') || Deno.env.get('ANTHROPIC_API_KEY')) /* TEMP 2026-12-07: test key first while the main key has no credits; delete the ANTHROPIC-TEST-KEY secret to go back */;
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY not set');
   const model = claudeModel(options.tier);
   await assertUnderAiCap(aiCompanyFor(options.companyId));
@@ -395,7 +395,7 @@ export async function askClaudeStream(
   maxTokens: number,
   options: AskClaudeOptions & { onText: (delta: string) => void },
 ): Promise<string> {
-  const apiKey = Deno.env.get('ANTHROPIC_API_KEY');
+  const apiKey = (Deno.env.get('ANTHROPIC-TEST-KEY') || Deno.env.get('ANTHROPIC_API_KEY')) /* TEMP 2026-12-07: test key first while the main key has no credits; delete the ANTHROPIC-TEST-KEY secret to go back */;
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY not set');
   const model = claudeModel(options.tier);
   await assertUnderAiCap(aiCompanyFor(options.companyId));
@@ -536,7 +536,7 @@ export async function askClaudeResearch(
   user: string,
   options: { maxSearches?: number; maxTokens?: number; companyId?: string | null; task?: string } = {},
 ): Promise<{ text: string; sources: ResearchSource[] }> {
-  const apiKey = Deno.env.get('ANTHROPIC_API_KEY');
+  const apiKey = (Deno.env.get('ANTHROPIC-TEST-KEY') || Deno.env.get('ANTHROPIC_API_KEY')) /* TEMP 2026-12-07: test key first while the main key has no credits; delete the ANTHROPIC-TEST-KEY secret to go back */;
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY not set');
   const model = claudeModel('research');
   const messages: Array<{ role: 'user' | 'assistant'; content: unknown }> = [
@@ -667,7 +667,7 @@ export async function askClaudeVision(
   user: string,
   maxTokens = 2048,
 ): Promise<string> {
-  const apiKey = Deno.env.get('ANTHROPIC_API_KEY');
+  const apiKey = (Deno.env.get('ANTHROPIC-TEST-KEY') || Deno.env.get('ANTHROPIC_API_KEY')) /* TEMP 2026-12-07: test key first while the main key has no credits; delete the ANTHROPIC-TEST-KEY secret to go back */;
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY not set');
   const model = Deno.env.get('ANTHROPIC_MODEL') ?? 'claude-sonnet-4-5';
   const content = [

@@ -3,6 +3,7 @@ import { Image, Text, View, type ImageStyle, type StyleProp, type ViewStyle } fr
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
+import { useMediaAspect } from '../../../../lib/media-aspect';
 import type { GsMedia, StOverlay, StText } from '../../../../lib/brief-library';
 import { briefs, color, editor, radius } from '../../../../theme/v2';
 import { Icon } from '../../../v2';
@@ -73,6 +74,20 @@ export function PlayBadge({ size }: { size: number }) {
   );
 }
 
+/** A placed screenshot or recording at the file's own shape, as the post shows it. */
+function OverlayPic({ o, width, height }: { o: StOverlay; width: number; height: number }) {
+  const src = overlaySrc(o);
+  const aspect = useMediaAspect(src, 1 / overlayAspect(o));
+  const w = (o.w / 100) * width;
+  const h = w / aspect;
+  return (
+    <View style={{ position: 'absolute', left: (o.x / 100) * width - w / 2, top: (o.y / 100) * height - h / 2, width: w, height: h, overflow: 'hidden' }}>
+      <MediaFill src={src} />
+      {o.kind === 'video' ? <PlayBadge size={Math.max(12, Math.min(28, w * 0.22))} /> : null}
+    </View>
+  );
+}
+
 export interface ClipFrameProps {
   width: number;
   height: number;
@@ -103,16 +118,9 @@ export function ClipFrame({ width, height, texts, overlays = [], green, gs, cta,
           <Text style={{ fontSize: 10, lineHeight: 16, fontWeight: '700', color: color.white }}>{gs.dur}s</Text>
         </View>
       ) : null}
-      {overlays.map((o) => {
-        const w = (o.w / 100) * width;
-        const h = w * overlayAspect(o);
-        return (
-          <View key={o.id} style={{ position: 'absolute', left: (o.x / 100) * width - w / 2, top: (o.y / 100) * height - h / 2, width: w, height: h, overflow: 'hidden' }}>
-            <MediaFill src={overlaySrc(o)} />
-            {o.kind === 'video' ? <PlayBadge size={Math.max(12, Math.min(28, w * 0.22))} /> : null}
-          </View>
-        );
-      })}
+      {overlays.map((o) => (
+        <OverlayPic key={o.id} o={o} width={width} height={height} />
+      ))}
       <Reveal k={revealKey}>
         {texts.map((x) => (
           <StTextView key={x.id} x={x} width={width} height={height} />

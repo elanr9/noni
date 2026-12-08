@@ -1,6 +1,7 @@
 // Record: the v2 camera for a free post, an outline or a guided brief. Kept
 // clips go to recording_drafts as they land; Next builds the studio document
-// and opens the editor; a Long Text post opens with the creator's copy of the
+// and opens the editor on top of the camera, so Back in the editor returns to
+// the clips and a second Next keeps the edit; a Long Text post opens with the creator's copy of the
 // text on screen, takes one 6 second clip and submits straight from here.
 //
 // One post per draft: the post id rides in the local draft, so closing and
@@ -17,6 +18,8 @@ import { RecordScreen } from '../../components/creator/v2/record/RecordScreen';
 import {
   clearRecordDraft,
   freeDraftKey,
+  guidedOrder,
+  orderClips,
   loadRecordDraft,
   postDraftKey,
   recordToDoc,
@@ -33,8 +36,9 @@ import { toast } from '../../components/v2/Toast';
 import { useAuth } from '../../lib/auth';
 import { useLibStore } from '../../lib/brief-library-api';
 import { ensureCreatorPost, findOpenCreatorPost, getOpenCreatorPost, startCreatorPost } from '../../lib/creator-posts-api';
-import { documentDurationMs, MAX_BLOCKS, rippleOverlays, type MediaAsset, type VideoDocument } from '../../lib/edit-document';
+import { deleteBlock, documentDurationMs, insertBlock, MAX_BLOCKS, rippleOverlays, type MediaAsset, type VideoDocument } from '../../lib/edit-document';
 import { longTextMaster } from '../../lib/long-text';
+import { knownAspect, measureAspects } from '../../lib/media-aspect';
 import { useCreatorBrief } from '../../lib/post-variant-api';
 import { loadProject, saveProject } from '../../lib/projects-api';
 import { loadDraftSegments, saveDraftSegment } from '../../lib/recording-drafts';
@@ -71,8 +75,34 @@ function appendClips(doc: VideoDocument, clips: RecordClip[]): VideoDocument {
   return rippleOverlays(doc, { ...doc, assets: [...doc.assets, ...extra.assets], blocks: [...doc.blocks, ...extra.blocks] });
 }
 
+/**
+ * Back from the editor to the camera and Next again: the edit is kept. Clips
+ * discarded since go with their cuts, and each new clip lands after the clip
+ * filmed before it.
+ */
+function syncClips(doc: VideoDocument, clips: RecordClip[], handed: Set<string>, order?: number[]): VideoDocument {
+  const now = new Set(clips.map((c) => c.asset.id));
+  let next = doc;
+  for (const b of doc.blocks) if (b.cells.some((c) => handed.has(c.assetId) && !now.has(c.assetId))) next = deleteBlock(next, b.id);
+  const ordered = orderClips(clips, order);
+  ordered.forEach((clip, i) => {
+    if (handed.has(clip.asset.id) || next.blocks.length >= MAX_BLOCKS) return;
+    const { doc: one } = recordToDoc([clip], null);
+    const prev = i > 0 ? ordered[i - 1].asset.id : null;
+    let at = prev ? next.blocks.length : 0;
+    for (let k = next.blocks.length - 1; prev && k >= 0; k--) {
+      if (next.blocks[k].cells.some((c) => c.assetId === prev)) {
+        at = k + 1;
+        break;
+      }
+    }
+    next = rippleOverlays(next, insertBlock({ ...next, assets: [...next.assets, ...one.assets] }, one.blocks[0], at));
+  });
+  return next;
+}
+
 export default function CaptureRoute() {
-  const params = useLocalSearchParams<{ mode?: string; id?: string; text?: string; clip?: string; clipMs?: string; post?: string; add?: string }>();
+  const params = useLocalSearchParams<{ mode?: string; id?: string; text?: string; clip?: string; clipMs?: string; post?: string; add?: string; fresh?: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { profile } = useAuth();
@@ -80,6 +110,8 @@ export default function CaptureRoute() {
   const briefId = param(params.id);
   const postId = param(params.post);
   const adding = param(params.add) === '1' && !!postId;
+  // Use format: a new post every time, whatever is already open for this brief. The one in progress waits under Drafts.
+  const fresh = param(params.fresh) === '1' && !postId && !!briefId;
   const companyId = profile?.active_company_id ?? null;
   const creatorId = profile?.id ?? null;
   const load = useLibStore((s) => s.load);
@@ -88,7 +120,23 @@ export default function CaptureRoute() {
   const loaded = useLibStore((s) => s.loaded);
   const [initialClip, setInitialClip] = useState<MediaAsset | null | undefined>(param(params.clip) ? undefined : null);
   const assignmentRef = useRef<Assignment | null>(null);
-  const [pickedKey, setDraftKey] = useState<string | null>(postId ? null : briefId ? `brief:${briefId}` : 'free');
+  /** The clips the editor on top of this camera was last opened with, by asset id. */
+  const handedRef = useRef<Set<string> | null>(null);
+  const [pickedKey, setDraftKey] = useState<string | null>(postId || fresh ? null : briefId ? `brief:${briefId}` : 'free');
+  // A blank slate: the takes already filmed for this brief move to their own post's draft, where Drafts finds them.
+  const cleared = useRef(false);
+  useEffect(() => {
+    if (!fresh || !briefId || cleared.current) return;
+    cleared.current = true;
+    const key = `brief:${briefId}`;
+    void loadRecordDraft(key)
+      .then(async (d) => {
+        if (d?.assignmentId && d.clips.some(Boolean) && !(await loadRecordDraft(postDraftKey(d.assignmentId)))) saveRecordDraft(postDraftKey(d.assignmentId), d);
+        if (d) clearRecordDraft(key);
+      })
+      .catch(() => undefined)
+      .then(() => setDraftKey(key));
+  }, [fresh, briefId]);
   // The from scratch draft belongs to this person in this company.
   const freeKey = companyId && creatorId ? freeDraftKey(companyId, creatorId) : null;
   const draftKey = pickedKey === 'free' ? freeKey : pickedKey;
@@ -146,7 +194,7 @@ export default function CaptureRoute() {
   // A brief already being edited opens its editor instead of a blank camera
   // that would overwrite the edit on Next.
   useEffect(() => {
-    if (postId || !briefId || !companyId || !creatorId) return;
+    if (postId || fresh || !briefId || !companyId || !creatorId) return;
     let live = true;
     void (async () => {
       const open = await findOpenCreatorPost(companyId, creatorId, briefId).catch(() => null);
@@ -161,9 +209,23 @@ export default function CaptureRoute() {
     return () => {
       live = false;
     };
-  }, [postId, briefId, companyId, creatorId, router]);
+  }, [postId, fresh, briefId, companyId, creatorId, router]);
 
   const title = brief?.title ?? 'New post';
+
+  // Every screenshot and recording the brief places is measured while the camera is open, so the editor opens at
+  // once with each one at its own shape.
+  const pictures = useMemo(() => {
+    const out: string[] = [];
+    for (const c of brief?.clips ?? []) {
+      for (const o of c.doc?.overlays ?? []) out.push(o.kind === 'video' ? (o.poster ?? '') : o.src);
+      if (c.gs) out.push(c.gs.kind === 'video' ? (c.gs.poster ?? '') : c.gs.src);
+    }
+    return out.filter(Boolean);
+  }, [brief]);
+  useEffect(() => {
+    void measureAspects(pictures);
+  }, [pictures]);
 
   /** The post these clips belong to: the one already known, the draft's, an open one for the brief, or a new one. */
   const ensure = useCallback(
@@ -178,12 +240,14 @@ export default function CaptureRoute() {
         }
       }
       const a = briefId
-        ? await ensureCreatorPost({ companyId, creatorId, title, format: 'video', libraryBriefId: briefId })
+        ? fresh
+          ? await startCreatorPost({ companyId, title, format: 'video', libraryBriefId: briefId })
+          : await ensureCreatorPost({ companyId, creatorId, title, format: 'video', libraryBriefId: briefId })
         : await startCreatorPost({ companyId, title, format: 'video' });
       assignmentRef.current = a;
       return a;
     },
-    [companyId, creatorId, title, briefId],
+    [companyId, creatorId, title, briefId, fresh],
   );
 
   // Server side draft: upload the clip and record it, so another launch or phone can pick it up.
@@ -232,7 +296,33 @@ export default function CaptureRoute() {
         return;
       }
       const a = await ensure(draft.assignmentId);
-      const { doc, scripts } = recordToDoc(clips, brief ?? null);
+      // Guided: the template's clips and the creator's own, in the order they play.
+      const order = mode === 'guided' && brief?.clips?.length ? guidedOrder(draft, brief.clips.length) : undefined;
+      const open = () => {
+        handedRef.current = new Set(clips.map((c) => c.asset.id));
+        // On top of the camera: Back in the editor is the clips again.
+        router.push({ pathname: '/(creator)/edit/[id]', params: { id: a.id, from: 'camera' } });
+      };
+      const handed = handedRef.current;
+      if (handed) {
+        // The editor was already open on these clips: its edit stays, only what changed on the camera changes.
+        const store = useStudioStore.getState();
+        const held = store.ownerId === a.id && store.document?.format === 'video' ? store.document : null;
+        const current = held ?? (await loadProject(companyId, a.id).catch(() => null))?.document ?? null;
+        if (current?.format === 'video') {
+          const next = syncClips(current, clips, handed, order);
+          if (next !== current) {
+            if (held) store.commit(onVideo(() => next));
+            else store.load(next, a.id);
+            await saveProjectNow({ companyId, creatorId, assignmentId: a.id });
+          } else if (!held) store.load(current, a.id);
+          open();
+          return;
+        }
+      }
+      // A green screen picture the creator picked is measured too; the brief's were while the camera was open.
+      await measureAspects([...pictures, ...clips.map((c) => (c.gs?.kind === 'image' ? c.gs.src : null))], 1200);
+      const { doc, scripts } = recordToDoc(clips, brief ?? null, null, { order, aspect: knownAspect });
       useStudioStore.getState().load(doc, a.id);
       // The editor opens on the clips already on this phone; the project is saved behind it. Marked unsaved so the
       // editor's own autosave keeps trying if this first save does not land.
@@ -244,9 +334,9 @@ export default function CaptureRoute() {
         // Once the project holds the clips the camera draft would only start a second copy; until then it is the backup.
         .then(() => clearRecordDraft(key))
         .catch(() => undefined);
-      router.replace({ pathname: '/(creator)/edit/[id]', params: { id: a.id } });
+      open();
     },
-    [companyId, creatorId, ensure, brief, title, draftKey, router, adding, postId],
+    [companyId, creatorId, ensure, brief, title, draftKey, router, adding, postId, mode, pictures],
   );
 
   const submitSeven = useCallback(
@@ -297,7 +387,6 @@ export default function CaptureRoute() {
       initialText={initialText}
       draftKey={draftKey}
       initialClip={initialClip}
-      nextLabel={adding ? 'Add to edit' : undefined}
       onClose={() => router.back()}
       onNext={toEditor}
       onSubmit={submitSeven}

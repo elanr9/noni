@@ -442,6 +442,7 @@ export function buildDocumentTimeline(
         x: overlay.x,
         y: overlay.y,
         width: overlay.width,
+        ...(overlay.crop ? { crop: overlay.crop } : {}),
       });
       continue;
     }

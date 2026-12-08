@@ -9,7 +9,9 @@ import { color, text } from '../../../theme/v2';
 
 /** Push and link target for a brief: loads the library, then opens it the way the Briefs list does. */
 export default function OpenBrief() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  // fresh=1 (Use format): a new post every time, never the one already open for this brief.
+  const { id, fresh } = useLocalSearchParams<{ id: string; fresh?: string }>();
+  const more = fresh === '1' ? { fresh: '1' } : {};
   const router = useRouter();
   const companyId = useAuth().profile?.active_company_id ?? null;
   const load = useLibStore((s) => s.load);
@@ -27,10 +29,11 @@ export default function OpenBrief() {
       router.replace('/(creator)/briefs');
       return;
     }
-    if (brief.type === 'Slideshow') router.replace({ pathname: '/(creator)/slides/[id]', params: { id: brief.id } });
-    else if (brief.kind === 'Guided') router.replace({ pathname: '/(creator)/capture', params: { mode: 'guided', id: brief.id } });
-    else router.replace({ pathname: '/(creator)/outline/[id]', params: { id: brief.id } });
-  }, [id, loaded, brief, router]);
+    if (brief.type === 'Slideshow') router.replace({ pathname: '/(creator)/slides/[id]', params: { id: brief.id, ...more } });
+    else if (brief.kind === 'Guided') router.replace({ pathname: '/(creator)/capture', params: { mode: 'guided', id: brief.id, ...more } });
+    else router.replace({ pathname: '/(creator)/outline/[id]', params: { id: brief.id, ...more } });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, loaded, brief, router, fresh]);
 
   return (
     <View style={{ flex: 1, backgroundColor: color.bg, alignItems: 'center', justifyContent: 'center', gap: 12 }}>

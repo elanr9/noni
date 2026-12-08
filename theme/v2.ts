@@ -13,6 +13,8 @@ export const color = {
   /** A fuller tint than blueTint: the ring of a day still open. */
   blueSoft: '#BFE4FA',
   green: '#1F9D5B', greenTint: '#E2F5EA',
+  /** A brighter green: the check on a post that is done. */
+  greenBright: '#22C55E',
   amber: '#D97E0B', amberTint: '#FDF1DC',
   purple: '#7C5CE6', purpleTint: '#EEE9FB',
   pink: '#E0457B', pinkTint: '#FCE7EF',

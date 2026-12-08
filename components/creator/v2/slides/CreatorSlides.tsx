@@ -36,13 +36,15 @@ export interface CreatorSlidesProps {
   onSubmit: (slides: Slide[], onProgress: (done: number, total: number) => void) => Promise<void>;
   /** After the Sent moment. */
   onSent: () => void;
+  /** Where this post's slides are kept on the phone; the brief's own place when absent. */
+  draftKey?: string;
 }
 
 const toEd = (s: Slide, hint?: string): EdSlide => ({ id: s.id, doc: slideDoc(s), photo: s.photo?.uri ?? null, crop: s.crop, hint });
 
-export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, onSubmit, onSent }: CreatorSlidesProps) {
+export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, onSubmit, onSent, draftKey: ownKey }: CreatorSlidesProps) {
   const guided = !!brief && brief.kind === 'Guided' && (brief.clips ?? []).length > 0;
-  const draftKey = brief?.id ?? 'free';
+  const draftKey = ownKey ?? brief?.id ?? 'free';
   const [slides, setSlides] = useState<Slide[] | null>(null);
   const [idx, setIdx] = useState(0);
   const [intro, setIntro] = useState(!!brief);

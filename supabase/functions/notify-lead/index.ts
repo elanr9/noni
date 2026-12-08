@@ -13,7 +13,7 @@ const DEFAULT_TO = 'founders@usenoni.app';
 const NO_COMPANY = '00000000-0000-0000-0000-000000000000';
 
 const SUBJECT: Record<string, (name: string, company: string | null) => string> = {
-  creator: (name) => `New creator applied to Noni: ${name}`,
+  creator: (name) => `New creator signed up: ${name}`,
   call: (name, company) => `Call requested: ${company ?? name}`,
   business: (name, company) => `New company wants Noni: ${company ?? name}`,
   enterprise: (name, company) => `Enterprise enquiry: ${company ?? name}`,
@@ -187,7 +187,7 @@ Deno.serve(async (req) => {
       ['Phone', lead.phone],
       ['Company', lead.company],
       [kind === 'creator' ? 'TikTok / Instagram' : 'Website', lead.website],
-      [kind === 'call' ? 'Times that work' : kind === 'creator' ? 'What they post about' : 'Message', lead.message],
+      [kind === 'call' ? 'Times that work' : kind === 'creator' ? 'Answers' : 'Message', lead.message],
       ['Form', lead.source ? `${kind} (${lead.source})` : kind],
     ];
     const html = `<table style="font-family:system-ui,sans-serif;font-size:14px;line-height:1.5;border-collapse:collapse">${rows

@@ -44,7 +44,7 @@ import {
 import { aiCompany } from '../_shared/ai/spend.ts';
 import { brainCaller, errorResponse, text } from '../_shared/ai/brainHttp.ts';
 import { analyzeVoiceReferences, parseVoiceReferences } from '../_shared/ai/voiceReferences.ts';
-import { jsonResponse } from '../_shared/wp8.ts';
+import { askClaude, jsonResponse, parseClaudeJson } from '../_shared/wp8.ts';
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
@@ -83,6 +83,50 @@ Deno.serve(async (req) => {
       }
       if (!caller.canWrite) return jsonResponse({ snapshot: null });
       return jsonResponse({ snapshot: await buildCompanySnapshot(admin, companyId) });
+    }
+    // What creators copy onto their new accounts, suggested from the confirmed
+    // summary: a niche, three handle words, the tail of the profile name and a
+    // bio. Nothing is saved here; the company reads it on Set up creators,
+    // fixes it and saves. null when there is no summary to write it from.
+    if (action === 'account_template') {
+      const snapshot = await loadCompanySnapshot(admin, companyId);
+      if (!snapshot) return jsonResponse({ template: null });
+      const line = (label: string, item: { title?: string; text?: string } | null | undefined) =>
+        item ? `${label}: ${[item.title, item.text].filter(Boolean).join('. ')}` : '';
+      const about = [
+        line('Sells', snapshot.sells),
+        line('For', snapshot.audience),
+        line('Hook', snapshot.viral),
+        ...(snapshot.features ?? []).slice(0, 4).map((f) => line('Does', f)),
+      ].filter(Boolean).join('\n');
+      const raw = await askClaude(
+        'You set up social accounts for creators who post short videos about a topic on TikTok and Instagram. ' +
+          'The accounts are the creator\'s own and are about the TOPIC the product serves, never an ad for the product, and never name the company. ' +
+          'Answer with JSON only, no prose: {"niche": string, "handle_words": [string, string, string], "name_tail": string, "bio": string}. ' +
+          'niche: the topic in 2 or 3 plain lowercase words, the way a person would search it ("college recruitment"). ' +
+          'handle_words: three tokens a creator joins with their first name to make a username, lowercase letters and digits only, no spaces. They are the plain words people in this niche already search and say, nothing invented. ' +
+          'First: the niche itself as one joined token, 8 to 17 characters ("collegerecruiting"). Second: the shortest insider tag for the niche, 2 to 8 characters ("d1"). Third: one plain word for the topic, 5 to 12 characters ("recruiting"). ' +
+          'It reads like "collegerecruiting", "d1withelan". Never slang or nicknames ("footy", "footie", "baller"), never a phrase, slogan or benefit ("onyourown", "getrecruitedfast", "soccerpath"), never the sport or topic misspelled or made cute, never the company or product name. ' +
+          'name_tail: the topic in Title Case for a profile name, at most 24 characters ("College Recruiting"). ' +
+          'bio: at most 140 characters over two short lines split by a newline, first person, plain words, says who the creator helps and what they post. No emoji, no hashtags, no dashes.',
+        about,
+        400,
+        { companyId },
+      );
+      const out = parseClaudeJson<{ niche?: unknown; handle_words?: unknown; name_tail?: unknown; bio?: unknown }>(raw);
+      const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+      const words = (Array.isArray(out.handle_words) ? out.handle_words : [])
+        .map((w) => str(w, 20).toLowerCase().replace(/[^a-z0-9]/g, ''))
+        .filter((w) => w.length >= 2)
+        .slice(0, 3);
+      return jsonResponse({
+        template: {
+          niche: str(out.niche, 40).toLowerCase(),
+          handle_words: words,
+          name_tail: str(out.name_tail, 24),
+          bio: str(out.bio, 150),
+        },
+      });
     }
     if (!caller.canWrite) return jsonResponse({ error: 'forbidden' }, 403);
 

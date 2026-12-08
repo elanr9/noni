@@ -229,7 +229,7 @@ export function sampleTeam(): { posts: V2Post[]; creators: V2Creator[]; perDay: 
         const views = state === 'Posted' ? Math.round(1500 + rnd(seed + 5) * 24000) : 0;
         posts.push({
           id: `t-${id}-${i}-${k}`, assignmentId: `t-${id}-${i}-${k}`, briefId: null, libraryBriefId: null, title: TITLES[seed % TITLES.length], creatorId: id, creatorName: names.find((x) => x[0] === id)?.[1] ?? '', state, date, sentDay: date,
-          format: 'Reel', type: 'Talking Head', views, tiktok: stats(views, 0.6), instagram: stats(views, 0.4), postUrl: null, signups: 0, salesCents: 0, earnedCents: 0,
+          format: 'Reel', type: 'Talking Head', views, tiktok: stats(views, 0.6), instagram: stats(views, 0.4), postUrl: state === 'Posted' ? `https://www.tiktok.com/@${id}/video/${7300000000000 + seed}` : null, postUrls: state === 'Posted' ? { tiktok: `https://www.tiktok.com/@${id}/video/${7300000000000 + seed}`, instagram: `https://www.instagram.com/reel/sample${seed}/` } : undefined, signups: 0, salesCents: 0, earnedCents: 0,
           mediaPath: `https://picsum.photos/seed/noni-t${seed % 40}/360/560`, mediaFormat: 'photo_carousel',
         });
       }

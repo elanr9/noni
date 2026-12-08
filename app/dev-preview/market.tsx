@@ -14,6 +14,8 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { AdminMarketScreen, type MarketScope } from '../../components/marketplace/AdminMarketScreen';
 import { CreatorSheet, FiltersSheet, InviteSheet } from '../../components/marketplace/AdminSheets';
 import { CreatorMarketScreen } from '../../components/marketplace/CreatorMarketScreen';
+import { winningPosts } from '../../lib/inspiration';
+import { sampleTeam } from '../../lib/v2-preview-data';
 import { ListingEditor, type EditorPart } from '../../components/marketplace/ListingEditor';
 import { ListingScreen } from '../../components/marketplace/ListingScreen';
 import { ThreadSheet } from '../../components/marketplace/MessageThread';
@@ -89,7 +91,7 @@ export default function Preview() {
     );
   }
   if (view === 'profile') return <ResumeEditor resume={PREVIEW_RESUME} startTab={(tab as Tab) ?? 'you'} onBack={() => router.back()} onSave={async () => undefined} />;
-  if (view === 'editor') return <ListingEditor listing={PREVIEW_LISTING} companyName="Inkbound AI" startPart={tab as EditorPart | undefined} onBack={() => router.back()} onSave={async () => undefined} />;
+  if (view === 'editor') return <ListingEditor listing={{ ...PREVIEW_LISTING, post_formats: PREVIEW_LISTING.post_formats ?? [] }} winners={winningPosts(sampleTeam().posts, 12)} onFormats={async () => undefined} companyName="Inkbound AI" startPart={tab as EditorPart | undefined} onBack={() => router.back()} onSave={async () => undefined} />;
 
   if (view === 'admin' || view === 'applicants' || view === 'empty') {
     const pool =

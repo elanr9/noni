@@ -24,6 +24,7 @@ final class VideoEditorPreviewView: ExpoView {
   private var failObserver: NSObjectProtocol?
   private var statusObserver: NSKeyValueObservation?
   private var backgroundObserver: NSObjectProtocol?
+  private var rateObserver: NSKeyValueObservation?
 
   private var seekInFlight = false
   private var seekToken = 0
@@ -34,6 +35,16 @@ final class VideoEditorPreviewView: ExpoView {
   var playing: Bool = false {
     didSet {
       onMain { [weak self] in self?.applyPlaying() }
+    }
+  }
+
+  /// Playback speed while playing: 1 is normal, 2 is the hold to fast forward.
+  var rate: Float = 1 {
+    didSet {
+      onMain { [weak self] in
+        guard let self, self.playing, self.player.rate != 0 else { return }
+        self.player.rate = self.rate
+      }
     }
   }
 
@@ -51,6 +62,24 @@ final class VideoEditorPreviewView: ExpoView {
     layer.addSublayer(playerLayer)
 
     installTimeObserver()
+    // The player only ever moves while `playing` is on. Whatever else starts it (the system handing sound back
+    // after an interruption, a rate set a moment late) is stopped here, so the video can never run under a
+    // button that says paused.
+    rateObserver = player.observe(\.rate, options: [.new]) { [weak self] _, _ in
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        if !self.playing, self.player.rate != 0 {
+          self.player.pause()
+        } else if self.playing, self.player.rate == 0 {
+          self.resumeIfStalled()
+        }
+      }
+    }
+    // The sound session is set up now, off the main thread, so the first Play starts at once instead of
+    // waiting on it.
+    DispatchQueue.global(qos: .userInitiated).async {
+      Self.activateAudioSession()
+    }
     backgroundObserver = NotificationCenter.default.addObserver(
       forName: UIApplication.didEnterBackgroundNotification,
       object: nil,
@@ -71,6 +100,7 @@ final class VideoEditorPreviewView: ExpoView {
       NotificationCenter.default.removeObserver(failObserver)
     }
     statusObserver?.invalidate()
+    rateObserver?.invalidate()
     if let backgroundObserver {
       NotificationCenter.default.removeObserver(backgroundObserver)
     }
@@ -158,6 +188,7 @@ final class VideoEditorPreviewView: ExpoView {
     emitTime()
     if playing {
       player.play()
+      if rate != 1 { player.rate = rate }
     }
   }
 
@@ -244,6 +275,21 @@ final class VideoEditorPreviewView: ExpoView {
     }
     Self.activateAudioSession()
     player.play()
+    if rate != 1 { player.rate = rate }
+  }
+
+  /// The player stops by itself when it runs dry (a cut it had not opened yet). While `playing` is on and the
+  /// end is not reached, it is started again, so the picture never stands still under a button that says playing.
+  private func resumeIfStalled() {
+    guard let item = player.currentItem else { return }
+    let duration = item.duration
+    let current = player.currentTime()
+    if duration.isNumeric, current.isNumeric, CMTimeSubtract(duration, current).seconds < 0.05 { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+      guard let self, self.playing, self.player.rate == 0, self.player.currentItem === item else { return }
+      self.player.play()
+      if self.rate != 1 { self.player.rate = self.rate }
+    }
   }
 
   private static func activateAudioSession() {

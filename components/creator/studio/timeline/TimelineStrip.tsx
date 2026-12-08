@@ -5,10 +5,16 @@
 // bar it moves or resizes that overlay, held still on a clip it picks the
 // clips up as tiles to reorder, anywhere else it scrubs. A tap selects.
 //
+// A bar being moved or resized is drawn on the UI thread under the finger and
+// written to the document once, when the finger lifts: nothing else on the
+// screen redraws while it moves, it keeps its row, and near either edge of the
+// screen the strip rolls under it. A clip trim does change the document as it
+// goes (the preview shows the frame at the cut), at most once a frame.
+//
 // The scroll offset lives on the UI thread and only ever slides the strip.
 // Anything that changes the layout (zoom, a trim from the left) keeps its
 // anchor still through the scale's origin, which renders with the layout.
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { Image, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -30,11 +36,13 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import {
-  assetById,
   blockRanges,
+  MIN_OVERLAY_MS,
   moveBlock,
   trimCell,
   updateOverlay,
+  type Block,
+  type MediaAsset,
   type VideoDocument,
 } from '../../../../lib/edit-document';
 import { onVideo, useStudioStore } from '../../../../lib/studio-store';
@@ -57,13 +65,13 @@ import {
   CLIP_INSET,
   CLIP_RADIUS,
   CLIP_TOP,
-  dragOverlayWindow,
   grabAt,
   HANDLE_REACH_IN,
   HANDLE_REACH_OUT,
   HANDLE_W,
   hitTest,
   LANE_SLOP,
+  MIN_BAR_W,
   NO_BOX,
   overlaySnapTargets,
   reorderSlot,
@@ -88,6 +96,8 @@ const HOLD_MS = 280;
 const SNAP_PX = 7;
 const EDGE_PX = 44;
 const EDGE_SPEED = 0.45;
+/** A selected bar is small: a touch this far above or below it still takes it. */
+const BAR_SLOP = 12;
 
 // What the one pan is doing. Decided at touch down, entered when the finger moves.
 const IDLE = 0;
@@ -100,7 +110,7 @@ const OV_START = 6;
 const OV_END = 7;
 const REORDER = 8;
 
-type Busy = 'idle' | 'scrub' | 'trim' | 'overlay' | 'reorder' | 'pinch';
+type Busy = 'idle' | 'scrub' | 'trim' | 'overlay' | 'reorder' | 'pinch' | 'park';
 
 export type TimelineStripProps = {
   doc: VideoDocument;
@@ -136,17 +146,16 @@ const Ruler = memo(function Ruler({ totalMs, msPerPx }: { totalMs: number; msPer
   );
 });
 
-const Clip = memo(function Clip(props: { doc: VideoDocument; box: ClipBox; msPerPx: number; missing: boolean }): JSX.Element | null {
-  const { doc, box, msPerPx, missing } = props;
-  const block = doc.blocks.find((b) => b.id === box.blockId);
-  if (!block) return null;
+/** One clip's filmstrip. It takes its own block, not the document, so a change elsewhere never redraws it. */
+const Clip = memo(function Clip(props: { block: Block; assets: readonly MediaAsset[]; box: ClipBox; msPerPx: number; missing: boolean }): JSX.Element | null {
+  const { block, assets, box, msPerPx, missing } = props;
   const laneH = block.cells.length > 1 ? (CLIP_H - CELL_GAP) / 2 : CLIP_H;
   const width = Math.max(1, box.width - CLIP_INSET * 2);
   return (
     <View style={[styles.clip, { left: box.x + CLIP_INSET, width }]} pointerEvents="none">
       {block.cells.map((cell, i) => (
         <View key={cell.id} style={[styles.cell, { top: i * (laneH + CELL_GAP), height: laneH }]}>
-          <BlockThumbs asset={assetById(doc, cell.assetId)} clip={cell} width={width} height={laneH} msPerPx={msPerPx} />
+          <BlockThumbs asset={assets.find((a) => a.id === cell.assetId) ?? null} clip={cell} width={width} height={laneH} msPerPx={msPerPx} />
         </View>
       ))}
       {missing ? (
@@ -182,13 +191,22 @@ function ClipFrame({ box, cellIndex }: { box: ClipBox; cellIndex: number }): JSX
   );
 }
 
-const Bar = memo(function Bar({ bar, label, selected }: { bar: BarBox; label: string; selected: boolean }): JSX.Element {
+/** The bar under a finger: where it is right now, on the UI thread. */
+type LiveBar = { on: SharedValue<number>; x0: SharedValue<number>; x1: SharedValue<number> };
+
+const Bar = memo(function Bar({ bar, label, selected, live }: { bar: BarBox; label: string; selected: boolean; live: LiveBar | null }): JSX.Element {
   const tint = bar.kind === 'text' ? editor.laneText : editor.laneImage;
   const roomy = bar.height >= 14;
+  const { x, width } = bar;
+  // While it is dragged the bar follows the finger; the document catches up when the finger lifts.
+  const place = useAnimatedStyle(() => {
+    if (!live || live.on.get() === 0) return { left: x, width, zIndex: live ? 3 : 0 };
+    return { left: live.x0.get(), width: Math.max(MIN_BAR_W, live.x1.get() - live.x0.get()), zIndex: 3 };
+  });
   return (
-    <View
+    <Animated.View
       pointerEvents="none"
-      style={[styles.bar, { left: bar.x, width: bar.width, top: bar.y, height: bar.height, backgroundColor: tint, borderRadius: Math.min(6, bar.height / 2) }, selected ? styles.barOn : null]}
+      style={[styles.bar, { top: bar.y, height: bar.height, backgroundColor: tint, borderRadius: Math.min(6, bar.height / 2) }, selected ? styles.barOn : null, place]}
     >
       {selected ? <View style={[styles.barHandle, styles.barHandleL]} /> : null}
       {roomy && bar.width > 34 ? (
@@ -200,7 +218,7 @@ const Bar = memo(function Bar({ bar, label, selected }: { bar: BarBox; label: st
         </View>
       ) : null}
       {selected ? <View style={[styles.barHandle, styles.barHandleR]} /> : null}
-    </View>
+    </Animated.View>
   );
 });
 
@@ -230,7 +248,7 @@ function Tile(props: { doc: VideoDocument; blockId: string; index: number; held:
   const { doc, blockId, index, held, target, dragX, rowX } = props;
   const block = doc.blocks.find((b) => b.id === blockId);
   const cell = block?.cells[0] ?? null;
-  const asset = cell ? assetById(doc, cell.assetId) : null;
+  const asset = cell ? (doc.assets.find((a) => a.id === cell.assetId) ?? null) : null;
   const { frames, frameIntervalMs } = useAssetFrames(asset);
   const uri = asset?.kind === 'image' ? asset.localUri : cell ? (frames[Math.floor(cell.inMs / Math.max(1, frameIntervalMs))] ?? frames[0] ?? null) : null;
   const mine = index === held;
@@ -273,6 +291,8 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
     latest.current = { doc, model, width, lanes, onReorder, onAddClip, onSound };
   });
   const busy = useRef<Busy>('idle');
+  /** The bar being moved or resized. */
+  const drag = useRef<{ id: string; kind: OverlayDrag; base: { startMs: number; endMs: number }; targets: number[] } | null>(null);
   const lastScrubAt = useRef(0);
   const lastBlock = useRef<string | null>(null);
 
@@ -289,6 +309,20 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
   const decaying = useSharedValue(false);
   const swallowTap = useSharedValue(false);
   const startOffset = useSharedValue(0);
+  /** How far the finger had already moved when the drag was recognised, so nothing jumps to catch up with it. */
+  const startTx = useSharedValue(0);
+  const lastTx = useSharedValue(0);
+  // The bar in hand: its edges now and when it was picked up (content x), and the x its edges snap to.
+  const ovOn = useSharedValue(0);
+  const ovX0 = useSharedValue(0);
+  const ovX1 = useSharedValue(0);
+  const ovBase0 = useSharedValue(0);
+  const ovBase1 = useSharedValue(0);
+  const ovOffset0 = useSharedValue(0);
+  const ovSnap = useSharedValue(-1);
+  const snapPx = useSharedValue<number[]>([]);
+  const minBarPx = useSharedValue(0);
+  const liveBar = useMemo<LiveBar>(() => ({ on: ovOn, x0: ovX0, x1: ovX1 }), [ovOn, ovX0, ovX1]);
   const holdTimer = useSharedValue(0);
   const sel = useSharedValue(NO_BOX);
   const dragX = useSharedValue(0);
@@ -317,7 +351,10 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
     count.set(model.clips.length);
     centre.set(width / 2);
     sel.set(box);
-  }, [originPx, model, width, box, lo, hi, origin, totalPx, count, centre, sel]);
+    minBarPx.set(MIN_OVERLAY_MS / msPerPx);
+    // The document now holds what the finger left: the bar is drawn from it again.
+    if (!drag.current) ovOn.set(0);
+  }, [originPx, model, width, box, msPerPx, lo, hi, origin, totalPx, count, centre, sel, minBarPx, ovOn]);
 
   // The strip follows the playhead whenever no finger owns it.
   useEffect(() => {
@@ -386,7 +423,10 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
     trim.current = { blockId: s.blockId, cellIndex: s.cellIndex, edge: isIn ? 'in' : 'out', scale0: scaleNow(), dur0: range.endMs - range.startMs, removed: 0, atLimit: false };
     soft();
   });
-  const jsTrimUpdate = useEvent((dx: number) => {
+  // The finger reports far more often than the screen draws: only the newest position is worked out, once a frame.
+  const trimDx = useRef(0);
+  const trimFrame = useRef<number | null>(null);
+  const applyTrim = useEvent((dx: number) => {
     const t = trim.current;
     const store = useStudioStore.getState();
     const base = store.gestureBase;
@@ -409,8 +449,21 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
     if (t.edge === 'in') useTimelineScale.getState().setScale(originAfterCut(t.scale0, removed));
     store.setPlayhead(t.edge === 'in' ? range.startMs : Math.max(range.startMs, range.endMs - 1));
   });
+  const jsTrimUpdate = useEvent((dx: number) => {
+    trimDx.current = dx;
+    if (trimFrame.current !== null) return;
+    trimFrame.current = requestAnimationFrame(() => {
+      trimFrame.current = null;
+      applyTrim(trimDx.current);
+    });
+  });
   const jsTrimEnd = useEvent(() => {
     if (!trim.current) return;
+    if (trimFrame.current !== null) {
+      cancelAnimationFrame(trimFrame.current);
+      trimFrame.current = null;
+      applyTrim(trimDx.current);
+    }
     trim.current = null;
     useStudioStore.getState().gestureEnd();
     busy.current = 'idle';
@@ -419,7 +472,94 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
 
   // ---- Overlay bar ------------------------------------------------------
 
-  const drag = useRef<{ id: string; kind: OverlayDrag; base: { startMs: number; endMs: number }; targets: number[]; snapped: number | null } | null>(null);
+  /** The bar's edges for a finger that has moved `tx`, on the UI thread: kept inside the video, never shorter than the shortest text, pulled onto a cut, the playhead or another bar's edge when close. */
+  const ovApply = useCallback(
+    (tx: number) => {
+      'worklet';
+      const m = mode.get();
+      const d = tx - startTx.get() + (offset.get() - ovOffset0.get());
+      const b0 = ovBase0.get();
+      const b1 = ovBase1.get();
+      const len = b1 - b0;
+      const tot = totalPx.get();
+      const targets = snapPx.get();
+      let x0 = b0;
+      let x1 = b1;
+      let hit = -1;
+      let best = SNAP_PX;
+      if (m === OV_MOVE) {
+        const max = Math.max(0, tot - len);
+        let at = Math.max(0, Math.min(max, b0 + d));
+        const raw = at;
+        for (let i = 0; i < targets.length; i++) {
+          const t = targets[i];
+          if (Math.abs(t - raw) <= best && t <= max) {
+            best = Math.abs(t - raw);
+            at = t;
+            hit = t;
+          }
+        }
+        for (let i = 0; i < targets.length; i++) {
+          const t = targets[i];
+          if (Math.abs(t - (raw + len)) < best && t - len >= 0) {
+            best = Math.abs(t - (raw + len));
+            at = t - len;
+            hit = t;
+          }
+        }
+        x0 = at;
+        x1 = at + len;
+      } else if (m === OV_START) {
+        const max = Math.max(0, b1 - minBarPx.get());
+        let at = Math.max(0, Math.min(max, b0 + d));
+        const raw = at;
+        for (let i = 0; i < targets.length; i++) {
+          const t = targets[i];
+          if (Math.abs(t - raw) <= best && t <= max) {
+            best = Math.abs(t - raw);
+            at = t;
+            hit = t;
+          }
+        }
+        x0 = at;
+      } else if (m === OV_END) {
+        const min = Math.min(tot, b0 + minBarPx.get());
+        let at = Math.max(min, Math.min(tot, b1 + d));
+        const raw = at;
+        for (let i = 0; i < targets.length; i++) {
+          const t = targets[i];
+          if (Math.abs(t - raw) <= best && t >= min) {
+            best = Math.abs(t - raw);
+            at = t;
+            hit = t;
+          }
+        }
+        x1 = at;
+      } else return;
+      ovX0.set(x0);
+      ovX1.set(x1);
+      if (hit !== ovSnap.get()) {
+        ovSnap.set(hit);
+        if (hit >= 0) runOnJS(tick)();
+      }
+    },
+    [mode, startTx, offset, ovOffset0, ovBase0, ovBase1, totalPx, snapPx, minBarPx, ovX0, ovX1, ovSnap],
+  );
+
+  // Held near either edge of the screen, the strip rolls under the bar so it can go anywhere in the video.
+  const ovFrame = useFrameCallback((info) => {
+    const m = mode.get();
+    if (m !== OV_MOVE && m !== OV_START && m !== OV_END) return;
+    const dt = Math.min(48, info.timeSincePreviousFrame ?? 16);
+    const x = dragX.get();
+    const w = centre.get() * 2;
+    const step = x < EDGE_PX ? -EDGE_SPEED * dt : x > w - EDGE_PX ? EDGE_SPEED * dt : 0;
+    if (step === 0) return;
+    const next = Math.max(lo.get(), Math.min(hi.get(), offset.get() + step));
+    if (next === offset.get()) return;
+    offset.set(next);
+    ovApply(lastTx.get());
+  }, false);
 
   const jsOverlayStart = useEvent((which: number) => {
     const store = useStudioStore.getState();
@@ -428,39 +568,59 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
     const o = store.document.overlays.find((x) => x.id === s.overlayId);
     if (!o) return;
     store.setPlaying(false);
-    store.gestureBegin();
     busy.current = 'overlay';
-    drag.current = {
-      id: o.id,
-      kind: which === OV_START ? 'start' : which === OV_END ? 'end' : 'move',
-      base: { startMs: o.startMs, endMs: o.endMs },
-      targets: overlaySnapTargets(store.document, o.id, store.playheadMs),
-      snapped: null,
-    };
+    const targets = overlaySnapTargets(store.document, o.id, store.playheadMs);
+    drag.current = { id: o.id, kind: which === OV_START ? 'start' : which === OV_END ? 'end' : 'move', base: { startMs: o.startMs, endMs: o.endMs }, targets };
+    const { msPerPx: scale } = scaleNow();
+    snapPx.set(targets.map((t) => t / scale));
+    ovFrame.setActive(true);
     soft();
   });
-  const jsOverlayUpdate = useEvent((dx: number) => {
+  /** The finger lifted: the bar's place is written once, as one undo step, and the playhead goes where the strip was left. */
+  const jsOverlayEnd = useEvent((x0: number, x1: number, offsetPx: number) => {
     const d = drag.current;
-    if (!d) return;
-    const { msPerPx: scale } = scaleNow();
-    const next = dragOverlayWindow(d.base, d.kind, Math.round(dx * scale), latest.current.model.totalMs, d.targets, SNAP_PX * scale);
-    if (next.snapped !== d.snapped) {
-      if (next.snapped !== null) tick();
-      d.snapped = next.snapped;
+    ovFrame.setActive(false);
+    if (!d) {
+      ovOn.set(0);
+      return;
     }
-    useStudioStore.getState().gestureUpdate(onVideo((doc0) => updateOverlay(doc0, d.id, { startMs: next.startMs, endMs: next.endMs })));
-  });
-  const jsOverlayEnd = useEvent(() => {
-    if (!drag.current) return;
     drag.current = null;
-    useStudioStore.getState().gestureEnd();
     busy.current = 'idle';
+    const scale = scaleNow();
+    const total = latest.current.model.totalMs;
+    const length = d.base.endMs - d.base.startMs;
+    // A pixel is several milliseconds: an edge left on a snap line lands on that line's exact time.
+    const settle = (px: number): { ms: number; exact: boolean } => {
+      const ms = px * scale.msPerPx;
+      const near = d.targets.find((t) => Math.abs(t - ms) <= scale.msPerPx * 0.75);
+      return near === undefined ? { ms: Math.round(ms), exact: false } : { ms: near, exact: true };
+    };
+    let startMs = d.base.startMs;
+    let endMs = d.base.endMs;
+    if (d.kind === 'move') {
+      const a = settle(x0);
+      const b = settle(x1);
+      startMs = !a.exact && b.exact ? b.ms - length : a.ms;
+      startMs = Math.max(0, Math.min(Math.max(0, total - length), startMs));
+      endMs = startMs + length;
+    } else if (d.kind === 'start') {
+      startMs = Math.max(0, Math.min(d.base.endMs - MIN_OVERLAY_MS, settle(x0).ms));
+    } else {
+      endMs = Math.min(total, Math.max(d.base.startMs + MIN_OVERLAY_MS, settle(x1).ms));
+    }
+    const store = useStudioStore.getState();
+    const changed = startMs !== d.base.startMs || endMs !== d.base.endMs;
+    if (changed) store.commit(onVideo((doc0) => updateOverlay(doc0, d.id, { startMs, endMs })));
+    else ovOn.set(0);
+    // The strip may have rolled: the playhead is whatever sits under the centre line now.
+    useStudioStore.getState().setPlayhead(msForOffset(offsetPx, scale, total));
   });
 
   // The strip went away under a finger: the open trim or bar drag is closed, not left to swallow undo and autosave.
   useEffect(
     () => () => {
-      if (trim.current || drag.current) useStudioStore.getState().gestureEnd();
+      if (trim.current) useStudioStore.getState().gestureEnd();
+      if (trimFrame.current !== null) cancelAnimationFrame(trimFrame.current);
     },
     [],
   );
@@ -555,6 +715,18 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
 
   // ---- Tap --------------------------------------------------------------
 
+  /** What was tapped stays under the playhead: already inside it, nothing moves; outside, the strip glides to its nearer end. */
+  const park = (startMs: number, endMs: number) => {
+    const store = useStudioStore.getState();
+    const at = store.playheadMs;
+    if (at >= startMs && at < endMs) return;
+    const last = Math.max(startMs, endMs - 1);
+    busy.current = 'park';
+    store.setPlayhead(Math.abs(at - startMs) <= Math.abs(at - last) ? startMs : last);
+    busy.current = 'idle';
+    settleOnPlayhead(true);
+  };
+
   const jsTap = useEvent((cx: number, y: number) => {
     const { model: m, lanes: l, onAddClip: add, onSound: openSound } = latest.current;
     const store = useStudioStore.getState();
@@ -563,14 +735,18 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
       const s = store.selection;
       const same = s?.kind === 'block' && s.blockId === hit.blockId && s.cellIndex === hit.cellIndex;
       store.select(same ? null : { kind: 'block', blockId: hit.blockId, cellIndex: hit.cellIndex });
+      const clip = m.clips.find((c) => c.blockId === hit.blockId);
+      if (!same && clip) {
+        store.setPlaying(false);
+        park(clip.startMs, clip.endMs);
+      }
       soft();
     } else if (hit.kind === 'overlay') {
       const o = store.document?.format === 'video' ? store.document.overlays.find((x) => x.id === hit.overlayId) : undefined;
       if (!o) return;
       store.setPlaying(false);
       store.select({ kind: 'overlay', overlayId: o.id });
-      // Bring it on stage when the playhead is not already inside it.
-      if (store.playheadMs < o.startMs || store.playheadMs >= o.endMs) store.setPlayhead(o.startMs);
+      park(o.startMs, o.endMs);
       soft();
     } else if (hit.kind === 'add') {
       soft();
@@ -605,7 +781,7 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
           const grab = grabAt(cx, s.x0, s.x1, HANDLE_REACH_OUT, HANDLE_REACH_IN);
           if (grab === 'start') next = TRIM_IN;
           else if (grab === 'end') next = TRIM_OUT;
-        } else if (s.kind === 'overlay' && e.y >= s.y0 - LANE_SLOP && e.y <= s.y1 + LANE_SLOP) {
+        } else if (s.kind === 'overlay' && e.y >= s.y0 - BAR_SLOP && e.y <= s.y1 + BAR_SLOP) {
           // A short bar is all body inside, so it can still be moved; its ends are grabbed from outside.
         const grab = grabAt(cx, s.x0, s.x1, BAR_REACH_OUT, s.x1 - s.x0 < 36 ? 0 : BAR_REACH_IN);
           if (grab === 'start') next = OV_START;
@@ -633,30 +809,47 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
           );
         }
       })
-      .onStart(() => {
+      .onStart((e) => {
         cancelAnimation(holdTimer);
         if (mode.get() !== PENDING) return;
         const next = pending.get();
         mode.set(next);
         startOffset.set(offset.get());
+        startTx.set(e.translationX);
+        lastTx.set(e.translationX);
         if (next === SCRUB) runOnJS(jsScrubStart)();
         else if (next === TRIM_IN || next === TRIM_OUT) runOnJS(jsTrimStart)(next === TRIM_IN);
-        else runOnJS(jsOverlayStart)(next);
+        else {
+          const s = sel.get();
+          ovBase0.set(s.x0);
+          ovBase1.set(s.x1);
+          ovX0.set(s.x0);
+          ovX1.set(s.x1);
+          ovOffset0.set(offset.get());
+          ovSnap.set(-1);
+          snapPx.set([]);
+          ovOn.set(1);
+          runOnJS(jsOverlayStart)(next);
+        }
       })
       .onUpdate((e) => {
         const m = mode.get();
-        if (m === SCRUB) offset.set(Math.max(lo.get(), Math.min(hi.get(), startOffset.get() - e.translationX)));
-        else if (m === TRIM_IN || m === TRIM_OUT) runOnJS(jsTrimUpdate)(e.translationX);
-        else if (m === OV_MOVE || m === OV_START || m === OV_END) runOnJS(jsOverlayUpdate)(e.translationX);
-        else if (m === REORDER) dragX.set(e.x);
+        const tx = e.translationX - startTx.get();
+        if (m === SCRUB) offset.set(Math.max(lo.get(), Math.min(hi.get(), startOffset.get() - tx)));
+        else if (m === TRIM_IN || m === TRIM_OUT) runOnJS(jsTrimUpdate)(tx);
+        else if (m === OV_MOVE || m === OV_START || m === OV_END) {
+          dragX.set(e.x);
+          lastTx.set(e.translationX);
+          ovApply(e.translationX);
+        } else if (m === REORDER) dragX.set(e.x);
       })
       .onEnd((e, success) => {
         if (mode.get() !== SCRUB) return;
         mode.set(IDLE);
-        if (success && Math.abs(e.velocityX) > 120 && hi.get() > lo.get()) {
+        if (success && Math.abs(e.velocityX) > 60 && hi.get() > lo.get()) {
           decaying.set(true);
           offset.set(
-            withDecay({ velocity: -e.velocityX, clamp: [lo.get(), hi.get()], deceleration: 0.994 }, (finished) => {
+            withDecay({ velocity: -e.velocityX, clamp: [lo.get(), hi.get()], deceleration: 0.998 }, (finished) => {
               if (!finished) return;
               decaying.set(false);
               runOnJS(jsScrubEnd)(offset.get());
@@ -671,7 +864,7 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
         const m = mode.get();
         mode.set(IDLE);
         if (m === TRIM_IN || m === TRIM_OUT) runOnJS(jsTrimEnd)();
-        else if (m === OV_MOVE || m === OV_START || m === OV_END) runOnJS(jsOverlayEnd)();
+        else if (m === OV_MOVE || m === OV_START || m === OV_END) runOnJS(jsOverlayEnd)(ovX0.get(), ovX1.get(), offset.get());
         else if (m === REORDER) runOnJS(jsReorderEnd)(target.get());
         else if (m === SCRUB) runOnJS(jsScrubEnd)(offset.get());
       });
@@ -700,7 +893,8 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
     return Gesture.Race(pinch, pan, tap);
   }, [
     offset, lo, hi, origin, centre, totalPx, mode, pending, decaying, swallowTap, startOffset, holdTimer, sel, dragX, target,
-    jsScrubStart, jsScrubEnd, jsTrimStart, jsTrimUpdate, jsTrimEnd, jsOverlayStart, jsOverlayUpdate, jsOverlayEnd,
+    startTx, lastTx, ovOn, ovX0, ovX1, ovBase0, ovBase1, ovOffset0, ovSnap, snapPx, ovApply,
+    jsScrubStart, jsScrubEnd, jsTrimStart, jsTrimUpdate, jsTrimEnd, jsOverlayStart, jsOverlayEnd,
     jsReorderStart, jsReorderEnd, jsPinchStart, jsPinchUpdate, jsPinchEnd, jsTap,
   ]);
 
@@ -735,13 +929,14 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
             <View style={{ width: contentW, height: TIMELINE_H, transform: [{ translateX: originPx }] }}>
               <Ruler totalMs={model.totalMs} msPerPx={msPerPx} />
               {model.bars.map((bar) => (
-                <Bar key={bar.overlayId} bar={bar} label={labels.get(bar.overlayId) ?? ''} selected={bar.overlayId === selectedOverlayId} />
+                <Bar key={bar.overlayId} bar={bar} label={labels.get(bar.overlayId) ?? ''} selected={bar.overlayId === selectedOverlayId} live={bar.overlayId === selectedOverlayId ? liveBar : null} />
               ))}
               <View style={[styles.clips, { width: contentW }, reorder ? styles.hidden : null]} pointerEvents="none">
                 {model.clips.map((c) => {
                   const block = doc.blocks[c.index];
-                  const gone = !!block && block.cells.some((cell) => missingSet.has(cell.assetId));
-                  return <Clip key={c.blockId} doc={doc} box={c} msPerPx={msPerPx} missing={gone} />;
+                  if (!block) return null;
+                  const gone = block.cells.some((cell) => missingSet.has(cell.assetId));
+                  return <Clip key={c.blockId} block={block} assets={doc.assets} box={c} msPerPx={msPerPx} missing={gone} />;
                 })}
                 {onAddClip ? (
                   <View style={[styles.add, { left: model.addX }]} accessibilityRole="button" accessibilityLabel={addLabel}>

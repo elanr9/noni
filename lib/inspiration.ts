@@ -38,6 +38,43 @@ export function topPosts(posts: V2Post[], count = 3, now = today()): TopPost[] {
   return [...week, ...rest];
 }
 
+export type Winner = {
+  post: V2Post;
+  /** The platform it did best on, and its views and link there. */
+  platform: 'tiktok' | 'instagram';
+  views: number;
+  url: string;
+};
+
+/** Where a post did best: the platform with the most views that has a link to it. Null when the post has no link. */
+export function bestPlatform(p: Pick<V2Post, 'tiktok' | 'instagram' | 'postUrl' | 'postUrls'>): Omit<Winner, 'post'> | null {
+  const guess = p.postUrl && /instagram\.com/i.test(p.postUrl) ? 'instagram' : 'tiktok';
+  const link = { tiktok: p.postUrls?.tiktok ?? (guess === 'tiktok' ? p.postUrl : null), instagram: p.postUrls?.instagram ?? (guess === 'instagram' ? p.postUrl : null) };
+  const sides = (['tiktok', 'instagram'] as const)
+    .filter((k) => !!link[k])
+    .map((platform) => ({ platform, views: p[platform].views, url: link[platform] as string }))
+    .sort((a, b) => b.views - a.views);
+  return sides[0] ?? null;
+}
+
+/**
+ * The campaign's top performing videos, from the views tracked on each platform. A video that went out on TikTok and
+ * Instagram is one winner, never two: it counts where it did best, and its link is the one to that platform.
+ */
+export function winningPosts(posts: V2Post[], count = 6, now = today()): Winner[] {
+  const seen = new Set<string>();
+  const out: Winner[] = [];
+  for (const post of posts) {
+    if (post.state !== 'Posted' || !post.assignmentId || post.date > now) continue;
+    const best = bestPlatform(post);
+    if (!best || best.views <= 0) continue;
+    out.push({ post, ...best });
+  }
+  out.sort((a, b) => b.views - a.views);
+  // The same link twice is the same video.
+  return out.filter((w) => !seen.has(w.url) && !seen.has(w.post.id) && !!seen.add(w.url) && !!seen.add(w.post.id)).slice(0, count);
+}
+
 export type BriefPick = {
   brief: Brief;
   /** Views on every live post made from it. */
@@ -67,7 +104,7 @@ export function briefPicks(briefs: Brief[], posts: V2Post[], meId: string, count
 
 /** One poster under Trending: someone's live post, or a brief nobody here has a live post for yet. */
 export type TrendItem =
-  | { kind: 'post'; key: string; post: V2Post; views: number; /** The brief it was made from, when the campaign still has it. */ brief: Brief | null }
+  | { kind: 'post'; key: string; post: V2Post; views: number; /** The brief it was made from, when the campaign still has it. */ brief: Brief | null; /** Where it did best, and its own link there: a tap opens the video itself. */ platform?: Winner['platform']; url?: string }
   | { kind: 'brief'; key: string; brief: Brief; views: number };
 
 /**
@@ -102,4 +139,16 @@ export function briefHook(b: Pick<Brief, 'title' | 'g' | 'clips'>): string {
 export function briefHow(b: Pick<Brief, 'type' | 'kind'>): string {
   if (b.type === 'Slideshow') return 'Slideshow';
   return b.kind === 'Guided' ? 'Guided' : 'Outline';
+}
+
+/**
+ * Home's Winning formats: the campaign's top performing videos (each once, where it did best; see winningPosts), the
+ * ones the manager picked first. Only videos with a link of their own: a brief nobody has a live post for is not here.
+ */
+export function winningFormats(winners: Winner[], briefs: Brief[], picked: readonly string[] | null = null, count = 6): TrendItem[] {
+  const byId = new Map(briefs.map((b) => [b.id, b]));
+  const first = (picked ?? []).map((id) => winners.find((w) => !!id && w.post.assignmentId === id)).filter((w): w is Winner => !!w);
+  const order = [...new Set([...first, ...winners])].slice(0, count);
+  const out: TrendItem[] = order.map((w) => ({ kind: 'post', key: `p:${w.post.id}`, post: w.post, views: w.views, brief: (w.post.libraryBriefId && byId.get(w.post.libraryBriefId)) || null, platform: w.platform, url: w.url }));
+  return out.slice(0, count);
 }

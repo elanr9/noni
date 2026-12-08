@@ -72,16 +72,39 @@ export type TextOverlay = OverlayBox & {
 };
 
 /** A picture popped over the video: a screenshot, a photo, a brand asset. */
+/** The part of a picture pop-up that shows: a window on the file, each number a fraction (0..1) of its width or height. */
+export type OverlayCrop = { x: number; y: number; width: number; height: number };
+
+/** A crop worth keeping: inside the picture, not the whole of it, and not a sliver. */
+export function parseOverlayCrop(raw: unknown): OverlayCrop | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const r = raw as Record<string, unknown>;
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const x = n(r.x);
+  const y = n(r.y);
+  const width = n(r.width);
+  const height = n(r.height);
+  if (x === null || y === null || width === null || height === null) return null;
+  const cx = Math.min(Math.max(x, 0), 0.98);
+  const cy = Math.min(Math.max(y, 0), 0.98);
+  const cw = Math.min(Math.max(width, 0.02), 1 - cx);
+  const ch = Math.min(Math.max(height, 0.02), 1 - cy);
+  if (cw > 0.995 && ch > 0.995) return null;
+  return { x: cx, y: cy, width: cw, height: ch };
+}
+
 export type ImageOverlay = {
   kind: 'image';
   id: string;
   assetId: string;
   x: number;
   y: number;
+  /** Width of what shows (the crop, when there is one) as a fraction of the frame. */
   width: number;
   startMs: number;
   endMs: number;
   enter?: OverlayEnter;
+  crop?: OverlayCrop;
 };
 
 export type Overlay = TextOverlay | ImageOverlay;
@@ -800,6 +823,7 @@ function parseOverlay(raw: unknown, assets: Map<string, MediaAsset>): Overlay | 
     const id = str(raw.id);
     const assetId = str(raw.assetId);
     if (!id || !assetId || !assets.has(assetId)) return null;
+    const crop = parseOverlayCrop(raw.crop);
     return {
       kind: 'image',
       id,
@@ -810,6 +834,7 @@ function parseOverlay(raw: unknown, assets: Map<string, MediaAsset>): Overlay | 
       startMs,
       endMs,
       ...(enter ? { enter } : {}),
+      ...(crop ? { crop } : {}),
     };
   }
   const box = parseBox(raw);

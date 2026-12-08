@@ -34,6 +34,9 @@ const RANGES: readonly { key: Range; label: string }[] = [
 /** Under a dollar waits for the Sunday payout. */
 const MIN_CASH_OUT = 100;
 const POSTS_H = 112;
+/** View all: two rows of three a page, so the sheet never scrolls. */
+const ALL_H = 150;
+const ALL_PAGE = 6;
 
 export interface EarningsScreenProps {
   /** Every post of this creator; the pane scopes to live ones. */
@@ -131,6 +134,8 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
   const [asking, setAsking] = useState(false);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<number | null>(null);
+  const [all, setAll] = useState(false);
+  const [page, setPage] = useState(0);
 
   const mine = useMemo(() => scopedPosts(posts), [posts]);
   // Nothing live yet: the views run on sample numbers, labeled, so the tab shows what it does.
@@ -151,16 +156,19 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
   const to = selPt?.to ?? period.to;
   const views = viewsBetween(byDay, from, to);
   // Posts ranked by the views they gained in the span, whenever they went live.
-  const top = useMemo(
+  const ranked = useMemo(
     () =>
       live
         .map((post) => ({ post, views: range === 'all' && !selPt ? post.views : gainedBetween(post, from, to).views }))
         .filter((t) => t.views > 0)
-        .sort((x, y) => y.views - x.views)
-        .slice(0, 3),
+        .sort((x, y) => y.views - x.views),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [live, range, periodKey, sel],
   );
+  const top = ranked.slice(0, 3);
+  const pages = Math.max(1, Math.ceil(ranked.length / ALL_PAGE));
+  const at = Math.min(page, pages - 1);
+  const shown = ranked.slice(at * ALL_PAGE, at * ALL_PAGE + ALL_PAGE);
   // Against the same number of days one period back, so a week in progress is not set against a whole one.
   const now = today();
   const elapsed = Math.max(1, Math.round((Math.min(period.to.getTime(), addDays(now, 1).getTime()) - period.from.getTime()) / 864e5));
@@ -280,7 +288,20 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
             <View style={styles.card}>
               <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, marginBottom: 10, paddingHorizontal: 2 }}>
                 <Text style={styles.title}>Top posts</Text>
-                {selPt ? <Text numberOfLines={1} style={[styles.dates, { flex: 1 }]}>{selPt.name}</Text> : null}
+                <Text numberOfLines={1} style={[styles.dates, { flex: 1 }]}>{selPt ? selPt.name : ''}</Text>
+                {ranked.length > top.length ? (
+                  <Press
+                    accessibilityRole="button"
+                    accessibilityLabel="View all posts"
+                    hitSlop={10}
+                    onPress={() => {
+                      setPage(0);
+                      setAll(true);
+                    }}
+                  >
+                    <Text style={styles.viewAll}>View all</Text>
+                  </Press>
+                ) : null}
               </View>
               <TabPane k={`${sel}:${periodKey}`} duration={200} style={{ flexGrow: 0, flexDirection: 'row', gap: 8, height: POSTS_H }}>
                 {top.length ? (
@@ -312,6 +333,41 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
           </View>
         </View>
       </Sheet>
+      <Sheet open={all} onClose={() => setAll(false)} title="Top posts">
+        <View style={{ gap: 8 }}>
+          {[0, 1].map((r) => (
+            <View key={r} style={{ flexDirection: 'row', gap: 8, height: ALL_H }}>
+              {[0, 1, 2].map((c) => {
+                const i = r * 3 + c;
+                const t = shown[i];
+                return t ? (
+                  <PostTile
+                    key={t.post.id}
+                    t={t}
+                    rank={at * ALL_PAGE + i + 1}
+                    height={ALL_H}
+                    caption={false}
+                    onPress={() => {
+                      if (mock) return;
+                      setAll(false);
+                      onPost(t.post);
+                    }}
+                  />
+                ) : (
+                  <View key={`pad${i}`} style={{ flex: 1 }} />
+                );
+              })}
+            </View>
+          ))}
+          {pages > 1 ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, height: 36 }}>
+              <Step dir="left" on={at > 0} onPress={() => { tap(); setPage(at - 1); }} />
+              <Text style={[styles.dates, { fontVariant: ['tabular-nums'] }]}>{`${at + 1} / ${pages}`}</Text>
+              <Step dir="right" on={at < pages - 1} onPress={() => { tap(); setPage(at + 1); }} />
+            </View>
+          ) : null}
+        </View>
+      </Sheet>
       <Modal visible={sent !== null} animationType="fade" statusBarTranslucent onRequestClose={() => setSent(null)}>
         {sent !== null ? (
           <DoneScreen
@@ -338,6 +394,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.2, color: color.ink },
   views: { fontSize: 34, lineHeight: 38, fontWeight: '800', letterSpacing: -1, color: color.ink, fontVariant: ['tabular-nums'], paddingHorizontal: 2 },
   viewsLabel: { fontSize: 14, lineHeight: 18, fontWeight: '600', color: color.grey4, paddingHorizontal: 2 },
+  viewAll: { fontSize: 13, lineHeight: 18, fontWeight: '700', color: color.blueDeep },
   dates: { fontSize: 13, lineHeight: 18, fontWeight: '700', color: color.grey4 },
   step: { width: 28, height: 28, borderRadius: radius.pill, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' },
   bestLabel: { fontSize: 13, lineHeight: 18, fontWeight: '700', color: color.grey4, paddingHorizontal: 2 },

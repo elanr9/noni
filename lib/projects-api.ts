@@ -42,6 +42,20 @@ export async function loadProject(companyId: string, assignmentId: string): Prom
   };
 }
 
+const changeWatchers = new Set<(assignmentId: string) => void>();
+
+/** Told whenever a post's saved edit is written or removed, as the write starts and again once it has landed. */
+export function onProjectChange(watch: (assignmentId: string) => void): () => void {
+  changeWatchers.add(watch);
+  return () => {
+    changeWatchers.delete(watch);
+  };
+}
+
+function changed(assignmentId: string): void {
+  for (const watch of changeWatchers) watch(assignmentId);
+}
+
 export async function saveProject(params: {
   companyId: string;
   creatorId: string;
@@ -49,6 +63,7 @@ export async function saveProject(params: {
   document: EditDocument;
 }): Promise<string> {
   const { companyId, creatorId, assignmentId, document } = params;
+  changed(assignmentId);
   const { data, error } = await supabase
     .from('creator_projects')
     .upsert(
@@ -64,16 +79,19 @@ export async function saveProject(params: {
     )
     .select('id')
     .single();
+  changed(assignmentId);
   if (error) throw error;
   return data.id;
 }
 
 export async function deleteProject(companyId: string, assignmentId: string): Promise<void> {
+  changed(assignmentId);
   const { error } = await supabase
     .from('creator_projects')
     .delete()
     .eq('company_id', companyId)
     .eq('assignment_id', assignmentId);
+  changed(assignmentId);
   if (error) throw error;
 }
 

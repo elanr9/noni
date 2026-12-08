@@ -64,7 +64,10 @@ const ALL_PERMISSIONS: CompanyPermissions = {
   manage_publish_time: true,
 };
 
-/** Company-wide campaign manager access, from companies.settings.manager_access. */
+/** Company-wide campaign manager access. Every campaign manager sees
+    financials and invites creators (owner 2026-12-07: the company toggles are
+    gone); only view_signups is still read from
+    companies.settings.manager_access. */
 export type ManagerAccess = {
   viewFinancials: boolean;
   viewSignups: boolean;
@@ -72,9 +75,9 @@ export type ManagerAccess = {
 };
 
 export const DEFAULT_MANAGER_ACCESS: ManagerAccess = {
-  viewFinancials: false,
+  viewFinancials: true,
   viewSignups: true,
-  inviteCreators: false,
+  inviteCreators: true,
 };
 
 const FULL_MANAGER_ACCESS: ManagerAccess = {
@@ -95,9 +98,9 @@ export function parseManagerAccess(settings: unknown): ManagerAccess {
       ? (root.manager_access as Record<string, unknown>)
       : {};
   return {
-    viewFinancials: raw.view_financials === true,
+    viewFinancials: true,
     viewSignups: raw.view_signups !== false,
-    inviteCreators: raw.invite_creators === true,
+    inviteCreators: true,
   };
 }
 

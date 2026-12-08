@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
-import type { CameraView } from 'expo-camera';
 import * as Brightness from 'expo-brightness';
 import { Directory, File, Paths } from 'expo-file-system';
 
@@ -19,12 +18,21 @@ export type Recorder = {
   startedAt: number | null;
   /** Takes stopped and still being written or read; each lands through onAsset, in the order filmed. */
   pending: number;
-  start(): void;
+  /** Lengths in ms of takes that are over on screen and not yet handed to onAsset, in the order filmed. */
+  flyingMs: number[];
+  /** `retries`: a take the camera refuses at once is tried again this many times, for a start right after a flip. */
+  start(retries?: number): void;
   stop(): void;
 };
 
+/** What a take needs from a camera: expo-camera's view, or the app's own recording camera behind the same two calls. */
+export type TakeCam = {
+  recordAsync(options?: { codec?: 'avc1'; maxDuration?: number }): Promise<{ uri: string } | undefined>;
+  stopRecording(): void;
+};
+
 type Params = {
-  cameraRef: RefObject<CameraView | null>;
+  cameraRef: RefObject<TakeCam | null>;
   cameraReadyAt: number | null;
   /** True when the creator wants flash on the front camera: max screen brightness. */
   frontFlash: boolean;
@@ -49,6 +57,10 @@ async function keepTake(uri: string): Promise<string> {
   }
 }
 
+/** A take that fails this soon after it began never started; one that ran longer is a real failure. */
+const RETRY_WITHIN_MS = 1_500;
+const RETRY_WAIT_MS = 300;
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -64,6 +76,7 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
   const [queued, setQueued] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [pending, setPending] = useState(0);
+  const [flying, setFlying] = useState<{ id: number; ms: number }[]>([]);
   const phaseRef = useRef<RecorderPhase>('idle');
   const sessionRef = useRef(0);
   const cancelRef = useRef(false);
@@ -101,6 +114,14 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
   const setQueue = useCallback((on: boolean) => {
     queuedRef.current = on;
     if (mountedRef.current) setQueued(on);
+  }, []);
+
+  /** A take is over on screen: its length counts toward the post until the clip itself lands. */
+  const fly = useCallback((id: number, ms: number) => {
+    if (mountedRef.current) setFlying((f) => (f.some((x) => x.id === id) ? f : [...f, { id, ms }]));
+  }, []);
+  const land = useCallback((id: number) => {
+    if (mountedRef.current) setFlying((f) => (f.some((x) => x.id === id) ? f.filter((x) => x.id !== id) : f));
   }, []);
 
   const clearTimers = useCallback(() => {
@@ -154,7 +175,7 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
     }
   }, [clearTimers, restoreBrightness, setPhase, setStop, setQueue]);
 
-  const start = useCallback(() => {
+  const start = useCallback((retries = 0) => {
     const cam = cameraRef.current;
     if (!cam || cameraReadyAt === null) return;
     // The last take's file is still closing: hold this tap until the camera is free.
@@ -185,17 +206,26 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
         return;
       }
       if (!mountedRef.current) return;
-      const begunAt = Date.now();
-      recordStartAtRef.current = begunAt;
-      setStartedAt(begunAt);
-      setPhase('recording');
+      let begunAt = Date.now();
       let uri: string | null = null;
       let failed: unknown = null;
-      nativeRef.current = true;
-      try {
-        uri = (await cam.recordAsync({ codec: 'avc1', maxDuration: MAX_CLIP_MS / 1000 }))?.uri ?? null;
-      } catch (e) {
-        failed = e ?? new Error('Try again.');
+      for (let tries = 0; ; tries++) {
+        begunAt = Date.now();
+        recordStartAtRef.current = begunAt;
+        setStartedAt(begunAt);
+        setPhase('recording');
+        failed = null;
+        nativeRef.current = true;
+        try {
+          uri = (await cam.recordAsync({ codec: 'avc1', maxDuration: MAX_CLIP_MS / 1000 }))?.uri ?? null;
+        } catch (e) {
+          failed = e ?? new Error('Try again.');
+        }
+        // A camera still settling after a flip refuses at once: give it a moment and go again, with nothing shown.
+        const again = () => !!failed && tries < retries && Date.now() - begunAt < RETRY_WITHIN_MS && sessionRef.current === session && !stoppingRef.current && mountedRef.current;
+        if (!again()) break;
+        await sleep(RETRY_WAIT_MS);
+        if (!again()) break;
       }
       // A result for a session that was replaced is only kept when the watchdog gave up on it too early.
       const current = sessionRef.current === session;
@@ -204,6 +234,8 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
       if (!current && !late) return;
       // The camera hit its own limit with no stop tap: the take ends now.
       const tookMs = Math.max(MIN_TAKE_MS, (current && stoppingRef.current ? stopAtRef.current : Date.now()) - begunAt);
+      if (!failed && uri) fly(session, tookMs);
+      else land(session);
       if (current) release();
       if (failed) {
         if (current && mountedRef.current) dialog.alert('Recording failed', failed instanceof Error ? failed.message : 'Try again.');
@@ -219,15 +251,17 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
         .then(async () => {
           const asset = await videoAsset(await keepTake(taken), tookMs);
           onAssetRef.current(asset);
+          land(session);
         })
         .catch(() => {
+          land(session);
           if (mountedRef.current) dialog.alert('Clip not saved', 'Record it again.');
         })
         .finally(() => {
           if (mountedRef.current) setPending((n) => Math.max(0, n - 1));
         });
     })();
-  }, [cameraRef, cameraReadyAt, frontFlash, restoreBrightness, setPhase, setQueue, release]);
+  }, [cameraRef, cameraReadyAt, frontFlash, restoreBrightness, setPhase, setQueue, release, fly, land]);
   useEffect(() => {
     startRef.current = start;
   }, [start]);
@@ -252,6 +286,7 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
     // A stop right after start hands AVFoundation nothing to write.
     const stopIn = Math.max(0, MIN_TAKE_MS - (Date.now() - recordStartAtRef.current));
     if (stopIn > 0) stopAtRef.current += stopIn;
+    fly(session, stopAtRef.current - recordStartAtRef.current);
     stopDelayRef.current = setTimeout(() => {
       stopDelayRef.current = null;
       cameraRef.current?.stopRecording();
@@ -260,12 +295,14 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
       if (sessionRef.current !== session || phaseRef.current !== 'recording') return;
       stalledRef.current = session;
       sessionRef.current += 1;
+      land(session);
       setQueue(false);
       release();
       dialog.alert('Camera stalled', 'Record it again.');
     }, STOP_WATCHDOG_MS + stopIn);
-  }, [cameraRef, release, setStop, setQueue]);
+  }, [cameraRef, release, setStop, setQueue, fly, land]);
 
   const live = queued || phase === 'starting' || (phase === 'recording' && !stopping);
-  return { phase, live, startedAt, pending, start, stop };
+  const flyingMs = useMemo(() => flying.map((x) => x.ms), [flying]);
+  return { phase, live, startedAt, pending, flyingMs, start, stop };
 }

@@ -8,11 +8,11 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
 
 import { useAuth } from '../../../../lib/auth';
-import { appliedEdit, applyEditPlan, autoFeatures, logEditPlanDelta, readAutoEdit, requestEditPlan, timelineTakes, undoEditPlan } from '../../../../lib/auto-edit';
+import { appliedEdit, applyEditPlan, autoFeatures, logEditPlanDelta, readAutoEdit, rememberWords, requestEditPlan, runAutoEdit as hearTakes, timelineTakes, undoEditPlan, unheardTakes, type Word } from '../../../../lib/auto-edit';
 import { renameCreatorPost } from '../../../../lib/creator-posts-api';
 import { listLibraryFeatures } from '../../../../lib/library-api';
 import { blockRanges } from '../../../../lib/edit-document';
-import { loadProject } from '../../../../lib/projects-api';
+import { forgetDraft, warmDraft } from '../../../../lib/draft-warm';
 import { clearDraft } from '../../../../lib/recording-drafts';
 import { flushProjectSave, onVideo, saveProjectNow, useProjectAutosave, useStudioStore } from '../../../../lib/studio-store';
 import { useStudioUploads } from '../../../../lib/studio-uploads';
@@ -46,7 +46,7 @@ function suggestName(scripts: Record<string, string>): string {
 /** A save or send still running after this long may be put away; it finishes on its own. */
 const SLOW_MS = 30_000;
 
-export function EditorScreen({ assignmentId }: { assignmentId: string }) {
+export function EditorScreen({ assignmentId, fromCamera = false }: { assignmentId: string; /** Opened on top of the camera: Back returns to the clips. */ fromCamera?: boolean }) {
   const router = useRouter();
   const { profile } = useAuth();
   const companyId = profile?.active_company_id ?? null;
@@ -99,7 +99,9 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
           else setAssignment(row);
           return;
         }
-        const [h, project, a] = await Promise.all([loadEditHandoff(assignmentId), loadProject(scope.companyId, assignmentId), getAssignment(scope.companyId, assignmentId)]);
+        // The row and the saved edit are the ones Home read ahead when it has; otherwise they are read now.
+        const warm = warmDraft(scope.companyId, assignmentId);
+        const [h, project, a] = await Promise.all([loadEditHandoff(assignmentId), warm.project, warm.assignment]);
         if (!live) return;
         if (!a) {
           setState('missing');
@@ -127,6 +129,8 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
     })();
     return () => {
       live = false;
+      // The editor may have changed the draft: the next open reads it again.
+      forgetDraft(assignmentId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [assignmentId, companyId, creatorId, load, attempt]);
@@ -226,6 +230,43 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
       setEditing(false);
     }
   }, [scope, assignmentId, uploads]);
+
+  // Captions on: the preview draws them from the words in each take, so takes nobody has listened to yet are sent
+  // to be heard as soon as they are uploaded. Auto edit hears them too; this is the same thing without the edit.
+  const heard = useRef<{ words: Record<string, Word[]>; asked: Set<string>; busy: boolean }>({ words: {}, asked: new Set(), busy: false });
+  const captionsOn = !!doc?.subtitles.enabled;
+  useEffect(() => {
+    const h = heard.current;
+    // Off and on again asks once more for takes that could not be heard.
+    if (!captionsOn) h.asked.clear();
+    if (!doc || !captionsOn) return;
+    const waiting = unheardTakes(doc);
+    // Words that came back while a finger was on the timeline go in now.
+    const ready = waiting.filter((t) => t.id in h.words);
+    if (ready.length > 0) {
+      useStudioStore.getState().amend(onVideo((d) => ready.reduce((acc, t) => rememberWords(acc, t.id, h.words[t.id]), d)));
+      return;
+    }
+    const todo = waiting.filter((t) => !h.asked.has(t.id));
+    if (todo.length === 0 || h.busy) return;
+    h.busy = true;
+    for (const t of todo) h.asked.add(t.id);
+    toast.show('Getting captions');
+    void hearTakes({ assignmentId, takes: todo, features: [], mode: 'words' })
+      .then((reply) => {
+        for (const t of reply.takes) h.words[t.asset_id] = t.words;
+        const store = useStudioStore.getState();
+        if (store.ownerId !== assignmentId) return;
+        store.amend(onVideo((d) => reply.takes.reduce((acc, t) => rememberWords(acc, t.asset_id, t.words), d)));
+      })
+      .catch((e: unknown) => {
+        // The post still gets its captions when it is made; only this preview has none.
+        toast.error(e instanceof Error && e.message ? `Caption preview failed. ${e.message.replace(/Auto edit/g, 'It')}` : 'Caption preview failed');
+      })
+      .finally(() => {
+        h.busy = false;
+      });
+  }, [doc, captionsOn, assignmentId]);
 
   const undoAutoEdit = () => {
     useStudioStore.getState().commit(onVideo(undoEditPlan));
@@ -357,7 +398,8 @@ export function EditorScreen({ assignmentId }: { assignmentId: string }) {
           // Say where the draft went only once it is really there.
           const kept = doc.blocks.length > 0;
           void flushProjectSave(scope).then((ok) => {
-            if (ok && kept) toast.show('Draft saved to Home');
+            // Back to the clips is not leaving the post: nothing to say unless the save failed.
+            if (ok && kept && !fromCamera) toast.show('Draft saved to Home');
             else if (!ok) toast.error('Draft not saved', { label: 'Retry', onPress: () => void flushProjectSave(scope).then((again) => (again ? toast.show('Draft saved to Home') : toast.error('Draft not saved'))) });
           });
           router.back();

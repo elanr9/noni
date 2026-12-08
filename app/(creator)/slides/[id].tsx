@@ -2,25 +2,26 @@
 // there), an outline (the creator's own slides), or `new` for a post from
 // scratch. It submits as a slideshow edit document so the words are baked
 // onto every slide. `post` continues a post already started.
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
-import { slidesForSubmit } from '../../../components/creator/v2/slides/model';
+import { clearSlidesDraft, loadSlidesDraft, saveSlidesDraft, slidesForSubmit } from '../../../components/creator/v2/slides/model';
 import { CreatorSlides } from '../../../components/creator/v2/slides/CreatorSlides';
 import { Button, Icon } from '../../../components/v2';
 import { useAuth } from '../../../lib/auth';
 import { useLibStore } from '../../../lib/brief-library-api';
 import { useCreatorBrief } from '../../../lib/post-variant-api';
-import { ensureCreatorPost, getOpenCreatorPost } from '../../../lib/creator-posts-api';
+import { ensureCreatorPost, findOpenCreatorPost, getOpenCreatorPost, startCreatorPost } from '../../../lib/creator-posts-api';
 import { writePostCaption } from '../../../lib/post-caption';
 import { submitSlideshow } from '../../../lib/submissions';
+import type { Assignment } from '../../../lib/tasks';
 import { creatorById, useV2Data } from '../../../lib/v2-posts';
 import { color, text } from '../../../theme/v2';
 
 export default function SlidesRoute() {
-  const { id, post } = useLocalSearchParams<{ id: string; post?: string }>();
+  const { id, post, fresh } = useLocalSearchParams<{ id: string; post?: string; fresh?: string }>();
   const router = useRouter();
   const { profile } = useAuth();
   const companyId = profile?.active_company_id;
@@ -34,8 +35,33 @@ export default function SlidesRoute() {
     if (companyId) void load(companyId);
   }, [companyId, load]);
 
+  // Use format (fresh=1) is a new slideshow every time. The one in progress keeps its slides under its own post, where
+  // Drafts opens it; a post opened from Drafts reads them from there.
+  const isFresh = fresh === '1' && !post && !!id && id !== 'new';
+  const meId = profile?.id;
+  const [draftKey, setDraftKey] = useState<string | undefined | null>(isFresh || post ? null : undefined);
+  const prepared = useRef(false);
+  const started = useRef<Promise<Assignment> | null>(null);
+  useEffect(() => {
+    if (prepared.current || draftKey !== null || !companyId || !meId || !id) return;
+    prepared.current = true;
+    void (async () => {
+      if (post) {
+        setDraftKey((await loadSlidesDraft(`post:${post}`).catch(() => null)) ? `post:${post}` : undefined);
+        return;
+      }
+      const old = await loadSlidesDraft(id).catch(() => null);
+      if (old?.length) {
+        const open = await findOpenCreatorPost(companyId, meId, id).catch(() => null);
+        if (open && !(await loadSlidesDraft(`post:${open.id}`).catch(() => null))) await saveSlidesDraft(`post:${open.id}`, old);
+        clearSlidesDraft(id);
+      }
+      setDraftKey(undefined);
+    })();
+  }, [draftKey, companyId, meId, id, post]);
+
   const scratch = id === 'new';
-  if ((!brief && !scratch) || !profile || !companyId || !ready) {
+  if ((!brief && !scratch) || !profile || !companyId || !ready || draftKey === null) {
     const missing = loaded && !!profile && !brief;
     return (
       <View style={{ flex: 1, backgroundColor: color.ink, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
@@ -59,11 +85,19 @@ export default function SlidesRoute() {
   // One post per visit: the caption is written for it before the photos upload to it.
   const ensure = async (title: string) => {
     const resumed = post ? await getOpenCreatorPost(companyId, profile.id, post) : null;
-    return resumed ?? (await ensureCreatorPost({ companyId, creatorId: profile.id, title, format: 'photo_carousel', libraryBriefId: brief?.id ?? null }));
+    if (resumed) return resumed;
+    if (!isFresh) return ensureCreatorPost({ companyId, creatorId: profile.id, title, format: 'photo_carousel', libraryBriefId: brief?.id ?? null });
+    // One new post for this visit, however many times it is asked for.
+    started.current ??= startCreatorPost({ companyId, title, format: 'photo_carousel', libraryBriefId: brief?.id ?? null }).catch((e: unknown) => {
+      started.current = null;
+      throw e;
+    });
+    return started.current;
   };
   return (
     <CreatorSlides
       brief={brief ?? null}
+      draftKey={draftKey}
       handle={me?.handle ?? undefined}
       companyId={companyId}
       onClose={() => router.back()}

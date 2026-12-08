@@ -2,7 +2,8 @@
 // session. ?mode=template for the template editor, ?empty=1 for no clips,
 // ?select=clip or ?select=overlay to open with something selected,
 // ?select=edit to open typing on the first text, ?drag=1 to show the drag guides, ?at=ms for
-// the playhead, ?video=1 to make the second clip a real video.
+// the playhead, ?video=1 to make the second clip a real video, ?video=all for four video clips: a cut inside
+// one file, a cut to another file, then a clip that carries straight on.
 import { useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
@@ -30,9 +31,16 @@ function shot(): string {
   return `data:image/svg+xml;utf8,${svg}`;
 }
 
-function seed(empty: boolean, video: boolean, source: string): VideoDocument {
+const SECOND_VIDEO = 'https://test-videos.co.uk/vids/sintel/mp4/h264/360/Sintel_360_10s_1MB.mp4';
+
+function seed(empty: boolean, video: boolean, source: string, all = false): VideoDocument {
   const base = emptyVideoDocument();
   if (empty) return base;
+  if (all) {
+    const clip = (n: number, assetId: string, inMs: number, ms: number): Block => ({ id: `b${n}`, layout: 'single', cells: [{ id: `c${n}`, assetId, inMs, outMs: inMs + ms, speed: 1, muted: false, crop: null }] });
+    const file = (id: string, uri: string): MediaAsset => ({ id, kind: 'video', localUri: uri, storagePath: `seed/${id}.mp4`, durationMs: 10000, width: 640, height: 360 });
+    return { ...base, assets: [file('a0', SAMPLE_VIDEO), file('a1', SECOND_VIDEO)], blocks: [clip(0, 'a0', 500, 2500), clip(1, 'a0', 6000, 2500), clip(2, 'a1', 1000, 2000), clip(3, 'a1', 3000, 2000)], subtitles: { ...base.subtitles, enabled: false } };
+  }
   const looks: [string, string, number][] = [
     ['#C7B299', '#3B2F2A', 3200],
     ['#8FA7B8', '#22313B', 2400],
@@ -74,6 +82,7 @@ export default function Preview() {
   const template = one(params.mode) === 'template';
   const empty = one(params.empty) === '1';
   const video = one(params.video) === '1' || one(params.video) === 'bad';
+  const all = one(params.video) === 'all';
   const select = one(params.select);
   const at = Number(one(params.at) ?? 0);
   const doc = useStudioStore((s) => (s.ownerId === OWNER && s.document?.format === 'video' ? s.document : null));
@@ -82,7 +91,7 @@ export default function Preview() {
 
   useEffect(() => {
     // ?video=bad points the clip at a file that cannot load, to see playback carry on past it.
-    useStudioStore.getState().load(seed(empty, video, one(params.video) === 'bad' ? 'https://example.invalid/nope.mp4' : SAMPLE_VIDEO), OWNER);
+    useStudioStore.getState().load(seed(empty, video, one(params.video) === 'bad' ? 'https://example.invalid/nope.mp4' : SAMPLE_VIDEO, all), OWNER);
     useTimelineScale.getState().reset();
     const store = useStudioStore.getState();
     if (Number.isFinite(at) && at > 0) store.setPlayhead(at);

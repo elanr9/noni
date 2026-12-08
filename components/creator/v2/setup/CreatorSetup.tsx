@@ -3,6 +3,8 @@
 // asks for (signing, the call, accounts, warm up) is its own Home: see campaign/CampaignHome.
 import { useCallback, useEffect, useState } from 'react';
 import { Modal, Text, View } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 
@@ -15,9 +17,9 @@ import { callBooked, creatorReadySeen, markCreatorReadySeen, profileConfirmed, u
 import { reportSetupStep } from '../../../../lib/setup-progress';
 import { starterReady, useStarter } from '../../../../lib/starter';
 import { Celebration } from '../../../admin/v2/newbrief/Celebration';
-import { space, text } from '../../../../theme/v2';
+import { color, radius, shadow } from '../../../../theme/v2';
 import { CompanyMark } from '../../../shared/CompanyMark';
-import { Button, Screen, Sheet } from '../../../v2';
+import { Button, Screen } from '../../../v2';
 import { HomeHeader } from '../HomeHeader';
 import { SetupChecklist, personSteps, starterSteps, type SetupStep, type SetupStepKey } from './SetupChecklist';
 
@@ -50,7 +52,9 @@ export function CreatorSetupChecklist() {
   const { state, refresh } = useSetupState(profile);
   // No profile button while the profile and legal details are still owed.
   const header = useHeader(false, false);
-  const [inviteOpen, setInviteOpen] = useState(false);
+  const insets = useSafeAreaInsets();
+  // The invite, then the welcome, then the list. Null until the phone has said whether the invite was already accepted.
+  const [stage, setStage] = useState<'invite' | 'welcome' | 'list' | null>(null);
   const [failed, setFailed] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const companyId = profile?.active_company_id ?? null;
@@ -70,25 +74,31 @@ export function CreatorSetupChecklist() {
     }, [reload]),
   );
 
-  // Invites are claimed at sign-in, so the welcome shows once on the first landing here.
-  // Someone who applied and signed was not invited: they get no welcome.
+  // Invites are claimed at sign-in, so the invite is the first thing here, once, and nothing else shows with it.
+  // Someone who applied and signed was not invited: they get no invite.
   const creatorId = profile?.id;
-  const wasInvited = state !== null && state.agreement !== 'done';
+  const wasInvited = state === null ? null : state.agreement !== 'done';
   useEffect(() => {
-    if (!creatorId || !wasInvited) return;
+    if (!creatorId || wasInvited === null) return;
+    if (!wasInvited) {
+      setStage((at) => at ?? 'list');
+      return;
+    }
     let cancelled = false;
     void AsyncStorage.getItem(inviteSeenKey(creatorId))
       .then((seen) => {
-        if (!cancelled && seen === null) setInviteOpen(true);
+        if (!cancelled) setStage((at) => at ?? (seen === null ? 'invite' : 'list'));
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!cancelled) setStage((at) => at ?? 'list');
+      });
     return () => {
       cancelled = true;
     };
   }, [creatorId, wasInvited]);
 
   const acceptInvite = () => {
-    setInviteOpen(false);
+    setStage('welcome');
     if (creatorId) void AsyncStorage.setItem(inviteSeenKey(creatorId), 'true').catch(() => undefined);
   };
 
@@ -99,7 +109,33 @@ export function CreatorSetupChecklist() {
   };
 
   const steps = state !== null ? personSteps(state) : null;
-  const company = activeCompany?.name ?? 'Your campaign';
+  const company = activeCompany?.name ?? 'your campaign';
+  const logo = (size: number) => (companyId ? <CompanyMark companyId={companyId} name={company} logoPath={activeCompany?.logoPath} size={size} radius={size / 3.5} /> : undefined);
+
+  // The list could not be read and nothing says whether there is an invite: the list shows, with its retry.
+  if (stage === null && !failed) return <View style={{ flex: 1, backgroundColor: color.card }} />;
+
+  if (stage === 'invite') {
+    return (
+      <Animated.View entering={FadeIn.duration(260)} style={{ flex: 1, backgroundColor: color.card, paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 20) + 8 }}>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28 }}>
+          <View style={[{ borderRadius: 32 }, shadow.card]}>{logo(112)}</View>
+          <Text style={{ marginTop: 32, fontSize: 30, lineHeight: 37, fontWeight: '800', letterSpacing: -0.7, textAlign: 'center', color: color.ink }}>{`You've been invited to join ${company}!`}</Text>
+        </View>
+        <View style={{ flexDirection: 'row', paddingHorizontal: 20 }}>
+          <Button label="Accept invite" onPress={acceptInvite} style={{ borderRadius: radius.pill }} />
+        </View>
+      </Animated.View>
+    );
+  }
+
+  if (stage === 'welcome') {
+    return (
+      <View style={{ flex: 1 }}>
+        <Celebration big mark={logo(72)} title={`Welcome to ${company}!`} sub="" action={{ label: 'Get set up', onPress: () => setStage('list') }} />
+      </View>
+    );
+  }
 
   return (
     <>
@@ -117,12 +153,6 @@ export function CreatorSetupChecklist() {
         />
       </Screen>
 
-      <Sheet open={inviteOpen} onClose={acceptInvite} footer={<Button label="Accept invite" onPress={acceptInvite} />}>
-        <View style={{ alignItems: 'center', paddingTop: 4 }}>
-          {companyId ? <CompanyMark companyId={companyId} name={company} logoPath={activeCompany?.logoPath} size={64} /> : null}
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[text.card, { fontSize: 24, lineHeight: 30, textAlign: 'center', alignSelf: 'stretch', marginTop: space[4] }]}>{`You've been invited to ${company}!`}</Text>
-        </View>
-      </Sheet>
     </>
   );
 }

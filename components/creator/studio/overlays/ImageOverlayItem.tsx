@@ -1,12 +1,13 @@
 // One picture pop-up on the stage: centred at (x, y), `width` of the frame
-// wide, aspect from the asset, rounded corners.
-import { memo, type JSX } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+// wide, aspect from the asset (or from its crop), rounded corners.
+import { memo, useEffect, type JSX } from 'react';
+import { Image, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 import { useVideoPlayer, VideoView } from 'expo-video';
 
 import { updateOverlay, type ImageOverlay, type MediaAsset } from '../../../../lib/edit-document';
+import { useStudioStore } from '../../../../lib/studio-store';
 import { IMAGE_CORNER_RADIUS, IMAGE_SHADOW_ALPHA, IMAGE_SHADOW_BLUR, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH } from './geometry';
 import { applyGesture, dropOverlay, selectOverlay } from './overlay-actions';
 import { useOverlayImage } from './useOverlayImage';
@@ -15,16 +16,52 @@ import { color, editor } from '../../../../theme/v2';
 
 const HIT_SLOP = 14;
 /** A phone screen recording is about this wide for its height. */
-const CLIP_ASPECT = 0.46;
+export const CLIP_ASPECT = 0.46;
 
-/** A feature screen recording: muted, looping, under the same frame as a picture. */
-function OverlayClip({ uri, radius }: { uri: string; radius: number }): JSX.Element {
+/**
+ * A feature screen recording: muted, under the same frame as a picture. On the video (`startMs` given) it keeps the
+ * editor's time: it runs only while the video plays and, paused, sits on the frame the playhead is on, so nothing on
+ * the stage moves while the button says paused. Without `startMs` (the crop screen) it simply loops.
+ */
+export function OverlayClip({ uri, style, startMs }: { uri: string; style?: StyleProp<ViewStyle>; startMs?: number }): JSX.Element {
   const player = useVideoPlayer(uri, (p) => {
     p.loop = true;
     p.muted = true;
-    p.play();
+    if (startMs === undefined || useStudioStore.getState().playing) p.play();
   });
-  return <VideoView player={player} nativeControls={false} contentFit="cover" style={[styles.image, { borderRadius: radius, overflow: 'hidden' }]} pointerEvents="none" />;
+  useEffect(() => {
+    if (startMs === undefined) return;
+    const place = (ms: number) => {
+      const at = Math.max(0, ms - startMs) / 1000;
+      const length = player.duration;
+      try {
+        player.currentTime = length > 0 ? at % length : at;
+      } catch {
+        // Not loaded yet: it starts from its first frame.
+      }
+    };
+    const follow = (playing: boolean, ms: number) => {
+      try {
+        if (playing) {
+          place(ms);
+          player.play();
+        } else {
+          player.pause();
+          place(ms);
+        }
+      } catch {
+        // The player was let go with the overlay.
+      }
+    };
+    const now = useStudioStore.getState();
+    follow(now.playing, now.playheadMs);
+    return useStudioStore.subscribe((state, prev) => {
+      if (state.playing !== prev.playing) follow(state.playing, state.playheadMs);
+      // Paused and scrubbed: the recording shows the frame under the playhead.
+      else if (!state.playing && state.playheadMs !== prev.playheadMs) place(state.playheadMs);
+    });
+  }, [player, startMs]);
+  return <VideoView player={player} nativeControls={false} contentFit="cover" style={[styles.image, style]} pointerEvents="none" />;
 }
 
 export type ImageOverlayItemProps = {
@@ -39,10 +76,16 @@ export const ImageOverlayItem = memo(function ImageOverlayItem(props: ImageOverl
   const { overlay, asset, stageWidth, stageHeight, selected } = props;
   const { uri, aspect: measured } = useOverlayImage(asset);
   const clip = asset?.kind === 'video';
-  const aspect = clip && !(asset?.width && asset?.height) ? CLIP_ASPECT : measured;
+  const whole = clip && !(asset?.width && asset?.height) ? CLIP_ASPECT : measured;
+  const crop = overlay.crop ?? null;
+  // Cropped, the card is the shape of the part that shows and the file is laid out behind it, bigger, so that part fills it.
+  const aspect = crop ? (whole * crop.width) / crop.height : whole;
   const cardWidth = stageWidth * overlay.width;
   const cardHeight = cardWidth / aspect;
   const radius = stageWidth * IMAGE_CORNER_RADIUS;
+  const media = crop
+    ? { position: 'absolute' as const, width: cardWidth / crop.width, height: cardHeight / crop.height, left: (-crop.x * cardWidth) / crop.width, top: (-crop.y * cardHeight) / crop.height }
+    : undefined;
 
   const { gesture, itemStyle } = useStageGesture({
     x: overlay.x,
@@ -55,6 +98,8 @@ export const ImageOverlayItem = memo(function ImageOverlayItem(props: ImageOverl
     onMove: (x, y) => applyGesture((doc) => updateOverlay(doc, overlay.id, { x, y })),
     onScale: (ratio, x, y) =>
       applyGesture((doc) => updateOverlay(doc, overlay.id, { width: overlay.width * ratio, x, y })),
+    selected,
+    id: overlay.id,
     onTap: () => selectOverlay(overlay.id),
     onDrop: () => dropOverlay(overlay.id),
   });
@@ -69,13 +114,15 @@ export const ImageOverlayItem = memo(function ImageOverlayItem(props: ImageOverl
           accessibilityState={{ selected }}
           style={[{ width: cardWidth, height: cardHeight, borderRadius: radius, boxShadow: `0 0 ${stageWidth * IMAGE_SHADOW_BLUR}px rgba(0,0,0,${IMAGE_SHADOW_ALPHA})` }, itemStyle]}
         >
-          {uri && clip ? (
-            <OverlayClip uri={uri} radius={radius} />
-          ) : uri ? (
-            <Image source={{ uri }} resizeMode="cover" style={[styles.image, { borderRadius: radius }]} />
-          ) : (
-            <View style={[styles.image, styles.placeholder, { borderRadius: radius }]} />
-          )}
+          <View style={[styles.image, { borderRadius: radius, overflow: 'hidden' }]}>
+            {uri && clip ? (
+              <OverlayClip uri={uri} style={media} startMs={overlay.startMs} />
+            ) : uri ? (
+              <Image source={{ uri }} resizeMode="cover" style={[styles.image, media]} />
+            ) : (
+              <View style={[styles.image, styles.placeholder]} />
+            )}
+          </View>
           {selected ? <View style={styles.selectedOutline} pointerEvents="none" /> : null}
         </Animated.View>
       </GestureDetector>

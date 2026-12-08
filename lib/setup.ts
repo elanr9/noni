@@ -114,15 +114,16 @@ export function deriveSetupState(
           ? 'in_review'
           : 'todo';
 
-  const profile: SetupStepStatus = !campaign.full || campaign.profileReady ? 'done' : 'todo';
+  // Accounts already sent for review are past the call and both guides.
+  const sent = account?.status === 'pending' || account?.status === 'approved';
+
+  // What the sign-up chat filled in is not a finished profile: the creator goes through it once themselves.
+  const profile: SetupStepStatus = !campaign.full || (campaign.profileReady && (said.profile !== false || sent)) ? 'done' : 'todo';
   const legal: SetupStepStatus = !campaign.full || campaign.legalReady ? 'done' : 'todo';
   // A manager who signed (migration 208) sees it signed; one who has not owes none.
   const agreement: SetupStepStatus | null =
     campaign.agreement === 'signed' ? 'done' : !campaign.full || campaign.agreement === 'none' ? null : 'todo';
   const paperwork = profile === 'done' && legal === 'done' && agreement !== 'todo';
-
-  // Accounts already sent for review are past the call and both guides.
-  const sent = account?.status === 'pending' || account?.status === 'approved';
 
   return {
     full: campaign.full,
@@ -149,7 +150,7 @@ export function deriveSetupState(
 }
 
 /** What the creator has told the app themselves: nothing on the server can check these. */
-export type SetupSaid = { call: boolean; made: boolean; warmed: boolean };
+export type SetupSaid = { call: boolean; made: boolean; warmed: boolean; /** They went through their own profile. Left out, it is taken as done. */ profile?: boolean };
 const NOTHING_SAID: SetupSaid = { call: false, made: false, warmed: false };
 
 const CALL_BOOKED_KEY = 'creator_call_booked';
@@ -159,6 +160,7 @@ const ACCOUNTS_WARMED_KEY = 'creator_accounts_warmed';
 export function setupSaid(answers: Json | null, companyId: string): SetupSaid {
   return {
     call: answersRecord(answers)[CALL_BOOKED_KEY] === true,
+    profile: profileConfirmed(answers),
     made: hasCompanyFlag(answers, ACCOUNTS_MADE_KEY, companyId),
     warmed: hasCompanyFlag(answers, ACCOUNTS_WARMED_KEY, companyId),
   };

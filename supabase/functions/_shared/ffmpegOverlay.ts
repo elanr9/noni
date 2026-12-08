@@ -830,9 +830,13 @@ export function buildOverlayGraph(params: {
       : animated
         ? ['loop=loop=-1:size=1:start=0', `setpts=N/(${OUTPUT_FPS}*TB)`, `trim=duration=${dur}`]
         : [];
+    // The creator's crop comes off the file first, so `width` is the width of what is left.
+    const c = img.crop;
+    const cropped = c ? [`crop=iw*${c.width.toFixed(5)}:ih*${c.height.toFixed(5)}:iw*${c.x.toFixed(5)}:ih*${c.y.toFixed(5)}`] : [];
     // Fit and pad once so picture and shadow share one box.
     const fitted = [
       ...prep,
+      ...cropped,
       `scale=${widthPx}:-2`,
       'setsar=1',
       'format=gbrap',

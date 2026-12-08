@@ -98,6 +98,49 @@ Deno.serve(async (req) => {
     .order('created_at', { ascending: false }).limit(1).maybeSingle();
   if (active) return jsonResponse({ run: active, started: false });
 
+  // A search Noni already paid for, kept when its company was deleted to
+  // start over (migration 237), is played back for the company that comes
+  // back with the same website: the run walks through the stages a search
+  // goes through, a little over a minute in all, then the kept creators land
+  // on it. Nothing is searched and nothing is spent. A first search only.
+  if (!body.search_id) {
+    const { data: keptId } = await admin.rpc('scout_kept_for', { p_company: companyId });
+    if (typeof keptId === 'string' && keptId) {
+      const { data: kept } = await admin.from('scout_kept_runs').select('brief, plan, title, counts').eq('id', keptId).maybeSingle();
+      const { data: run, error } = await admin.from('scout_runs').insert({
+        company_id: companyId,
+        brief: (body.brief ?? '').trim().slice(0, 600) || (kept?.brief ?? ''),
+        plan: {},
+        status: 'planning',
+        jobs: { replay: keptId },
+        created_by: caller.userId,
+        // Held for the whole playback so the cron leaves it alone.
+        lease_until: new Date(Date.now() + 240_000).toISOString(),
+      }).select('*').single();
+      if (error || !run) return jsonResponse({ error: error?.message ?? 'Could not start' }, 500);
+      const c = (kept?.counts ?? {}) as Record<string, number>;
+      const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      EdgeRuntime.waitUntil((async () => {
+        try {
+          const set = (status: string, counts: Record<string, number>, more: Record<string, unknown> = {}) =>
+            admin.from('scout_runs').update({ status, counts, ...more, updated_at: new Date().toISOString() }).eq('id', run.id).neq('status', 'done');
+          await wait(12_000);
+          await set('searching', { pool: c.pool ?? 0, shortlisted: c.pool ?? 0 }, { plan: kept?.plan ?? {}, title: kept?.title ?? null });
+          await wait(18_000);
+          await set('searching', { pool: c.pool ?? 0, accounts: Math.round((c.accounts ?? 0) * 0.6), shortlisted: Math.round((c.shortlisted ?? 0) * 0.4) });
+          await wait(18_000);
+          await set('enriching', { pool: c.pool ?? 0, accounts: c.accounts ?? 0, posts: Math.round((c.posts ?? 0) * 0.5), shortlisted: c.shortlisted ?? 0 });
+          await wait(18_000);
+          await set('vetting', { pool: c.pool ?? 0, accounts: c.accounts ?? 0, posts: c.posts ?? 0, shortlisted: c.shortlisted ?? 0, vetted: Math.round((c.vetted ?? 0) * 0.5), matches: Math.round((c.matches ?? 0) * 0.5) });
+          await wait(14_000);
+        } finally {
+          await admin.rpc('scout_restore_kept', { p_run: run.id });
+        }
+      })());
+      return jsonResponse({ run, started: true });
+    }
+  }
+
   if (!caller.platformAdmin) {
     // The month starts at midnight in New York, not 7pm the day before.
     const [m, y] = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'numeric', year: 'numeric' }).format(new Date()).split('/').map(Number);

@@ -44,6 +44,8 @@ export type AnalyticsPost = {
   tiktok: PlatformStats;
   instagram: PlatformStats;
   postUrl: string | null;
+  /** The post's own link on each platform it went out on. */
+  postUrls?: { tiktok?: string | null; instagram?: string | null };
   /** Cumulative view snapshots per platform row, for range bucketing. */
   series: ViewSnapshot[][];
   /** Day by day, keyed YYYY-MM-DD: a post from last month that takes off today shows up today. */
@@ -527,6 +529,7 @@ export function buildCompanyAnalytics(companyId: string, raw: AnalyticsRows, now
 
     let day = '9999-12-31';
     let postUrl: string | null = null;
+    const postUrls: { tiktok?: string | null; instagram?: string | null } = {};
     const series: ViewSnapshot[][] = [];
     const empty = (): PlatformStats => ({ views: 0, likes: 0, saves: 0, comments: 0, shares: 0 });
     const tiktok = empty();
@@ -538,6 +541,7 @@ export function buildCompanyAnalytics(companyId: string, raw: AnalyticsRows, now
       const rowDay = localDayKey(new Date(row.posted_at ?? ''));
       if (rowDay < day) day = rowDay;
       if (postUrl === null && row.post_url !== null) postUrl = row.post_url;
+      if (row.post_url) postUrls[row.platform === 'instagram' ? 'instagram' : 'tiktok'] ??= row.post_url;
       earned += earnedByPostId.get(row.id) ?? 0;
 
       const snaps = row.post_metrics
@@ -586,6 +590,7 @@ export function buildCompanyAnalytics(companyId: string, raw: AnalyticsRows, now
       tiktok,
       instagram,
       postUrl,
+      postUrls,
       series,
       daily,
     });

@@ -62,6 +62,8 @@ export type VideoEditorPreviewProps = {
   timeline: NativeTimeline | NativeBlockTimeline;
   /** Continuous playback flag. Native pauses itself at the end and fires onEnd. */
   playing: boolean;
+  /** Playback speed while playing; 1 when left out. A build made before this prop plays at 1. */
+  rate?: number;
   style?: StyleProp<ViewStyle>;
   /** ~30 times per second while playing and after every seek. */
   onTime?: (event: PreviewTimeEvent) => void;

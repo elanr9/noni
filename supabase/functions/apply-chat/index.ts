@@ -129,6 +129,13 @@ const UNAVAILABLE = 'Sorry, Noni only works with creators in the United States r
 const UGC_BASICS =
   'No problem! Everyone starts somewhere. UGC stands for user-generated content: any text, photo, video, or review made by everyday people or customers rather than by a brand itself. It feels like a real recommendation from a peer instead of a polished ad. Make sense?';
 
+/** The last question, word for word. */
+const FOUND_VIA = 'Last one. How did you hear about Noni?';
+/** A guest's last line in the app: Google saves the answers and makes the account. */
+const SIGN_IN = 'Now sign in with Google to save your progress.';
+/** The last line for someone signed in, in the app. The app opens on it, so it is only read by an older build. */
+const YOU_ARE_IN = "You're in.";
+
 const experienced = (a: Answers) => a.experience === 'pro' || a.experience === 'some';
 const brandNew = (a: Answers) => a.experience === 'new';
 
@@ -239,6 +246,8 @@ const CREATOR: Slot[] = [
     key: 'found_via',
     kind: 'choice',
     ask: 'Last one. Ask how they found Noni.',
+    // Fixed words: the last question is never left to a model call that can fail.
+    say: FOUND_VIA,
     options: [
       { value: 'tiktok', label: 'TikTok' },
       { value: 'instagram', label: 'Instagram' },
@@ -444,7 +453,7 @@ async function submit(admin: SupabaseClient, s: State): Promise<void> {
     website: s.app.kind === 'company' ? String(a.website ?? '') || null : null,
     message: s.app.kind === 'company'
       ? `Signed up on the website. Next they pick do it yourself or done for you.\n\n${lines.join('\n')}`
-      : `Joined as a creator on the website.\n\n${lines.join('\n')}`,
+      : `Signed up as a creator.\n\n${lines.join('\n')}`,
     source: 'apply',
   });
 }
@@ -508,7 +517,11 @@ function fallbackLine(slot: Slot, s: State): string {
     monthly_budget: "What's your monthly UGC budget?",
     launch: 'When do you want the first videos live?',
     runs_campaigns: 'Who will run the campaigns day to day?',
-    experience: `${hi} Brands on Noni pay creators to make short videos. Have you done UGC before?`,
+    age: `${hi} How old are you? Some campaigns are 18+.`,
+    gender: "What's your gender? Brands sometimes look for a certain creator.",
+    country: 'Which country do you live in?',
+    experience: 'Have you done UGC before?',
+    found_via: FOUND_VIA,
     ugc_basics: UGC_BASICS,
     instagram: "What's your main Instagram?",
     tiktok: "What's your main TikTok?",
@@ -518,9 +531,10 @@ function fallbackLine(slot: Slot, s: State): string {
     starter_videos: 'Any videos you are proud of? Paste links, or skip.',
     niches: 'What content are you interested in?',
     languages: 'What languages do you speak?',
-    done: "That's it. Your application is in and we'll email you soon.",
+    done: s.app.kind === 'creator' ? "That's it. You're in." : "That's it. You're set up.",
   };
-  return lines[slot.key] ?? 'Next question.';
+  // Never a line with no question in it: the slot's own instruction is the last resort.
+  return lines[slot.key] ?? slot.say ?? "That's it. You're in.";
 }
 
 function sse(obj: unknown): Uint8Array {
@@ -638,6 +652,8 @@ Deno.serve(async (req) => {
     guest?: string;
     /** turn: the chat is running inside the Noni app, not on the website. */
     in_app?: boolean;
+    /** The app goes straight in when a signed-in creator finishes: send no closing line. */
+    no_ending?: boolean;
   };
   const kind: Kind | null = body.kind === 'company' || body.kind === 'creator' ? body.kind : null;
 
@@ -925,12 +941,15 @@ Deno.serve(async (req) => {
         // Some lines are fixed words, not the model's: the ending for a country Noni
         // cannot pay in, and a question that carries its own wording. A question they
         // asked back is still answered by the model.
-        const fixed = slot?.kind === 'closed' ? UNAVAILABLE : slot?.say && !askedBack ? slot.say : null;
+        // In the app a creator's chat ends without a model line: a guest signs in, anyone else goes straight in.
+        const ending = body.in_app === true && slot?.kind === 'done' && s.app.kind === 'creator' ? (guestId ? SIGN_IN : YOU_ARE_IN) : null;
+        const fixed = slot?.kind === 'closed' ? UNAVAILABLE : ending ?? (slot?.say && !askedBack ? slot.say : null);
         if (fixed) {
           text = fixed;
-          controller.enqueue(sse({ type: 'delta', text }));
+          // The app opens the moment a signed-in creator finishes, so it asks for no closing line to be written out.
+          if (!(fixed === YOU_ARE_IN && body.no_ending === true)) controller.enqueue(sse({ type: 'delta', text }));
         } else {
-        const client = new Anthropic();
+        const client = new Anthropic({ apiKey: Deno.env.get('ANTHROPIC-TEST-KEY') || Deno.env.get('ANTHROPIC_API_KEY') }); /* TEMP 2026-12-07: test key first while the main key has no credits, as in _shared/wp8.ts */
         const history: Anthropic.MessageParam[] = [];
         for (const m of s.chat.messages.slice(-16)) {
           const role = m.role === 'assistant' ? 'assistant' : 'user';
@@ -1000,7 +1019,7 @@ Deno.serve(async (req) => {
       } catch (e) {
         console.error('apply-chat model', e instanceof Error ? e.message : e);
         if (!text.trim()) {
-          text = !slot ? 'You are all set.' : guestId && slot.kind === 'done' ? 'Now sign in with Google to save your progress.' : fallbackLine(slot, s);
+          text = !slot ? 'You are all set.' : guestId && slot.kind === 'done' ? SIGN_IN : fallbackLine(slot, s);
           controller.enqueue(sse({ type: 'delta', text }));
         }
       }

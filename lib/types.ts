@@ -463,8 +463,10 @@ export type Database = {
           submission_id: string | null
           task_id: string | null
           view_paid_cents: number
+          assignment_post_pay: number | null
+          post_pay_key: string | null
         }
-        ComputedFields: never
+        ComputedFields: "assignment_post_pay" | "post_pay_key"
         Insert: {
           agreement_id?: string | null
           base_paid_cents?: number
@@ -2294,6 +2296,7 @@ export type Database = {
           bank_name: string | null
           billing_simulated: boolean
           budget_next_invoice_at: string | null
+          budget_reminded_at: string | null
           card_brand: string | null
           card_last4: string | null
           company_id: string
@@ -2323,6 +2326,7 @@ export type Database = {
           bank_name?: string | null
           billing_simulated?: boolean
           budget_next_invoice_at?: string | null
+          budget_reminded_at?: string | null
           card_brand?: string | null
           card_last4?: string | null
           company_id: string
@@ -2351,6 +2355,7 @@ export type Database = {
           bank_name?: string | null
           billing_simulated?: boolean
           budget_next_invoice_at?: string | null
+          budget_reminded_at?: string | null
           card_brand?: string | null
           card_last4?: string | null
           company_id?: string
@@ -2842,6 +2847,53 @@ export type Database = {
             columns: ["company_id"]
             isOneToOne: true
             referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      company_unpaid_creators: {
+        Row: {
+          company_id: string
+          created_at: string
+          creator_id: string | null
+          full_name: string | null
+          id: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          created_at?: string
+          creator_id?: string | null
+          full_name?: string | null
+          id?: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          creator_id?: string | null
+          full_name?: string | null
+          id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_unpaid_creators_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "company_unpaid_creators_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "company_unpaid_creators_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
             referencedColumns: ["id"]
           },
         ]
@@ -4137,6 +4189,65 @@ export type Database = {
         }
         Relationships: []
       }
+      leave_requests: {
+        Row: {
+          closed_at: string | null
+          closed_by: string | null
+          company_id: string
+          created_at: string
+          creator_id: string
+          ends_on: string
+          id: string
+          reason: string
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          closed_at?: string | null
+          closed_by?: string | null
+          company_id: string
+          created_at?: string
+          creator_id: string
+          ends_on: string
+          id?: string
+          reason?: string
+          status?: string
+        }
+        Update: {
+          closed_at?: string | null
+          closed_by?: string | null
+          company_id?: string
+          created_at?: string
+          creator_id?: string
+          ends_on?: string
+          id?: string
+          reason?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "leave_requests_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "leave_requests_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "leave_requests_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       library_briefs: {
         Row: {
           audio: Json | null
@@ -4848,6 +4959,7 @@ export type Database = {
           opened_at: string | null
           platforms: string[]
           post_days: number[]
+          post_formats: string[]
           posts_per_day_max: number
           posts_per_day_min: number
           posts_per_week: number
@@ -4860,6 +4972,7 @@ export type Database = {
           terms_by_noni: boolean
           tiktok: string | null
           title: string
+          type_rates: NonNullable<Json>
           updated_at: string
           video_post_cents: number
           view_pay_cap_cents: number
@@ -4887,6 +5000,7 @@ export type Database = {
           opened_at?: string | null
           platforms?: string[]
           post_days?: number[]
+          post_formats?: string[]
           posts_per_day_max?: number
           posts_per_day_min?: number
           posts_per_week?: number
@@ -4899,6 +5013,7 @@ export type Database = {
           terms_by_noni?: boolean
           tiktok?: string | null
           title: string
+          type_rates?: NonNullable<Json>
           updated_at?: string
           video_post_cents?: number
           view_pay_cap_cents?: number
@@ -4923,6 +5038,7 @@ export type Database = {
           opened_at?: string | null
           platforms?: string[]
           post_days?: number[]
+          post_formats?: string[]
           posts_per_day_max?: number
           posts_per_day_min?: number
           posts_per_week?: number
@@ -4935,6 +5051,7 @@ export type Database = {
           terms_by_noni?: boolean
           tiktok?: string | null
           title?: string
+          type_rates?: NonNullable<Json>
           updated_at?: string
           video_post_cents?: number
           view_pay_cap_cents?: number
@@ -5400,7 +5517,22 @@ export type Database = {
           creator_read_at?: string | null
           noni_read_at?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "noni_message_reads_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: true
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "noni_message_reads_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: true
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       noni_messages: {
         Row: {
@@ -5431,7 +5563,36 @@ export type Database = {
           id?: string
           welcome?: boolean
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "noni_messages_author_id_fkey"
+            columns: ["author_id"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "noni_messages_author_id_fkey"
+            columns: ["author_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "noni_messages_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "noni_messages_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       notifications: {
         Row: {
@@ -6538,6 +6699,191 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      scout_kept_creators: {
+        Row: {
+          age: string | null
+          avatar_url: string | null
+          bio: string | null
+          code: string | null
+          company_id: string | null
+          contacted_at: string | null
+          created_at: string | null
+          dm: string | null
+          email: string | null
+          email_body: string | null
+          email_subject: string | null
+          engagement_rate: number | null
+          followers: number | null
+          gender: string | null
+          handle: string | null
+          id: string | null
+          joined_at: string | null
+          kept_at: string | null
+          kind: string | null
+          last_post_at: string | null
+          likely_minor: boolean | null
+          median_views: number | null
+          name: string | null
+          on_camera: boolean | null
+          platform: string | null
+          posts_found: number | null
+          posts_per_week: number | null
+          profile_id: string | null
+          replied_at: string | null
+          run_id: string | null
+          score: number | null
+          source: string | null
+          status: string | null
+          tags: string[] | null
+          updated_at: string | null
+          videos: Json | null
+          why: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          age?: string | null
+          avatar_url?: string | null
+          bio?: string | null
+          code?: string | null
+          company_id?: string | null
+          contacted_at?: string | null
+          created_at?: string | null
+          dm?: string | null
+          email?: string | null
+          email_body?: string | null
+          email_subject?: string | null
+          engagement_rate?: number | null
+          followers?: number | null
+          gender?: string | null
+          handle?: string | null
+          id?: string | null
+          joined_at?: string | null
+          kept_at?: string | null
+          kind?: string | null
+          last_post_at?: string | null
+          likely_minor?: boolean | null
+          median_views?: number | null
+          name?: string | null
+          on_camera?: boolean | null
+          platform?: string | null
+          posts_found?: number | null
+          posts_per_week?: number | null
+          profile_id?: string | null
+          replied_at?: string | null
+          run_id?: string | null
+          score?: number | null
+          source?: string | null
+          status?: string | null
+          tags?: string[] | null
+          updated_at?: string | null
+          videos?: Json | null
+          why?: string | null
+        }
+        Update: {
+          age?: string | null
+          avatar_url?: string | null
+          bio?: string | null
+          code?: string | null
+          company_id?: string | null
+          contacted_at?: string | null
+          created_at?: string | null
+          dm?: string | null
+          email?: string | null
+          email_body?: string | null
+          email_subject?: string | null
+          engagement_rate?: number | null
+          followers?: number | null
+          gender?: string | null
+          handle?: string | null
+          id?: string | null
+          joined_at?: string | null
+          kept_at?: string | null
+          kind?: string | null
+          last_post_at?: string | null
+          likely_minor?: boolean | null
+          median_views?: number | null
+          name?: string | null
+          on_camera?: boolean | null
+          platform?: string | null
+          posts_found?: number | null
+          posts_per_week?: number | null
+          profile_id?: string | null
+          replied_at?: string | null
+          run_id?: string | null
+          score?: number | null
+          source?: string | null
+          status?: string | null
+          tags?: string[] | null
+          updated_at?: string | null
+          videos?: Json | null
+          why?: string | null
+        }
+        Relationships: []
+      }
+      scout_kept_runs: {
+        Row: {
+          auto: boolean | null
+          brief: string | null
+          company_id: string | null
+          counts: Json | null
+          created_at: string | null
+          created_by: string | null
+          error: string | null
+          finished_at: string | null
+          id: string | null
+          jobs: Json | null
+          kept_at: string | null
+          kept_website: string | null
+          lease_until: string | null
+          plan: Json | null
+          search_id: string | null
+          status: string | null
+          title: string | null
+          updated_at: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          auto?: boolean | null
+          brief?: string | null
+          company_id?: string | null
+          counts?: Json | null
+          created_at?: string | null
+          created_by?: string | null
+          error?: string | null
+          finished_at?: string | null
+          id?: string | null
+          jobs?: Json | null
+          kept_at?: string | null
+          kept_website?: string | null
+          lease_until?: string | null
+          plan?: Json | null
+          search_id?: string | null
+          status?: string | null
+          title?: string | null
+          updated_at?: string | null
+        }
+        Update: {
+          auto?: boolean | null
+          brief?: string | null
+          company_id?: string | null
+          counts?: Json | null
+          created_at?: string | null
+          created_by?: string | null
+          error?: string | null
+          finished_at?: string | null
+          id?: string | null
+          jobs?: Json | null
+          kept_at?: string | null
+          kept_website?: string | null
+          lease_until?: string | null
+          plan?: Json | null
+          search_id?: string | null
+          status?: string | null
+          title?: string | null
+          updated_at?: string | null
+        }
+        Relationships: []
       }
       scout_pool: {
         Row: {
@@ -7880,6 +8226,15 @@ export type Database = {
         Args: { p_company: string; p_creator: string }
         Returns: Json
       }
+      assignment_post_pay: {
+        Args: {
+          p_assignment: Omit<
+            Database["public"]["Tables"]["assignments"]["Row"],
+            Database["public"]["Tables"]["assignments"]["ComputedFields"]
+          >
+        }
+        Returns: number
+      }
       assignment_publish_at: {
         Args: { p_assignment_id: string }
         Returns: string
@@ -7929,6 +8284,10 @@ export type Database = {
       can_create: { Args: Record<PropertyKey, never>; Returns: boolean }
       can_create_in: { Args: { p_company_id: string }; Returns: boolean }
       can_email_sign_in: { Args: { p_email: string }; Returns: boolean }
+      cancel_leave_request: {
+        Args: { p_company_id: string }
+        Returns: undefined
+      }
       cents_label: { Args: { p_cents: number }; Returns: string }
       chat_media_chat_id: { Args: { object_name: string }; Returns: string }
       claim_pending_invite: {
@@ -8005,6 +8364,7 @@ export type Database = {
         }[]
       }
       company_attention: { Args: { p_company_id: string }; Returns: Json }
+      company_can_post: { Args: { p_company: string }; Returns: boolean }
       company_creator_timezones: {
         Args: { p_company_id: string }
         Returns: {
@@ -8014,6 +8374,10 @@ export type Database = {
       }
       company_local_date: { Args: { p_company_id: string }; Returns: string }
       company_pay_rates: { Args: { p_company_id: string }; Returns: Json }
+      company_post_funds: {
+        Args: { p_company: string; p_except?: string }
+        Returns: number
+      }
       company_posting_start: { Args: { p_company: string }; Returns: string }
       company_status_summary: {
         Args: Record<PropertyKey, never>
@@ -8262,6 +8626,7 @@ export type Database = {
           opened_at: string | null
           platforms: string[]
           post_days: number[]
+          post_formats: string[]
           posts_per_day_max: number
           posts_per_day_min: number
           posts_per_week: number
@@ -8274,6 +8639,7 @@ export type Database = {
           terms_by_noni: boolean
           tiktok: string | null
           title: string
+          type_rates: NonNullable<Json>
           updated_at: string
           video_post_cents: number
           view_pay_cap_cents: number
@@ -8347,11 +8713,16 @@ export type Database = {
       is_manager_of: { Args: { p_company_id: string }; Returns: boolean }
       is_member_of: { Args: { p_company_id: string }; Returns: boolean }
       is_platform_admin: { Args: Record<PropertyKey, never>; Returns: boolean }
+      is_unpaid_creator: {
+        Args: { p_company: string; p_creator: string }
+        Returns: boolean
+      }
       label_trend: {
         Args: { p_label?: string; p_reason?: string; p_trend_id: string }
         Returns: undefined
       }
       leave_campaign: { Args: { p_company_id: string }; Returns: undefined }
+      leave_requests_sweep: { Args: Record<PropertyKey, never>; Returns: Json }
       library_brief_post_copy: {
         Args: { p_company_id: string; p_library_brief_id: string }
         Returns: {
@@ -8459,6 +8830,7 @@ export type Database = {
           opened_at: string | null
           platforms: string[]
           post_days: number[]
+          post_formats: string[]
           posts_per_day_max: number
           posts_per_day_min: number
           posts_per_week: number
@@ -8471,6 +8843,7 @@ export type Database = {
           terms_by_noni: boolean
           tiktok: string | null
           title: string
+          type_rates: NonNullable<Json>
           updated_at: string
           video_post_cents: number
           view_pay_cap_cents: number
@@ -8694,6 +9067,8 @@ export type Database = {
           logo_path: string
         }[]
       }
+      noni_mark_read: { Args: Record<PropertyKey, never>; Returns: undefined }
+      noni_welcome: { Args: Record<PropertyKey, never>; Returns: undefined }
       notifications_feed: {
         Args: { p_before?: string; p_limit?: number }
         Returns: {
@@ -8752,6 +9127,15 @@ export type Database = {
         Returns: string
       }
       post_days_label: { Args: { p_days: number[] }; Returns: string }
+      post_pay_key: {
+        Args: {
+          p_assignment: Omit<
+            Database["public"]["Tables"]["assignments"]["Row"],
+            Database["public"]["Tables"]["assignments"]["ComputedFields"]
+          >
+        }
+        Returns: string
+      }
       post_variant_sig: {
         Args: { p_clips: Json; p_long_text: string }
         Returns: string
@@ -8823,6 +9207,7 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      release_creator: { Args: { p_request_id: string }; Returns: undefined }
       remind_agreement_updates: {
         Args: { p_change_id: string }
         Returns: number
@@ -8834,6 +9219,10 @@ export type Database = {
       report_setup_step: {
         Args: { p_company: string; p_step: string; p_waiting?: boolean }
         Returns: undefined
+      }
+      request_leave: {
+        Args: { p_company_id: string; p_reason: string }
+        Returns: string
       }
       request_terms_change: {
         Args: { p_body: string }
@@ -8965,6 +9354,7 @@ export type Database = {
           opened_at: string | null
           platforms: string[]
           post_days: number[]
+          post_formats: string[]
           posts_per_day_max: number
           posts_per_day_min: number
           posts_per_week: number
@@ -8977,6 +9367,7 @@ export type Database = {
           terms_by_noni: boolean
           tiktok: string | null
           title: string
+          type_rates: NonNullable<Json>
           updated_at: string
           video_post_cents: number
           view_pay_cap_cents: number
@@ -9025,6 +9416,7 @@ export type Database = {
       scout_claim: { Args: { p_code?: string; p_slug: string }; Returns: Json }
       scout_join_page: { Args: { p_slug: string }; Returns: Json }
       scout_join_slug: { Args: { p_company_id: string }; Returns: string }
+      scout_kept_for: { Args: { p_company: string }; Returns: string }
       scout_pool_search: {
         Args: {
           p_ages: string[]
@@ -9073,6 +9465,7 @@ export type Database = {
           isSetofReturn: true
         }
       }
+      scout_restore_kept: { Args: { p_run: string }; Returns: number }
       seed_company_post_types: {
         Args: { p_company_id: string }
         Returns: undefined
@@ -9123,8 +9516,6 @@ export type Database = {
           isSetofReturn: false
         }
       }
-      noni_mark_read: { Args: Record<PropertyKey, never>; Returns: undefined }
-      noni_welcome: { Args: Record<PropertyKey, never>; Returns: undefined }
       set_active_company: {
         Args: { p_company_id: string }
         Returns: {
@@ -9154,6 +9545,10 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      set_listing_post_formats: {
+        Args: { p_formats: string[]; p_id: string }
+        Returns: string[]
       }
       set_notification_pref: {
         Args: { p_key: string; p_on: boolean }
@@ -9213,6 +9608,7 @@ export type Database = {
       signature_name_key: { Args: { p_name: string }; Returns: string }
       signup_tracking_on: { Args: Record<PropertyKey, never>; Returns: boolean }
       site_address: { Args: { p_value: string }; Returns: string }
+      site_host: { Args: { p_site: string }; Returns: string }
       slot_publish_time: {
         Args: { p_rank: number; p_total: number }
         Returns: string
@@ -9380,7 +9776,9 @@ export type Database = {
         Args: { p_floors: boolean; p_listing_id: string; p_patch: Json }
         Returns: Json
       }
+      type_rate: { Args: { p_key: string; p_rates: Json }; Returns: number }
       unique_company_slug: { Args: { p_name: string }; Returns: string }
+      unpaid_pay_terms: { Args: Record<PropertyKey, never>; Returns: Json }
       unread_inbox_count: { Args: Record<PropertyKey, never>; Returns: number }
       unread_inbox_count_for: {
         Args: { p_company_id: string }
@@ -9598,4 +9996,3 @@ export const Constants = {
     Enums: {},
   },
 } as const
-

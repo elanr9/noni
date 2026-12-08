@@ -1,7 +1,7 @@
 // Creator Home (v2): figures and this week's posts. Until the profile and legal details are in the tab
 // shows the setup list; while a first application is out, where it stands; and for a campaign joined
 // but not ready to post in, that campaign's path (see CampaignHome).
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -16,18 +16,27 @@ import { earnedThisWeek } from '../../../lib/creator-earnings';
 import { loadMyCampaigns } from '../../../lib/marketplace-api';
 import { DEFAULT_PER_DAY } from '../../../lib/post-progress';
 import { supabase } from '../../../lib/supabase';
-import { dayKey, parseDayKey } from '../../../lib/v2-format';
+import { dayKey, parseDayKey, today } from '../../../lib/v2-format';
 import { discardCreatorPost } from '../../../lib/creator-posts-api';
-import { postTapHref } from '../../../lib/creator-resume';
+import { planResume, postTapHref } from '../../../lib/creator-resume';
+import { draftReady, warmDraft } from '../../../lib/draft-warm';
 import { forgetPostDrafts } from '../../../components/creator/v2/record/model';
 import { creatorIntroSeen, isSetupCompleteFlag, markCreatorIntroSeen, personReady, profileConfirmed, useSetupState } from '../../../lib/setup';
-import { useV2Data } from '../../../lib/v2-posts';
+import { useV2Data, type V2Post } from '../../../lib/v2-posts';
+import { DEMO_LINKS, DEMO_STATS, useViralWinners } from '../../../lib/dev-viral';
 import { CampaignSetupHome, FirstCampaignHome } from '../../../components/creator/v2/campaign/CampaignHome';
 import { ReadyScreen } from '../../../components/creator/v2/campaign/ReadyScreen';
 import { CreatorIntro } from '../../../components/creator/v2/setup/CreatorIntro';
 import { CreatorSetupChecklist, StarterChecklist } from '../../../components/creator/v2/setup/CreatorSetup';
 import { useMyAvatar } from '../../../lib/my-avatar';
 import { starterUnlocked, useStarter } from '../../../lib/starter';
+
+/**
+ * Dev builds only: every day is a posting day at three posts, with one sample post already sent today (saved nowhere; it is live on four platforms), and Monday and the days after can be
+ * tapped to see what they ask for. The frames wear a few of TikTok's most viewed videos (lib/dev-viral.ts)
+ * in place of the campaign's own top performers. Set to false to see the campaign's real week.
+ */
+const FAKE_DUE = __DEV__;
 
 export default function CreatorHome() {
   const { profile, refreshProfile } = useAuth();
@@ -69,11 +78,39 @@ export default function CreatorHome() {
   const applying = useStarter((s) => s.meId === meId && starterUnlocked(s.starter) && s.starter?.campaign !== 'none');
   // The welcome pages: open until read, for a creator who has not finished setup. Closing them is remembered on the account.
   const [introClosed, setIntroClosed] = useState(false);
-  const introOpen = !introClosed && profile !== null && !creatorIntroSeen(profile.onboarding_answers) && (noCampaign || (!setupFlagged && setup.state !== null && !setup.state.complete));
+  const introOpen = !introClosed && profile !== null && !creatorIntroSeen(profile.onboarding_answers) && (noCampaign || (!setupFlagged && !setup.state?.complete));
   const closeIntro = () => {
     setIntroClosed(true);
     if (meId) void markCreatorIntroSeen(meId).then(refreshProfile).catch(() => undefined);
   };
+  // Every draft is read as soon as Home shows it, and again each time Home comes back, so opening one is instant.
+  const allPosts = useV2Data((st) => st.posts);
+  const draftKeys = useMemo(
+    () => allPosts.filter((p) => p.creatorId === meId && p.state === 'Recording' && p.assignmentId).slice(0, 12).map((p) => `${p.companyId ?? companyId ?? ''}:${p.assignmentId}`).join(','),
+    [allPosts, meId, companyId],
+  );
+  const warmDrafts = useCallback(
+    (again: boolean) => {
+      for (const key of draftKeys ? draftKeys.split(',') : []) {
+        const [at, id] = key.split(':');
+        if (at && id) warmDraft(at, id, again);
+      }
+    },
+    [draftKeys],
+  );
+  useEffect(() => warmDrafts(false), [warmDrafts]);
+  useFocusEffect(useCallback(() => warmDrafts(true), [warmDrafts]));
+  const viral = useViralWinners(FAKE_DUE);
+  // One post done today, to see the day part way through: a sample wearing the first viral video's cover.
+  // It is live on four platforms, so a tap asks where to watch it.
+  const [demoLive, setDemoLive] = useState(true);
+  const demoPosts = useMemo<V2Post[]>(
+    () =>
+      FAKE_DUE && viral[0]
+        ? [{ ...viral[0].post, id: 'demo-live', title: 'Sample post', sentDay: today(), date: today(), state: demoLive ? 'Posted' : 'Waiting', ...DEMO_STATS, postUrls: DEMO_LINKS }]
+        : [],
+    [viral, demoLive],
+  );
   const [earned, setEarned] = useState<Record<string, number> | null>(null);
   // Posts a day and the start date of each campaign the creator is in, for the week on Home.
   const [pace, setPace] = useState<Record<string, { perDay: number; perDayMax: number; postDays: number[] | null; postCents: number | null; start: Date | null }>>({});
@@ -135,6 +172,30 @@ export default function CreatorHome() {
       if (meId) void loadUpdates(meId);
     }, [meId, loadUpdates]),
   );
+  // The format each campaign asks for each post of the day (migration 235). Read on its own: before that migration the
+  // read fails, and Home is the same as it was.
+  const [formatsBy, setFormatsBy] = useState<Record<string, string[]>>({});
+  useFocusEffect(
+    useCallback(() => {
+      if (!meId) return;
+      let cancelled = false;
+      void (supabase as unknown as SupabaseClient)
+        .from('marketplace_listings')
+        .select('company_id, post_formats, status, updated_at')
+        .order('updated_at', { ascending: true })
+        .then(({ data }) => {
+          if (cancelled || !data) return;
+          const next: Record<string, string[]> = {};
+          // Later rows win: the open campaign last.
+          for (const l of (data as { company_id: string; post_formats: string[] | null; status: string }[]).slice().sort((a, b) => Number(a.status === 'open') - Number(b.status === 'open'))) next[l.company_id] = l.post_formats ?? [];
+          setFormatsBy(next);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }, [meId]),
+  );
+  const myFormats = formatsBy[creatorFilter] ?? (companyId ? formatsBy[companyId] : undefined);
   const myPace = pace[creatorFilter] ?? (companyId ? pace[companyId] : undefined);
 
   useEffect(() => {
@@ -215,22 +276,40 @@ export default function CreatorHome() {
         firstName={profile.full_name?.trim().split(/\s+/)[0] || 'there'}
         earnedCents={earnedCents}
         onEarnings={() => router.navigate('/(creator)/(tabs)/earnings')}
-        perDay={myPace?.perDay}
-        perDayMax={myPace?.perDayMax}
-        postDays={myPace?.postDays}
-        startDate={myPace?.start}
+        perDay={FAKE_DUE ? 3 : myPace?.perDay}
+        perDayMax={FAKE_DUE ? 3 : myPace?.perDayMax}
+        demoPosts={FAKE_DUE ? demoPosts : undefined}
+        formats={myFormats}
+        demoWinners={FAKE_DUE ? viral : undefined}
+        peekAhead={FAKE_DUE}
+        postDays={FAKE_DUE ? null : myPace?.postDays}
+        startDate={FAKE_DUE ? null : myPace?.start}
         onCreate={() => router.push('/(creator)/create')}
         onWatch={async (p) => {
           if (!p.assignmentId) return;
           if (p.companyId) await enterCompany(p.companyId);
           router.push({ pathname: '/(creator)/shared-post/[id]', params: { id: p.assignmentId, inspo: '1' } });
         }}
-        onBrief={(b) => router.push({ pathname: '/(creator)/open-brief/[id]', params: { id: b.id } })}
+        onBrief={(b) => router.push({ pathname: '/(creator)/open-brief/[id]', params: { id: b.id, fresh: '1' } })}
         onAllBriefs={() => router.push('/(creator)/briefs')}
         onPost={async (p) => {
+          if (p.id === 'demo-live') {
+            setDemoLive(true);
+            return;
+          }
           const href = postTapHref(p);
           if (!href) return;
           if (p.companyId) await enterCompany(p.companyId);
+          // A draft Home has already read opens straight on its editor, camera or slides: no "Opening" stop on the way.
+          const at = p.companyId ?? companyId;
+          const lib = useLibStore.getState();
+          if (p.state === 'Recording' && p.assignmentId && at && draftReady(at, p.assignmentId) && lib.loaded && lib.companyId === at) {
+            const plan = await planResume({ companyId: at, assignmentId: p.assignmentId, libraryBrief: (bid) => useLibStore.getState().briefs.find((b) => b.id === bid) }).catch(() => null);
+            if (plan) {
+              router.push(plan.href);
+              return;
+            }
+          }
           router.push(href);
         }}
         onDiscard={async (p) => {

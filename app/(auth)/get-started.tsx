@@ -346,8 +346,14 @@ export default function GetStartedScreen() {
       setProgress(result.progress);
       setPicked([]);
       setDraft('');
-      // A guest has one step left: sign in, which saves it all.
-      if (result.pending?.kind === 'done') setPhase(guestId() ? 'google' : 'done');
+      // A guest has one step left: sign in, which saves it all. Anyone signed in is done: the app opens, with no closing line.
+      if (result.pending?.kind === 'done') {
+        if (guestId()) setPhase('google');
+        else {
+          setTyping(null);
+          setPhase('done');
+        }
+      }
       if (result.pending?.kind === 'closed') setPhase('closed');
     } catch (e) {
       setTyping(null);
@@ -516,6 +522,12 @@ export default function GetStartedScreen() {
     }
   }
 
+  // The last answer is in and the account is made: straight into the app, where Congrats is waiting.
+  useEffect(() => {
+    if (phase === 'done') void open();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once, when the chat ends
+  }, [phase]);
+
   /** Back: someone signed in with no account yet is signed out, so the first screen is a clean start again. Their answers are kept. */
   async function leave() {
     if (userId && phase !== 'done') await signOut().catch(() => undefined);
@@ -590,7 +602,7 @@ export default function GetStartedScreen() {
           </View>
         ) : null}
 
-        {phase === 'loading' && userId && !error ? <ActivityIndicator color={color.grey3} style={{ height: 52 }} /> : null}
+        {(phase === 'loading' && userId) || phase === 'done' ? error ? null : <ActivityIndicator color={color.grey3} style={{ height: 52 }} /> : null}
 
         {phase === 'google' && typing === null ? (
           <Animated.View entering={FadeIn.duration(260)}>
@@ -665,11 +677,6 @@ export default function GetStartedScreen() {
           </Animated.View>
         ) : null}
 
-        {phase === 'done' && !error && typing === null ? (
-          <Animated.View entering={FadeIn.duration(260)} style={{ flexDirection: 'row' }}>
-            <Button label="Browse campaigns" disabled={busy} onPress={() => void open()} />
-          </Animated.View>
-        ) : null}
       </View>
       </Reveal>
       </View>

@@ -5,6 +5,7 @@ import { TabBar, type TabBarEntry } from '../../../components/v2';
 import { useAuth } from '../../../lib/auth';
 import { useCompany } from '../../../lib/company-context';
 import { useCampaignAttention } from '../../../lib/campaign-attention';
+import { isSetupCompleteFlag, personReady, profileConfirmed, useSetupState } from '../../../lib/setup';
 import { starterUnlocked, useStarter } from '../../../lib/starter';
 import { color, screenTransition } from '../../../theme/v2';
 
@@ -27,7 +28,12 @@ export default function CreatorTabsLayout() {
   const meId = profile?.id;
   const { elsewhere, creatorCompanies, creatorFilter, noCampaign } = useCompany();
   // A new creator has no tab bar until the profile and legal details are in: Home is the setup list and nothing else opens.
-  const locked = useStarter((s) => noCampaign && !(s.meId === meId && starterUnlocked(s.starter)));
+  const starterLocked = useStarter((s) => noCampaign && !(s.meId === meId && starterUnlocked(s.starter)));
+  // The same for someone a company brought in: the invite, the welcome and the setup list have the screen to themselves.
+  const setupFlagged = !!profile && isSetupCompleteFlag(profile.onboarding_answers, profile.active_company_id);
+  const setup = useSetupState(profile && !setupFlagged && !noCampaign ? profile : null);
+  const setupLocked = !!profile && !setupFlagged && !noCampaign && (setup.state === null ? !profileConfirmed(profile.onboarding_answers) : !personReady(setup.state));
+  const locked = starterLocked || setupLocked;
   // Red dot on Home when the manager side has something waiting.
   // The Messages count is the picked campaign's; the others show as a dot on their chip.
   const unread = useCampaignAttention((s) => (s.dm[creatorFilter] ?? 0) + s.noni);

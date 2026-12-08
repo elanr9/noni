@@ -10,9 +10,11 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { BRAND_COLORS, NICHES, PAY_FLOORS, PLATFORMS, campaignLinks, coverColor, monthRangeLabel, postDays, siteAddress, socialHandle, type CampaignTerms, type Listing } from '../../lib/marketplace';
 import { addDays, dayLabel, type TermLine, type TermsPreview, type TermsStatus } from '../../lib/agreement-updates';
 import type { ListingPatch } from '../../lib/marketplace-api';
-import { color, num, radius, shadow, space, text } from '../../theme/v2';
+import { color, editor, num, radius, shadow, space, text } from '../../theme/v2';
 import { Avatar, Button, Chip, Icon, IconButton, Press, Screen, Sheet, Toggle, tap } from '../v2';
-import { DAY_LETTERS, DAY_NAMES } from '../../lib/v2-format';
+import { DAY_LETTERS, DAY_NAMES, fmt } from '../../lib/v2-format';
+import type { TopPost } from '../../lib/inspiration';
+import { PostFrame } from '../admin/v2/posts/PostFrame';
 import { brandAccent } from './creator/BrandButton';
 import { CampaignHead, PayCard, Requirements } from './creator/CampaignPage';
 import { Pills } from './parts';
@@ -28,6 +30,10 @@ export interface ListingEditorProps {
   /** The sheet it opens on (dev preview). */
   startPart?: EditorPart;
   onSave: (patch: ListingPatch) => Promise<void>;
+  /** Saves the winning post to copy for each post of the day, by assignment id ('' is any). Without it, or before the server knows formats, the choice is not offered. */
+  onFormats?: (formats: string[]) => Promise<void>;
+  /** The campaign's top performing videos, best first: what a post of the day can be pinned to. Unpinned posts get them in order. */
+  winners?: TopPost[];
   /** What saving would change for creators already signed. Without it a save goes straight through. */
   onPreview?: (patch: ListingPatch) => Promise<TermsPreview>;
   /** Where the newest change of terms stands: who signed the new agreement, who has not. */
@@ -41,6 +47,13 @@ export interface ListingEditorProps {
   onBack: () => void;
 }
 
+/** The winning formats sheet: two rows of three. */
+const WIN_H = 150;
+const WIN_PAGE = 6;
+const NO_WINNERS: TopPost[] = [];
+/** How many winning formats a manager can pick to lead a creator's Home. */
+const PICKS = 3;
+
 const digits = (v: string) => v.replace(/[^0-9]/g, '');
 /** Digits with at most one point and two decimals. */
 const dollars = (v: string) => {
@@ -50,7 +63,7 @@ const dollars = (v: string) => {
 const fromCents = (cents: number) => (cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2));
 const toCents = (v: string, floor = 0) => Math.max(floor, Math.round((Number(v) || 0) * 100));
 
-export function ListingEditor({ listing, companyName, logoPath, startPart, onSave, onPreview, status, onRemind, onAsk, startPreview, onBack }: ListingEditorProps) {
+export function ListingEditor({ listing, companyName, logoPath, startPart, onSave, onFormats, winners = NO_WINNERS, onPreview, status, onRemind, onAsk, startPreview, onBack }: ListingEditorProps) {
   const [part, setPart] = useState<EditorPart | null>(startPart ?? null);
   const [title, setTitle] = useState(listing.title);
   const [tagline, setTagline] = useState(listing.tagline ?? '');
@@ -64,6 +77,19 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
   const [dayMin, setDayMin] = useState(listing.posts_per_day_min);
   const [dayMax, setDayMax] = useState(Math.max(listing.posts_per_day_min, listing.posts_per_day_max));
   const [days, setDays] = useState<number[]>(() => postDays(listing));
+  // The videos the manager picked to lead Winning formats on a creator's Home; '' leaves that place to the top performers.
+  const [formats, setFormats] = useState<string[]>(() => (listing.post_formats ?? []).slice());
+  const canFormat = !!onFormats && Array.isArray(listing.post_formats) && winners.length > 0;
+  const [picking, setPicking] = useState<number | null>(null);
+  const [winPage, setWinPage] = useState(0);
+  const winPages = Math.max(1, Math.ceil(winners.length / WIN_PAGE));
+  const winAt = Math.min(winPage, winPages - 1);
+  const pin = (id: string) => {
+    const i = picking;
+    if (i === null) return;
+    setFormats((all) => Array.from({ length: PICKS }, (_, k) => (k === i ? id : (all[k] ?? ''))));
+    setPicking(null);
+  };
   const [spots, setSpots] = useState(listing.spots != null ? String(listing.spots) : '');
   const [startDays, setStartDays] = useState(String(listing.start_days));
   const [minAge, setMinAge] = useState(String(listing.min_age));
@@ -135,6 +161,10 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
     setBusy(true);
     setError(null);
     try {
+      // Formats are not terms: they save on their own and nobody signs again.
+      const asked = Array.from({ length: PICKS }, (_, i) => formats[i] ?? '');
+      const before = Array.from({ length: PICKS }, (_, i) => listing.post_formats?.[i] ?? '');
+      if (canFormat && onFormats && asked.join('|') !== before.join('|')) await onFormats(asked.some(Boolean) ? asked : []);
       await onSave(termsStart ? { ...patch(), terms_start: termsStart } : patch());
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save. Try again.');
@@ -247,7 +277,41 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
         <Line label="Campaign name" value={title} onChange={setTitle} maxLength={80} last />
       </Sheet>
 
-      <Sheet open={part === 'pay'} onClose={close} title={`${monthRangeLabel(terms)}/month`} footer={done}>
+      <Sheet open={picking !== null} onClose={() => setPicking(null)} title="Winning format" footer={<Button variant="quiet" label="Auto" onPress={() => pin('')} />}>
+        <View style={{ gap: 8 }}>
+          {[0, 1].map((row) => (
+            <View key={row} style={{ flexDirection: 'row', gap: 8, height: WIN_H }}>
+              {[0, 1, 2].map((c) => {
+                const w = winners[winAt * WIN_PAGE + row * 3 + c];
+                if (!w) return <View key={c} style={{ flex: 1 }} />;
+                const on = picking !== null && formats[picking] === w.post.assignmentId;
+                return (
+                  <Press key={w.post.id} accessibilityRole="button" accessibilityLabel={`${w.post.title}, ${fmt(w.views)} views`} accessibilityState={{ selected: on }} onPress={() => pin(w.post.assignmentId ?? '')} style={{ flex: 1, height: WIN_H, borderRadius: 14, overflow: 'hidden', borderWidth: on ? 3 : 0, borderColor: color.blue }}>
+                    <PostFrame post={w.post} width="100%" height={WIN_H} radius={0} />
+                    <View style={{ position: 'absolute', left: 6, bottom: 6, flexDirection: 'row', alignItems: 'center', gap: 2, height: 22, paddingLeft: 4, paddingRight: 8, borderRadius: radius.pill, backgroundColor: editor.k55 }}>
+                      <Icon name="play_arrow" size={15} color={color.white} />
+                      <Text style={{ fontSize: 12, lineHeight: 16, fontWeight: '700', color: color.white }}>{fmt(w.views)}</Text>
+                    </View>
+                  </Press>
+                );
+              })}
+            </View>
+          ))}
+          {winPages > 1 ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+              <Press accessibilityRole="button" accessibilityLabel="Posts before" disabled={winAt === 0} haptic={false} hitSlop={8} onPress={() => setWinPage(winAt - 1)} style={{ width: 28, height: 28, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: color.blueTint, opacity: winAt === 0 ? 0.35 : 1 }}>
+                <Icon name="chevron_left" size={18} color={color.blueDeep} />
+              </Press>
+              <Text style={num.sm}>{`${winAt + 1} / ${winPages}`}</Text>
+              <Press accessibilityRole="button" accessibilityLabel="More posts" disabled={winAt === winPages - 1} haptic={false} hitSlop={8} onPress={() => setWinPage(winAt + 1)} style={{ width: 28, height: 28, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: color.blueTint, opacity: winAt === winPages - 1 ? 0.35 : 1 }}>
+                <Icon name="chevron_right" size={18} color={color.blueDeep} />
+              </Press>
+            </View>
+          ) : null}
+        </View>
+      </Sheet>
+
+      <Sheet open={part === 'pay' && picking === null} onClose={close} title={`${monthRangeLabel(terms)}/month`} footer={done}>
         <Group label="Posts a day">
           <Stepper
             label="From"
@@ -284,6 +348,24 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
             );
           })}
         </Group>
+        {canFormat ? (
+          <View style={{ marginBottom: 16 }}>
+            <Text style={[text.meta, { marginBottom: 8 }]}>Winning formats</Text>
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              {Array.from({ length: PICKS }, (_, i) => {
+                const won = winners.find((w) => w.post.assignmentId === formats[i]);
+                return (
+                  <Press key={i} accessibilityRole="button" accessibilityLabel={`Winning format ${i + 1}, ${won ? won.post.title : 'top performer, automatic'}. Change`} onPress={() => { setWinPage(0); setPicking(i); }} style={{ flex: 1, maxWidth: 64, height: 88, borderRadius: radius.option, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: color.grey1 }}>
+                    {won ? <PostFrame post={won.post} width="100%" height={88} radius={0} style={{ position: 'absolute', top: 0, left: 0 }} /> : <Text style={{ fontSize: 13, lineHeight: 17, fontWeight: '700', color: color.grey4 }}>Auto</Text>}
+                    <View style={{ position: 'absolute', top: 5, left: 5, minWidth: 20, height: 20, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: won ? color.white : color.card }}>
+                      <Text style={{ fontSize: 11, lineHeight: 14, fontWeight: '800', color: color.ink }}>{i + 1}</Text>
+                    </View>
+                  </Press>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
         {byNoni ? null : (
           <>
             <View style={{ flexDirection: 'row', gap: 16 }}>

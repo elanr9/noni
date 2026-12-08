@@ -1,6 +1,9 @@
 /* eslint-disable react-hooks/refs -- gesture closures read refs when they fire, never during render */
-// Record (V2Library.jsx RecordScreen). Guided: one clip per line with the
-// teleprompter card lighting words as they are said; Long Text and green
+// Record (V2Library.jsx RecordScreen). Guided: one clip per line, the words to
+// say at the top of the frame by the lens and nothing else over the face (the
+// clip's on-screen text is put on in the editor, over that clip, never on the
+// camera). An extra clip can be filmed between any two. Every clip shows its
+// own seconds in the strip above the record button. Long Text and green
 // screen video clips are timed. Outline and free: as many clips as you like,
 // the script in a sheet. Retake drops the current clip; guided clips auto
 // advance. Clips persist locally and to recording_drafts between launches.
@@ -14,11 +17,19 @@
 // Tap record, tap again to stop, and again for the next clip: the screen
 // answers each tap at once and the file is finished behind it. The delete key
 // discards the last clip. The blue check plays every clip back to back; Back
-// returns here with every clip, Next opens the editor. A timer counts in, a
-// pinch zooms, and the screen stays awake while the camera is open.
+// returns here with every clip, Next opens the editor on top of this screen,
+// so Back in the editor lands on that playback and Back again on the camera.
+// A double tap on the picture flips the camera, mid take too. On the app's own
+// recording camera (modules/take-camera) the take keeps recording through the
+// flip, one clip with its sound unbroken. A build without it falls back to
+// expo-camera: the take ends, the camera turns and the next take starts on
+// its own. The ring round the
+// record button is the post so far, one arc per clip with a white mark where
+// each ends. A timer counts in, a pinch zooms, and the screen stays awake
+// while the camera is open.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Image, Linking, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { useNavigation } from 'expo-router';
+import { useIsFocused, useNavigation } from 'expo-router';
 import { CameraView, type CameraType } from 'expo-camera';
 import { useKeepAwake } from 'expo-keep-awake';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -27,7 +38,6 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 
-import { wordsSpokenBy } from '../../../Teleprompter';
 import type { Brief, GsMedia, StText } from '../../../../lib/brief-library';
 import { MAX_BLOCKS, type MediaAsset } from '../../../../lib/edit-document';
 import { LONG_TEXT_SECONDS, longTextOverlay } from '../../../../lib/long-text';
@@ -39,40 +49,42 @@ import { pickedPhotoFromAsset } from '../../../creator/briefs/slides/photo-picke
 import { persistPick } from '../../../creator/briefs/drafts';
 import { videoAsset } from '../../../creator/studio/capture/media-assets';
 import { PermissionGate } from '../../../creator/studio/capture/PermissionGate';
-import { COUNTDOWN_OPTIONS, VIDEO_BITRATE, type CountdownSeconds } from '../../../creator/studio/capture/constants';
+import { COUNTDOWN_OPTIONS, MAX_CLIP_MS, VIDEO_BITRATE, type CountdownSeconds } from '../../../creator/studio/capture/constants';
 import { useCapturePermissions } from '../../../creator/studio/capture/useCapturePermissions';
-import { useRecorder } from '../../../creator/studio/capture/useRecorder';
+import { useRecorder, type TakeCam } from '../../../creator/studio/capture/useRecorder';
+import { TakeCamera, type TakeCameraHandle } from '../../../../modules/take-camera';
 import { Button, Icon, Press, Sheet, tap, type IconName } from '../../../v2';
 import { dialog } from '../../../v2/Dialog';
 import { toast } from '../../../v2/Toast';
-import { StTextBlock, StTextView } from '../../../v2/StTextView';
+import { StTextBlock } from '../../../v2/StTextView';
 import { CaptionCard } from '../CaptionCard';
 import { SentOverlay } from '../SentOverlay';
 import { StageItem } from '../slideshow/StageItem';
 import { MAX_SIZE, MIN_SIZE, TextMode } from '../slideshow/TextMode';
-import { ClipLoop, ClipsPreview } from './ClipReview';
+import { ClipLoop } from './ClipReview';
 import { latestLibraryThumb, pickFromCameraRoll } from './library';
-import { clipScreenTexts, clock, loadRecordDraft, recordDraftClearedSince, saveRecordDraft, type RecordClip, type RecordDraft, type RecordMode } from './model';
+import { useMediaAspect } from '../../../../lib/media-aspect';
+import { clock, gsPlacement, guidedOrder, loadRecordDraft, recordDraftClearedSince, saveRecordDraft, secs, type RecordClip, type RecordDraft, type RecordMode } from './model';
 
-/** The Say this card lights 2.6 words a second. */
-const SAY_SPEED = 0.65;
 const RED = editor.tiktok;
-/** Words a Say this row holds, and how many rows show at once: the card never grows over the face. */
-const SAY_ROW = 5;
-const SAY_ROWS = 3;
+/** The words to say: the biggest of these sizes (font, line height) that keeps the line this short, so the card stays off the face. */
+const SAY_SIZES = [[22, 30], [20, 27], [18, 24], [16, 22]] as const;
+const SAY_MAX_H = 180;
+/** A flip re-sets the camera and nothing reports when it is done: a take may start this long after one (plus the arm wait). */
+const FLIP_SETTLE_MS = 200;
 const SHADOW = { textShadowColor: editor.k50, textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3 } as const;
 
 /** Milliseconds into the live take. Only the small piece that shows the time re-renders, never the camera screen. */
-function useElapsed(startedAt: number | null): number {
+function useElapsed(startedAt: number | null, every = 100): number {
   const [ms, setMs] = useState(0);
   useEffect(() => {
     if (startedAt === null) return;
-    const t = setInterval(() => setMs(Date.now() - startedAt), 100);
+    const t = setInterval(() => setMs(Date.now() - startedAt), every);
     return () => {
       clearInterval(t);
       setMs(0);
     };
-  }, [startedAt]);
+  }, [startedAt, every]);
   return startedAt === null ? 0 : ms;
 }
 
@@ -90,14 +102,31 @@ function RecTime({ startedAt, rec, baseS, limitS, top }: { startedAt: number | n
   );
 }
 
-/** The red ring that fills on a timed clip. */
-function TimedRing({ startedAt, limitS }: { startedAt: number | null; limitS: number }) {
-  const t = useElapsed(startedAt) / 1000;
-  const len = 2 * Math.PI * 39.5;
-  const progress = limitS > 0 ? Math.min(1, t / limitS) : 0;
+/** Seconds one lap of the ring stands for: the smallest that still has room for the post so far. */
+const RING_LAPS = [15, 30, 60, 120, 180, 300, 600, 1200, 1800, 3600];
+const RING_R = 39.5;
+const RING_LEN = 2 * Math.PI * RING_R;
+/** The white mark where a clip ends, in degrees of the ring. */
+const RING_MARK = 2.6;
+
+/**
+ * The ring round the record button. A timed clip fills it once over its limit.
+ * Anything else: the post so far in red, growing with the live take, with a
+ * white mark where each clip ends.
+ */
+function TakeRing({ segs, startedAt, limitS }: { segs: number[]; startedAt: number | null; limitS: number }) {
+  const t = useElapsed(startedAt, 50) / 1000;
+  const ends = limitS > 0 ? [] : segs.reduce<number[]>((all, sec) => [...all, (all[all.length - 1] ?? 0) + sec], []);
+  const totalS = (ends[ends.length - 1] ?? 0) + t;
+  const lapS = limitS > 0 ? limitS : (RING_LAPS.find((lap) => totalS < lap) ?? totalS);
+  const frac = lapS > 0 ? Math.min(1, totalS / lapS) : 0;
+  if (frac <= 0) return null;
   return (
-    <Svg width={84} height={84} viewBox="0 0 84 84" style={{ position: 'absolute', left: -5, top: -5 }}>
-      <Circle cx={42} cy={42} r={39.5} stroke={RED} strokeWidth={5} fill="none" strokeDasharray={len} strokeDashoffset={len * (1 - progress)} strokeLinecap="round" rotation={-90} origin="42, 42" />
+    <Svg pointerEvents="none" width={84} height={84} viewBox="0 0 84 84" style={{ position: 'absolute', left: -5, top: -5 }}>
+      <Circle cx={42} cy={42} r={RING_R} stroke={RED} strokeWidth={5} fill="none" strokeDasharray={`${RING_LEN * frac} ${RING_LEN}`} rotation={-90} origin="42, 42" />
+      {ends.map((end, i) => (
+        <Circle key={i} cx={42} cy={42} r={RING_R} stroke={editor.white} strokeWidth={5} fill="none" strokeDasharray={`${(RING_LEN * RING_MARK) / 360} ${RING_LEN}`} rotation={-90 + Math.min(1, end / lapS) * 360 - RING_MARK} origin="42, 42" />
+      ))}
     </Svg>
   );
 }
@@ -112,35 +141,54 @@ function GsBar({ startedAt, limitS }: { startedAt: number | null; limitS: number
   );
 }
 
-/** Say this: three rows around the word being said, then the shot direction. It never grows over the face. */
-function SayCard({ words, shot, startedAt, rec }: { words: string[]; shot?: string | null; startedAt: number | null; rec: boolean }) {
-  const ms = useElapsed(startedAt);
-  const lit = rec ? wordsSpokenBy(ms, SAY_SPEED) : -1;
-  const rows: string[][] = [];
-  for (let i = 0; i < words.length; i += SAY_ROW) rows.push(words.slice(i, i + SAY_ROW));
-  const first = Math.max(0, Math.min(Math.floor(Math.max(0, lit) / SAY_ROW) - 1, rows.length - SAY_ROWS));
+/**
+ * The words to say, at the top of the frame beside the lens. The whole line shows for the whole take and is never cut:
+ * a line too long for the card at one size takes the next size down, and at the smallest the card grows instead.
+ *
+ * Nothing about it moves while it is read. The size is worked out out of sight (the line is laid out at every size at
+ * once, unseen), and the card only ever draws a line at the size already chosen for it: no fade in, no step from one
+ * size to the next, and the line before stays up until the next one is ready, so the card never blinks between clips.
+ */
+function SayCard({ text, top }: { text: string; top: number }) {
+  const [shown, setShown] = useState<{ text: string; step: number } | null>(null);
+  const heights = useRef<{ text: string; h: (number | undefined)[] }>({ text, h: [] });
+  if (heights.current.text !== text) heights.current = { text, h: [] };
+  const measured = (i: number, h: number) => {
+    const m = heights.current;
+    if (m.text !== text) return;
+    m.h[i] = h;
+    if (SAY_SIZES.some((_, k) => m.h[k] === undefined)) return;
+    const fit = m.h.findIndex((v) => (v ?? 0) <= SAY_MAX_H + 1);
+    const step = fit === -1 ? SAY_SIZES.length - 1 : fit;
+    setShown((cur) => (cur && cur.text === text && cur.step === step ? cur : { text, step }));
+  };
+  const box = { position: 'absolute' as const, left: 52, right: 56, top, paddingVertical: 8, paddingHorizontal: 14, borderRadius: 16 };
   return (
-    <View pointerEvents="none" style={{ position: 'absolute', left: 12, right: 60, top: 56, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 18, backgroundColor: editor.k55 }}>
-      {rows.slice(first, first + SAY_ROWS).map((row, r) => (
-        <Text key={first + r} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ fontSize: 21, lineHeight: 29, fontWeight: '700', color: editor.white }}>
-          {row.map((w, i) => {
-            const at = (first + r) * SAY_ROW + i;
-            return (
-              <Text key={at} style={{ opacity: lit < 0 || at <= lit ? 1 : 0.45 }}>
-                {w}{' '}
-              </Text>
-            );
-          })}
-        </Text>
-      ))}
-      {shot && !rec ? (
-        <Text numberOfLines={2} style={{ fontSize: 13, lineHeight: 18, fontWeight: '500', color: editor.w70, marginTop: 6 }}>
-          {shot}
-        </Text>
+    <>
+      {shown?.text === text ? null : (
+        <View pointerEvents="none" style={[box, { opacity: 0 }]}>
+          {SAY_SIZES.map(([size, line], i) => (
+            <Text key={i} onLayout={(e) => measured(i, e.nativeEvent.layout.height)} style={{ position: i ? 'absolute' : 'relative', left: i ? 14 : undefined, right: i ? 14 : undefined, top: i ? 8 : undefined, fontSize: size, lineHeight: line, fontWeight: '700' }}>
+              {text}
+            </Text>
+          ))}
+        </View>
+      )}
+      {shown ? (
+        <View pointerEvents="none" style={[box, { backgroundColor: editor.k55 }]}>
+          <Text style={{ fontSize: SAY_SIZES[shown.step][0], lineHeight: SAY_SIZES[shown.step][1], fontWeight: '700', color: editor.white }}>{shown.text}</Text>
+        </View>
       ) : null}
-    </View>
+    </>
   );
 }
+
+/** The seconds of the take being filmed, on its tile. */
+function LiveSecs({ startedAt, size }: { startedAt: number | null; size: number }) {
+  const ms = useElapsed(startedAt);
+  return <Text style={[TILE_TEXT, { fontSize: size, color: editor.white }]}>{secs(ms)}</Text>;
+}
+const TILE_TEXT = { lineHeight: 14, fontWeight: '700', fontVariant: ['tabular-nums'], textShadowColor: editor.k70, textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 2 } as const;
 
 export interface RecordScreenProps {
   mode: RecordMode;
@@ -163,18 +211,23 @@ export interface RecordScreenProps {
   onSent: () => void;
   /** Each kept clip, for the server side draft: the post it went to and where the upload landed. */
   onClip?: (clip: RecordClip, assignmentId: string | null) => Promise<{ assignmentId: string | null; storagePath: string | null }>;
-  /** Label on the Next button (the editor's Add clip says "Add to edit"). */
-  nextLabel?: string;
   /** From scratch: photos picked from the camera roll, in the order tapped. They open as a slideshow. */
   onPhotos?: (photos: PickedPhoto[]) => void;
 }
 
-export function RecordScreen({ mode, brief, initialText = '', draftKey, initialClip = null, onClose, onNext, onSubmit, ensurePost, companyId, onSent, onClip, nextLabel, onPhotos }: RecordScreenProps) {
+export function RecordScreen({ mode, brief, initialText = '', draftKey, initialClip = null, onClose, onNext, onSubmit, ensurePost, companyId, onSent, onClip, onPhotos }: RecordScreenProps) {
   const insets = useSafeAreaInsets();
   const { width: W, height: SH } = useWindowDimensions();
   useKeepAwake();
   const permissions = useCapturePermissions();
-  const cameraRef = useRef<CameraView | null>(null);
+  const cameraRef = useRef<TakeCam | null>(null);
+  const expoCam = useCallback((cam: CameraView | null) => {
+    cameraRef.current = cam;
+  }, []);
+  // The app's own camera, behind the two calls a take needs.
+  const ownCam = useCallback((cam: TakeCameraHandle | null) => {
+    cameraRef.current = cam ? { recordAsync: () => cam.record(), stopRecording: () => void cam.stop().catch(() => undefined) } : null;
+  }, []);
   const guided = mode === 'guided' && !!brief?.clips?.length;
   const lines = useMemo(() => (guided ? (brief?.clips ?? []) : []), [guided, brief]);
   const n = lines.length;
@@ -198,10 +251,14 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
   const [flash, setFlash] = useState(false);
   const [countdown, setCountdown] = useState<CountdownSeconds>(0);
   const [counting, setCounting] = useState<number | null>(null);
-  const [preview, setPreview] = useState(false);
-  const [previewAsked, setPreviewAsked] = useState(false);
+  const [nextAsked, setNextAsked] = useState(false);
   const [libThumb, setLibThumb] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  /** A flip asked for and waiting for the camera to be free; `resume` starts the next take once it has turned. */
+  const [swap, setSwap] = useState<{ resume: boolean } | null>(null);
+  const [resume, setResume] = useState(false);
+  // The editor opens on top of this screen: the camera and the mic are let go until it is back in front.
+  const focused = useIsFocused();
   const draftRef = useRef<RecordDraft | null>(null);
 
   // Restore the local draft, seed the Long Text words and a library pick.
@@ -263,6 +320,9 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
   const myText = draft?.myTextSet ? draft.myText : draft?.myText || initialText;
   // The Long Text on the camera: where the creator put it, or laid out to fit until they move, size or style it.
   const ltText: StText | null = seven && (editText || /\S/.test(myText)) ? (draft?.lt ? { ...draft.lt, text: myText } : { ...longTextOverlay(myText), text: myText }) : null;
+  // Guided: the slots in playing order. Below n they are the template's clips; an extra clip filmed in between has a slot from n up.
+  const order = useMemo(() => (guided ? guidedOrder(draft, n) : []), [guided, draft, n]);
+  const extra = guided && ci >= n;
   const gIdx = guided ? ci : done.length;
   const curLine = guided ? (lines[ci] ?? null) : null;
   // A green clip the manager gave no background still lets the creator pick one.
@@ -285,7 +345,8 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
     const slot = guided ? d.ci : d.clips.length;
     const clip: RecordClip = { slot, asset, gs: guided && lines[slot]?.green ? (lines[slot].gs ?? null) : (d.gsMap[slot] ?? null) };
     update((x) => {
-      const clips = x.clips.slice();
+      const clips = Array.from(x.clips, (c) => c ?? null);
+      while (clips.length < slot) clips.push(null);
       clips[slot] = clip;
       // A green screen picked for one clip stays on for the next, until it is taken off.
       const carried = !guided && x.gsMap[slot] && !x.gsMap[slot + 1] ? { ...x.gsMap, [slot + 1]: x.gsMap[slot] } : x.gsMap;
@@ -302,22 +363,27 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
         });
       });
     }
-    if (guided && slot < n - 1) setTimeout(() => update((x) => (x.ci === slot ? { ...x, ci: slot + 1 } : x)), 350);
+    // On to the clip that plays next.
+    const ord = guided ? guidedOrder(d, n) : [];
+    const after = ord[ord.indexOf(slot) + 1];
+    if (guided && after !== undefined) setTimeout(() => update((x) => (x.ci === slot ? { ...x, ci: after } : x)), 350);
   };
 
   const recorder = useRecorder({ cameraRef, cameraReadyAt, frontFlash: flash && facing === 'front', onAsset: handleAsset });
   // What the screen shows follows the taps; the camera catches up behind it.
-  const rec = recorder.live;
+  // A flip mid take is one recording to the person filming: the screen stays on it while the camera turns.
+  const rec = recorder.live || !!swap?.resume || resume;
   /** A take stopped on screen whose file is still being closed or read. */
-  const saving = recorder.pending > 0 || (recorder.phase === 'recording' && !rec);
+  const saving = recorder.pending > 0 || (recorder.phase === 'recording' && !recorder.live);
 
-  // Timed clips stop themselves at the limit.
+  // Timed clips stop themselves at the limit; on the app's own camera so does a take at the longest a clip may be.
   const stop = recorder.stop;
+  const stopAtS = timed && limitS > 0 ? limitS : TakeCamera ? MAX_CLIP_MS / 1000 : 0;
   useEffect(() => {
-    if (recorder.startedAt === null || !timed || limitS <= 0) return;
-    const t = setTimeout(stop, Math.max(0, limitS * 1000 - (Date.now() - recorder.startedAt)));
+    if (recorder.startedAt === null || stopAtS <= 0) return;
+    const t = setTimeout(stop, Math.max(0, stopAtS * 1000 - (Date.now() - recorder.startedAt)));
     return () => clearTimeout(t);
-  }, [recorder.startedAt, timed, limitS, stop]);
+  }, [recorder.startedAt, stopAtS, stop]);
 
   // First frames for the strip, each asked for once.
   const thumbAsked = useRef(new Set<string>());
@@ -350,16 +416,18 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
     return () => sub.remove();
   }, [navigation, locked]);
 
-  const total = done.reduce((a, c) => a + (c?.asset.durationMs ?? 0), 0) / 1000;
   const kept = done.filter((c): c is RecordClip => !!c);
+  // Every clip of the post in seconds, a take still being saved included, so the time and the ring never step back.
+  const flyingMs = recorder.flyingMs;
+  const segs = useMemo(() => [...done.filter((c): c is RecordClip => !!c).map((c) => c.asset.durationMs ?? 0), ...flyingMs].map((ms) => ms / 1000), [done, flyingMs]);
+  const total = segs.reduce((a, sec) => a + sec, 0);
   const allDone = guided ? lines.every((_, i) => !!done[i]) : kept.length > 0;
-  const words = curLine?.text ? curLine.text.split(/\s+/).filter(Boolean) : [];
-  // A Long Text is drawn by its own layer below, where it can be moved and typed on.
-  const screenTexts = seven ? [] : clipScreenTexts(curLine);
+  const sayText = guided && !seven ? (curLine?.text ?? '').trim() : '';
 
   const full = !guided && kept.length + recorder.pending >= MAX_BLOCKS;
   const start = () => {
-    if (cameraReadyAt === null || recorder.phase === 'starting') return;
+    // A flip in hand turns the camera first.
+    if (cameraReadyAt === null || recorder.phase === 'starting' || swap) return;
     // A guided clip lands in its slot before the next one starts; from scratch the next take can start at once.
     if (guided && saving) return;
     tap();
@@ -413,12 +481,40 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
       const clips = x.clips.slice();
       if (guided) clips[at] = null;
       else clips.splice(at, 1);
+      if (guided && at >= n) {
+        // An extra clip goes with its take: the clip that played after it is in hand.
+        const ord = guidedOrder(x, n);
+        const i = ord.indexOf(at);
+        const left = ord.filter((sl) => sl !== at);
+        return { ...x, clips, order: left, ci: left[Math.min(i, left.length - 1)] ?? 0 };
+      }
       return { ...x, clips: clips.map((c, i) => (c && !guided ? { ...c, slot: i } : c)), ci: guided ? at : x.ci };
     });
   };
+  /** Guided: one more clip of the creator's own, between two of the template's. It lands before the clip in hand, or after it once that one is filmed. */
+  const addExtra = () => {
+    const d = draftRef.current;
+    if (!d || !guided) return;
+    const ord = guidedOrder(d, n);
+    // An empty extra is already waiting to be filmed.
+    if (d.ci >= n && !d.clips[d.ci]) return;
+    if (ord.length >= MAX_BLOCKS) return toast.show(`A post holds ${MAX_BLOCKS} clips`);
+    tap();
+    const id = Math.max(n, d.clips.length, ...ord.map((sl) => sl + 1));
+    const at = Math.max(0, ord.indexOf(d.ci));
+    const ins = d.clips[d.ci] ? at + 1 : at;
+    update((x) => ({ ...x, order: [...ord.slice(0, ins), id, ...ord.slice(ins)], ci: id }));
+  };
+  /** Guided: another clip picked from the strip. An extra never filmed goes away. */
+  const pickSlot = (slot: number) =>
+    update((x) => {
+      const ord = guidedOrder(x, n);
+      const left = ord.filter((sl) => sl < n || sl === slot || !!x.clips[sl]);
+      return { ...x, ci: slot, ...(left.length !== ord.length || x.order ? { order: left } : {}) };
+    });
   // Retake is the clip in hand, or the one just filmed when auto advance has already moved on to an empty slot.
   const lastFilmed = (() => {
-    for (let i = Math.min(ci, done.length) - 1; i >= 0; i--) if (done[i]) return i;
+    for (let i = order.indexOf(ci) - 1; i >= 0; i--) if (done[order[i]]) return order[i];
     return -1;
   })();
   const retakeAt = guided ? (done[ci] ? ci : lastFilmed) : kept.length - 1;
@@ -474,28 +570,84 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
     finishRef.current = finish;
   });
 
+  // Flip. The app's own camera turns under the take, which keeps recording. On expo-camera the camera cannot turn
+  // with a file open, so mid take the take ends here, the camera turns and the next take starts by itself: two clips
+  // that play back to back. There a guided or timed clip is one take, so it only flips between takes.
   const flip = () => {
-    // Flipping stops a recording, and a take being saved still needs the camera it came from.
-    if (rec || saving) return;
+    if (swap || resume || counting !== null || sevenClip || !granted) return;
+    if (TakeCamera) {
+      tap();
+      setFacing((f) => (f === 'front' ? 'back' : 'front'));
+      return;
+    }
+    if (recorder.live) {
+      if (guided || timed || kept.length + flyingMs.length + 1 >= MAX_BLOCKS) return;
+      tap();
+      setSwap({ resume: true });
+      recorder.stop();
+      return;
+    }
     tap();
-    setFacing((f) => (f === 'front' ? 'back' : 'front'));
-    setCameraReadyAt(null);
+    setSwap({ resume: false });
   };
-
-  // The check: every clip back to back. A take still landing is waited for, then it opens by itself.
-  const openPreview = () => {
-    if (seven) return void finish();
-    if (saving) return setPreviewAsked(true);
-    setPreview(true);
-  };
+  // The camera is free (the last file is closed): turn it. It reports ready only once, when it first opens, so the
+  // next take is armed on the clock instead.
+  const cameraFree = recorder.phase === 'idle';
   useEffect(() => {
-    if (!previewAsked || saving) return;
+    if (!swap || !cameraFree) return;
     const t0 = setTimeout(() => {
-      setPreviewAsked(false);
-      setPreview(true);
+      setFacing((f) => (f === 'front' ? 'back' : 'front'));
+      setCameraReadyAt(Date.now() + FLIP_SETTLE_MS);
+      setSwap(null);
+      if (swap.resume) setResume(true);
     }, 0);
     return () => clearTimeout(t0);
-  }, [previewAsked, saving]);
+  }, [swap, cameraFree]);
+  useEffect(() => {
+    if (!resume) return;
+    const t0 = setTimeout(() => {
+      setResume(false);
+      startNow(1);
+    }, 0);
+    return () => clearTimeout(t0);
+  }, [resume, startNow]);
+  /** The stop tap: it also calls off a take that was about to start after a flip. */
+  const stopTake = () => {
+    setSwap((x) => (x ? { resume: false } : x));
+    setResume(false);
+    recorder.stop();
+  };
+  const flipRef = useRef(flip);
+  useEffect(() => {
+    flipRef.current = flip;
+  });
+  // On the picture: pinch to zoom, double tap to flip.
+  const onPicture = useMemo(
+    () =>
+      Gesture.Simultaneous(
+        pinch,
+        Gesture.Tap()
+          .numberOfTaps(2)
+          .maxDelay(260)
+          .runOnJS(true)
+          .onStart(() => flipRef.current()),
+      ),
+    [pinch],
+  );
+
+  // The check: straight on to the editor. A take still landing is waited for, then it goes by itself.
+  const next = () => {
+    if (saving && !seven) return setNextAsked(true);
+    void finish();
+  };
+  useEffect(() => {
+    if (!nextAsked || saving) return;
+    const t0 = setTimeout(() => {
+      setNextAsked(false);
+      void finishRef.current();
+    }, 0);
+    return () => clearTimeout(t0);
+  }, [nextAsked, saving]);
 
   // The camera roll, from the corner tile: videos join the clips and open the editor, photos open as a slideshow.
   const library = !!onPhotos && !guided && !brief;
@@ -548,11 +700,19 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
   const scriptStyle = useAnimatedStyle(() => ({ transform: [{ translateY: scriptY.get() * 520 }] }));
   const scrimStyle = useAnimatedStyle(() => ({ opacity: 1 - scriptY.get() }));
 
+  // Guided: the words to say take the top of the frame, so a title only shows on a clip with none.
   const title = guided
     ? seven
       ? `${LONG_TEXT_SECONDS} second clip`
-      : `Clip ${ci + 1} of ${n}${greenOn ? (gsCur?.kind === 'video' ? ` · ${gsCur.dur}s green screen` : ' · green screen') : ''}`
+      : sayText
+        ? ''
+        : extra
+          ? 'Your own clip'
+          : `Clip ${ci + 1} of ${n}`
     : (brief?.title ?? '');
+  // The green screen picture at its own shape, where the edit puts it.
+  const gsShape = useMediaAspect(gsCur ? (gsCur.kind === 'video' ? gsCur.poster : gsCur.src) : null, 0.8);
+  const gsAt = gsPlacement(gsShape);
 
   // The frame that posts: 9:16, as wide as the screen, under the status bar. A phone too short for that fills the screen instead.
   const FH = Math.min(SH, (W * 16) / 9);
@@ -574,8 +734,17 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
   const sevenClip = seven && allDone && !rec ? (kept[0] ?? null) : null;
   const showLibrary = library && idle && granted && (tileInBar || kept.length === 0);
   // Guided tiles share the width, so a long post still shows whole with nothing to scroll.
-  const tileW = Math.max(22, Math.min(44, Math.floor((FW - 32 - Math.max(0, n - 1) * 6) / Math.max(1, n))));
+  const canExtra = guided && !seven;
+  const tiles = order.length + (canExtra ? 1 : 0);
+  const tileW = Math.max(22, Math.min(44, Math.floor((FW - 32 - Math.max(0, tiles - 1) * 6) / Math.max(1, tiles))));
   const tileH = Math.round(tileW * 1.32);
+  const tileFont = tileW < 32 ? 9 : 11;
+  // From scratch and outlines: one tile per clip with its seconds, the take being filmed counting on the last. The newest that fit.
+  const FREE_W = 40;
+  const freeRoom = Math.max(1, Math.floor((FW - 32 + 6) / (FREE_W + 6)));
+  const freeTiles = guided
+    ? []
+    : [...kept.map((c) => ({ key: c.asset.id, ms: c.asset.durationMs ?? 0, thumb: thumbs[c.asset.id] ?? null, live: false })), ...flyingMs.map((ms, i) => ({ key: `fly-${i}`, ms, thumb: null as string | null, live: false })), ...(rec ? [{ key: 'live', ms: 0, thumb: null as string | null, live: true }] : [])].slice(-freeRoom);
 
   const railBtn = (label: string, icon: IconName, on: boolean, onPress: () => void, note?: string) => (
     <Press key={label} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: on }} onPress={onPress} style={{ width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
@@ -596,8 +765,12 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
     <View style={{ flex: 1, backgroundColor: editor.black }}>
       <View style={{ position: 'absolute', left: frameLeft, top: frameTop, width: FW, height: FH, borderRadius: frameRadius, overflow: 'hidden', backgroundColor: editor.black }}>
         {granted ? (
-          // Stabilisation stays off: turning it on as a take starts re-sets the camera, which stalls the picture and zooms the recording in past what the frame shows.
-          <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing={facing} mode="video" mute={false} mirror={facing === 'front'} zoom={zoom} enableTorch={flash && facing === 'back'} videoQuality="1080p" videoBitrate={VIDEO_BITRATE} videoStabilizationMode="off" onCameraReady={() => setCameraReadyAt(Date.now())} onMountError={(e) => toast.error(`The camera did not start. ${e.message}`)} />
+          TakeCamera ? (
+            <TakeCamera ref={ownCam} style={StyleSheet.absoluteFill} facing={facing} zoom={zoom} torch={flash && facing === 'back'} active={focused} bitrate={VIDEO_BITRATE} onReady={() => setCameraReadyAt(Date.now())} onError={(e) => toast.error(`The camera did not start. ${e.nativeEvent.message}`)} />
+          ) : (
+            // Stabilisation stays off: turning it on as a take starts re-sets the camera, which stalls the picture and zooms the recording in past what the frame shows.
+            <CameraView ref={expoCam} style={StyleSheet.absoluteFill} facing={facing} mode="video" mute={false} mirror={facing === 'front'} zoom={zoom} enableTorch={flash && facing === 'back'} videoQuality="1080p" videoBitrate={VIDEO_BITRATE} videoStabilizationMode="off" active={focused} onCameraReady={() => setCameraReadyAt(Date.now())} onMountError={(e) => toast.error(`The camera did not start. ${e.message}`)} />
+          )
         ) : permissions.state === 'loading' ? (
           <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
             <ActivityIndicator color={editor.white} />
@@ -609,9 +782,9 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
         {/* The one Long Text take, playing back under its words once it is filmed. */}
         {sevenClip?.asset.localUri ? <ClipLoop key={sevenClip.asset.id} uri={sevenClip.asset.localUri} /> : null}
 
-        {/* Pinch anywhere on the picture to zoom. */}
+        {/* Pinch anywhere on the picture to zoom, double tap to flip. */}
         {granted ? (
-          <GestureDetector gesture={pinch}>
+          <GestureDetector gesture={onPicture}>
             <View style={StyleSheet.absoluteFill} />
           </GestureDetector>
         ) : null}
@@ -619,13 +792,10 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
         {/* What the post will carry: the green screen picture where the edit puts it, and the clip's words. */}
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           {greenOn && gsCur ? (
-            <View style={{ position: 'absolute', left: FW * 0.3, top: FH * 0.5 - FW * 0.25, width: FW * 0.4, height: FW * 0.5, borderRadius: FW * 0.025, overflow: 'hidden', boxShadow: `0 0 ${FW * 0.04}px ${editor.k40}` }}>
+            <View style={{ position: 'absolute', left: FW * (gsAt.x - gsAt.width / 2), top: FH * gsAt.y - (FW * gsAt.width) / gsShape / 2, width: FW * gsAt.width, height: (FW * gsAt.width) / gsShape, borderRadius: FW * 0.025, overflow: 'hidden', boxShadow: `0 0 ${FW * 0.04}px ${editor.k40}` }}>
               <MediaFill src={gsCur.kind === 'video' ? (gsCur.poster ?? null) : gsCur.src} />
             </View>
           ) : null}
-          {screenTexts.map((x) => (
-            <StTextView key={x.id} x={x} width={FW} height={FH} />
-          ))}
         </View>
         {greenOn && gsCur?.kind === 'video' ? <GsBar startedAt={recorder.startedAt} limitS={limitS} /> : null}
 
@@ -678,7 +848,12 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
         </View>
 
         {/* The time: this take while it runs, the post so far between takes. */}
-        {rec || (!guided && kept.length > 0 && counting === null) ? <RecTime startedAt={recorder.startedAt} rec={rec} baseS={total} limitS={timed ? limitS : 0} top={pad + (title ? 46 : 9)} /> : null}
+        {seven || !guided ? (
+          rec || (!guided && segs.length > 0 && counting === null) ? <RecTime startedAt={recorder.startedAt} rec={rec} baseS={total} limitS={timed ? limitS : 0} top={pad + (title ? 46 : 9)} /> : null
+        ) : rec && timed ? (
+          // A guided clip shows its seconds on its tile; one timed by a green screen video also shows how long it has, just above the strip.
+          <RecTime startedAt={recorder.startedAt} rec baseS={0} limitS={limitS} top={FH - padBottom - 84 - 18 - tileH - 36} />
+        ) : null}
 
         {/* Tools down the right edge: flip, count in, light, green screen. Gone while a take runs. */}
         {idle && granted && !sevenClip ? (
@@ -702,7 +877,7 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
           </View>
         ) : null}
 
-        {guided && !seven && curLine && words.length > 0 ? <SayCard words={words} shot={curLine.shot} startedAt={recorder.startedAt} rec={rec} /> : null}
+        {sayText ? <SayCard text={sayText} top={pad} /> : null}
         {seven && brief && !allDone && idle ? (
           <View pointerEvents="none" style={{ position: 'absolute', left: 12, right: 60, top: pad + 48, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 18, backgroundColor: editor.k55 }}>
             <Text numberOfLines={1} style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: editor.white }}>{brief.title}</Text>
@@ -727,38 +902,59 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
         <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 16, paddingBottom: padBottom }}>
           {guided ? (
             <View style={{ flexDirection: 'row', gap: 6, paddingBottom: 18, alignItems: 'center', justifyContent: 'center' }}>
-              {lines.map((_, i) => {
-                const got = done[i];
-                const on = i === ci;
+              {order.map((slot) => {
+                const got = done[slot];
+                const on = slot === ci;
+                const own = slot >= n;
                 return (
                   <Press
-                    key={i}
+                    key={slot}
                     accessibilityRole="button"
-                    accessibilityLabel={`Clip ${i + 1}`}
+                    accessibilityLabel={own ? 'Your own clip' : `Clip ${slot + 1}`}
                     accessibilityState={{ selected: on }}
                     disabled={rec || saving || counting !== null}
-                    onPress={() => update((d) => ({ ...d, ci: i }))}
+                    onPress={() => pickSlot(slot)}
                     style={{ width: tileW, height: tileH, borderRadius: 9, overflow: 'hidden', backgroundColor: got ? editor.black : editor.w08, borderWidth: got ? 0 : 1.5, borderColor: editor.w45, borderStyle: 'dashed', boxShadow: on ? `0 0 0 2.5px ${editor.white}` : 'none', alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 3 }}>
                     {got && thumbs[got.asset.id] ? <Image source={{ uri: thumbs[got.asset.id] }} style={StyleSheet.absoluteFill} resizeMode="cover" /> : null}
-                    <Text style={{ fontSize: tileW < 32 ? 9 : 11, lineHeight: 14, fontWeight: '700', color: editor.white, textShadowColor: editor.k70, textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 2 }}>{got ? clock((got.asset.durationMs ?? 0) / 1000) : i + 1}</Text>
+                    {on && rec ? (
+                      <LiveSecs startedAt={recorder.startedAt} size={tileFont} />
+                    ) : (
+                      <Text style={[TILE_TEXT, { fontSize: tileFont, color: editor.white }]}>{got ? secs(got.asset.durationMs ?? 0) : own ? '' : slot + 1}</Text>
+                    )}
                   </Press>
                 );
               })}
+              {canExtra && idle && !saving ? (
+                <Press accessibilityRole="button" accessibilityLabel="Add your own clip" onPress={addExtra} style={{ width: tileW, height: tileH, borderRadius: 9, alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name="add" size={Math.min(24, tileW - 2)} color={editor.white} style={SHADOW} />
+                </Press>
+              ) : canExtra ? (
+                <View style={{ width: tileW, height: tileH }} />
+              ) : null}
+            </View>
+          ) : freeTiles.length > 0 ? (
+            <View pointerEvents="none" style={{ flexDirection: 'row', gap: 6, paddingBottom: 18, alignItems: 'center', justifyContent: 'center' }}>
+              {freeTiles.map((t) => (
+                <View key={t.key} style={{ width: FREE_W, height: 52, borderRadius: 9, overflow: 'hidden', backgroundColor: t.thumb ? editor.black : editor.w16, boxShadow: t.live ? `0 0 0 2.5px ${editor.white}` : 'none', alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 3 }}>
+                  {t.thumb ? <Image source={{ uri: t.thumb }} style={StyleSheet.absoluteFill} resizeMode="cover" /> : null}
+                  {t.live ? <LiveSecs startedAt={recorder.startedAt} size={11} /> : <Text style={[TILE_TEXT, { fontSize: 11, color: editor.white }]}>{secs(t.ms)}</Text>}
+                </View>
+              ))}
             </View>
           ) : null}
           <View pointerEvents="box-none" style={{ flexDirection: 'row', alignItems: 'center' }}>
             <View pointerEvents="box-none" style={{ flex: 1, alignItems: 'flex-start', paddingLeft: 4 }}>{showLibrary && !tileInBar ? libraryTile : null}</View>
             {/* The take starts and stops as the finger lands, not when it lifts. */}
-            <Press accessibilityLabel={rec ? 'Stop' : 'Record'} disabled={!granted || !!sevenClip} onPressIn={() => { if (!rec) start(); else if (!seven) { tap(); recorder.stop(); } }} haptic={false} scaleTo={0.94} style={{ width: 84, height: 84, borderRadius: 999, borderWidth: 5, borderColor: editor.white, alignItems: 'center', justifyContent: 'center' }}>
-              {timed && rec ? <TimedRing startedAt={recorder.startedAt} limitS={limitS} /> : null}
+            <Press accessibilityLabel={rec ? 'Stop' : 'Record'} disabled={!granted || !!sevenClip} onPressIn={() => { if (!rec) start(); else if (!seven) { tap(); stopTake(); } }} haptic={false} scaleTo={0.94} style={{ width: 84, height: 84, borderRadius: 999, borderWidth: 5, borderColor: rec || (!timed && segs.length > 0) ? editor.w40 : editor.white, alignItems: 'center', justifyContent: 'center' }}>
+              {sevenClip ? null : <TakeRing segs={segs} startedAt={recorder.startedAt} limitS={timed ? limitS : 0} />}
               <Animated.View style={[{ backgroundColor: RED }, innerStyle]} />
             </Press>
             <View pointerEvents="box-none" style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14 }}>
               <Press disabled={!canRetake} onPress={retake} accessibilityLabel="Discard last clip" style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', opacity: canRetake ? 1 : 0 }}>
                 <Icon name="backspace" size={32} color={editor.white} style={SHADOW} />
               </Press>
-              <Press disabled={!canNext || busy} onPress={openPreview} accessibilityLabel="Next" style={{ width: 48, height: 48, borderRadius: 999, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center', opacity: canNext ? 1 : 0 }}>
-                {busy || previewAsked ? <ActivityIndicator size="small" color={editor.white} /> : <Icon name="check" size={28} weight={700} color={editor.white} />}
+              <Press disabled={!canNext || busy} onPress={next} accessibilityLabel="Next" style={{ width: 48, height: 48, borderRadius: 999, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center', opacity: canNext ? 1 : 0 }}>
+                {busy || nextAsked ? <ActivityIndicator size="small" color={editor.white} /> : <Icon name="check" size={28} weight={700} color={editor.white} />}
               </Press>
             </View>
           </View>
@@ -799,17 +995,6 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
       </Sheet>
 
       <MediaPickerSheet open={gsPick} onClose={() => setGsPick(false)} onPick={(m) => { update((d) => ({ ...d, gsMap: { ...d.gsMap, [gIdx]: m } })); setGsPick(false); tap(); }} />
-      {/* Every clip back to back. Back keeps them all; Next opens the editor. */}
-      {preview && kept.some((c) => c.asset.localUri) ? (
-        <ClipsPreview
-          uris={kept.map((c) => c.asset.localUri).filter((u): u is string => !!u)}
-          frame={{ left: frameLeft, top: frameTop, width: FW, height: FH, radius: frameRadius }}
-          nextLabel={nextLabel ?? 'Next'}
-          busy={busy}
-          onBack={() => setPreview(false)}
-          onNext={() => void finish()}
-        />
-      ) : null}
       {sent ? <SentOverlay /> : null}
     </View>
   );

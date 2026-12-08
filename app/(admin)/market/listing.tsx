@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
@@ -8,7 +8,9 @@ import { toast } from '../../../components/v2/Toast';
 import { useAuth } from '../../../lib/auth';
 import type { Listing } from '../../../lib/marketplace';
 import { loadTermsStatus, previewTerms, remindUpdates, requestTermsChange, type TermsStatus } from '../../../lib/agreement-updates';
-import { loadOrMakeListing, saveListing } from '../../../lib/marketplace-api';
+import { winningPosts } from '../../../lib/inspiration';
+import { useV2Data } from '../../../lib/v2-posts';
+import { loadOrMakeListing, saveListing, saveListingFormats } from '../../../lib/marketplace-api';
 import { color } from '../../../theme/v2';
 
 /** The company's campaign and the agreement creators sign to apply. */
@@ -19,6 +21,9 @@ export default function AdminMarketListing() {
   const [listing, setListing] = useState<Listing | null | undefined>(undefined);
   // Where the newest change of terms stands with the creators who have to sign it.
   const [status, setStatus] = useState<TermsStatus | null>(null);
+  // The campaign's top performing videos, each once, where it did best: what a post of the day can be pinned to. Left alone, creators get them in order.
+  const posts = useV2Data((s) => s.posts);
+  const winners = useMemo(() => winningPosts(posts.filter((p) => p.companyId === companyId || !p.companyId), 12), [posts, companyId]);
 
   useEffect(() => {
     if (!companyId) return;
@@ -74,6 +79,8 @@ export default function AdminMarketListing() {
         await requestTermsChange(body);
         toast.success('Sent to Noni');
       }}
+      winners={winners}
+      onFormats={(formats) => saveListingFormats(listing.id, formats).then(() => undefined)}
       onSave={async (patch) => {
         const saved = await saveListing(listing.id, patch);
         setListing(saved);

@@ -38,10 +38,11 @@ export default function CreatorBriefs() {
         loading={!loaded}
         empty={offline ? 'Briefs could not load. Check your connection and try again.' : 'Your team has not shared any briefs yet.'}
         emptyAction={{ label: 'Record your own', onPress: () => router.replace({ pathname: '/(creator)/capture', params: { mode: 'free' } }) }}
+        // A brief picked here is a new post every time. The one already in progress waits under Drafts on Home.
         onOpen={(b) => {
-          if (b.type === 'Slideshow') router.push({ pathname: '/(creator)/slides/[id]', params: { id: b.id } });
-          else if (b.kind === 'Guided') router.push({ pathname: '/(creator)/capture', params: { mode: 'guided', id: b.id } });
-          else router.push({ pathname: '/(creator)/outline/[id]', params: { id: b.id } });
+          if (b.type === 'Slideshow') router.push({ pathname: '/(creator)/slides/[id]', params: { id: b.id, fresh: '1' } });
+          else if (b.kind === 'Guided') router.push({ pathname: '/(creator)/capture', params: { mode: 'guided', id: b.id, fresh: '1' } });
+          else router.push({ pathname: '/(creator)/outline/[id]', params: { id: b.id, fresh: '1' } });
         }}
       />
     </Screen>

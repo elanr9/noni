@@ -1,5 +1,5 @@
 // Where a picture pop-up comes from: the camera roll or the company's brand
-// media library (screenshots only). Returns the pick; the caller builds the
+// media library (screenshots and screen recordings). Returns the pick; the caller builds the
 // asset and overlay.
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useState, type JSX } from 'react';
@@ -22,6 +22,9 @@ import { Icon, Press } from '../../../v2';
 import { dialog } from '../../../v2/Dialog';
 
 export type PicturePick = {
+  /** A screen recording from the brand library plays, muted, where a picture would sit. */
+  kind: 'image' | 'video';
+  durationMs: number | null;
   localUri: string | null;
   storagePath: string | null;
   width: number | null;
@@ -45,7 +48,7 @@ export function PicturePickerSheet(props: {
     let cancelled = false;
     listMediaLibrary(companyId)
       .then((all) => {
-        if (!cancelled) setItems(all.filter((i) => i.kind === 'screenshot'));
+        if (!cancelled) setItems(all);
       })
       .catch(() => {
         if (cancelled) return;
@@ -65,6 +68,8 @@ export function PicturePickerSheet(props: {
       const asset = result.canceled ? null : result.assets[0];
       if (!asset) return;
       onPick({
+        kind: 'image',
+        durationMs: null,
         localUri: asset.uri,
         storagePath: null,
         width: asset.width > 0 ? asset.width : null,
@@ -103,7 +108,7 @@ export function PicturePickerSheet(props: {
           {items === null ? (
             <ActivityIndicator color={color.white} style={styles.loader} />
           ) : items.length === 0 ? (
-            <Text style={styles.empty}>No screenshots yet</Text>
+            <Text style={styles.empty}>Nothing here yet</Text>
           ) : (
             <FlatList
               data={items}
@@ -115,13 +120,25 @@ export function PicturePickerSheet(props: {
               renderItem={({ item }) => (
                 <Press
                   accessibilityRole="button"
-                  accessibilityLabel={item.title ?? 'Screenshot'}
+                  accessibilityLabel={item.title ?? (item.kind === 'recording' ? 'Screen recording' : 'Screenshot')}
                   onPress={() =>
-                    onPick({ localUri: null, storagePath: item.path, width: item.width, height: item.height })
+                    onPick({
+                      kind: item.kind === 'recording' ? 'video' : 'image',
+                      durationMs: item.kind === 'recording' ? item.durationMs : null,
+                      localUri: null,
+                      storagePath: item.path,
+                      width: item.width,
+                      height: item.height,
+                    })
                   }
                   style={styles.tile}
                 >
-                  <Image source={{ uri: item.previewUrl }} resizeMode="cover" style={styles.tileImage} />
+                  {item.kind === 'recording' && !item.thumbPath ? null : <Image source={{ uri: item.previewUrl }} resizeMode="cover" style={styles.tileImage} />}
+                  {item.kind === 'recording' ? (
+                    <View style={styles.playBadge}>
+                      <Icon name="play_arrow" size={16} color={color.white} />
+                    </View>
+                  ) : null}
                 </Press>
               )}
             />
@@ -219,5 +236,16 @@ const styles = StyleSheet.create({
   tileImage: {
     width: '100%',
     height: '100%',
+  },
+  playBadge: {
+    position: 'absolute',
+    left: 6,
+    bottom: 6,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: editor.k45,
   },
 });

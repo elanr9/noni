@@ -40,7 +40,12 @@ export type V2Post = {
   views: number;
   tiktok: PlatformStats;
   instagram: PlatformStats;
+  /** Numbers from the other platforms, where one is read. */
+  facebook?: PlatformStats;
+  youtube?: PlatformStats;
   postUrl: string | null;
+  /** The post's own link on each platform it went out on, when known. */
+  postUrls?: { tiktok?: string | null; instagram?: string | null; facebook?: string | null; youtube?: string | null };
   /** Sign-ups and sales credited to the post from its creator's code. */
   signups: number;
   salesCents: number;
@@ -256,6 +261,7 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
       tiktok: live?.tiktok ?? EMPTY_STATS(),
       instagram: live?.instagram ?? EMPTY_STATS(),
       postUrl: live?.postUrl ?? a.post_url,
+      postUrls: live?.postUrls,
       signups: live?.signups ?? 0,
       salesCents: live?.salesCents ?? 0,
       earnedCents: live?.earnedCents ?? 0,
@@ -285,6 +291,7 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
       tiktok: p.tiktok,
       instagram: p.instagram,
       postUrl: p.postUrl,
+      postUrls: p.postUrls,
       signups: p.signups,
       salesCents: p.salesCents,
       earnedCents: p.earnedCents,
@@ -425,6 +432,10 @@ export const useV2Data = create<DataState>((set, get) => ({
       return;
     }
     set({ scope, companyId: null, posts: [], creators: [], days: [], loaded: false, error: null });
+    // The store was just emptied, and the screens that asked for it have already asked: without a load here they sit
+    // on their skeletons until something else happens to reload. A load in flight for the old scope is dropped when it
+    // lands, and this one runs straight after it.
+    if (scope && scope.length > 0) void get().load(scope[0].id);
   },
 
   async load(companyId, force = false) {

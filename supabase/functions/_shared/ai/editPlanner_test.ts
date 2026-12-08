@@ -122,7 +122,7 @@ Deno.test('text lands on its word, stays long enough to read and never stacks in
     inp,
     raw({
       texts: [
-        { role: 'hook', text: 'The app that does my receipts', take: 0, word: 4, hold: 'read', position: 'upper', replaces: '' },
+        { role: 'hook', text: 'The app that does my receipts', take: 0, word: 4, hold: 'read', position: 'upper', replaces: 'ov1' },
         { role: 'label', text: 'One hour back every week', take: 1, word: 3, hold: 'to_end', position: 'upper', replaces: '' },
         { role: 'header', text: 'Gone', take: 0, word: 0, hold: 'read', position: 'top', replaces: '' },
       ],
@@ -137,11 +137,32 @@ Deno.test('text lands on its word, stays long enough to read and never stacks in
   assert(label.end_ms <= total && label.end_ms - label.start_ms >= readMs(label.text));
   // Same zone asked for both: they do not share it while both are up.
   assert(hook.end_ms <= label.start_ms || hook.position !== label.position);
-  // The hook repeats the brief text already on the video, so it replaces it.
+  // The hook was sent to replace the brief text already on the video.
   assertEquals(replaceOverlayIds, ['ov1']);
   // The header sat on the false start, which was cut, with no kept word close after it.
   assert(repairs.some((r) => r.includes('its word was cut')));
   for (const t of plan.texts) assert(t.start_ms >= 0 && t.end_ms <= total);
+});
+
+Deno.test('text already on the video is left alone: no repeat of it and no second hook', () => {
+  const inp = input();
+  const { plan, replaceOverlayIds, repairs } = compilePlan(
+    inp,
+    raw({
+      texts: [
+        { role: 'hook', text: 'The app that does my receipts', take: 0, word: 4, hold: 'read', position: 'upper', replaces: '' },
+        { role: 'label', text: 'One hour back every week', take: 1, word: 3, hold: 'to_end', position: 'upper', replaces: '' },
+      ],
+    }),
+    true,
+  );
+  assertEquals(plan.texts.map((t) => t.text), ['One hour back every week']);
+  assertEquals(replaceOverlayIds, []);
+  assert(repairs.some((r) => r.includes('already says it')));
+  // Other words for a hook, with text up as the video opens: still no second hook.
+  const other = compilePlan(inp, raw({ texts: [{ role: 'hook', text: 'Receipts sorted in seconds', take: 0, word: 4, hold: 'read', position: 'upper', replaces: '' }] }), true);
+  assertEquals(other.plan.texts, []);
+  assert(other.repairs.some((r) => r.includes('already opens on text')));
 });
 
 Deno.test('captions take the lower zone and inserts stay inside the video', () => {
@@ -174,7 +195,8 @@ Deno.test('the fallback trims pauses and filler, uses the brief hook and says it
   const inp = input();
   const { plan } = compilePlan(inp, fallbackRawPlan(inp), false);
   assertEquals(plan.ai, false);
-  assertEquals(plan.texts.map((t) => t.text), ['The app that does my receipts']);
+  // The brief hook is on the video already, so the fallback does not put it up a second time.
+  assertEquals(plan.texts.map((t) => t.text), []);
   assert(plan.keeps.length >= 3);
   // "Um" at the head of take 1 is gone.
   const t1 = plan.keeps.find((k) => k.asset_id === 't1')!;

@@ -114,7 +114,7 @@ export default function SharedPostScreen() {
         )
       }
       onOpenLink={postUrl ? () => void Linking.openURL(postUrl).catch(() => toast.error('Could not open the post')) : undefined}
-      onUse={brief ? () => router.replace({ pathname: '/(creator)/open-brief/[id]', params: { id: brief.id } }) : undefined}
+      onUse={brief ? () => router.replace({ pathname: '/(creator)/open-brief/[id]', params: { id: brief.id, fresh: '1' } }) : undefined}
       onScratch={() => router.replace({ pathname: '/(creator)/capture', params: { mode: 'free' } })}
     />
   );

@@ -22,6 +22,9 @@ export function inviteEmail(input: {
   token: string;
   inviteeName?: string;
   inviterName?: string | null;
+  /** A resend to someone who has not joined yet: the same email under a
+      "Don't forget" subject and heading. Company admin invites ignore it. */
+  reminder?: boolean;
 }): { subject: string; content: EmailContent } {
   const { email, companyName, role } = input;
   const link = `${INVITE_BASE_URL}${input.token}/accept`;
@@ -59,9 +62,11 @@ export function inviteEmail(input: {
   const invited = from
     ? `${from} invited you to ${what} on Noni.`
     : `you're invited to ${what} on Noni.`;
+  const nudge = `Don't forget to create your account and join ${companyName}!`;
   return {
-    subject:
-      role === 'campaign_manager'
+    subject: input.reminder
+      ? nudge
+      : role === 'campaign_manager'
         ? `${from ?? companyName} invited you to manage ${companyName} on Noni`
         : `${companyName} wants you as a creator on Noni`,
     content: {
@@ -69,8 +74,9 @@ export function inviteEmail(input: {
         role === 'campaign_manager'
           ? `Get the app and sign in as ${email} to start.`
           : `Get the app and sign in as ${email} to start.`,
-      heading:
-        role === 'campaign_manager'
+      heading: input.reminder
+        ? nudge
+        : role === 'campaign_manager'
           ? `You're invited to manage ${companyName}`
           : `${companyName} wants you as a creator`,
       paragraphs: [

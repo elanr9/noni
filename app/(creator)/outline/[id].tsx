@@ -7,7 +7,7 @@ import { useLibStore } from '../../../lib/brief-library-api';
 import { useCreatorBrief } from '../../../lib/post-variant-api';
 
 export default function CreatorOutline() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, fresh } = useLocalSearchParams<{ id: string; fresh?: string }>();
   const router = useRouter();
   const { profile } = useAuth();
   const companyId = profile?.active_company_id;
@@ -25,7 +25,7 @@ export default function CreatorOutline() {
       brief={ready ? brief : undefined}
       loaded={loaded && ready}
       onBack={() => router.back()}
-      onRecord={(mode, myText) => router.push({ pathname: '/(creator)/capture', params: { mode, id: id ?? '', text: myText } })}
+      onRecord={(mode, myText) => router.push({ pathname: '/(creator)/capture', params: { mode, id: id ?? '', text: myText, ...(fresh === '1' ? { fresh: '1' } : {}) } })}
     />
   );
 }

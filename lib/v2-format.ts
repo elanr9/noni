@@ -6,6 +6,7 @@
 /** Under 1,000 as is; 1,000 to 999,999 with one decimal and no trailing .0; 1M and up as 1.4M. */
 export function fmt(n: number): string {
   const v = Math.max(0, Math.round(n));
+  if (v >= 1e9) return `${(v / 1e9).toFixed(1).replace(/\.0$/, '')}B`;
   if (v >= 1e6) return `${(v / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
   if (v >= 1000) return `${(v / 1000).toFixed(1).replace(/\.0$/, '')}k`;
   return String(v);

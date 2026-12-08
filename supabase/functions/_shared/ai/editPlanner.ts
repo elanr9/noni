@@ -208,7 +208,7 @@ On-screen text. Text is anchored to the kept word it should appear on; the app s
 - A cta text goes on the line where the creator asks for the action, and only if the brief has a call to action.
 - "hold" says how long the text stays: "read" for long enough to read comfortably, "until_next_text" for a header that should stay until the next one, "to_end" to hold through the end.
 - Positions are zones that stay clear of the app's own buttons and caption block: "top" and "upper" sit above the face and suit hooks and headers, "center" is over the middle of the frame, "lower" sits just above where captions go. Two texts on screen at once need different zones, and three at once is too many.
-- Text that is already on the video stays unless you replace it. When the existing text is right but mistimed, or you have a better line for the same job, emit your text with "replaces" set to that id. Do not add a second text that says the same thing as one that is staying.
+- Text that is already on the video stays unless you replace it. When the existing text is right but mistimed, or you have a better line for the same job, emit your text with "replaces" set to that id. Do not add a second text that says the same thing as one that is staying, in the same words or in other words. When text is already on screen as the video opens, that is its hook: add no hook of your own unless yours replaces it.
 - Sentence case. No emoji, no dashes, no quotation marks, no hashtags. State nothing about the product that the creator or the brief did not say.
 
 Product media. Show the thing at the moment it is mentioned. For each insert give the range of words during which it is on screen, starting on the word that names or describes it. "overlay" floats it over the speaker and suits a quick look; "split" puts the speaker on top and the media underneath and suits a longer walkthrough; "full" fills the frame while the voice carries on. Use only the media ids listed, each where the words really are about it, and prefer none to a loose match.
@@ -570,6 +570,28 @@ function place(pieces: Piece[]): { placed: Placed[]; total: number } {
 
 type Zone = EditText['position'];
 const ZONES: Zone[] = ['upper', 'top', 'center', 'lower'];
+/** Text that starts this early is on screen as the video opens. */
+const OPENING_MS = 600;
+
+/** The zone a text at height `y` (0 top, 1 bottom) sits in: the nearest of the app's own (TEXT_ZONE_Y in lib/auto-edit.ts). */
+function zoneOf(y: number): Zone {
+  if (y < 0.22) return 'top';
+  if (y < 0.36) return 'upper';
+  if (y < 0.54) return 'center';
+  return 'lower';
+}
+
+/** Two texts say the same thing: the same words, or nearly all the words of the shorter one are in the longer. */
+function sameSaying(a: string, b: string): boolean {
+  const words = (s: string) => s.split(/\s+/).map(norm).filter(Boolean);
+  const wa = words(a);
+  const wb = words(b);
+  if (wa.length === 0 || wb.length === 0) return false;
+  if (wa.join(' ') === wb.join(' ')) return true;
+  const [short, long] = wa.length <= wb.length ? [wa, new Set(wb)] : [wb, new Set(wa)];
+  if (short.length < 3) return false;
+  return short.filter((w) => long.has(w)).length / short.length >= 0.8;
+}
 
 /**
  * The model's word-index plan as an EditPlan in milliseconds. Throws PlanError
@@ -656,6 +678,10 @@ export function compilePlan(input: PlannerInput, raw: RawPlan, ai: boolean): { p
   // ---- texts
   const overlayIds = new Set(input.overlays.map((o) => o.id));
   const replaceOverlayIds = new Set<string>();
+  /** Texts the plan itself says it replaces: every other text on the video is staying. */
+  const named = new Set((Array.isArray(raw.texts) ? raw.texts : []).map((t) => t.replaces).filter((id) => typeof id === 'string' && overlayIds.has(id)));
+  /** Text that is up as the video opens, above the face: the video has its hook already. */
+  const opener = input.overlays.find((o) => !named.has(o.id) && o.startMs <= OPENING_MS && o.y < 0.4);
   const captionsOn = raw.captions?.enabled !== false && hasSpeech;
   type Draft = EditText & { min: number; hold: RawText['hold'] };
   let drafts: Draft[] = [];
@@ -677,10 +703,19 @@ export function compilePlan(input: PlannerInput, raw: RawPlan, ai: boolean): { p
       continue;
     }
     if (t.role === 'hook') hookSeen = true;
-    if (t.replaces && overlayIds.has(t.replaces)) replaceOverlayIds.add(t.replaces);
-    // The same words as a text that is staying: this one takes its place.
-    const twin = input.overlays.find((o) => norm(o.text) === norm(text));
-    if (twin) replaceOverlayIds.add(twin.id);
+    const replacing = t.replaces && overlayIds.has(t.replaces) ? t.replaces : null;
+    // What is already on the video is left alone: a text that says what one of them says is not added again,
+    // and a video that opens on text gets no second hook. Only a text sent to replace one takes its place.
+    const twin = input.overlays.find((o) => o.id !== replacing && !named.has(o.id) && sameSaying(o.text, text));
+    if (twin) {
+      repairs.push(`dropped the ${t.role} "${text}", the video already says it`);
+      continue;
+    }
+    if (t.role === 'hook' && !replacing && opener) {
+      repairs.push(`dropped the hook "${text}", the video already opens on text`);
+      continue;
+    }
+    if (replacing) replaceOverlayIds.add(replacing);
     const min = Math.max(readMs(text), t.role === 'hook' ? HOOK_MIN_MS : 0);
     // Captions own the lower zone when they are on.
     const position: Zone = captionsOn && t.position === 'lower' ? 'center' : ZONES.includes(t.position) ? t.position : 'upper';
@@ -699,6 +734,26 @@ export function compilePlan(input: PlannerInput, raw: RawPlan, ai: boolean): { p
   });
 
   const overlap = (a: { start_ms: number; end_ms: number }, b: { start_ms: number; end_ms: number }) => a.start_ms < b.end_ms && b.start_ms < a.end_ms;
+  // The text that is staying, on the cut video's clock and in the zone it sits in: the plan's texts go around it.
+  const takeStart: number[] = [];
+  input.takes.reduce((at, t, i) => {
+    takeStart[i] = at;
+    return at + takeDuration(t);
+  }, 0);
+  const toOut = (uncutMs: number): number => {
+    let after: number | null = null;
+    for (const p of placed) {
+      const from = takeStart[p.take] + p.inMs;
+      const to = takeStart[p.take] + p.outMs;
+      if (uncutMs >= from && uncutMs < to) return p.outStart + Math.round((uncutMs - from) / p.speed);
+      if (from >= uncutMs && (after === null || p.outStart < after)) after = p.outStart;
+    }
+    return after ?? total;
+  };
+  const kept = input.overlays
+    .filter((o) => !replaceOverlayIds.has(o.id))
+    .map((o) => ({ start_ms: toOut(o.startMs), end_ms: toOut(o.endMs), position: zoneOf(o.y) }))
+    .filter((o) => o.end_ms > o.start_ms);
   const texts: Draft[] = [];
   for (const d of drafts) {
     if (d.end_ms - d.start_ms < Math.min(d.min, READ_MIN_MS) && d.end_ms - d.start_ms < total) {
@@ -707,19 +762,19 @@ export function compilePlan(input: PlannerInput, raw: RawPlan, ai: boolean): { p
     }
     // A floating insert covers the middle of the frame.
     if (d.position === 'center' && inserts.some((m) => m.layout !== 'split' && overlap(d, m))) d.position = 'upper';
-    let live = texts.filter((t) => overlap(t, d));
+    const live = texts.filter((t) => overlap(t, d));
     // An earlier text in the same zone ends when this one starts, if it has been read by then.
     for (const t of live) {
       if (t.position !== d.position || d.start_ms - t.start_ms < t.min) continue;
       t.end_ms = d.start_ms;
     }
-    live = texts.filter((t) => overlap(t, d));
-    if (live.length >= 2) {
+    const up: { position: Zone }[] = [...texts.filter((t) => overlap(t, d)), ...kept.filter((k) => overlap(k, d))];
+    if (up.length >= 2) {
       repairs.push(`dropped the ${d.role} "${d.text}", two texts were already on screen`);
       continue;
     }
-    if (live.some((t) => t.position === d.position)) {
-      const free = ZONES.find((z) => !(captionsOn && z === 'lower') && !live.some((t) => t.position === z));
+    if (up.some((t) => t.position === d.position)) {
+      const free = ZONES.find((z) => !(captionsOn && z === 'lower') && !up.some((t) => t.position === z));
       if (!free) {
         repairs.push(`dropped the ${d.role} "${d.text}", no clear place for it`);
         continue;

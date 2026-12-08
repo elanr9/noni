@@ -3,7 +3,7 @@
 // safe: the feed's buttons fade in so nothing lands under them, a line marks
 // each centre it snaps to, and a bin waits at the bottom. The text being
 // typed on leaves the stage for the text studio.
-import { memo, useEffect, type JSX } from 'react';
+import { memo, useEffect, useMemo, type JSX } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
@@ -56,13 +56,17 @@ function DragGuides({ stageWidth }: { stageWidth: number }): JSX.Element {
 
 export const OverlayLayer = memo(function OverlayLayer(props: OverlayLayerProps): JSX.Element {
   const { doc, stageWidth, stageHeight, captions = false } = props;
-  const playheadMs = useStudioStore((s) => s.playheadMs);
+  // Which overlays are up, not the playhead itself: while the video plays this layer only draws again when one comes or goes.
+  const liveKey = useStudioStore((s) => overlaysAt(doc, s.playheadMs).map((o) => o.id).join('|'));
   const selection = useStudioStore((s) => s.selection);
   const editingId = useOverlayUi((s) => s.editingOverlayId);
   const selectedId = selection?.kind === 'overlay' ? selection.overlayId : null;
   const editing = doc.overlays.find((o) => o.id === editingId);
   // The render composites every picture first, then the captions, then the text, whatever order they were added in.
-  const live = overlaysAt(doc, playheadMs);
+  const live = useMemo(() => {
+    const ids = new Set(liveKey.split('|'));
+    return doc.overlays.filter((o) => ids.has(o.id));
+  }, [doc, liveKey]);
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">

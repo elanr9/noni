@@ -7,8 +7,7 @@
 import type { Href } from 'expo-router';
 
 import type { Brief } from './brief-library';
-import { loadProject } from './projects-api';
-import { getAssignment } from './tasks-api';
+import { warmDraft } from './draft-warm';
 import type { PostState } from './v2-posts';
 
 export type ResumePlan =
@@ -47,7 +46,9 @@ export async function planResume(params: {
   libraryBrief: (id: string) => Brief | undefined;
 }): Promise<ResumePlan> {
   const { companyId, assignmentId } = params;
-  const a = await getAssignment(companyId, assignmentId);
+  // Both reads go out together, and are the ones Home already made when it has.
+  const warm = warmDraft(companyId, assignmentId);
+  const a = await warm.assignment;
   if (!a) throw new Error('This post is no longer available');
   const open = a.status === 'assigned' || a.status === 'recorded' || a.status === 'changes_requested';
   if (!open) return { kind: 'detail', href: postDetailHref(assignmentId) };
@@ -60,7 +61,7 @@ export async function planResume(params: {
     return { kind: 'detail', href: postDetailHref(assignmentId) };
   }
 
-  const project = await loadProject(companyId, assignmentId).catch(() => null);
+  const project = await warm.project.catch(() => null);
   if (project && project.document.format === 'video' && project.document.blocks.length > 0) {
     return { kind: 'editor', href: { pathname: '/(creator)/edit/[id]', params: { id: assignmentId } } };
   }

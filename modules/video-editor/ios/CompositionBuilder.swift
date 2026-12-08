@@ -254,12 +254,16 @@ internal enum CompositionBuilder {
   // MARK: Blocks
 
   /// The studio document: blocks in timeline order with one or two cells.
-  /// Cell i always lives on video track i and audio track i, the render is
+  /// Cell i lives on video and audio track i of the block's lane (blocks alternate between two lanes), the render is
   /// always 1080x1920, and a block lasts `durationMs` (the shortest cell).
   /// Image cells insert no media; their time is kept with empty ranges so
   /// composition time equals document time and JS draws the picture over
   /// the player for that window.
   static let blockRenderSize = CGSize(width: 1080, height: 1920)
+  /// A picture that ends this much or less before its block does is held to the block's end.
+  private static let tailFillLimit = CMTime(value: 300, timescale: 600)
+  /// The stretch of picture slowed to cover that gap.
+  private static let tailFillSpan = CMTime(value: 120, timescale: 600)
 
   private static func buildBlocks(_ blocks: [BlockRecord], timelineAudio: AudioRecord?, cache: AssetCache) async throws -> BuiltTimeline {
     guard !blocks.isEmpty else {
@@ -280,12 +284,15 @@ internal enum CompositionBuilder {
       throw VideoEditorException("Timeline has no video cells")
     }
 
+    // Two lanes of tracks, and each block goes on the lane the one before it did not use. A cut between two
+    // files on one track stops the player while it opens the next file; on its own track the next clip is
+    // already open and rolling when the cut comes, so playback runs through every cut without a pause.
     let composition = AVMutableComposition()
     var videoTracks: [AVMutableCompositionTrack] = []
     var audioTracks: [AVMutableCompositionTrack?] = []
     var videoEnds: [CMTime] = []
     var audioEnds: [CMTime] = []
-    for _ in 0..<trackCount {
+    for _ in 0..<(trackCount * 2) {
       guard let videoTrack = composition.addMutableTrack(
         withMediaType: .video,
         preferredTrackID: kCMPersistentTrackID_Invalid
@@ -303,14 +310,16 @@ internal enum CompositionBuilder {
 
     var instructions: [AVMutableVideoCompositionInstruction] = []
     var cursor = CMTime.zero
+    var lane = 0
 
     for block in blocks {
       let blockDuration = blockDuration(for: block)
       guard blockDuration > .zero else { continue }
       var layers: [AVMutableVideoCompositionLayerInstruction] = []
 
-      for (index, cell) in block.cells.enumerated() where index < trackCount {
+      for (cellIndex, cell) in block.cells.enumerated() where cellIndex < trackCount {
         guard cell.isVideo, let asset = assets[cell.uri] else { continue }
+        let index = cellIndex + lane * trackCount
         let speed = cell.speed.isFinite && cell.speed > 0 ? cell.speed : 1
         let wanted = CMTimeMultiplyByFloat64(blockDuration, multiplier: speed)
         let sourceRange = sourceRange(for: cell, in: asset, maxDuration: wanted)
@@ -327,6 +336,18 @@ internal enum CompositionBuilder {
             CMTimeRange(start: cursor, duration: sourceRange.duration),
             toDuration: scaledDuration
           )
+        }
+        // A file's picture often ends a frame or two before the file does (its sound runs on), which would leave
+        // the end of the block with no picture: a black blink before the next clip. The last moment of the
+        // picture is held over that gap instead, so the block is filled to its last frame.
+        let shortfall = CMTimeSubtract(blockDuration, scaledDuration)
+        if shortfall > .zero, shortfall <= tailFillLimit {
+          let tail = CMTimeMinimum(scaledDuration, tailFillSpan)
+          videoTrack.scaleTimeRange(
+            CMTimeRange(start: CMTimeSubtract(CMTimeAdd(cursor, scaledDuration), tail), duration: tail),
+            toDuration: CMTimeAdd(tail, shortfall)
+          )
+          scaledDuration = blockDuration
         }
         videoEnds[index] = CMTimeAdd(cursor, scaledDuration)
 
@@ -354,7 +375,7 @@ internal enum CompositionBuilder {
           }
         }
 
-        let rect = cellRect(layout: block.layout, index: index)
+        let rect = cellRect(layout: block.layout, index: cellIndex)
         let cellTransform = transform(for: asset, crop: cell.crop, renderSize: rect.size)
           .concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY))
         let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTrack)
@@ -371,6 +392,7 @@ internal enum CompositionBuilder {
       instruction.layerInstructions = layers
       instructions.append(instruction)
       cursor = CMTimeAdd(cursor, blockDuration)
+      lane = 1 - lane
     }
 
     guard !instructions.isEmpty else {
@@ -381,6 +403,17 @@ internal enum CompositionBuilder {
     // document end; pad the first track so the composition lasts the document.
     if videoEnds[0] < cursor {
       videoTracks[0].insertEmptyTimeRange(CMTimeRange(start: videoEnds[0], end: cursor))
+    }
+
+    // A lane nothing landed on (a one clip video, a muted one) leaves no empty track behind.
+    for (index, track) in videoTracks.enumerated() where index > 0 && videoEnds[index] == .zero {
+      composition.removeTrack(track)
+    }
+    for index in audioTracks.indices where audioEnds[index] == .zero {
+      if let track = audioTracks[index] {
+        composition.removeTrack(track)
+      }
+      audioTracks[index] = nil
     }
 
     let total = composition.duration

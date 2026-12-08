@@ -9,8 +9,8 @@ export const MAX_IMAGE_WIDTH = 0.95;
 export const IMAGE_CORNER_RADIUS = 0.025;
 export const IMAGE_SHADOW_ALPHA = 0.4;
 export const IMAGE_SHADOW_BLUR = 0.04;
-/** Pinches ending within this ratio of the original size snap back to it. */
-const PINCH_SNAP = 0.03;
+/** A pinch does nothing until the fingers have moved this much, so two fingers resting on an item never resize it. */
+const PINCH_SNAP = 0.02;
 
 export function clampValue(n: number, lo: number, hi: number): number {
   'worklet';
@@ -41,7 +41,10 @@ export function snapCenterY(y: number): number {
 /** An item whose centre is dragged below this fraction of the frame is over the bin. */
 export const BIN_Y = 0.89;
 
+/** Past that the size picks up from where it was, with no jump: the slack is taken off, not skipped over. */
 export function snapRatio(ratio: number): number {
   'worklet';
-  return Math.abs(ratio - 1) < PINCH_SNAP ? 1 : ratio;
+  const d = ratio - 1;
+  if (Math.abs(d) < PINCH_SNAP) return 1;
+  return d > 0 ? ratio - PINCH_SNAP : ratio + PINCH_SNAP;
 }

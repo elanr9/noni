@@ -1,12 +1,12 @@
 // Creator Home, one screen that never scrolls: this week in three figures
 // (earned, views, posts), then the week against the campaign's posts a day
 // (WeekGoal: a ring a day, then today's posts, drafts and the frames still to
-// fill), then what to make next (Trending: the campaign's most viewed posts and
+// fill), then what to make next (Winning formats: the campaign's top performing videos and
 // its briefs as posters, each with Use format), under the profile button, the
 // campaign bar and the bell.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Modal, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, Modal, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useFocusEffect } from 'expo-router';
 
@@ -14,36 +14,45 @@ import type { Brief } from '../../../lib/brief-library';
 import { useLibStore } from '../../../lib/brief-library-api';
 import { useCampaignAttention } from '../../../lib/campaign-attention';
 import { useCompany } from '../../../lib/company-context';
-import { trending } from '../../../lib/inspiration';
+import { winningFormats, winningPosts, type Winner } from '../../../lib/inspiration';
 import { DEFAULT_PER_DAY, weekProgress } from '../../../lib/post-progress';
 import { addDays, dayKey, fmt, money, sunday, today } from '../../../lib/v2-format';
 import { useV2Data, type V2Post } from '../../../lib/v2-posts';
-import { color, space, text } from '../../../theme/v2';
+import { color, shadow, space, text } from '../../../theme/v2';
 import { scopedPosts, viewsBetween, viewsByDay } from '../../admin/v2/analytics/periods';
 import { inCreatorFilter } from '../../shared';
-import { Button, Press, Screen, Sheet, Skeleton, useTabBarInset } from '../../v2';
+import { Button, Icon, Press, Screen, Sheet, Skeleton, useTabBarInset, type IconName } from '../../v2';
 import { toast } from '../../v2/Toast';
 import { CreatorBar } from './HomeHeader';
 import { DoneScreen } from './campaign/DoneScreen';
 import { daysFromPosts } from './EarningsScreen';
 import { LoadError } from './LoadError';
-import { TRENDING_HEAD, Trending, posterShape } from './Trending';
+import { TRENDING_HEAD, Trending, WinningList, posterShape } from './Trending';
 import { WEEK_BARE, WEEK_CHROME, WeekGoal } from './WeekGoal';
 
 /** "This week" and its three figures, down to the week card. */
-const STATS_H = 96;
+const STATS_H = 118;
 /** Between the week card and Trending. */
 const SECTION_GAP = 22;
+/** How tall Winning formats' posters stand, against the full post shape. */
+const POSTERS = 0.8;
+/** Winning formats in the row that slides, and in the list behind All. */
+const ROW_MAX = 10;
+const ALL_MAX = 40;
+const COLS_SHOWN = 3;
 
-/** One of the week's figures: the number, then what it counts. */
-function Stat({ value, of, label }: { value: string; of?: string; label: string }) {
+/** One of the week's figures: what it counts, with its mark, then the number. */
+function Stat({ value, of, label, icon, tint, wide = false }: { value: string; of?: string; label: string; icon: IconName; tint: string; /** Money runs longer than a count. */ wide?: boolean }) {
   return (
-    <View accessible accessibilityLabel={`${value}${of ? ` of ${of}` : ''} ${label}`} style={{ flex: 1, minWidth: 0 }}>
-      <Text numberOfLines={1} adjustsFontSizeToFit style={styles.statValue}>
+    <View accessible accessibilityLabel={`${value}${of ? ` of ${of}` : ''} ${label}`} style={{ flex: wide ? 1.3 : 1, minWidth: 0, paddingHorizontal: 12, gap: 2 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <Icon name={icon} size={15} color={tint} />
+        <Text numberOfLines={1} style={styles.statLabel}>{label}</Text>
+      </View>
+      <Text allowFontScaling={false} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={styles.statValue}>
         {value}
         {of ? <Text style={{ color: color.grey3 }}>/{of}</Text> : null}
       </Text>
-      <Text numberOfLines={1} style={styles.statLabel}>{label}</Text>
     </View>
   );
 }
@@ -75,9 +84,17 @@ export interface HomeScreenProps {
   /** Start a post from a brief. */
   onBrief?: (b: Brief) => void;
   onAllBriefs?: () => void;
+  /** Dev only: days still to come open to a tap. */
+  peekAhead?: boolean;
+  /** Dev only: sample posts shown as the creator's own. */
+  demoPosts?: V2Post[];
+  /** Dev only: these stand in for the campaign's top performers under Winning formats. */
+  demoWinners?: Winner[];
+  /** Posts (assignment ids) the manager picked: they lead Winning formats, ahead of the other top performers. */
+  formats?: readonly string[] | null;
 }
 
-export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarnings, photo = null, onProfile, todos, perDay = DEFAULT_PER_DAY, perDayMax, postDays = null, startDate = null, onCreate, onWatch, onBrief, onAllBriefs }: HomeScreenProps) {
+export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarnings, photo = null, onProfile, todos, perDay = DEFAULT_PER_DAY, perDayMax, postDays = null, startDate = null, onCreate, onWatch, onBrief, peekAhead, formats, demoWinners, demoPosts }: HomeScreenProps) {
   const { openNotifications, unreadNotifications, creatorFilter } = useCompany();
   const posts = useV2Data((s) => s.posts);
   const loaded = useV2Data((s) => s.loaded);
@@ -87,7 +104,7 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
   const barInset = useTabBarInset();
   const [refreshing, setRefreshing] = useState(false);
   const [retrying, setRetrying] = useState(false);
-  const mine = useMemo(() => posts.filter((p) => p.creatorId === meId && inCreatorFilter(creatorFilter, p.companyId)), [posts, meId, creatorFilter]);
+  const mine = useMemo(() => [...posts.filter((p) => p.creatorId === meId && inCreatorFilter(creatorFilter, p.companyId)), ...(demoPosts ?? [])], [posts, meId, creatorFilter, demoPosts]);
   // Unfinished posts stay up top until they are sent or discarded, whatever week they started.
   const drafts = useMemo(() => mine.filter((p) => p.state === 'Recording').sort((a, b) => b.date.getTime() - a.date.getTime()), [mine]);
   // Today's posts are all in: the done screen, once a day for each campaign.
@@ -132,7 +149,18 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
   // What to make next: the campaign's most viewed posts this week, anyone's, and its briefs.
   const campaign = useMemo(() => posts.filter((p) => inCreatorFilter(creatorFilter, p.companyId)), [posts, creatorFilter]);
   const library = useLibStore((s) => s.briefs);
-  const trends = useMemo(() => trending(campaign, library, meId), [campaign, library, meId]);
+  // Winning formats: the campaign's top performing videos from the views tracked on each platform, the manager's picks first, then its briefs.
+  const trends = useMemo(() => {
+    // Dev stand-ins wear the campaign's briefs in turn, so Use format has somewhere to go.
+    if (demoWinners?.length) return winningFormats(demoWinners, library, null, ALL_MAX).map((t, i) => (t.kind === 'post' && !t.brief && library.length ? { ...t, brief: library[i % library.length] } : t));
+    return winningFormats(winningPosts(campaign, ALL_MAX), library, formats, ALL_MAX);
+  }, [campaign, library, formats, demoWinners]);
+  const row = useMemo(() => trends.slice(0, ROW_MAX), [trends]);
+  const [allOpen, setAllOpen] = useState(false);
+  // Steady, so a poster that has not changed is not drawn again while the row slides.
+  const openLink = useCallback((url: string) => void Linking.openURL(url).catch(() => toast.error('Could not open the post')), []);
+  const watch = useCallback((p: V2Post) => (onWatch ?? onPost)(p), [onWatch, onPost]);
+  const use = useCallback((b: Brief) => onBrief?.(b), [onBrief]);
   const failed = loaded && !!error && posts.length === 0;
 
   const refetch = useCallback(async () => {
@@ -191,8 +219,9 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
   const spare = room - (showWeek ? STATS_H + (frames ? WEEK_CHROME : WEEK_BARE) + SECTION_GAP : 0) - TRENDING_HEAD;
   // One row of posters at their shape comes first; the frames take what is left, and anything past that goes back to the posters.
   const shape = viewW ? posterShape(viewW - space.screen * 2) : 200;
-  const todayH = !room || !showWeek || !frames ? undefined : hasTrends ? Math.round(Math.max(88, Math.min(190, spare - shape))) : 200;
-  const bodyH = room ? Math.round(Math.max(64, spare - (todayH ?? 0))) : undefined;
+  const todayH = !room || !showWeek || !frames ? undefined : hasTrends ? Math.round(Math.max(110, Math.min(164, spare - shape * POSTERS))) : 164;
+  // The posters sit back a little: shorter than their own shape, so today's frames lead.
+  const bodyH = room ? Math.round(Math.max(64, Math.min(shape * POSTERS, spare - (todayH ?? 0)))) : undefined;
 
   return (
     <Screen>
@@ -223,21 +252,42 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
             {showWeek ? (
               <>
                 <Press accessibilityRole="button" accessibilityLabel="This week. Open earnings" onPress={onEarnings} disabled={!onEarnings} style={styles.stats}>
-                  <Text accessibilityRole="header" style={styles.title}>This week</Text>
-                  <View style={{ flexDirection: 'row', gap: 12, marginTop: 8 }}>
-                    <Stat value={money(earnedCents ?? 0)} label="Earned" />
-                    <Stat value={fmt(weekViews)} label="Views" />
-                    <Stat value={String(week.done)} of={week.target > 0 ? String(week.target) : undefined} label="Posts" />
+                  <View style={styles.statsHead}>
+                    <Text accessibilityRole="header" style={styles.title}>This week</Text>
+                    {onEarnings ? <Icon name="chevron_right" size={20} color={color.grey3} /> : null}
+                  </View>
+                  {/* One card, three figures. */}
+                  <View style={styles.statsCard}>
+                    <Stat wide icon="payments" tint={color.green} value={money(earnedCents ?? 0)} label="Earned" />
+                    <Stat icon="play_arrow" tint={color.purple} value={fmt(weekViews)} label="Views" />
+                    <Stat icon="check_circle" tint={color.blue} value={String(week.done)} of={week.target > 0 ? String(week.target) : undefined} label="Posts" />
                   </View>
                 </Press>
-                <WeekGoal tileH={todayH} posts={mine} drafts={drafts} perDay={perDay} perDayMax={perDayMax} postDays={postDays} start={startDate} onPost={onPost} onDiscard={onDiscard ? setDiscard : undefined} onCreate={onCreate} onFrames={setFrames} />
+                <WeekGoal tileH={todayH} posts={mine} drafts={drafts} perDay={perDay} perDayMax={perDayMax} postDays={postDays} start={startDate} onPost={onPost} onDiscard={onDiscard ? setDiscard : undefined} onCreate={onCreate} onFrames={setFrames} peekAhead={peekAhead} />
                 <View style={{ height: SECTION_GAP }} />
               </>
             ) : null}
-            <Trending bodyH={bodyH} items={trends} onPost={(p) => (onWatch ?? onPost)(p)} onUse={(b) => onBrief?.(b)} onAll={onAllBriefs} />
+            <Trending bodyH={bodyH} items={row} onLink={openLink} onPost={watch} onUse={use} onAll={trends.length > COLS_SHOWN ? () => setAllOpen(true) : undefined} />
           </Animated.View>
         )}
       </ScrollView>
+      <Modal visible={allOpen} animationType="slide" statusBarTranslucent onRequestClose={() => setAllOpen(false)}>
+        {allOpen ? (
+          <WinningList
+            items={trends}
+            onClose={() => setAllOpen(false)}
+            onLink={openLink}
+            onPost={(p) => {
+              setAllOpen(false);
+              watch(p);
+            }}
+            onUse={(b) => {
+              setAllOpen(false);
+              use(b);
+            }}
+          />
+        ) : null}
+      </Modal>
       <Modal visible={goalHit} animationType="fade" statusBarTranslucent onRequestClose={() => setGoalHit(false)}>
         {goalHit ? <DoneScreen title="Today's posts done!" onDone={() => setGoalHit(false)} /> : null}
       </Modal>
@@ -259,8 +309,11 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
 }
 
 const styles = StyleSheet.create({
-  stats: { height: STATS_H, paddingHorizontal: 2 },
-  title: { fontSize: 22, lineHeight: 28, fontWeight: '800', letterSpacing: -0.5, color: color.ink },
-  statValue: { fontSize: 24, lineHeight: 28, fontWeight: '800', letterSpacing: -0.6, color: color.ink, fontVariant: ['tabular-nums'] },
+  stats: { height: STATS_H },
+  statsHead: { height: 26, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 2 },
+  statsCard: { height: 70, marginTop: 8, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, borderRadius: 20, backgroundColor: color.card, ...shadow.card },
+
+  title: { fontSize: 19, lineHeight: 26, fontWeight: '800', letterSpacing: -0.4, color: color.ink },
+  statValue: { fontSize: 20, lineHeight: 26, fontWeight: '800', letterSpacing: -0.5, color: color.ink, fontVariant: ['tabular-nums'] },
   statLabel: { fontSize: 13, lineHeight: 16, fontWeight: '600', color: color.grey4 },
 });

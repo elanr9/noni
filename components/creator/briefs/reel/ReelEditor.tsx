@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/refs -- gesture closures read shared values when they fire, never during render */
 // The reel editor over the studio engine, laid out like Instagram's Edits: a
 // black canvas, close or back on the left of the top bar and the primary
 // pill on the right, the preview centred above one slim transport row (time,
@@ -10,10 +11,11 @@
 // the brief screen: close and the title in the top bar, a Save pill, and with
 // `scripts` a first Script tool that opens the teleprompter sheet for the
 // clip under the playhead.
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { AppState, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, { Easing, FadeIn, FadeInDown, FadeOut, SlideInDown } from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { Easing, FadeIn, FadeInDown, FadeOut, SlideInDown, runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useFocusEffect } from 'expo-router';
 
 import {
@@ -51,11 +53,13 @@ import { Press } from '../../../v2/Press';
 import { toast } from '../../../v2/Toast';
 import { rigid, soft, thud } from '../../studio/haptics';
 import { OverlayLayer } from '../../studio/overlays';
-import { BIN_Y } from '../../studio/overlays/geometry';
+import { BIN_Y, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH } from '../../studio/overlays/geometry';
+import { OverlayCropper } from '../../studio/overlays/OverlayCropper';
 import { beginGesture, deleteOverlay, selectOverlay, updateGesture } from '../../studio/overlays/overlay-actions';
 import { useOverlayUi } from '../../studio/overlays/overlay-ui-store';
 import { PicturePickerSheet, type PicturePick } from '../../studio/overlays/PicturePickerSheet';
 import { TIMELINE_H } from '../../studio/timeline/layout';
+import { usePlaybackRate } from '../../studio/timeline/playback-rate';
 import { TimelineStrip } from '../../studio/timeline/TimelineStrip';
 import { togglePlayback, VideoStage } from '../../studio/timeline/VideoStage';
 import { AudioSheet } from '../../../admin/v2/audio/AudioSheet';
@@ -135,20 +139,33 @@ export function MeasuredOverlayLayer({ doc, captions = false }: { doc: VideoDocu
 }
 
 /** Time, play and pause, undo and redo. The only part of the chrome that follows the playhead. */
-function Transport({ total }: { total: number }): JSX.Element {
+/** Where the playhead is, over the length. On its own so the buttons beside it are not drawn again on every frame of playback. */
+function Clock({ total }: { total: number }): JSX.Element {
   const playheadMs = useStudioStore((s) => s.playheadMs);
+  return (
+    <Text style={styles.time}>
+      {fmt(playheadMs)}
+      <Text style={styles.timeTotal}> / {fmt(total)}</Text>
+    </Text>
+  );
+}
+
+/** Play and pause answer the touch itself, not the lift of the finger. */
+function pressPlay(): void {
+  soft();
+  togglePlayback();
+}
+
+function Transport({ total }: { total: number }): JSX.Element {
   const playing = useStudioStore((s) => s.playing);
   const canUndo = useStudioStore((s) => s.past.length > 0 && s.gestureBase === null);
   const canRedo = useStudioStore((s) => s.future.length > 0 && s.gestureBase === null);
   return (
     <View style={styles.transport}>
       <View style={styles.transportSide}>
-        <Text style={styles.time}>
-          {fmt(playheadMs)}
-          <Text style={styles.timeTotal}> / {fmt(total)}</Text>
-        </Text>
+        <Clock total={total} />
       </View>
-      <Press accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} accessibilityState={{ disabled: total === 0 }} disabled={total === 0} onPress={togglePlayback} scaleTo={0.9} style={[styles.playBtn, total === 0 ? styles.off : null]}>
+      <Press accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} accessibilityState={{ disabled: total === 0 }} disabled={total === 0} haptic={false} hitSlop={10} onPressIn={pressPlay} scaleTo={0.9} style={[styles.playBtn, total === 0 ? styles.off : null]}>
         <Icon name={playing ? 'pause' : 'play_arrow'} size={30} color={editor.white} />
       </Press>
       <View style={[styles.transportSide, styles.transportEnd]}>
@@ -159,6 +176,111 @@ function Transport({ total }: { total: number }): JSX.Element {
           <Icon name="redo" size={22} color={canRedo ? editor.white : editor.w28} />
         </Press>
       </View>
+    </View>
+  );
+}
+
+/**
+ * Watching: the tools are put away and the video has the screen. Play, a bar to drag through the whole video,
+ * and the handle that brings the tools back. Holding the video plays it at double speed.
+ */
+function WatchBar({ total, bottom, onEdit }: { total: number; bottom: number; onEdit: () => void }): JSX.Element {
+  const playing = useStudioStore((s) => s.playing);
+  const playheadMs = useStudioStore((s) => s.playheadMs);
+  const fast = usePlaybackRate((s) => s.rate) > 1;
+  const [width, setWidth] = useState(0);
+  /** 0 to 1 along the bar. A finger owns it while it drags; otherwise it follows the playhead. */
+  const at = useSharedValue(0);
+  const held = useSharedValue(false);
+  const resume = useRef(false);
+  useEffect(() => {
+    if (!held.get()) at.set(total > 0 ? Math.min(1, playheadMs / total) : 0);
+  }, [playheadMs, total, at, held]);
+  // The finger reports more often than the player can seek: only the newest spot is asked for, once a frame.
+  const want = useRef(0);
+  const frame = useRef<number | null>(null);
+  const seek = useCallback(
+    (f: number) => {
+      want.current = f;
+      if (frame.current !== null) return;
+      frame.current = requestAnimationFrame(() => {
+        frame.current = null;
+        useStudioStore.getState().setPlayhead(Math.round(want.current * total));
+      });
+    },
+    [total],
+  );
+  const grab = useCallback(() => {
+    const store = useStudioStore.getState();
+    resume.current = store.playing;
+    store.setPlaying(false);
+  }, []);
+  const drop = useCallback(
+    (f: number) => {
+      const store = useStudioStore.getState();
+      store.setPlayhead(Math.round(f * total));
+      if (resume.current && f < 1) store.setPlaying(true);
+      resume.current = false;
+    },
+    [total],
+  );
+  useEffect(
+    () => () => {
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+    },
+    [],
+  );
+  const drag = useMemo(
+    () =>
+      Gesture.Pan()
+        .minDistance(0)
+        .hitSlop({ top: 16, bottom: 16, left: 8, right: 8 })
+        .onBegin((e) => {
+          if (width <= 0) return;
+          held.set(true);
+          const f = Math.max(0, Math.min(1, e.x / width));
+          at.set(f);
+          runOnJS(grab)();
+          runOnJS(seek)(f);
+        })
+        .onUpdate((e) => {
+          if (width <= 0) return;
+          const f = Math.max(0, Math.min(1, e.x / width));
+          at.set(f);
+          runOnJS(seek)(f);
+        })
+        .onFinalize(() => {
+          if (!held.get()) return;
+          held.set(false);
+          runOnJS(drop)(at.get());
+        }),
+    [width, at, held, grab, seek, drop],
+  );
+  const fill = useAnimatedStyle(() => ({ width: at.get() * width }));
+  const knob = useAnimatedStyle(() => ({ transform: [{ translateX: at.get() * width - 7 }, { scale: held.get() ? 1.3 : 1 }] }));
+  return (
+    <View style={[styles.watch, { paddingBottom: Math.max(bottom, 10) }]}>
+      <View style={styles.watchRow}>
+        <Press accessibilityRole="button" accessibilityLabel={playing ? 'Pause' : 'Play'} disabled={total === 0} haptic={false} hitSlop={10} onPressIn={pressPlay} scaleTo={0.9} style={styles.playBtn}>
+          <Icon name={playing ? 'pause' : 'play_arrow'} size={32} color={editor.white} />
+        </Press>
+        <Text style={styles.time}>
+          {fmt(playheadMs)}
+          <Text style={styles.timeTotal}> / {fmt(total)}</Text>
+        </Text>
+        <View style={styles.watchGap}>{fast ? <Text style={styles.watchFast}>2x</Text> : null}</View>
+        <Press accessibilityRole="button" accessibilityLabel="Edit" onPress={onEdit} style={styles.playBtn}>
+          <Icon name="keyboard_arrow_up" size={32} color={editor.white} />
+        </Press>
+      </View>
+      <GestureDetector gesture={drag}>
+        <View accessibilityRole="adjustable" accessibilityLabel="Video position" style={styles.watchTrackHit} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+          <View style={styles.watchTrack}>
+            <Animated.View style={[styles.watchFill, fill]} />
+          </View>
+          <Animated.View style={[styles.watchKnob, knob]} />
+        </View>
+      </GestureDetector>
     </View>
   );
 }
@@ -229,9 +351,12 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
   const [soundOpen, setSoundOpen] = useState(false);
   const insets = useSafeAreaInsets();
   const selection = useStudioStore((s) => s.selection);
+  const editingText = useOverlayUi((s) => s.editingOverlayId !== null);
   const stageRef = useRef<React.ElementRef<typeof VideoStage>>(null);
   const [picking, setPicking] = useState(false);
   const [scriptOpen, setScriptOpen] = useState(false);
+  /** The tools are put away and the video is only watched. */
+  const [watch, setWatch] = useState(false);
   const template = !!onClose;
   const [snapHint, setSnapHint] = useState(false);
   useEffect(() => {
@@ -243,6 +368,8 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
   // Nothing keeps playing under another screen, a sheet of the app switcher, or after the editor is gone.
   const pause = useCallback(() => useStudioStore.getState().setPlaying(false), []);
   useEffect(() => {
+    // The editor always opens still: the video moves only once Play is pressed.
+    pause();
     const sub = AppState.addEventListener('change', (state) => {
       if (state !== 'active') pause();
     });
@@ -304,10 +431,10 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
     const store = useStudioStore.getState();
     const asset: MediaAsset = {
       id: newId('a'),
-      kind: 'image',
+      kind: pick.kind,
       localUri: pick.localUri,
       storagePath: pick.storagePath,
-      durationMs: null,
+      durationMs: pick.durationMs,
       width: pick.width,
       height: pick.height,
     };
@@ -370,6 +497,10 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
     thud();
   };
   const fullVideo = !!overlay && overlay.startMs <= 0 && overlay.endMs >= total;
+  /** The picture pop-up being cropped. */
+  const [cropId, setCropId] = useState<string | null>(null);
+  const cropTarget = cropId ? doc.overlays.find((o) => o.id === cropId) : null;
+  const cropping = cropTarget?.kind === 'image' ? cropTarget : null;
   /** On: over the whole video. Off: back to the clip under the playhead. */
   const toggleFullVideo = () => {
     if (!overlay) return;
@@ -441,10 +572,32 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
         )}
       </View>
 
-      <VideoStage ref={stageRef} doc={doc}>
-        <MeasuredOverlayLayer doc={doc} captions={captions} />
-      </VideoStage>
+      <View style={styles.stageWrap}>
+        <VideoStage ref={stageRef} doc={doc} watch={watch}>
+          <View style={StyleSheet.absoluteFill} pointerEvents={watch ? 'none' : 'box-none'}>
+            <MeasuredOverlayLayer doc={doc} captions={captions} />
+          </View>
+        </VideoStage>
+        {/* The handle on the video: down puts the tools away to watch it, the bar under it brings them back. */}
+        {!watch && total > 0 && !editingText ? (
+          <Press
+            accessibilityRole="button"
+            accessibilityLabel="Watch"
+            hitSlop={10}
+            onPress={() => {
+              useStudioStore.getState().select(null);
+              setWatch(true);
+            }}
+            style={styles.watchHandle}>
+            <Icon name="keyboard_arrow_down" size={30} color={editor.white} style={styles.watchHandleIcon} />
+          </Press>
+        ) : null}
+      </View>
 
+      {watch ? (
+        <WatchBar total={total} bottom={insets.bottom} onEdit={() => setWatch(false)} />
+      ) : (
+      <>
       <Transport total={total} />
 
       <View style={styles.timeline}>
@@ -521,6 +674,7 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
                 <>
                   {overlay.kind === 'text' ? <Tool icon="edit" label="Edit" onPress={() => useOverlayUi.getState().openEditor(overlay.id)} /> : null}
                   <Tool icon="content_copy" label="Duplicate" dim={doc.overlays.length >= MAX_OVERLAYS} onPress={duplicateOverlay} />
+                  {overlay.kind === 'image' ? <Tool icon="crop" label="Crop" on={!!overlay.crop} onPress={() => { useStudioStore.getState().setPlaying(false); setCropId(overlay.id); }} /> : null}
                   <Tool icon="fit_screen" label="Full video" on={fullVideo} onPress={toggleFullVideo} />
                   <Tool icon="delete" label="Delete" onPress={deleteSelectedOverlay} />
                 </>
@@ -529,7 +683,25 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
           </Animated.View>
         )}
       </View>
+      </>
+      )}
 
+      {cropping ? (
+        <OverlayCropper
+          key={cropping.id}
+          overlay={cropping}
+          asset={doc.assets.find((a) => a.id === cropping.assetId) ?? null}
+          onClose={() => setCropId(null)}
+          onDone={(crop) => {
+            // What is left of the picture stays the size it was on the video: a narrower crop is a narrower pop-up.
+            const scale = (crop?.width ?? 1) / (cropping.crop?.width ?? 1);
+            const width = Math.max(MIN_IMAGE_WIDTH, Math.min(MAX_IMAGE_WIDTH, cropping.width * scale));
+            commit(onVideo((d) => updateOverlay(d, cropping.id, { crop: crop ?? undefined, width })));
+            setCropId(null);
+            soft();
+          }}
+        />
+      ) : null}
       {picking ? <PicturePickerSheet companyId={companyId} onPick={addPicture} onClose={() => setPicking(false)} /> : null}
       <AudioSheet
         open={soundOpen}
@@ -563,6 +735,17 @@ const styles = StyleSheet.create({
   playBtn: { width: 48, height: 44, alignItems: 'center', justifyContent: 'center' },
   miniBtn: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
   timeline: { height: TIMELINE_H, justifyContent: 'center' },
+  stageWrap: { flex: 1, minHeight: 0 },
+  watchHandle: { position: 'absolute', alignSelf: 'center', bottom: 6, width: 56, height: 32, alignItems: 'center', justifyContent: 'center' },
+  watchHandleIcon: { textShadowColor: editor.k50, textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3 },
+  watch: { paddingHorizontal: 12, paddingTop: 4 },
+  watchRow: { height: 44, flexDirection: 'row', alignItems: 'center' },
+  watchGap: { flex: 1, alignItems: 'flex-end', paddingRight: 6 },
+  watchFast: { fontSize: 13, lineHeight: 16, fontWeight: '700', color: editor.white, fontVariant: ['tabular-nums'] },
+  watchTrackHit: { height: 28, marginHorizontal: 8, justifyContent: 'center' },
+  watchTrack: { height: 4, borderRadius: 2, backgroundColor: editor.w25, overflow: 'hidden' },
+  watchFill: { height: 4, backgroundColor: editor.white },
+  watchKnob: { position: 'absolute', left: 0, width: 14, height: 14, borderRadius: 7, backgroundColor: editor.white },
   emptyClip: { alignSelf: 'center', width: 132, height: 56, borderRadius: 10, backgroundColor: editor.w14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   emptyClipText: { fontSize: 14, lineHeight: 18, fontWeight: '600', color: editor.white },
   hint: { position: 'absolute', top: 0, alignSelf: 'center', height: 28, paddingHorizontal: 12, borderRadius: 999, backgroundColor: editor.field, flexDirection: 'row', alignItems: 'center', gap: 6 },

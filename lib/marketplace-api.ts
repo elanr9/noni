@@ -182,6 +182,13 @@ export type ListingPatch = Partial<Omit<Listing, 'id' | 'company_id' | 'contract
   terms_start?: string;
 };
 
+/** The winning post to copy for each post of the day, by assignment id ('' is any). Not part of the terms, so nobody signs again. */
+export async function saveListingFormats(id: string, formats: string[]): Promise<string[]> {
+  const { data, error } = await db.rpc('set_listing_post_formats', { p_id: id, p_formats: formats });
+  fail(error);
+  return (data ?? []) as string[];
+}
+
 /** Creates the listing when id is null; the server writes the starting agreement. */
 export async function saveListing(id: string | null, patch: ListingPatch): Promise<Listing> {
   const { data, error } = await db.rpc('save_marketplace_listing', { p_id: id, p_patch: patch });

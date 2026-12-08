@@ -12,8 +12,7 @@
 // otherwise).
 //
 // creator invites: sent by the company admin from the web dashboard, or by
-// a campaign manager when companies.settings.manager_access.invite_creators
-// is on. The email routes to the web invite page (TestFlight until the App Store listing is live); signing in with Google on the
+// a campaign manager. The email routes to the web invite page (TestFlight until the App Store listing is live); signing in with Google on the
 // invited email creates the creator on the inviting company.
 //
 // Existing accounts accept from https://www.usenoni.app/invite/[token] while
@@ -53,6 +52,7 @@ type InviteRow = {
   accepted_at: string | null;
   expires_at: string;
   created_at: string;
+  invited_name?: string | null;
 };
 
 type Body = {
@@ -76,36 +76,10 @@ function sanitizePermissions(input: Record<string, boolean> | undefined): Record
   return out;
 }
 
-/* Company admins toggle this on the web Team page
-   (companies.settings.manager_access.invite_creators). */
-async function companyAllowsCreatorInvites(
-  admin: SupabaseClient,
-  companyId: string,
-): Promise<boolean> {
-  const { data } = await admin
-    .from('companies')
-    .select('settings')
-    .eq('id', companyId)
-    .maybeSingle();
-  const settings = (data?.settings ?? {}) as Record<string, unknown>;
-  const access =
-    settings.manager_access &&
-    typeof settings.manager_access === 'object' &&
-    !Array.isArray(settings.manager_access)
-      ? (settings.manager_access as Record<string, unknown>)
-      : {};
-  return access.invite_creators === true;
-}
-
-/* A campaign manager invites creators only, and only when the company allows
-   it. Inviting campaign managers is for admins. */
-async function managerMayInvite(
-  admin: SupabaseClient,
-  companyId: string,
-  role: InviteRole | undefined,
-): Promise<boolean> {
-  if (role !== 'creator') return false;
-  return await companyAllowsCreatorInvites(admin, companyId);
+/* A campaign manager invites creators only. Inviting campaign managers is
+   for admins. (The company toggle for this is gone, owner 2026-12-07.) */
+function managerMayInvite(role: InviteRole | undefined): boolean {
+  return role === 'creator';
 }
 
 async function sendInviteEmail(
@@ -115,6 +89,7 @@ async function sendInviteEmail(
   token: string,
   inviteeName?: string,
   inviterName?: string | null,
+  reminder = false,
 ): Promise<void> {
   const { subject, content } = inviteEmail({
     email,
@@ -123,6 +98,7 @@ async function sendInviteEmail(
     token,
     inviteeName,
     inviterName,
+    reminder,
   });
   await sendEmail({ to: email, subject, content });
 }
@@ -359,8 +335,9 @@ async function handleResend(
     name ?? 'a company',
     row.role,
     row.token,
-    undefined,
+    row.invited_name?.trim() || undefined,
     await inviterName(admin, user.id),
+    true,
   );
   if (row.role === 'creator') {
     await pushCreatorInvite(admin, await userIdForEmail(row.email.toLowerCase()), row.company_id, name ?? 'a company');
@@ -459,8 +436,7 @@ Deno.serve(async (req) => {
 
     // Platform admin invites anywhere (any role). Company admins invite
     // campaign managers and creators into a company they administer. Campaign
-    // managers invite creators only, when
-    // companies.settings.manager_access.invite_creators is on.
+    // managers invite creators only.
     const { data: callerProfile } = await admin
       .from('profiles')
       .select('role')
@@ -487,7 +463,7 @@ Deno.serve(async (req) => {
       const allowed =
         membership?.role === 'company_admin' ||
         (membership?.role === 'campaign_manager' &&
-          (await managerMayInvite(admin, companyId, inviteRole)));
+          managerMayInvite(inviteRole));
       if (!allowed) return jsonResponse({ error: 'forbidden' }, 403);
     }
 

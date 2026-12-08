@@ -1512,6 +1512,12 @@ async function lease(admin: SupabaseClient, runId: string): Promise<ScoutRun | n
 export async function tick(admin: SupabaseClient, runId: string): Promise<void> {
   const run = await lease(admin, runId);
   if (!run) return;
+  // A kept search being played back (migration 237) never searches for real:
+  // a playback that lost its worker is simply finished here.
+  if ((run.jobs as { replay?: string } | null)?.replay) {
+    await admin.rpc('scout_restore_kept', { p_run: run.id });
+    return;
+  }
   try {
     if (run.status === 'planning') {
       // Planning happens when the run is created; a run left here lost its

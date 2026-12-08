@@ -138,7 +138,7 @@ export async function applyClaim(): Promise<boolean> {
 
 /** One turn: saves the answer (none on the opening turn) and streams Noni's next line. */
 export async function applyTurn(answer: ChatAnswer | null, onDelta: (text: string) => void): Promise<TurnResult> {
-  const response = await post({ action: 'turn', in_app: true, ...(answer ? { answer } : {}) }, true);
+  const response = await post({ action: 'turn', in_app: true, no_ending: true, ...(answer ? { answer } : {}) }, true);
   let result: TurnResult | null = null;
   const read = (block: string) => {
     const data = block

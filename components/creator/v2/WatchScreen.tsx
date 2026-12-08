@@ -56,6 +56,7 @@ export function WatchScreen({ title, creatorName, views = 0, postUrl, brief, med
           {postUrl && onOpenLink ? (
             <Press accessibilityRole="link" accessibilityLabel={instagram ? 'Open on Instagram' : 'Open on TikTok'} onPress={onOpenLink} hitSlop={8} style={{ position: 'absolute', right: 10, bottom: 10, flexDirection: 'row', alignItems: 'center', gap: 6, height: 28, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: color.white }}>
               {instagram ? <InstagramMark size={15} color={color.ink} /> : <TikTokMark size={15} brand />}
+              <Text style={{ fontSize: 13, lineHeight: 17, fontWeight: '700', color: color.ink }}>{instagram ? 'Instagram' : 'TikTok'}</Text>
               <Icon name="open_in_new" size={15} color={color.ink} />
             </Press>
           ) : null}
