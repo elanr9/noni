@@ -15,7 +15,7 @@ import { Screen, Skeleton, tap } from '../v2';
 import { toast } from '../v2/Toast';
 import { ResumeEditor, type Tab } from './ResumeEditor';
 
-export function MyProfile({ onBack, startTab }: { onBack: () => void; startTab?: Tab }) {
+export function MyProfile({ onBack, onFinish, startTab }: { onBack: () => void; onFinish?: () => void; startTab?: Tab }) {
   const { profile, refreshProfile } = useAuth();
   const meId = profile?.id;
   // undefined while it loads, 'failed' when it could not be read: the editor
@@ -95,6 +95,7 @@ export function MyProfile({ onBack, startTab }: { onBack: () => void; startTab?:
     <ResumeEditor
       resume={resume}
       onBack={onBack}
+      onFinish={onFinish}
       startTab={startTab}
       name={profile?.full_name ?? null}
       photo={picked ?? stored}

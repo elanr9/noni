@@ -39,6 +39,8 @@ export interface ResumeEditorProps {
   resume: CreatorResume | null;
   onSave: (patch: ResumePatch) => Promise<void>;
   onBack: () => void;
+  /** Done on the last question. Without it the last question leaves like the arrow does. */
+  onFinish?: () => void;
   /** Opens on this part to change one thing. Without it the questions run from the first. */
   startTab?: Tab;
   /** Their name, shown under the photo as a brand will see it. */
@@ -195,7 +197,7 @@ export function patchOf(d: Draft, notes: Map<string, string> = new Map()): Resum
   return patch;
 }
 
-export function ResumeEditor({ resume, onSave, onBack, startTab, name, photo, photoBusy, onPhoto }: ResumeEditorProps) {
+export function ResumeEditor({ resume, onSave, onBack, onFinish, startTab, name, photo, photoBusy, onPhoto }: ResumeEditorProps) {
   const [d, setD] = useState<Draft>(() => draftOf(resume));
   const [step, setStep] = useState<Step>(startTab ? START[startTab] : 'photo');
   // The socials they said they use; one with a username saved is in from the start.
@@ -343,7 +345,7 @@ export function ResumeEditor({ resume, onSave, onBack, startTab, name, photo, ph
       setError('Pick Instagram or TikTok');
       return;
     }
-    if (last) onBack();
+    if (last) (onFinish ?? onBack)();
     else go(steps[at + 1]);
   };
 
@@ -351,7 +353,7 @@ export function ResumeEditor({ resume, onSave, onBack, startTab, name, photo, ph
 
   const cta = step === 'photo' && !photo ? { label: 'Choose a photo', onPress: () => onPhoto?.(), off: !!photoBusy } : { label: last ? 'Done' : 'Continue', onPress: next, off: !filled[step] && step !== 'videos' };
   // The bio line is the owner's own words.
-  const sub = step === 'bio' ? '(This is for your bio!)' : step === 'languages' || step === 'interests' ? 'Pick up to 5' : step === 'videos' ? 'TikTok, Instagram or YouTube' : null;
+  const sub = step === 'bio' ? '(This is for your bio!)' : step === 'languages' || step === 'interests' ? 'Pick up to 5' : step === 'videos' ? 'Insert your best performing UGC or personal videos from any platform.' : null;
 
   return (
     <>

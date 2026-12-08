@@ -10,7 +10,6 @@ import {
   View,
 } from 'react-native';
 import * as AppleAuthentication from 'expo-apple-authentication';
-import { router } from 'expo-router';
 
 import { Screen } from '../../components/layout/Screen';
 import { GoogleMark } from '../../components/ui/GoogleMark';
@@ -150,16 +149,6 @@ export default function LoginScreen() {
             <Text style={styles.headline}>UGC Made Easy</Text>
           </View>
 
-          <PressableScale
-            accessibilityRole="button"
-            accessibilityLabel="Get Started"
-            disabled={busy}
-            onPress={() => router.push('/(auth)/get-started')}
-            style={[styles.startBtn, busy && styles.btnDisabled]}
-          >
-            <Text style={styles.startLabel}>Get Started</Text>
-          </PressableScale>
-
           {appleAvailable ? (
             <View style={[styles.appleWrap, busy && styles.btnDisabled]} pointerEvents={busy ? 'none' : 'auto'}>
               <AppleAuthentication.AppleAuthenticationButton
@@ -278,20 +267,6 @@ const styles = StyleSheet.create({
     fontWeight: type.weight.heavy,
     color: color.ink,
     textAlign: 'center',
-  },
-  startBtn: {
-    height: 52,
-    marginBottom: space[3],
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: color.blue500,
-  },
-  startLabel: {
-    color: color.white,
-    fontSize: type.size.body,
-    fontWeight: type.weight.bold,
-    letterSpacing: -0.1,
   },
   appleWrap: {
     marginBottom: space[3],

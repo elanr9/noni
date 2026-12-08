@@ -78,9 +78,9 @@ export function LegalSetupScreen({ identityStatus, legalName, onAttest, onVerify
   // The end is a moment of its own: the same burst that closes every other setup in the app.
   if (step === 'done') return <Celebration big title="You're verified!" sub="" action={{ label: 'Done', onPress: onDone }} />;
 
-  const hero = (icon: IconName, bg: string) => (
+  const hero = (icon: IconName, bg: string, weight?: 700) => (
     <View style={{ width: 132, height: 132, borderRadius: radius.pill, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
-      <Icon name={icon} size={68} color={color.white} />
+      <Icon name={icon} size={weight ? 84 : 68} weight={weight} color={color.white} />
     </View>
   );
 
@@ -95,7 +95,7 @@ export function LegalSetupScreen({ identityStatus, legalName, onAttest, onVerify
   if (step === 'intro') {
     return (
       // The title is the owner's own line.
-      <FlowScreen step="intro" onBack={onBack} hero={hero('payments', color.blue)} title="Time to get everything set up so we can pay you!" cta={{ label: 'Get started', onPress: () => setStep('identity') }}>
+      <FlowScreen step="intro" onBack={onBack} hero={hero('attach_money', color.green, 700)} title="Time to get everything set up so we can pay you!" cta={{ label: 'Get started', onPress: () => setStep('identity') }}>
         <Lines lines={PROMISES} />
       </FlowScreen>
     );

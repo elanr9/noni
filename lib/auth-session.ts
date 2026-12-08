@@ -130,10 +130,12 @@ export async function routeAfterSignIn(): Promise<void> {
     return;
   }
 
-  await supabase.rpc('claim_pending_invite');
+  const { error: claimError } = await supabase.rpc('claim_pending_invite');
 
+  // The sign up trigger and the claim both make the profile before they return, so no profile after a clean
+  // claim means someone new: they go to the hello at once. Only a failed claim is worth waiting on.
   let profile = await loadProfile(userId);
-  for (let i = 0; i < 4 && !profile; i += 1) {
+  for (let i = 0; i < 4 && !profile && claimError; i += 1) {
     await new Promise((r) => setTimeout(r, 250));
     profile = await loadProfile(userId);
   }

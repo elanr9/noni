@@ -308,8 +308,11 @@ export default function GetStartedScreen() {
   const { session, loading: authLoading, refreshProfile, signOut } = useAuth();
   const userId = session?.user?.id ?? null;
 
-  // The auth layout only mounts this once the session is known.
-  const [phase, setPhase] = useState<Phase>(userId ? 'loading' : 'name');
+  // The auth layout only mounts this once the session is known. Someone who just signed in with nothing
+  // started gets the hello at once, the same as someone signed out: their account is looked up behind it.
+  const [phase, setPhase] = useState<Phase>(userId && (guestId() || getStartedName()) ? 'loading' : 'name');
+  /** The look up behind the hello is back. The name field waits for it, so a name is never sent into a chat that is about to be replaced. */
+  const [checked, setChecked] = useState(!userId);
   const [lines, setLines] = useState<ChatLine[]>([{ role: 'assistant', text: ASK_NAME, slot: 'intro_name' }]);
   const [typing, setTyping] = useState<Typing | null>(null);
   const [pending, setPending] = useState<ChatSlot | null>(null);
@@ -325,10 +328,15 @@ export default function GetStartedScreen() {
   const endIntro = useCallback(() => {
     setIntroDone(true);
     void Haptics.selectionAsync().catch(() => undefined);
-    setTimeout(() => field.current?.focus(), 120);
   }, []);
   /** The name is sent: the hello fades before the chat comes in. */
   const [introOut, setIntroOut] = useState(false);
+  const nameReady = phase === 'name' && introDone && !introOut && checked && !error;
+  useEffect(() => {
+    if (!nameReady) return;
+    const timer = setTimeout(() => field.current?.focus(), 120);
+    return () => clearTimeout(timer);
+  }, [nameReady]);
 
   /** Noni's next line, streamed. The answer (none on the opening turn) is saved first. The line is written out by TypedLine; the answer controls wait for it. */
   const turn = useCallback(async (answer: ChatAnswer | null) => {
@@ -421,11 +429,13 @@ export default function GetStartedScreen() {
   }, [turn]);
 
   /** Signed in: a guest's answers move to the account. A finished chat is an account now, and it opens; anything else carries on. */
-  const resume = useCallback(async () => {
+  const resume = useCallback(async (noAccount = false) => {
     setError(null);
     try {
-      if (guestId()) await applyClaim();
-      if (await hasNoniAccount()) {
+      // Only a guest's claim can have made an account since the caller looked.
+      const guest = guestId() !== null;
+      if (guest) await applyClaim();
+      if ((guest || !noAccount) && (await hasNoniAccount())) {
         setGetStartedName(null);
         // The account exists now: load it, and the auth layout opens Campaigns.
         await refreshProfile();
@@ -445,14 +455,20 @@ export default function GetStartedScreen() {
     if (authLoading || !userId) return;
     let alive = true;
     void (async () => {
-      setPhase('loading');
-      if (await hasNoniAccount().catch(() => false)) {
+      // Nothing started yet: the hello is already writing, and this runs behind it.
+      if (guestId() || getStartedName()) setPhase('loading');
+      const known = await hasNoniAccount().then(
+        (has) => has,
+        () => null,
+      );
+      if (known) {
         setGetStartedName(null);
         clearGuest();
         if (alive) await routeAfterSignIn();
         return;
       }
-      if (alive) await resume();
+      if (alive) await resume(known === false);
+      if (alive) setChecked(true);
     })();
     return () => {
       alive = false;
@@ -598,7 +614,7 @@ export default function GetStartedScreen() {
         {error ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             <Text style={{ flex: 1, fontSize: 14, lineHeight: 19, color: color.pink }}>{error}</Text>
-            <Button label="Retry" pill variant="quiet" disabled={busy} onPress={() => (phase === 'done' ? void open() : userId ? void resume() : void sync())} />
+            <Button label="Retry" pill variant="quiet" disabled={busy} onPress={() => (phase === 'done' ? void open() : userId ? void resume().then(() => setChecked(true)) : void sync())} />
           </View>
         ) : null}
 
@@ -649,7 +665,7 @@ export default function GetStartedScreen() {
           </View>
         ) : null}
 
-        {typed && (phase !== 'name' || (introDone && !introOut)) ? (
+        {typed && (phase !== 'name' || nameReady) ? (
           <Animated.View entering={FadeIn.duration(320)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 52, paddingLeft: 18, paddingRight: 6, borderRadius: 26, borderWidth: 1.5, borderColor: color.grey2, backgroundColor: color.card }}>
             {isHandle ? <Text style={{ fontSize: 17, fontWeight: '600', color: color.ink, marginRight: -6 }}>@</Text> : null}
             <TextInput

@@ -2,8 +2,9 @@
 //
 // Anyone can sign in with Google now; what they get is an application, not
 // access. A company answers the basics a UGC agency asks on a first call. A
-// creator builds their resume: main Instagram and TikTok, experience, best
-// work, niches. The creator questions branch on experience: someone who has
+// creator answers the basics (age, gender, country, experience); languages,
+// interests, socials and videos are asked on their profile, never here too.
+// The creator questions branch on experience: someone who has
 // done paid UGC is asked about their campaigns, someone brand new is told
 // what UGC is and asked what they are comfortable filming instead.
 //
@@ -191,20 +192,7 @@ const CREATOR: Slot[] = [
     options: [{ value: 'got_it', label: "Got it, I'm in" }],
     placeholder: 'Or ask me anything about it',
   },
-  {
-    key: 'instagram',
-    kind: 'choice',
-    ask: 'Ask for their main Instagram handle.',
-    options: [{ value: 'none', label: "I don't use Instagram" }],
-    placeholder: '@yourhandle',
-  },
-  {
-    key: 'tiktok',
-    kind: 'choice',
-    ask: 'Ask for their main TikTok handle.',
-    options: [{ value: 'none', label: "I don't use TikTok" }],
-    placeholder: '@yourhandle',
-  },
+  // Socials and interests are not asked here either: the profile asks them, once.
   {
     key: 'campaigns_done',
     kind: 'choice',
@@ -218,30 +206,6 @@ const CREATOR: Slot[] = [
   },
   // The proudest campaign and video links are not asked here: creators add
   // them on their profile afterwards.
-  {
-    key: 'niches',
-    kind: 'multi',
-    max: 5,
-    ask: 'Ask exactly: "What content are you interested in?" Nothing else.',
-    // One word each, so all fifteen fit on a phone without scrolling.
-    options: [
-      { value: 'social', label: 'Social' },
-      { value: 'finance', label: 'Finance' },
-      { value: 'entertainment', label: 'Entertainment' },
-      { value: 'music', label: 'Music' },
-      { value: 'fitness', label: 'Fitness' },
-      { value: 'education', label: 'Education' },
-      { value: 'travel', label: 'Travel' },
-      { value: 'lifestyle', label: 'Lifestyle' },
-      { value: 'tech', label: 'Tech' },
-      { value: 'photo_video', label: 'Photo' },
-      { value: 'food', label: 'Food' },
-      { value: 'home_family', label: 'Family' },
-      { value: 'fashion_beauty', label: 'Beauty' },
-      { value: 'sports', label: 'Sports' },
-      { value: 'gaming', label: 'Gaming' },
-    ],
-  },
   {
     key: 'found_via',
     kind: 'choice',

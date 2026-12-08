@@ -29,6 +29,7 @@ const CODEPOINTS = {
   align_vertical_center: 0xe011,
   add_comment: 0xe266,
   arrow_forward: 0xe5c8,
+  attach_money: 0xe227,
   arrow_upward: 0xe5d8,
   auto_awesome: 0xe65f,
   auto_stories: 0xe666,
