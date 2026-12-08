@@ -1,16 +1,18 @@
 // The last step of a campaign's setup: the connected accounts with a screen
 // recording of each feed, sent to the campaign manager. The account names come
 // from the connection (Upload-Post), so the creator types nothing.
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useRouter } from 'expo-router';
 
-import { SubmitView, type SubmitAccount } from '../../../components/creator/v2/campaign/SubmitView';
+import { SubmitView, type FollowCheck, type SubmitAccount } from '../../../components/creator/v2/campaign/SubmitView';
 import { toast } from '../../../components/v2/Toast';
 import { clearAccountSubmission, startAccountSubmission } from '../../../lib/account-submission';
 import { getSocialConnectStatus, type SocialConnectStatus } from '../../../lib/admin-api';
 import { useAuth } from '../../../lib/auth';
 import { getCreatorAccount, uploadVerificationAsset, type CreatorAccount } from '../../../lib/creator-accounts-api';
+import { loadFollowing } from '../../../lib/follow-count';
 import { fileSize } from '../../../lib/storage-upload';
 import { lastSubmitData } from '../../../lib/setup';
 import { formatHandle, parseSocialAccount } from '../../../lib/social-accounts';
@@ -58,13 +60,42 @@ export default function SubmitScreen() {
     }, [load]),
   );
 
+  // How many accounts each new account follows, read off its public profile: when the handle is known, each time
+  // the app comes back to the front (they were just in TikTok following people), and when the line is tapped.
+  const [follows, setFollows] = useState<Partial<Record<Key, FollowCheck>>>({});
+  const handles = useRef<Partial<Record<Key, string>>>({});
+  const checkFollows = useCallback(async (key: Key) => {
+    const handle = handles.current[key];
+    if (!handle) return;
+    setFollows((f) => ({ ...f, [key]: { state: 'checking' } }));
+    const count = await loadFollowing(key, handle);
+    // The handle changed while this was out: its answer is for another account.
+    if (handles.current[key] !== handle) return;
+    setFollows((f) => ({ ...f, [key]: count === null ? { state: 'unread' } : { state: 'read', count } }));
+  }, []);
+  const tiktokHandle = parseSocialAccount(social?.social_accounts?.tiktok);
+  const instagramHandle = parseSocialAccount(social?.social_accounts?.instagram);
+  const ttName = tiktokHandle.connected ? ((tiktokHandle.atName ?? tiktokHandle.handle)?.replace(/^@/, '') ?? '') : '';
+  const igName = instagramHandle.connected ? ((instagramHandle.atName ?? instagramHandle.handle)?.replace(/^@/, '') ?? '') : '';
+  useEffect(() => {
+    handles.current = { tiktok: ttName || undefined, instagram: igName || undefined };
+    if (ttName) void checkFollows('tiktok');
+    if (igName) void checkFollows('instagram');
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      if (ttName) void checkFollows('tiktok');
+      if (igName) void checkFollows('instagram');
+    });
+    return () => sub.remove();
+  }, [ttName, igName, checkFollows]);
+
   const stored = (key: Key) => (key === 'tiktok' ? account?.tiktok_recording_path : account?.instagram_recording_path) ?? null;
   const info = (key: Key) => parseSocialAccount(social?.social_accounts?.[key]);
   const accounts: SubmitAccount[] = KEYS.map((key) => {
     const i = info(key);
     // The same name and @name the connect screen shows.
     const title = i.displayName ?? i.atName ?? i.handle;
-    return { key, name: ASK[key].name, ask: ASK[key].ask, connected: i.connected, title, atName: i.atName && i.atName !== title ? formatHandle(i.atName) : null, avatar: i.avatar ?? null, recording: picked[key] ? 'picked' : stored(key) ? 'uploaded' : 'none' };
+    return { key, name: ASK[key].name, ask: ASK[key].ask, connected: i.connected, title, atName: i.atName && i.atName !== title ? formatHandle(i.atName) : null, avatar: i.avatar ?? null, recording: picked[key] ? 'picked' : stored(key) ? 'uploaded' : 'none', follow: follows[key] ?? null };
   });
 
   const pick = async (key: Key) => {
@@ -169,6 +200,7 @@ export default function SubmitScreen() {
       working={KEYS.filter((k) => working[k] !== undefined)}
       onConnect={() => router.push('/(creator)/setup/connect')}
       onPick={(key) => void pick(key)}
+      onCheckFollows={(key) => void checkFollows(key)}
       onSubmit={() => void submit()}
       onDone={() => router.back()}
     />
