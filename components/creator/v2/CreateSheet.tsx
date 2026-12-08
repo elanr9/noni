@@ -63,7 +63,7 @@ export function CreateSheet({ onPick, onClose, top }: CreateSheetProps) {
             const tn = tones[r.tone];
             return (
               <Press key={r.key} accessibilityRole="button" accessibilityLabel={r.label} onPress={() => leave(() => onPick(r.key))} style={styles.choice}>
-                {/* What a walkthrough lights: the icon and its label, as wide as they are and no wider. */}
+                {/* What a walkthrough lights: an even third of the card for each choice. */}
                 <View ref={tourRef(`create.${r.key}`)} collapsable={false} style={styles.spot}>
                   <View style={[styles.icon, { backgroundColor: tn.tint }]}>
                     <Icon name={r.icon} size={24} color={tn.fg} weight={r.icon === 'add' ? 700 : undefined} />
@@ -87,7 +87,7 @@ const styles = StyleSheet.create({
   // The room above and below the icons is each choice's own, so a walkthrough's spotlight on one has air in it.
   card: { flexDirection: 'row', paddingVertical: 6, paddingHorizontal: 6, backgroundColor: color.card, borderRadius: radius.card, ...shadow.card },
   choice: { flex: 1, minWidth: 0, alignItems: 'center' },
-  spot: { maxWidth: '100%', alignItems: 'center', gap: 8, paddingVertical: 10, paddingHorizontal: 4, borderRadius: 18 },
+  spot: { alignSelf: 'stretch', alignItems: 'center', gap: 8, paddingVertical: 10, paddingHorizontal: 4, borderRadius: 18 },
   icon: { width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   label: { maxWidth: '100%', fontSize: 13, lineHeight: 17, fontWeight: '600', color: color.ink, textAlign: 'center' },
 });

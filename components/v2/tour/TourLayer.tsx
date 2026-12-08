@@ -20,7 +20,7 @@ import { Icon } from '../Icon';
 import { Press } from '../Press';
 
 /** Dark enough to set the target apart, light enough that the screen behind is still plainly there. */
-const DIM_OPACITY = 0.5;
+const DIM_OPACITY = 0.38;
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 /** The spotlight is the target's own box, edge for edge: nothing beside it is ever lit (owner, 2026-12-08). */
 const PAD = 0;
