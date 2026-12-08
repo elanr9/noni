@@ -105,6 +105,8 @@ export type GuidedState = {
   filled?: boolean;
   /** The one line its Outline twin carries, e.g. "Video on your 5 biggest tips for highlight videos". */
   outlineNote?: string;
+  /** What the Outline twin tells creators to end on: the one direction they must follow. The manager writes it (owner, 2026-12-08). */
+  outlineCta?: string;
   /** One sentence from Fill in with AI: who it is for, the pain and the turn. */
   angle?: string;
   ai?: BriefAi | null;
@@ -166,6 +168,13 @@ export function outlineLine(title: string, note?: string): string {
   if (n) return n;
   const t = title.trim();
   return t ? `Video on ${t.charAt(0).toLowerCase()}${t.slice(1)}` : '';
+}
+
+/** An Outline twin's notes: its one line, then the call to action on a line of its own. A CTA line from before is replaced. */
+export function outlineNotesWithCta(notes: string, cta?: string | null): string {
+  const base = notes.replace(/\n?CTA: .*$/m, '').trimEnd();
+  const c = (cta ?? '').trim();
+  return c ? `${base}${base ? '\n' : ''}CTA: ${c}` : base;
 }
 
 export function newClip(text = '', o: Partial<BriefClip> = {}): BriefClip {

@@ -31,6 +31,8 @@ export interface GuidedFormProps {
   editingExisting?: boolean;
   /** A clip tile or Add clip: the template opens in the creator's editor on that clip. */
   onOpenClip: (id: string) => void;
+  /** Goes up each time Save was pressed without the outline's CTA: the form opens on that field. */
+  askCta?: number;
 }
 
 /** How long Fill in with AI waits on a link that is still being read before the writer takes over. */
@@ -39,7 +41,7 @@ const REFERENCE_WAIT_MS = 90_000;
 const GHOST_CLIPS = 3;
 
 /** Guided compose: pinned Add link / Fill in with AI, then title, sound, notes and the clip grid. */
-export function GuidedForm({ g, type, update, ai, setAi, editingExisting, onOpenClip }: GuidedFormProps) {
+export function GuidedForm({ g, type, update, ai, setAi, editingExisting, onOpenClip, askCta = 0 }: GuidedFormProps) {
   const set = (patch: Partial<GuidedState>) => update((cur) => ({ ...cur, ...patch }));
   /** The hook is the title: its text follows the title while it still reads as the old one. */
   const setTitle = (t: string) =>
@@ -58,7 +60,13 @@ export function GuidedForm({ g, type, update, ai, setAi, editingExisting, onOpen
   /** The pane's visible height and where the grid starts in it, so the grid fits without a scroll. */
   const [paneH, setPaneH] = useState(0);
   const [gridY, setGridY] = useState(0);
-  const [pane, setPane] = useState<'clips' | 'caption' | 'notes'>('clips');
+  const [pane, setPane] = useState<'clips' | 'caption' | 'notes' | 'outline'>('clips');
+  // Save was pressed without the outline's CTA: the form turns to it (set while rendering, not in an effect).
+  const [asked, setAsked] = useState(askCta);
+  if (askCta !== asked) {
+    setAsked(askCta);
+    setPane('outline');
+  }
   const [declined, setDeclined] = useState<Declined | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [doneKey, setDoneKey] = useState(0);
@@ -274,6 +282,8 @@ export function GuidedForm({ g, type, update, ai, setAi, editingExisting, onOpen
               { key: 'clips' as const, label: long ? 'Clip' : slides ? 'Slides' : 'Clips' },
               { key: 'caption' as const, label: 'Caption' },
               { key: 'notes' as const, label: 'Notes' },
+              // A guided Long Text saves no outline beside it.
+              ...(long ? [] : [{ key: 'outline' as const, label: 'Outline' }]),
             ]}
             value={pane}
             onChange={setPane}
@@ -287,6 +297,12 @@ export function GuidedForm({ g, type, update, ai, setAi, editingExisting, onOpen
           <AskCard questions={ask} onDone={(answers) => void write(answers)} />
         ) : pane === 'caption' ? (
           <CaptionCard caption={g.caption || ''} tags={g.tags || []} onCaption={(t) => set({ caption: t })} onTags={(tags) => set({ tags })} pending={pend('caption')} />
+        ) : pane === 'outline' ? (
+          // The outline saved beside this post: creators film it their own way, and this is the one thing they must land.
+          <View style={{ backgroundColor: color.card, borderRadius: radius.card, paddingTop: 10, paddingHorizontal: 16, paddingBottom: 12, gap: 4, ...shadow.card }}>
+            <Label>CTA</Label>
+            <TextInput multiline autoFocus={!!askCta} value={g.outlineCta || ''} onChangeText={(t) => set({ outlineCta: t })} placeholder="What creators tell viewers to do" placeholderTextColor={color.grey3} accessibilityLabel="Call to action for the outline" maxLength={200} style={{ fontSize: 15, lineHeight: 21, color: color.ink, padding: 0, minHeight: 84 }} />
+          </View>
         ) : pane === 'notes' ? (
           <View style={{ backgroundColor: color.card, borderRadius: radius.card, paddingTop: 10, paddingHorizontal: 16, paddingBottom: 12, gap: 4, ...shadow.card }}>
             <Label>Notes for the creator</Label>

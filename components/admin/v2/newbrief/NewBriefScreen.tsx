@@ -149,6 +149,8 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
   const [party, setParty] = useState<{ id: string; twin: boolean } | null>(null);
   const [arm, setArm] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Bumped when Save is pressed with no CTA: the form opens on it.
+  const [askCta, setAskCta] = useState(0);
   /** What this format is, before step 1 of a post whose format is fixed. */
   const [intro, setIntro] = useState(false);
   // The library is otherwise loaded by the Briefs tab only. Opened from the setup list before that tab
@@ -313,6 +315,12 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
     const by = { userId, name: 'You' };
     const id = existing ? existing.id : slot === 'new' ? uid() : slot;
     if (guided) {
+      // The outline made beside it is little more than its call to action, so that is never left empty.
+      if (!/\S/.test(g.outlineCta ?? '')) {
+        setAskCta((n) => n + 1);
+        toast.error('Add the CTA for the outline');
+        return;
+      }
       const phrase = (g.phrase || g.title).trim();
       const notes = (g.notes || '').trim() || [`Search: ${phrase}`].concat(g.clips.map((c, i) => `${type === 'Long Text' ? 'Clip' : i === 0 ? 'Hook' : `Clip ${i}`}: ${c.text}`)).filter(Boolean).join('\n');
       const { synced } = saveBrief(
@@ -323,6 +331,7 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
           title: g.title.trim(),
           notes,
           outlineNotes: outlineLine(g.title, g.outlineNote),
+          outlineCta: (g.outlineCta ?? '').trim(),
           link: g.link || '',
           g,
           audio: g.audio,
@@ -443,7 +452,7 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
       ) : compose ? (
         <TabPane k="compose">
           {guided ? (
-            <GuidedForm g={g} type={type} update={updateG} ai={gai} setAi={setGai} editingExisting={!!st.editingExisting} onOpenClip={openEditor} />
+            <GuidedForm g={g} type={type} update={updateG} ai={gai} setAi={setGai} editingExisting={!!st.editingExisting} onOpenClip={openEditor} askCta={askCta} />
           ) : isLong ? (
             <LongTextForm lt={lt} set={setLt} ai={gai} setAi={setGai} editingExisting={!!st.editingExisting} />
           ) : (

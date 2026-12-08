@@ -1,7 +1,9 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
 
 import { BriefList } from '../../components/admin/v2/briefs/BriefList';
+import { BriefKinds } from '../../components/creator/v2/BriefKinds';
 import { Screen } from '../../components/v2';
 import { toast } from '../../components/v2/Toast';
 import { useAuth } from '../../lib/auth';
@@ -17,6 +19,20 @@ export default function CreatorBriefs() {
   const offline = useLibStore((s) => s.offline);
   const count = useLibStore((s) => s.briefs.length);
 
+  // The first look at briefs starts with what the two kinds are, once on this phone.
+  const seenKey = profile ? `noni.briefs.explained.${profile.id}` : null;
+  const [explain, setExplain] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!seenKey) return;
+    let live = true;
+    void AsyncStorage.getItem(seenKey)
+      .then((v) => live && setExplain(v === null))
+      .catch(() => live && setExplain(false));
+    return () => {
+      live = false;
+    };
+  }, [seenKey]);
+
   const fetchBriefs = useCallback(() => {
     if (companyId) void load(companyId);
   }, [companyId, load]);
@@ -29,6 +45,19 @@ export default function CreatorBriefs() {
   useEffect(() => {
     if (loaded && offline && count === 0) toast.error('Could not load briefs', { label: 'Retry', onPress: fetchBriefs });
   }, [loaded, offline, count, fetchBriefs]);
+
+  if (explain === null) return <Screen back />;
+  if (explain) {
+    return (
+      <BriefKinds
+        onBack={() => router.back()}
+        onDone={() => {
+          setExplain(false);
+          if (seenKey) void AsyncStorage.setItem(seenKey, '1').catch(() => undefined);
+        }}
+      />
+    );
+  }
 
   return (
     <Screen>

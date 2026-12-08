@@ -7,7 +7,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 
-import { outlineLine, outlineTwinId, type Brief, type BriefKind } from './brief-library';
+import { outlineLine, outlineNotesWithCta, outlineTwinId, type Brief, type BriefKind } from './brief-library';
 import { liveVariants, longTextMaster } from './long-text';
 import { clipsFingerprint, livePool, parseClipPool } from './post-variant';
 import { supabase } from './supabase';
@@ -21,7 +21,7 @@ export const JUST_MADE_MS = 60_000;
 
 export type JustMade = { ids: string[]; at: number };
 
-export type SaveBriefInput = Partial<Brief> & { id: string; type: Brief['type']; kind: BriefKind; title: string; noTwin?: boolean; /** The Outline twin's one line. */ outlineNotes?: string };
+export type SaveBriefInput = Partial<Brief> & { id: string; type: Brief['type']; kind: BriefKind; title: string; noTwin?: boolean; /** The Outline twin's one line. */ outlineNotes?: string; /** The call to action its creators end on. */ outlineCta?: string };
 
 type LibState = {
   companyId: string | null;
@@ -200,7 +200,7 @@ export const useLibStore = create<LibState>((set, get) => {
     const { companyId } = get();
     const now = Date.now();
     const prev = get().briefs.find((b) => b.id === input.id);
-    const { noTwin, outlineNotes, ...rest } = input;
+    const { noTwin, outlineNotes, outlineCta, ...rest } = input;
     const brief: Brief = {
       notes: '',
       link: '',
@@ -228,7 +228,7 @@ export const useLibStore = create<LibState>((set, get) => {
         type: brief.type,
         kind: 'Outline',
         title: brief.title,
-        notes: kept ?? outlineNotes ?? outlineLine(brief.title),
+        notes: outlineNotesWithCta(kept ?? outlineNotes ?? outlineLine(brief.title), outlineCta ?? (had ? /^CTA: (.*)$/m.exec(had.notes)?.[1] : null)),
         link: brief.link,
         audio: null,
         clips: null,
