@@ -157,26 +157,20 @@ export function AccountsGuide({ company, loading = false, usernames, names, inst
               <SocialMark k="tiktok" size={92} />
               <SocialMark k="instagram" size={92} />
             </View>
-            <GuideTitle center meta={`One TikTok and one Instagram, only for ${company}`}>Make 2 new accounts</GuideTitle>
+            <GuideTitle center meta={`A brand new TikTok and a brand new Instagram, only for ${company}`}>Make 2 new accounts</GuideTitle>
             <View style={[styles.list, { marginTop: 20 }]}>
-              <HowRow first mark={<SocialMark k="tiktok" size={34} />} app="TikTok" path="Profile, tap your name, Add account" />
-              <HowRow mark={<SocialMark k="instagram" size={34} />} app="Instagram" path="Profile, tap your username, Add account" />
-              <HowRow mark={<View style={styles.howIcon}><Icon name="content_copy" size={18} color={color.blueDeep} /></View>} app="Then" path="Fill both in with the info on the next page" />
+              <HowRow first mark={<SocialMark k="tiktok" size={34} />} app="TikTok" path="On your profile, tap your name at the top, then Add account" />
+              <HowRow mark={<SocialMark k="instagram" size={34} />} app="Instagram" path="On your profile, tap your username at the top, then Add account" />
             </View>
           </Animated.View>
         ) : (
           <Animated.View key="copy" entering={FadeIn.duration(200)}>
-            <View>
-              {exampleUrl ? <ExampleShot url={exampleUrl} /> : <ProfileMock photoUrl={photoUrl} name={name} username={username} bio={bio} link={link} />}
-              {/* Said on the picture itself, so it is never read as their own account. */}
-              {exampleUrl ? (
-                <View pointerEvents="none" style={styles.exampleTag}>
-                  <Text style={styles.exampleTagText}>Example account</Text>
-                </View>
-              ) : null}
-            </View>
-            <Text style={styles.listTitle}>Copy this into both accounts</Text>
-            <View style={[styles.list, { marginTop: 8 }]}>
+            {/* Said above the picture, never on it: the username in the screenshot stays readable. */}
+            {exampleUrl ? <Text style={styles.exampleLabel}>Example account</Text> : null}
+            {exampleUrl ? <ExampleShot url={exampleUrl} /> : <ProfileMock photoUrl={photoUrl} name={name} username={username} bio={bio} link={link} />}
+            <Text style={styles.listTitle}>Sign up with a new email</Text>
+            <Text style={styles.listSub}>Then fill in both accounts with exactly this</Text>
+            <View style={[styles.list, { marginTop: 10 }]}>
               {username ? <CopyItem first label="Username" value={username} show={`@${username}`} copied={has(username)} onPress={() => copy(username)} onAnother={picks.length > 1 ? () => setPick((n) => (n + 1) % picks.length) : undefined} /> : null}
               {name ? <CopyItem first={!username} label="Name" value={name} copied={has(name)} onPress={() => copy(name)} /> : null}
               {twoBios ? (
@@ -210,10 +204,9 @@ export function AccountsGuide({ company, loading = false, usernames, names, inst
 
 const styles = StyleSheet.create({
   apps: { flexDirection: 'row', justifyContent: 'center', gap: 20, paddingTop: 36, paddingBottom: 8 },
-  howIcon: { width: 34, height: 34, borderRadius: 10, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' },
-  exampleTag: { position: 'absolute', top: 10, left: 10, height: 26, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: color.ink, justifyContent: 'center' },
-  exampleTagText: { fontSize: 12, lineHeight: 16, fontWeight: '700', color: color.white },
-  listTitle: { marginTop: 16, marginLeft: 4, fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.ink },
+  exampleLabel: { marginLeft: 4, marginBottom: 6, fontSize: 13, lineHeight: 17, fontWeight: '700', color: color.grey4 },
+  listTitle: { marginTop: 16, marginLeft: 4, fontSize: 17, lineHeight: 22, fontWeight: '800', letterSpacing: -0.3, color: color.ink },
+  listSub: { marginTop: 1, marginLeft: 4, fontSize: 14, lineHeight: 19, fontWeight: '500', color: color.grey4 },
   shot: { width: '100%', borderRadius: 24, backgroundColor: color.card, overflow: 'hidden', ...shadow.card },
   mock: { padding: 16, borderRadius: 24, backgroundColor: color.card, ...shadow.card },
   mockPhoto: { width: 68, height: 68, borderRadius: radius.pill },
