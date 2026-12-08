@@ -8,7 +8,7 @@
 // window. It draws nothing unless a tour is on a step for that screen.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import Animated, { FadeIn, useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut, useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
@@ -28,8 +28,9 @@ const PAD = 0;
 const GAP = 14;
 const SIDE = 16;
 const MOVE = { duration: 280, easing: motion.ease };
-/** Reads of where the target is: it may still be sliding into place (a sheet, a pushed screen). */
-const READS = [0, 140, 320, 560, 900];
+/** How often the target's place is read, and for how long, before it is taken as it is. */
+const READ_EVERY = 90;
+const READ_FOR = 1600;
 
 export function TourLayer({ screen }: { screen: string }) {
   const tour = useTour((s) => s.tour);
@@ -75,7 +76,10 @@ export function TourLayer({ screen }: { screen: string }) {
     [finish, router],
   );
 
-  // Find the target, and keep looking while its screen settles. A step whose target never shows is passed over.
+  // Find the target, and wait for it to stop moving: a sheet sliding up or a screen being pushed carries its
+  // target with it, and a spotlight that chased it would jitter. It is taken once two reads in a row agree, and
+  // only then does the spotlight open and the card come in. A step whose target never shows is passed over.
+  const [lost, setLost] = useState<string | null>(null);
   const moveRef = useRef(move);
   useEffect(() => {
     moveRef.current = move;
@@ -83,24 +87,32 @@ export function TourLayer({ screen }: { screen: string }) {
   useEffect(() => {
     if (!target) return;
     let live = true;
-    let hit = false;
-    const timers = READS.map((ms) =>
-      setTimeout(() => {
-        void measureTarget(target).then((r) => {
-          if (!live || !r) return;
-          hit = true;
-          setFound((f) => (f && f.id === target && f.rect.x === r.x && f.rect.y === r.y && f.rect.w === r.w && f.rect.h === r.h ? f : { id: target, rect: r }));
-        });
-      }, ms),
-    );
-    const giveUp = setTimeout(() => {
-      const s = useTour.getState();
-      if (live && !hit && s.tour?.steps[s.at]?.optional) moveRef.current(s.at + 1);
-    }, READS[READS.length - 1] + 250);
+    let last: TourRect | null = null;
+    let settled = false;
+    const began = Date.now();
+    const same = (a: TourRect, b: TourRect) => Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.w - b.w) < 0.5 && Math.abs(a.h - b.h) < 0.5;
+    const take = (r: TourRect) => {
+      settled = true;
+      setFound((f) => (f && f.id === target && same(f.rect, r) ? f : { id: target, rect: r }));
+    };
+    const timer = setInterval(() => {
+      if (settled) return;
+      void measureTarget(target).then((r) => {
+        if (!live || settled) return;
+        if (r && last && same(r, last)) return take(r);
+        last = r;
+        if (Date.now() - began < READ_FOR) return;
+        // Out of time: where it was last seen will do; with nothing seen, an optional step is skipped and any other shows its card alone.
+        if (last) return take(last);
+        settled = true;
+        const st = useTour.getState();
+        if (st.tour?.steps[st.at]?.optional) moveRef.current(st.at + 1);
+        else setLost(target);
+      });
+    }, READ_EVERY);
     return () => {
       live = false;
-      timers.forEach(clearTimeout);
-      clearTimeout(giveUp);
+      clearInterval(timer);
     };
   }, [target]);
 
@@ -125,12 +137,19 @@ export function TourLayer({ screen }: { screen: string }) {
   useEffect(() => {
     if (!rect) return;
     const to = { x: rect.x - PAD, y: rect.y - PAD, w: rect.w + PAD * 2, h: rect.h + PAD * 2, r: Math.min(corner + PAD, (rect.h + PAD * 2) / 2) };
-    const set = (v: typeof x, n: number) => v.set(placed.current ? withTiming(n, MOVE) : n);
-    set(x, to.x);
-    set(y, to.y);
-    set(w, to.w);
-    set(h, to.h);
-    set(r, to.r);
+    if (!placed.current) {
+      // The first target on a screen: the spotlight opens out from its middle. After that it slides.
+      x.set(to.x + to.w / 2);
+      y.set(to.y + to.h / 2);
+      w.set(0);
+      h.set(0);
+      r.set(to.r);
+    }
+    x.set(withTiming(to.x, MOVE));
+    y.set(withTiming(to.y, MOVE));
+    w.set(withTiming(to.w, MOVE));
+    h.set(withTiming(to.h, MOVE));
+    r.set(withTiming(to.r, MOVE));
     placed.current = true;
   }, [rect, corner, x, y, w, h, r]);
   useEffect(() => {
@@ -159,15 +178,17 @@ export function TourLayer({ screen }: { screen: string }) {
   const last = at === tour.steps.length - 1;
 
   return (
-    <View style={[StyleSheet.absoluteFill, { zIndex: 1000 }]} accessibilityViewIsModal>
+    <Animated.View entering={FadeIn.duration(240)} exiting={FadeOut.duration(240)} style={[StyleSheet.absoluteFill, { zIndex: 1000 }]} accessibilityViewIsModal>
       {/* Takes every touch: nothing under the walkthrough can be pressed. */}
       <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={() => undefined} />
-      <Animated.View entering={FadeIn.duration(200)} pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         <Svg width={W} height={H}>
           <AnimatedPath animatedProps={dim} fill="#000000" fillOpacity={DIM_OPACITY} fillRule="evenodd" />
         </Svg>
-      </Animated.View>
-      <Animated.View key={at} entering={FadeIn.duration(220)} onLayout={(e) => setTipH(Math.round(e.nativeEvent.layout.height))} style={[styles.tip, { top, left: SIDE, right: SIDE }]}>
+      </View>
+      {/* The card waits for its target to be still, so it comes in once, in its place. */}
+      {rect || lost === target ? (
+      <Animated.View key={at} entering={FadeIn.duration(240)} onLayout={(e) => setTipH(Math.round(e.nativeEvent.layout.height))} style={[styles.tip, { top, left: SIDE, right: SIDE }]}>
         {/* A small point on the card's edge, aimed at what it is talking about. */}
         {rect ? <View pointerEvents="none" style={[styles.point, below ? { top: -6 } : { bottom: -6 }, { left: Math.max(22, Math.min(W - SIDE * 2 - 36, rect.x + rect.w / 2 - SIDE - 7)) }]} /> : null}
         <Text accessibilityRole="header" style={styles.title}>{step.title}</Text>
@@ -191,7 +212,8 @@ export function TourLayer({ screen }: { screen: string }) {
           </Press>
         </View>
       </Animated.View>
-    </View>
+      ) : null}
+    </Animated.View>
   );
 }
 
