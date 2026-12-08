@@ -1,3 +1,4 @@
+import type { OverlayCrop } from './edit-document';
 /**
  * The v2 Briefs library model (BRIEFS.md section 6). A Brief is anything the
  * campaign manager saves for creators: a Guided template (clips, sound,
@@ -55,6 +56,8 @@ export type StOverlay = {
   kind?: 'image' | 'video';
   poster?: string | null;
   dur?: number;
+  /** The part of the file that shows, when it was cropped: fractions of its width and height. Absent means all of it. */
+  crop?: OverlayCrop | null;
 };
 export type ClipDoc = { texts: StText[]; overlays: StOverlay[] };
 

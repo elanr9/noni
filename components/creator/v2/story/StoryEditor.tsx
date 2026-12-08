@@ -19,11 +19,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { stText, uid, type ClipDoc, type GsMedia, type StOverlay, type StText, type StTextStyle } from '../../../../lib/brief-library';
+import type { OverlayCrop } from '../../../../lib/edit-document';
 import { useKeyboardHeight } from '../../../../lib/keyboard';
+import { useMediaAspect } from '../../../../lib/media-aspect';
 import { ST_FONT_FACES, ST_FONTS, stRender } from '../../../../lib/st-text';
 import { color, editor, motion } from '../../../../theme/v2';
-import { GradientFill, MediaFill, PlayBadge, overlayAspect, overlaySrc } from '../../../admin/v2/newbrief/ClipFrame';
+import { GradientFill, OverlayFill, PlayBadge, overlayAspect, overlaySrc, useOverlayShape } from '../../../admin/v2/newbrief/ClipFrame';
 import { MediaPickerSheet } from '../../../admin/v2/newbrief/MediaPickerSheet';
+import { OverlayCropper } from '../../studio/overlays/OverlayCropper';
 import { Icon, Press, tap, type IconName } from '../../../v2';
 import { StTextBlock } from '../../../v2/StTextView';
 import { TikTokChrome } from './TikTokChrome';
@@ -108,6 +111,8 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
   /** How wide each text's words are drawn, in multiples of its size: the outline hugs that. */
   const [ems, setEms] = useState<Record<string, number>>({});
   const [pick, setPick] = useState(false);
+  // The overlay on the crop screen, by id.
+  const [cropId, setCropId] = useState<string | null>(null);
   const [scr, setScr] = useState(false);
   const [scrDraft, setScrDraft] = useState(script ?? '');
   // Handlers read the latest doc and the measured text heights when they fire, not during render.
@@ -222,6 +227,7 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
   };
 
   const scale = size.w / 300;
+  const cropTarget = cropId ? (doc.overlays.find((x) => x.id === cropId) ?? null) : null;
   const editT = editing && selT ? selT : null;
   /** Words drawn `em` sizes wide, as percent of the frame width. */
   const hugPct = (t: StText) => (ems[t.id] ? (ems[t.id] * (t.size || 24)) / 3 : null);
@@ -371,12 +377,16 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
                   zoom={zoom}
                   limits={overlayLimits(o)}
                   onScale={(k) => scaleItem(o.id, k)}
-                  extras={sel === o.id && !drag ? <CornerButton side="right" icon="close" label="Delete" onPress={() => remove(o.id)} /> : null}
+                  extras={
+                    sel === o.id && !drag ? (
+                      <>
+                        <CornerButton side="left" icon="crop" label="Crop" onPress={() => setCropId(o.id)} />
+                        <CornerButton side="right" icon="close" label="Delete" onPress={() => remove(o.id)} />
+                      </>
+                    ) : null
+                  }
                 >
-                  <View style={{ width: (o.w / 100) * size.w, aspectRatio: 1 / overlayAspect(o), overflow: 'hidden', boxShadow: `0 6px 18px ${editor.k35}`, borderWidth: 1.5, borderColor: sel === o.id ? editor.white : 'transparent' }}>
-                    <MediaFill src={overlaySrc(o)} />
-                    {o.kind === 'video' ? <PlayBadge size={22} /> : null}
-                  </View>
+                  <OverlayBox o={o} width={(o.w / 100) * size.w} selected={sel === o.id} />
                 </CanvasItem>
               ))}
 
@@ -559,6 +569,16 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
           ) : null}
           <MediaPickerSheet open={pick} onClose={() => setPick(false)} onPick={addOverlay} />
         </View>
+        {cropTarget ? (
+          <CropOverlay
+            o={cropTarget}
+            onClose={() => setCropId(null)}
+            onDone={(crop) => {
+              upd(cropTarget.id, { crop });
+              setCropId(null);
+            }}
+          />
+        ) : null}
       </GestureHandlerRootView>
     </Modal>
   );
@@ -570,6 +590,23 @@ function Arrow({ dir, on, onPress, style }: { dir: 'left' | 'right'; on: boolean
       <Icon name={dir === 'left' ? 'chevron_left' : 'chevron_right'} size={22} color={editor.white} />
     </Press>
   );
+}
+
+/** A placed screenshot or recording at the shape the post shows it: the file's own, or its crop. */
+function OverlayBox({ o, width, selected }: { o: StOverlay; width: number; selected: boolean }) {
+  const shape = useOverlayShape(o);
+  return (
+    <View style={{ width, aspectRatio: shape, overflow: 'hidden', boxShadow: `0 6px 18px ${editor.k35}`, borderWidth: 1.5, borderColor: selected ? editor.white : 'transparent' }}>
+      <OverlayFill o={o} />
+      {o.kind === 'video' ? <PlayBadge size={22} /> : null}
+    </View>
+  );
+}
+
+/** The crop screen for one placed overlay: the whole file with a frame to drag. A recording is cropped on its still. */
+function CropOverlay({ o, onDone, onClose }: { o: StOverlay; onDone: (crop: OverlayCrop | null) => void; onClose: () => void }) {
+  const aspect = useMediaAspect(overlaySrc(o), 1 / overlayAspect(o));
+  return <OverlayCropper overlay={{ crop: o.crop ?? undefined }} asset={null} source={{ uri: overlaySrc(o), aspect }} onDone={onDone} onClose={onClose} />;
 }
 
 function CornerButton({ side, icon, label, onPress }: { side: 'left' | 'right'; icon: IconName; label: string; onPress: () => void }) {

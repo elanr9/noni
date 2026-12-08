@@ -123,7 +123,8 @@ export function CampaignPath({ company, steps, busy = false, onStep, notice }: C
                   </View>
                 ) : (
                   <View accessibilityLabel={`${s.title}, ${s.done ? 'done' : 'locked'}`} style={styles.row}>
-                    <Text numberOfLines={1} style={[styles.rowTitle, { color: s.done ? color.ink : color.grey3 }]}>
+                    {/* A finished step is crossed out, like on the manager's list. */}
+                    <Text numberOfLines={1} style={[styles.rowTitle, { color: s.done ? color.grey4 : color.grey3, textDecorationLine: s.done ? 'line-through' : 'none' }]}>
                       {s.title}
                     </Text>
                     {s.done ? null : <Icon name="lock" size={16} color={color.grey3} />}

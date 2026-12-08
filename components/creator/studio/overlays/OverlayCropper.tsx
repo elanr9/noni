@@ -25,18 +25,22 @@ const MIN_SIDE = 0.12;
 const PAD = 24;
 
 export type OverlayCropperProps = {
-  overlay: ImageOverlay;
+  /** Only its crop is read: where the frame starts. */
+  overlay: Pick<ImageOverlay, 'crop'>;
   asset: MediaAsset | null;
+  /** A picture that is not a studio asset (a brief's overlay): its link and width over height, used as they are. */
+  source?: { uri: string; aspect: number };
   /** The new crop, or null for the whole picture. */
   onDone: (crop: OverlayCrop | null) => void;
   onClose: () => void;
 };
 
-export function OverlayCropper({ overlay, asset, onDone, onClose }: OverlayCropperProps): JSX.Element {
+export function OverlayCropper({ overlay, asset, source, onDone, onClose }: OverlayCropperProps): JSX.Element {
   const insets = useSafeAreaInsets();
-  const { uri, aspect: measured } = useOverlayImage(asset);
-  const clip = asset?.kind === 'video';
-  const aspect = clip && !(asset?.width && asset?.height) ? CLIP_ASPECT : measured;
+  const found = useOverlayImage(source ? null : asset);
+  const uri = source ? source.uri : found.uri;
+  const clip = !source && asset?.kind === 'video';
+  const aspect = source ? source.aspect : clip && !(asset?.width && asset?.height) ? CLIP_ASPECT : found.aspect;
   const [area, setArea] = useState<{ w: number; h: number } | null>(null);
   // The whole picture, as big as the screen allows.
   const pic = useMemo(() => {

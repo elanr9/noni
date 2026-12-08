@@ -4,7 +4,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { clipTexts, type Brief, type BriefClip, type GsMedia, type StText } from '../../../../lib/brief-library';
-import { emptyVideoDocument, type Block, type MediaAsset, type Overlay, type VideoDocument } from '../../../../lib/edit-document';
+import { emptyVideoDocument, parseOverlayCrop, type Block, type MediaAsset, type Overlay, type VideoDocument } from '../../../../lib/edit-document';
 import { toTextOverlay } from '../../../../lib/brief-template-doc';
 import { longTextOverlay, longTextPreview } from '../../../../lib/long-text';
 import { slidesDraftKey } from '../slides/model';
@@ -202,8 +202,11 @@ export function recordToDoc(
       if (!path && !src) continue;
       const media: MediaAsset = { id: `tpl-${o.id}-${clip.slot}`, kind: video ? 'video' : 'image', localUri: src, storagePath: path, durationMs: video && o.dur ? Math.round(o.dur * 1000) : null, width: null, height: null };
       assets.push(media);
-      const place = fitPlacement({ x: o.x / 100, y: o.y / 100, width: o.w / 100 }, aspectOf(video ? o.poster : o.src, video ? PHONE_ASPECT : 0.8), underText);
-      overlays.push({ kind: 'image', id: `o-${media.id}`, assetId: media.id, ...place, startMs: at, endMs: at + ms });
+      // A crop narrows the shape that is placed: the render shows that part of the file and nothing else.
+      const crop = parseOverlayCrop(o.crop);
+      const fileAspect = aspectOf(video ? o.poster : o.src, video ? PHONE_ASPECT : 0.8);
+      const place = fitPlacement({ x: o.x / 100, y: o.y / 100, width: o.w / 100 }, crop ? (fileAspect * crop.width) / crop.height : fileAspect, underText);
+      overlays.push({ kind: 'image', id: `o-${media.id}`, assetId: media.id, ...place, startMs: at, endMs: at + ms, ...(crop ? { crop } : {}) });
     }
     const gs = clip.gs;
     const uri = gs && gs.kind === 'image' ? fileUri(gs.src) : null;

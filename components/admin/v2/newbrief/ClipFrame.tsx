@@ -74,15 +74,28 @@ export function PlayBadge({ size }: { size: number }) {
   );
 }
 
-/** A placed screenshot or recording at the file's own shape, as the post shows it. */
-function OverlayPic({ o, width, height }: { o: StOverlay; width: number; height: number }) {
+/** Width over height of what an overlay shows: the file's own shape, narrowed to its crop when it has one. */
+export function useOverlayShape(o: StOverlay): number {
+  const file = useMediaAspect(overlaySrc(o), 1 / overlayAspect(o));
+  return o.crop ? (file * o.crop.width) / o.crop.height : file;
+}
+
+/** An overlay's picture filling its box. With a crop, the file is laid out bigger than the box so only that part shows; the box clips the rest. */
+export function OverlayFill({ o }: { o: StOverlay }) {
   const src = overlaySrc(o);
-  const aspect = useMediaAspect(src, 1 / overlayAspect(o));
+  const c = o.crop;
+  if (!c || /^grad:/.test(src)) return <MediaFill src={src} />;
+  return <Image source={{ uri: src }} resizeMode="cover" style={{ position: 'absolute', width: `${100 / c.width}%`, height: `${100 / c.height}%`, left: `${(-c.x / c.width) * 100}%`, top: `${(-c.y / c.height) * 100}%` }} />;
+}
+
+/** A placed screenshot or recording at the file's own shape (or its crop), as the post shows it. */
+function OverlayPic({ o, width, height }: { o: StOverlay; width: number; height: number }) {
+  const aspect = useOverlayShape(o);
   const w = (o.w / 100) * width;
   const h = w / aspect;
   return (
     <View style={{ position: 'absolute', left: (o.x / 100) * width - w / 2, top: (o.y / 100) * height - h / 2, width: w, height: h, overflow: 'hidden' }}>
-      <MediaFill src={src} />
+      <OverlayFill o={o} />
       {o.kind === 'video' ? <PlayBadge size={Math.max(12, Math.min(28, w * 0.22))} /> : null}
     </View>
   );
