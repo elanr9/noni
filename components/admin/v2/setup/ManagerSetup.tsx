@@ -97,7 +97,7 @@ export function StepCard({ step, n, next, locked }: { step: Step; n: number; nex
           numberOfLines={1}
           adjustsFontSizeToFit
           minimumFontScale={0.8}
-          style={{ flex: 1, minWidth: 0, fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.2, color: step.done || locked ? color.grey4 : color.ink, textDecorationLine: step.done ? 'line-through' : 'none' }}
+          style={{ flex: 1, minWidth: 0, fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.2, color: step.done || locked ? color.grey4 : color.ink }}
         >
           {step.title}
         </Text>

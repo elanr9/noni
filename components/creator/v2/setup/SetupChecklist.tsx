@@ -120,7 +120,7 @@ function SetupCard({ step, next, locked, onPress }: { step: SetupStep; next: boo
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         {/* Titles and their line are never cut off: they wrap. */}
-        <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.2, color: locked || step.done ? color.grey4 : color.ink, textDecorationLine: step.done ? 'line-through' : 'none' }}>
+        <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.2, color: locked || step.done ? color.grey4 : color.ink }}>
           {step.title}
         </Text>
         <Text style={{ fontSize: 14, lineHeight: 19, fontWeight: '500', color: locked ? color.grey3 : color.grey4 }}>
