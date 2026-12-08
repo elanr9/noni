@@ -1,7 +1,7 @@
-// creator-identity: the ID check (no selfie since 2026-12-08) in a creator's one-time legal
+// creator-identity: the ID and selfie check in a creator's one-time legal
 // setup (migration 181), run by Stripe Identity on Stripe's own page.
 //
-// Noni never sees the document. It keeps the session id and the
+// Noni never sees the document or the selfie. It keeps the session id and the
 // result on creator_legal: verified or not, and the name on the ID, which is
 // the creator's legal name from then on (migration 202: the app no longer asks
 // for it). A creator who typed a name before 202 keeps it, with whether the ID
@@ -124,6 +124,11 @@ async function markVerified(admin: ReturnType<typeof adminClient>, userId: strin
   return null;
 }
 
+/** Plain words for the failures a creator can fix themselves. Anything else shows Stripe's sentence. */
+const REASONS: Record<string, string> = {
+  id_number_mismatch: 'The SSN did not match the name and birth date on your ID. Check the number and try again.',
+};
+
 Deno.serve(async (req) => {
   const preflight = handleCors(req);
   if (preflight) return preflight;
@@ -167,16 +172,16 @@ Deno.serve(async (req) => {
           const problem = await markVerified(admin, user.id, legal, open);
           return jsonResponse(problem ? { status: 'failed', message: problem } : { verified: true });
         }
-        // A check started when the selfie was still asked for is left behind: a new one is made without it.
-        const wantsSelfie = (open as { options?: { document?: { require_matching_selfie?: boolean } } }).options?.document?.require_matching_selfie === true;
-        if (open.status === 'requires_input' && open.url && !wantsSelfie) {
+        // A check opened in the hour the selfie was off (2026-12-08) is left behind: a new one is made with it.
+        const hasSelfie = (open as { options?: { document?: { require_matching_selfie?: boolean } } }).options?.document?.require_matching_selfie === true;
+        if (open.status === 'requires_input' && open.url && hasSelfie) {
           await admin.from('creator_legal').update({ identity_status: 'pending', identity_error: null, updated_at: new Date().toISOString() }).eq('user_id', user.id);
           return jsonResponse({ url: open.url });
         }
       }
       const session = await stripe('/identity/verification_sessions', 'POST', {
         type: 'document',
-        // No selfie: the owner dropped the face match on 2026-12-08, it made the check slow. The ID is still photographed live.
+        'options[document][require_matching_selfie]': 'true',
         'options[document][require_live_capture]': 'true',
         // US creators also give their SSN to Stripe, which checks it against the
         // name and birth date on the ID. Noni never receives the number.
@@ -212,7 +217,8 @@ Deno.serve(async (req) => {
     }
     if (session.status === 'processing') return jsonResponse({ status: 'pending' });
     if (session.status === 'requires_input' && session.last_error) {
-      const message = session.last_error.reason ?? 'The check did not pass.';
+      // Stripe's own sentence, except where it reads like a machine wrote it.
+      const message = REASONS[session.last_error.code ?? ''] ?? session.last_error.reason ?? 'The check did not pass.';
       await admin
         .from('creator_legal')
         .update({ identity_status: 'failed', identity_error: `${session.last_error.code ?? ''} ${message}`.trim().slice(0, 300), updated_at: new Date().toISOString() })

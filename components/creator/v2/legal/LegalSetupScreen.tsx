@@ -106,7 +106,6 @@ export function LegalSetupScreen({ identityStatus, legalName, onAttest, onVerify
       step="identity"
       onBack={identityStatus === 'none' ? () => setStep('intro') : onBack}
       title={busy ? 'Checking your ID' : 'Verify your ID'}
-      sub={busy ? null : 'Stripe runs the check. Noni never sees your ID.'}
       error={error}
       cta={{ label: idState === 'failed' || idState === 'pending' ? 'Try again' : 'Verify my ID', onPress: () => void verify(), busy }}
       note={
