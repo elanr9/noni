@@ -16,9 +16,11 @@ import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { useAuth } from '../../../lib/auth';
 import { markTourSeen, measureTarget, useTour, type TourRect } from '../../../lib/tour';
 import { color, motion, radius, shadow } from '../../../theme/v2';
+import { Icon } from '../Icon';
 import { Press } from '../Press';
 
-const DIM_OPACITY = 0.65;
+/** Dark enough to set the target apart, light enough that the screen behind is still plainly there. */
+const DIM_OPACITY = 0.5;
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 /** The spotlight is the target's own box, edge for edge: nothing beside it is ever lit (owner, 2026-12-08). */
 const PAD = 0;
@@ -51,6 +53,15 @@ export function TourLayer({ screen }: { screen: string }) {
     if (t && meId) void markTourSeen(t.id, meId);
     useTour.getState().stop();
   }, [meId]);
+
+  /** The last step's button: the tour ends, and it leaves the person where the tour says to. */
+  const done = useCallback(() => {
+    const s = useTour.getState();
+    const from = s.tour?.steps[s.at]?.screen;
+    const end = s.tour?.finish;
+    finish();
+    if (from && end) end(from, { push: (href) => router.push(href as Href), back: () => router.back() });
+  }, [finish, router]);
 
   const move = useCallback(
     (to: number) => {
@@ -157,19 +168,26 @@ export function TourLayer({ screen }: { screen: string }) {
         </Svg>
       </Animated.View>
       <Animated.View key={at} entering={FadeIn.duration(220)} onLayout={(e) => setTipH(Math.round(e.nativeEvent.layout.height))} style={[styles.tip, { top, left: SIDE, right: SIDE }]}>
-        {/* No way to skip (owner, 2026-12-08): Next and Back are the only ways through. */}
+        {/* A small point on the card's edge, aimed at what it is talking about. */}
+        {rect ? <View pointerEvents="none" style={[styles.point, below ? { top: -6 } : { bottom: -6 }, { left: Math.max(22, Math.min(W - SIDE * 2 - 36, rect.x + rect.w / 2 - SIDE - 7)) }]} /> : null}
         <Text accessibilityRole="header" style={styles.title}>{step.title}</Text>
         <Text style={styles.body}>{step.body}</Text>
-        <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 16 }}>
-          <Text style={styles.count}>{`${at + 1} of ${tour.steps.length}`}</Text>
+        <View style={styles.foot}>
+          {/* Where they are: a short bar for this step among dots for the rest. */}
+          <View accessible accessibilityLabel={`Step ${at + 1} of ${tour.steps.length}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+            {tour.steps.map((_, i) => (
+              <View key={i} style={[styles.dot, i === at ? styles.dotOn : i < at ? { backgroundColor: color.blueSoft } : null]} />
+            ))}
+          </View>
           <View style={{ flex: 1 }} />
           {at > 0 ? (
-            <Press accessibilityRole="button" onPress={() => move(at - 1)} hitSlop={8} style={styles.back}>
-              <Text style={styles.backText}>Back</Text>
+            <Press accessibilityRole="button" accessibilityLabel="Back" onPress={() => move(at - 1)} hitSlop={8} style={styles.back}>
+              <Icon name="chevron_left" size={22} color={color.ink} />
             </Press>
           ) : null}
-          <Press accessibilityRole="button" onPress={() => (last ? finish() : move(at + 1))} style={styles.next}>
+          <Press accessibilityRole="button" onPress={() => (last ? done() : move(at + 1))} style={styles.next}>
             <Text style={styles.nextText}>{step.next ?? 'Next'}</Text>
+            <Icon name="arrow_forward" size={18} weight={700} color={color.white} />
           </Press>
         </View>
       </Animated.View>
@@ -178,12 +196,14 @@ export function TourLayer({ screen }: { screen: string }) {
 }
 
 const styles = StyleSheet.create({
-  tip: { position: 'absolute', padding: 18, borderRadius: 22, backgroundColor: color.card, ...shadow.float },
-  title: { fontSize: 19, lineHeight: 24, fontWeight: '800', letterSpacing: -0.4, color: color.ink },
+  tip: { position: 'absolute', paddingTop: 20, paddingHorizontal: 20, paddingBottom: 16, borderRadius: 24, backgroundColor: color.card, ...shadow.float },
+  point: { position: 'absolute', width: 14, height: 14, borderRadius: 3, backgroundColor: color.card, transform: [{ rotate: '45deg' }] },
+  title: { fontSize: 20, lineHeight: 25, fontWeight: '800', letterSpacing: -0.4, color: color.ink },
   body: { marginTop: 6, fontSize: 15, lineHeight: 21, fontWeight: '500', color: color.grey4 },
-  count: { fontSize: 13, lineHeight: 18, fontWeight: '700', color: color.grey3, fontVariant: ['tabular-nums'] },
-  back: { height: 42, paddingHorizontal: 16, justifyContent: 'center' },
-  backText: { fontSize: 15, fontWeight: '700', color: color.grey4 },
-  next: { height: 42, paddingHorizontal: 22, borderRadius: radius.pill, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center' },
-  nextText: { fontSize: 15, fontWeight: '700', color: color.white },
+  foot: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 18 },
+  dot: { width: 6, height: 6, borderRadius: radius.pill, backgroundColor: color.grey2 },
+  dotOn: { width: 18, backgroundColor: color.blue },
+  back: { width: 44, height: 44, borderRadius: radius.pill, backgroundColor: color.grey1, alignItems: 'center', justifyContent: 'center' },
+  next: { height: 44, paddingLeft: 20, paddingRight: 16, flexDirection: 'row', gap: 6, borderRadius: radius.pill, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center' },
+  nextText: { fontSize: 16, fontWeight: '700', color: color.white },
 });
