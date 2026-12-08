@@ -394,13 +394,34 @@ export async function longLivedMediaUrl(path: string): Promise<string> {
   return data.signedUrl;
 }
 
+/** The project refuses any upload over 50 MB, whatever the bucket allows. */
+const PICKED_MEDIA_MAX_BYTES = 50 * 1024 * 1024;
+
 /**
- * Uploads a photo or video the manager picked on their phone for a brief (green
- * screen backgrounds) and returns a URL every creator in the company can open.
+ * A screenshot or a screen recording picked from the phone, uploaded so every
+ * creator in the company can open it. A screenshot goes through the JPEG pass
+ * (an iPhone's HEIC does not draw everywhere). A recording gets a still of its
+ * first frame as a poster, which is what its shape and every preview read.
  */
-export async function uploadBriefMedia(companyId: string, localUri: string, video: boolean): Promise<string> {
-  const contentType = contentTypeForLocal(localUri, video ? 'recording' : 'screenshot');
-  const path = `${companyId}/briefs/media/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extensionForContentType(contentType)}`;
-  await uploadFileToStorage({ bucket: BRIEF_ASSETS_BUCKET, path, localUri, contentType });
-  return longLivedMediaUrl(path);
+export async function uploadPickedMedia(companyId: string, localUri: string, video: boolean): Promise<{ src: string; poster: string | null }> {
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  if (!video) {
+    const prepared = await prepareLocal({ uri: localUri, kind: 'screenshot', contentType: 'image/jpeg', durationMs: null, width: null, height: null });
+    const path = `${companyId}/briefs/media/${stamp}.jpg`;
+    await uploadFileToStorage({ bucket: BRIEF_ASSETS_BUCKET, path, localUri: prepared.uri, contentType: prepared.contentType });
+    return { src: await longLivedMediaUrl(path), poster: null };
+  }
+  const size = fileSize(localUri);
+  if (size > PICKED_MEDIA_MAX_BYTES) throw new Error(`That video is ${sizeLabel(size)}. Pick one under ${sizeLabel(PICKED_MEDIA_MAX_BYTES)}.`);
+  const contentType = contentTypeForLocal(localUri, 'recording');
+  const path = `${companyId}/briefs/media/${stamp}.${extensionForContentType(contentType)}`;
+  const posterPath = `${companyId}/briefs/media/${stamp}-poster.jpg`;
+  // The still is small and made on the phone; without it the recording has no picture to show.
+  const still = await VideoThumbnails.getThumbnailAsync(localUri, { time: 0, quality: 0.8 });
+  await Promise.all([
+    uploadFileToStorage({ bucket: BRIEF_ASSETS_BUCKET, path, localUri, contentType }),
+    uploadFileToStorage({ bucket: BRIEF_ASSETS_BUCKET, path: posterPath, localUri: still.uri, contentType: 'image/jpeg' }),
+  ]);
+  const [src, poster] = await Promise.all([longLivedMediaUrl(path), longLivedMediaUrl(posterPath)]);
+  return { src, poster };
 }

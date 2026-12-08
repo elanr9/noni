@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Modal, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import * as MediaLibrary from 'expo-media-library/legacy';
 import Animated, { FadeIn, useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -10,11 +9,11 @@ import { color, radius, shadow, text } from '../../../../theme/v2';
 import { Button, Icon, Press, Seg } from '../../../v2';
 import { useCompany } from '../../../../lib/company-context';
 import { usePresence } from './usePresence';
-import { listMediaLibrary, longLivedMediaUrl, uploadBriefMedia, type MediaLibraryItem } from '../../../../lib/media-library-api';
+import { listMediaLibrary, longLivedMediaUrl, uploadPickedMedia, type MediaLibraryItem } from '../../../../lib/media-library-api';
+import { addRecentMedia, loadRecentMedia, type RecentMedia } from '../../../../lib/media-recents';
 
-const PAGE = 48;
-
-type Tile = { id: string; uri: string; dur: number; label: string; ratio: number };
+/** Most files one trip to the phone's picker brings in. */
+const MAX_PICK = 10;
 
 export interface MediaPickerSheetProps {
   open: boolean;
@@ -22,18 +21,23 @@ export interface MediaPickerSheetProps {
   onPick: (m: GsMedia) => void;
 }
 
-/** Light sheet, 62% tall: the company's Library media first, then Camera roll (uploaded for creators). Tiles keep each file's shape. */
+/**
+ * Light sheet, 62% tall: the company's Library media first, then Camera roll. Noni never asks to see the
+ * camera roll: Add opens the phone's own picker, which hands over only the screenshots and recordings chosen,
+ * and what was added before stays in the grid for one tap the next time. Tiles keep each file's shape.
+ */
 export function MediaPickerSheet({ open, onClose, onPick }: MediaPickerSheetProps) {
   const { height, width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<'roll' | 'brand'>('brand');
   const [libKind, setLibKind] = useState<'screenshot' | 'recording'>('screenshot');
-  const [tiles, setTiles] = useState<Tile[] | null>(null);
-  const [denied, setDenied] = useState(false);
+  const [recents, setRecents] = useState<RecentMedia[] | null>(null);
   const companyId = useCompany().active?.companyId ?? null;
   const [lib, setLib] = useState<MediaLibraryItem[] | null>(null);
   const [libError, setLibError] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  // "2 of 3" while several files go up.
+  const [progressLabel, setProgressLabel] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const sheetH = height * 0.62;
   const { mounted, progress } = usePresence(open);
@@ -51,65 +55,76 @@ export function MediaPickerSheet({ open, onClose, onPick }: MediaPickerSheetProp
     };
   }, [open, tab, lib, companyId]);
 
-  /** Upload a local file so every creator can open it, then hand it to the brief. */
-  const finish = async (key: string, localUri: string, m: Omit<GsMedia, 'src'>) => {
+  // What this phone added before, read when the sheet opens.
+  useEffect(() => {
+    if (!open || !companyId) return;
+    let live = true;
+    void loadRecentMedia(companyId).then((list) => live && setRecents(list));
+    return () => {
+      live = false;
+    };
+  }, [open, companyId]);
+
+  /** The phone's picker: no access to the camera roll is asked for, only the files chosen come back. */
+  const pickSystem = async () => {
     if (busy) return;
     if (!companyId) {
       setUploadError('Pick a company first.');
       return;
     }
-    setBusy(key);
     setUploadError(null);
+    let res: ImagePicker.ImagePickerResult;
     try {
-      const src = await uploadBriefMedia(companyId, localUri, m.kind === 'video');
-      onPick({ ...m, src });
-      onClose();
+      res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images', 'videos'],
+        // Untouched here: a screenshot gets its one JPEG pass on the way up.
+        quality: 1,
+        exif: false,
+        // A recording comes back as 720p H.264: sharp at the size it is shown, small enough to upload, and it plays everywhere.
+        videoExportPreset: ImagePicker.VideoExportPreset.H264_1280x720,
+        allowsMultipleSelection: true,
+        selectionLimit: MAX_PICK,
+        orderedSelection: true,
+      });
     } catch {
-      setUploadError("Couldn't upload that file. Check your connection and try again.");
-    } finally {
-      setBusy(null);
+      setUploadError("Couldn't open your photos. Try again.");
+      return;
     }
-  };
-
-  useEffect(() => {
-    if (!open || tiles) return;
-    let live = true;
-    (async () => {
+    if (res.canceled || res.assets.length === 0) return;
+    setBusy('system');
+    const added: RecentMedia[] = [];
+    let failed: string | null = null;
+    for (const [i, a] of res.assets.entries()) {
+      if (res.assets.length > 1) setProgressLabel(`${i + 1} of ${res.assets.length}`);
+      const video = a.type === 'video';
       try {
-        const perm = await MediaLibrary.requestPermissionsAsync();
-        if (!perm.granted) {
-          if (live) setDenied(true);
-          return;
-        }
-        const page = await MediaLibrary.getAssetsAsync({ mediaType: ['photo', 'video'], first: PAGE, sortBy: [MediaLibrary.SortBy.creationTime] });
-        if (!live) return;
-        setTiles(page.assets.map((a) => ({ id: a.id, uri: a.uri, dur: Math.round(a.duration), label: a.filename, ratio: a.width && a.height ? a.height / a.width : 1 })));
-      } catch {
-        if (live) setDenied(true);
+        const up = await uploadPickedMedia(companyId, a.uri, video);
+        added.push({
+          // The link is the file's own name in storage, so it is unique.
+          id: up.src,
+          src: up.src,
+          poster: up.poster,
+          label: video ? 'Screen recording' : 'Screenshot',
+          kind: video ? 'video' : 'image',
+          dur: video ? Math.max(1, Math.round((a.duration ?? 0) / 1000)) : 0,
+          ratio: a.width > 0 && a.height > 0 ? a.height / a.width : 16 / 9,
+        });
+      } catch (e) {
+        failed = e instanceof Error && /^That video is/.test(e.message) ? e.message : "Couldn't upload that file. Check your connection and try again.";
       }
-    })();
-    return () => {
-      live = false;
-    };
-  }, [open, tiles]);
-
-  const pickSystem = async () => {
-    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], quality: 0.9 });
-    if (res.canceled || !res.assets[0]) return;
-    const a = res.assets[0];
-    const dur = a.type === 'video' ? Math.round((a.duration ?? 0) / 1000) : 0;
-    await finish('system', a.uri, { label: a.fileName ?? 'Camera roll', kind: dur > 0 ? 'video' : 'image', dur });
+    }
+    if (added.length > 0) setRecents(await addRecentMedia(companyId, added));
+    setBusy(null);
+    setProgressLabel(null);
+    if (failed) setUploadError(failed);
+    // One file chosen is the one wanted: it goes straight on. Several wait in the grid to be tapped.
+    if (added.length === 1 && res.assets.length === 1) pickRecent(added[0]);
   };
 
-  const pickTile = async (t: Tile) => {
-    let uri = t.uri;
-    try {
-      const info = await MediaLibrary.getAssetInfoAsync(t.id);
-      uri = info.localUri ?? t.uri;
-    } catch {
-      uri = t.uri;
-    }
-    await finish(t.id, uri, { label: t.label, kind: t.dur > 0 ? 'video' : 'image', dur: t.dur });
+  const pickRecent = (r: RecentMedia) => {
+    if (busy) return;
+    onPick({ src: r.src, poster: r.poster ?? null, label: r.label, kind: r.kind, dur: r.dur });
+    onClose();
   };
 
   const pickLib = async (item: MediaLibraryItem) => {
@@ -175,48 +190,40 @@ export function MediaPickerSheet({ open, onClose, onPick }: MediaPickerSheetProp
         {busy ? (
           <Animated.View entering={FadeIn.duration(150)} style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 5, backgroundColor: 'rgba(242,243,245,0.88)', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
             <ActivityIndicator color={color.blue} />
-            <Text style={{ ...text.row }}>Adding it for your creators</Text>
+            <Text style={{ ...text.row }}>{progressLabel ? `Adding ${progressLabel}` : 'Adding'}</Text>
           </Animated.View>
         ) : null}
         <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 30 + insets.bottom }}>
           {tab === 'roll' ? (
-            denied ? (
-              <View style={{ padding: 20, gap: 12, alignItems: 'center' }}>
-                <Text style={{ ...text.body, color: color.grey4, textAlign: 'center' }}>Photos access is off. Pick one file instead.</Text>
-                <Button label="Choose a photo or video" onPress={() => void pickSystem()} style={{ flex: 0, alignSelf: 'stretch' }} />
-              </View>
-            ) : (
-              <Masonry
-                cols={cols}
-                gap={GAP}
-                width={tileW}
-                lead={
-                  /* The system picker works on every phone and with limited Photos access, so it always leads. */
-                  <Press accessibilityRole="button" accessibilityLabel="All photos" onPress={() => void pickSystem()} style={{ width: tileW, height: tileW, borderRadius: radius.thumb, backgroundColor: color.card, alignItems: 'center', justifyContent: 'center', gap: 6, ...shadow.card }}>
-                    <Icon name="photo_library" size={26} color={color.blue} />
-                    <Text style={{ fontSize: 13, fontWeight: '600', color: color.ink }}>All photos</Text>
+            <Masonry
+              cols={cols}
+              gap={GAP}
+              width={tileW}
+              lead={
+                <Press key="add" accessibilityRole="button" accessibilityLabel="Add from camera roll" onPress={() => void pickSystem()} style={{ width: tileW, height: tileW, borderRadius: radius.thumb, backgroundColor: color.card, alignItems: 'center', justifyContent: 'center', gap: 6, ...shadow.card }}>
+                  <Icon name="add_photo_alternate" size={28} color={color.blue} />
+                  <Text style={{ fontSize: 14, fontWeight: '700', color: color.ink }}>Add</Text>
+                </Press>
+              }
+              leadH={tileW}
+              items={(recents ?? []).map((r) => ({ key: r.id, ratio: r.ratio }))}
+              render={(i, w, h) => {
+                const r = recents![i];
+                return (
+                  <Press key={r.id} accessibilityRole="button" accessibilityLabel={r.kind === 'video' ? `Screen recording, ${r.dur} seconds` : 'Screenshot'} onPress={() => pickRecent(r)} style={{ width: w, height: h, borderRadius: radius.thumb, overflow: 'hidden', backgroundColor: color.grey2 }}>
+                    <Image source={{ uri: r.kind === 'video' ? (r.poster ?? undefined) : r.src }} resizeMode="cover" style={{ width: w, height: h }} />
+                    {r.kind === 'video' ? (
+                      <View style={{ position: 'absolute', left: 5, bottom: 5, flexDirection: 'row', alignItems: 'center', gap: 2, paddingLeft: 3, paddingRight: 7, height: 20, borderRadius: radius.pill, backgroundColor: color.card }}>
+                        <Icon name="play_arrow" size={14} color={color.ink} />
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: color.ink, fontVariant: ['tabular-nums'] }}>
+                          {Math.floor(r.dur / 60)}:{String(r.dur % 60).padStart(2, '0')}
+                        </Text>
+                      </View>
+                    ) : null}
                   </Press>
-                }
-                leadH={tileW}
-                items={(tiles ?? []).map((t) => ({ key: t.id, ratio: t.ratio }))}
-                render={(i, w, h) => {
-                  const t = tiles![i];
-                  return (
-                    <Press key={t.id} onPress={() => void pickTile(t)} style={{ width: w, height: h, borderRadius: radius.thumb, overflow: 'hidden', backgroundColor: color.grey2 }}>
-                      <Image source={{ uri: t.uri }} resizeMode="contain" style={{ width: w, height: h }} />
-                      {t.dur > 0 ? (
-                        <View style={{ position: 'absolute', right: 5, bottom: 5, paddingHorizontal: 6, height: 20, borderRadius: radius.pill, backgroundColor: color.card, justifyContent: 'center' }}>
-                          <Text style={{ fontSize: 11, fontWeight: '700', color: color.ink, fontVariant: ['tabular-nums'] }}>
-                            {Math.floor(t.dur / 60)}:{String(t.dur % 60).padStart(2, '0')}
-                          </Text>
-                        </View>
-                      ) : null}
-                    </Press>
-                  );
-                }}
-                loading={!tiles}
-              />
-            )
+                );
+              }}
+            />
           ) : libError ? (
             <View style={{ padding: 20, gap: 12, alignItems: 'center' }}>
               <Text style={{ ...text.body, color: color.grey4, textAlign: 'center' }}>{"Couldn't load your Library."}</Text>

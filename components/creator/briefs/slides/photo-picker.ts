@@ -23,8 +23,7 @@ export function pickedPhotoFromAsset(asset: ImagePicker.ImagePickerAsset): Picke
 
 /** Camera roll. limit 1 returns at most one photo; more opens multi select. */
 export async function pickFromLibrary(limit = 1): Promise<PickedPhoto[]> {
-  const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-  if (!permission.granted) return [];
+  // The phone's own picker hands over only what is chosen, so no access to the camera roll is asked for.
   const result = await ImagePicker.launchImageLibraryAsync({
     mediaTypes: ['images'],
     quality: 1,

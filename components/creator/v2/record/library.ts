@@ -21,11 +21,7 @@ export async function latestLibraryThumb(): Promise<string | null> {
 export type LibraryPick = { videos: ImagePicker.ImagePickerAsset[]; photos: ImagePicker.ImagePickerAsset[] } | { denied: true; settings: boolean } | null;
 
 export async function pickFromCameraRoll(): Promise<LibraryPick> {
-  const perm = await ImagePicker.getMediaLibraryPermissionsAsync();
-  if (!perm.granted) {
-    const asked = perm.canAskAgain ? await ImagePicker.requestMediaLibraryPermissionsAsync() : perm;
-    if (!asked.granted && asked.accessPrivileges !== 'limited') return { denied: true, settings: !asked.canAskAgain };
-  }
+  // The phone's own picker hands over only what is chosen, so no access to the camera roll is asked for.
   const result = await ImagePicker.launchImageLibraryAsync({
     mediaTypes: ['images', 'videos'],
     quality: 1,

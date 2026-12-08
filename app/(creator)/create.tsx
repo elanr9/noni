@@ -26,11 +26,7 @@ const MAX_PICK = 10;
 type PickResult = { assets: ImagePicker.ImagePickerAsset[] } | { denied: true; settings: boolean } | null;
 
 async function pickVideos(): Promise<PickResult> {
-  const perm = await ImagePicker.getMediaLibraryPermissionsAsync();
-  if (!perm.granted) {
-    const asked = perm.canAskAgain ? await ImagePicker.requestMediaLibraryPermissionsAsync() : perm;
-    if (!asked.granted && asked.accessPrivileges !== 'limited') return { denied: true, settings: !asked.canAskAgain };
-  }
+  // The phone's own picker hands over only what is chosen, so no access to the camera roll is asked for.
   const result = await ImagePicker.launchImageLibraryAsync({
     mediaTypes: ['videos'],
     quality: 1,
