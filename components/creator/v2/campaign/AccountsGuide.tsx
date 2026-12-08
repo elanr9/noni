@@ -1,6 +1,5 @@
-// Making the new accounts a campaign asks for. First how: where in TikTok and
-// in Instagram a new account is added, in one line each. Then what goes in
-// them: the company's screenshot of an account that gets it right, marked as
+// Making the new accounts a campaign asks for. First which: a brand new TikTok
+// and a brand new Instagram. Then what goes in them: the company's screenshot of an account that gets it right, marked as
 // the example, and under it one list to copy from: the username (Another swaps
 // in the next idea), the name, the bio and the link, each with its own Copy
 // button that stays green once used.
@@ -81,19 +80,6 @@ function ProfileMock({ photoUrl, name, username, bio, link }: { photoUrl: string
   );
 }
 
-/** Where a new account is added in one app, in a line. */
-function HowRow({ mark, app, path, first = false }: { mark: React.ReactNode; app: string; path: string; first?: boolean }) {
-  return (
-    <View accessible accessibilityLabel={`${app}: ${path}`} style={[styles.item, first ? null : styles.itemRule]}>
-      {mark}
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={styles.itemLabel}>{app}</Text>
-        <Text style={[styles.value, { marginTop: 1, fontSize: 15, lineHeight: 20 }]}>{path}</Text>
-      </View>
-    </View>
-  );
-}
-
 /** One thing to paste: what it is, the value and its Copy button. The value and the button both copy; the button stays green once it has. */
 function CopyItem({ label, value, show, copied, first = false, onPress, onAnother }: { label: string; value: string; show?: string; copied: boolean; first?: boolean; onPress: () => void; onAnother?: () => void }) {
   return (
@@ -154,14 +140,16 @@ export function AccountsGuide({ company, loading = false, usernames, names, inst
         ) : !last ? (
           <Animated.View key="intro" entering={FadeIn.duration(200)}>
             <View style={styles.apps}>
-              <SocialMark k="tiktok" size={92} />
-              <SocialMark k="instagram" size={92} />
+              <View style={styles.app}>
+                <SocialMark k="tiktok" size={92} />
+                <Text style={styles.appName}>TikTok</Text>
+              </View>
+              <View style={styles.app}>
+                <SocialMark k="instagram" size={92} />
+                <Text style={styles.appName}>Instagram</Text>
+              </View>
             </View>
-            <GuideTitle center meta={`A brand new TikTok and a brand new Instagram, only for ${company}`}>Make 2 new accounts</GuideTitle>
-            <View style={[styles.list, { marginTop: 20 }]}>
-              <HowRow first mark={<SocialMark k="tiktok" size={34} />} app="TikTok" path="On your profile, tap your name at the top, then Add account" />
-              <HowRow mark={<SocialMark k="instagram" size={34} />} app="Instagram" path="On your profile, tap your username at the top, then Add account" />
-            </View>
+            <GuideTitle center meta={`One TikTok and one Instagram, only for ${company}`}>Make 2 brand new accounts</GuideTitle>
           </Animated.View>
         ) : (
           <Animated.View key="copy" entering={FadeIn.duration(200)}>
@@ -203,7 +191,9 @@ export function AccountsGuide({ company, loading = false, usernames, names, inst
 }
 
 const styles = StyleSheet.create({
-  apps: { flexDirection: 'row', justifyContent: 'center', gap: 20, paddingTop: 36, paddingBottom: 8 },
+  apps: { flexDirection: 'row', justifyContent: 'center', gap: 20, paddingTop: 120, paddingBottom: 8 },
+  app: { alignItems: 'center', gap: 8 },
+  appName: { fontSize: 14, lineHeight: 18, fontWeight: '700', color: color.grey4 },
   exampleLabel: { marginLeft: 4, marginBottom: 6, fontSize: 13, lineHeight: 17, fontWeight: '700', color: color.grey4 },
   listTitle: { marginTop: 16, marginLeft: 4, fontSize: 17, lineHeight: 22, fontWeight: '800', letterSpacing: -0.3, color: color.ink },
   listSub: { marginTop: 1, marginLeft: 4, fontSize: 14, lineHeight: 19, fontWeight: '500', color: color.grey4 },
