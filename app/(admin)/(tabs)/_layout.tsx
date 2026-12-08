@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Tabs, useFocusEffect, useRouter } from 'expo-router';
 import { AppState } from 'react-native';
 
-import { TabBar, type TabBarEntry } from '../../../components/v2';
-import { reviewTotal, useReviewQueue } from '../../../lib/admin-review-queue';
+import { TabBar, type TabBarEntry, type TabFace } from '../../../components/v2';
+import { creatorAvatars, reviewTotal, reviewWaiting, useReviewQueue } from '../../../lib/admin-review-queue';
 import { useAuth } from '../../../lib/auth';
 import { useCompany } from '../../../lib/company-context';
-import { unreadDmCount } from '../../../lib/inbox-api';
+import { unreadDmSummary } from '../../../lib/inbox-api';
 import { attachForegroundPush } from '../../../lib/notifications';
 import { useSetupGate, useShowManagerSetup } from '../../../lib/setup';
 import { supabase } from '../../../lib/supabase';
@@ -38,6 +38,8 @@ export default function AdminTabsLayout() {
   const { elsewhereTotal } = useCompany();
   const router = useRouter();
   const [unreadCount, setUnreadCount] = useState(0);
+  const [dmFrom, setDmFrom] = useState<{ id: string; name: string } | null>(null);
+  const [dmPhotos, setDmPhotos] = useState<Record<string, string | null>>({});
   const [last, setLast] = useState<{ companyId: string; count: number } | null>(null);
 
   const companyId = profile?.active_company_id;
@@ -48,6 +50,33 @@ export default function AdminTabsLayout() {
   // to be opened. Until the first read lands, the last count seen shows.
   const storeWaiting = useReviewQueue((s) => (s.companyId === companyId && s.status === 'ready' ? reviewTotal(s) : null));
   const waitingCount = storeWaiting ?? (last && last.companyId === companyId ? last.count : 0);
+
+  // The faces on the tabs: who is waiting in Review, and who wrote the newest unread message.
+  const reviewId = useReviewQueue((s) => (s.companyId === companyId ? (reviewWaiting(s)?.id ?? null) : null));
+  const reviewName = useReviewQueue((s) => (s.companyId === companyId ? (reviewWaiting(s)?.name ?? null) : null));
+  const reviewPhoto = useReviewQueue((s) => (reviewId ? (s.avatars[reviewId] ?? null) : null));
+  const dmId = dmFrom?.id;
+  const dmKnown = useReviewQueue((s) => (dmId ? (s.avatars[dmId] ?? null) : null));
+  const faces = useMemo<Record<string, TabFace | null>>(
+    () => ({
+      index: reviewId && reviewName ? { name: reviewName, photo: reviewPhoto } : null,
+      messages: dmFrom ? { name: dmFrom.name, photo: dmKnown ?? dmPhotos[dmFrom.id] ?? null } : null,
+    }),
+    [reviewId, reviewName, reviewPhoto, dmFrom, dmKnown, dmPhotos],
+  );
+
+  useEffect(() => {
+    if (!companyId || !dmId || dmId in dmPhotos) return;
+    let live = true;
+    void creatorAvatars(companyId, [dmId])
+      .then((got) => {
+        if (live) setDmPhotos((now) => ({ ...now, [dmId]: got[dmId] ?? null }));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [companyId, dmId, dmPhotos]);
 
   useEffect(() => {
     if (!companyId) return;
@@ -94,7 +123,12 @@ export default function AdminTabsLayout() {
     useCallback(() => {
       if (companyId === undefined || meId === undefined) return;
       const read = () => {
-        void unreadDmCount(companyId, meId).then(setUnreadCount).catch(() => undefined);
+        void unreadDmSummary(companyId, meId)
+          .then(({ count, from }) => {
+            setUnreadCount(count);
+            setDmFrom((now) => (now?.id === from?.id ? now : from));
+          })
+          .catch(() => undefined);
         void useReviewQueue.getState().load(companyId, { quiet: true });
       };
       read();
@@ -119,6 +153,7 @@ export default function AdminTabsLayout() {
           entries={setup ? SETUP_ENTRIES : ADMIN_ENTRIES}
           onCreate={onCreate}
           counts={{ index: setup ? undefined : waitingCount || undefined, messages: unreadCount || undefined }}
+          faces={setup ? { messages: faces.messages } : faces}
           // Red dot: a creator is waiting on you in another company (or on the other side).
           dots={{ index: !setup && elsewhereTotal > 0 }}
         />

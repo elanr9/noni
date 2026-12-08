@@ -4,17 +4,12 @@
 // other screen sends them back to Home until then).
 import { create } from 'zustand';
 
-import { loadLegalStatus } from './legal';
 import { missingToApply } from './marketplace';
 import { loadMyCampaigns, loadMyResume } from './marketplace-api';
-import { loadBankSetup, type BankSetup } from './payouts-api';
 
 export type Starter = {
   /** The creator went through their profile and it has an age and a social. */
   profileReady: boolean;
-  legalReady: boolean;
-  /** One bank for every campaign to come. An invite in their email counts as on its way. */
-  bank: BankSetup;
   /** The call with the Noni team is booked. */
   call: boolean;
   campaign: 'none' | 'applied' | 'offered';
@@ -22,14 +17,14 @@ export type Starter = {
   listingId: string | null;
 };
 
-/** Everything a new creator gives once is in: the profile, legal details, a bank (connected, or its email sent) and the call booked. */
+/** Everything a new creator gives once is in: the profile and the call booked. The ID check and the bank wait for the first cash out (owner, 2026-12-08). */
 export function starterReady(s: Starter | null): boolean {
-  return starterUnlocked(s) && s !== null && s.bank !== 'todo' && s.call;
+  return starterUnlocked(s) && s !== null && s.call;
 }
 
-/** Profile and legal details are what unlock the rest of the app. */
+/** The profile is what unlocks the rest of the app. */
 export function starterUnlocked(s: Starter | null): boolean {
-  return s !== null && s.profileReady && s.legalReady;
+  return s !== null && s.profileReady;
 }
 
 type StarterStore = {
@@ -48,15 +43,13 @@ export const useStarter = create<StarterStore>((set, get) => ({
     // Another account's answers never show while this one loads.
     if (get().meId !== meId) set({ meId, starter: null, failed: false });
     try {
-      const [resume, legal, campaigns, bank] = await Promise.all([loadMyResume(meId), loadLegalStatus(), loadMyCampaigns(), loadBankSetup(meId).catch((): BankSetup => get().starter?.bank ?? 'todo')]);
+      const [resume, campaigns] = await Promise.all([loadMyResume(meId), loadMyCampaigns()]);
       if (get().meId !== meId) return;
       const offered = campaigns.find((c) => c.kind === 'offered' || c.kind === 'invited');
       const applied = campaigns.some((c) => c.kind === 'applied');
       set({
         starter: {
           profileReady: confirmed && missingToApply(resume).length === 0,
-          legalReady: legal.ready,
-          bank,
           call: callBooked,
           campaign: offered ? 'offered' : applied ? 'applied' : 'none',
           listingId: offered?.listing_id ?? null,

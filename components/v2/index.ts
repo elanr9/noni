@@ -23,7 +23,7 @@ export { Seg, type SegOption, type SegProps } from './Seg';
 export { Sheet, type SheetProps } from './Sheet';
 export { Skeleton, type SkeletonProps } from './Skeleton';
 export { SwipeBlock, SwipeTabs, useSwipeBlock, type SwipeTabsProps } from './SwipeTabs';
-export { TabBar, tabBarHeight, useTabBarInset, type TabBarEntry, type TabBarProps } from './TabBar';
+export { TabBar, tabBarHeight, useTabBarInset, type TabBarEntry, type TabBarProps, type TabFace } from './TabBar';
 export { TabPane, type TabPaneProps } from './TabPane';
 export { Thumb, type ThumbPost, type ThumbProps } from './Thumb';
 export { Toggle, type ToggleProps } from './Toggle';

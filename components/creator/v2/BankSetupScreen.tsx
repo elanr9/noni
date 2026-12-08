@@ -20,10 +20,13 @@ export interface BankSetupScreenProps {
   email?: string | null;
   onStart: () => Promise<{ alreadySetUp: boolean }>;
   onCheck: () => Promise<{ ready: boolean; message: string }>;
-  /** Legal details are missing: they come first. */
+  /** The server says the ID check is not passed: it comes first. */
   onLegal: () => void;
   onDone: () => void;
   onBack: () => void;
+  /** The ID check came first in this visit: where the bank's pages sit on the same bar. */
+  at?: number;
+  total?: number;
 }
 
 type Phase = 'sending' | 'sent' | 'failed' | 'done';
@@ -34,7 +37,7 @@ const PROMISES: { icon: IconName; line: string }[] = [
   { icon: 'payments', line: 'Paid every Sunday' },
 ];
 
-export function BankSetupScreen({ initial, email, onStart, onCheck, onLegal, onDone, onBack }: BankSetupScreenProps) {
+export function BankSetupScreen({ initial, email, onStart, onCheck, onLegal, onDone, onBack, at, total }: BankSetupScreenProps) {
   const [phase, setPhase] = useState<Phase>(initial === 'done' ? 'done' : initial === 'in_review' ? 'sent' : 'sending');
   const [busy, setBusy] = useState<'send' | 'check' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -133,7 +136,7 @@ export function BankSetupScreen({ initial, email, onStart, onCheck, onLegal, onD
 
   if (phase === 'sending') {
     return (
-      <FlowScreen step="sending" onBack={onBack} hero={hero('account_balance')} title="Sending your secure link" cta={{ label: 'Open Mail', onPress: openMail, off: true }}>
+      <FlowScreen step="sending" at={at} total={total} onBack={onBack} hero={hero('account_balance')} title="Sending your secure link" cta={{ label: 'Open Mail', onPress: openMail, off: true }}>
         <View style={{ alignItems: 'center', paddingTop: 8 }}>
           <ActivityIndicator size="large" color={color.blue} />
         </View>
@@ -142,11 +145,11 @@ export function BankSetupScreen({ initial, email, onStart, onCheck, onLegal, onD
   }
 
   if (phase === 'failed') {
-    return <FlowScreen step="failed" onBack={onBack} hero={hero('account_balance')} title="Bank setup did not start" error={error} cta={{ label: 'Try again', onPress: () => void send(false) }} />;
+    return <FlowScreen step="failed" at={at} total={total} onBack={onBack} hero={hero('account_balance')} title="Bank setup did not start" error={error} cta={{ label: 'Try again', onPress: () => void send(false) }} />;
   }
 
   return (
-    <FlowScreen step="sent" onBack={onBack} hero={hero('mail')} title="Check your email" sub={email ? `Your secure link is at ${email}` : 'Your secure link is in your inbox'} error={error} cta={{ label: 'Open Mail', onPress: openMail }}>
+    <FlowScreen step="sent" at={at} total={total} onBack={onBack} hero={hero('mail')} title="Check your email" sub={email ? `Your secure link is at ${email}` : 'Your secure link is in your inbox'} error={error} cta={{ label: 'Open Mail', onPress: openMail }}>
       <View style={{ alignSelf: 'center', gap: 18, marginTop: 4 }}>
         {PROMISES.map((p) => (
           <View key={p.line} style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>

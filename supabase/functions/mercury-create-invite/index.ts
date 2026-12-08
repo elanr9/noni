@@ -68,11 +68,12 @@ Deno.serve(async (req) => {
       return jsonResponse({ success: true, already_set_up: true });
     }
 
-    // Legal details come first (migration 181): given once, for every company.
-    const { data: legalReady, error: legalError } = await admin.rpc('creator_legal_ready', { p_user: me.userId });
+    // The ID check comes first (migration 240: it runs here, at the bank, and nowhere earlier). The app
+    // runs it before it asks for this; the code is for a build that did not.
+    const { data: legalReady, error: legalError } = await admin.rpc('creator_identity_ready', { p_user: me.userId });
     if (legalError) throw legalError;
     if (legalReady !== true) {
-      return jsonResponse({ error: 'Add your legal details first.', code: 'legal_required' }, 400);
+      return jsonResponse({ error: 'Verify your ID first.', code: 'legal_required' }, 400);
     }
 
     // Changing the bank. The new invite is made first, on the person row, so

@@ -1,8 +1,8 @@
 /**
  * A creator's legal details, given once (migration 181): legal name, date of
  * birth and home address, a confirmation that they are an independent
- * contractor, and an ID check run by Stripe. Signing an agreement and setting
- * up payouts both need it. The SSN, the tax form and the bank account are
+ * contractor, and an ID check run by Stripe. Only connecting a bank needs it
+ * (migration 240): it runs at the first cash out, never before. The SSN, the tax form and the bank account are
  * taken by Mercury; the ID and selfie by Stripe. Noni keeps none of those.
  */
 import { FunctionsHttpError } from '@supabase/supabase-js';
@@ -37,8 +37,10 @@ export type LegalStatus = {
   attested: boolean;
   identityStatus: IdentityStatus;
   identityRequired: boolean;
-  /** May sign and be paid. */
+  /** May apply and sign. Always true since migration 240: nothing legal is asked before the first cash out. */
   ready: boolean;
+  /** The ID check is passed (or not asked for), so a bank can be connected. */
+  identityReady: boolean;
 };
 
 export const EMPTY_LEGAL: LegalDetails = { firstName: '', lastName: '', dateOfBirth: '', country: 'US', line1: '', line2: '', city: '', region: '', postalCode: '' };
@@ -145,8 +147,8 @@ export async function loadLegal(userId: string): Promise<LegalDetails | null> {
 export async function loadLegalStatus(): Promise<LegalStatus> {
   const { data, error } = await db.rpc('my_legal_status');
   if (error) throw new Error('Could not load your legal details.');
-  const s = (data ?? {}) as { completed?: boolean; attested?: boolean; identity_status?: IdentityStatus; identity_required?: boolean; ready?: boolean };
-  return { completed: s.completed === true, attested: s.attested === true || s.completed === true, identityStatus: s.identity_status ?? 'none', identityRequired: s.identity_required === true, ready: s.ready === true };
+  const s = (data ?? {}) as { completed?: boolean; attested?: boolean; identity_status?: IdentityStatus; identity_required?: boolean; ready?: boolean; identity_ready?: boolean };
+  return { completed: s.completed === true, attested: s.attested === true || s.completed === true, identityStatus: s.identity_status ?? 'none', identityRequired: s.identity_required === true, ready: s.ready === true, identityReady: (s.identity_ready ?? s.ready) === true };
 }
 
 /** Saves the details with the creator's confirmation. The server checks every field again. */

@@ -8460,6 +8460,7 @@ export type Database = {
         Args: { p_boxes: Json; p_segment_id: string }
         Returns: undefined
       }
+      creator_identity_ready: { Args: { p_user: string }; Returns: boolean }
       creator_legal_ready: { Args: { p_user: string }; Returns: boolean }
       creator_pay_rates: { Args: Record<PropertyKey, never>; Returns: Json }
       creator_place_segment: {

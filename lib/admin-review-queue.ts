@@ -279,6 +279,17 @@ export function reviewTotal(s: Pick<ReviewQueueState, 'posts' | 'music' | 'accou
   return s.posts.length + s.music.length + pendingAccounts(s.accounts).length + s.applicants.length;
 }
 
+/** Who the Review tab shows: the newest applicant, else the creator of the newest post, else of a pending account. */
+export function reviewWaiting(s: Pick<ReviewQueueState, 'posts' | 'accounts' | 'applicants'>): { id: string; name: string } | null {
+  const applicant = s.applicants[0];
+  if (applicant) return { id: applicant.creator_id, name: applicant.full_name?.trim() || 'Creator' };
+  const post = [...s.posts].sort((a, b) => (b.submittedAt ?? '').localeCompare(a.submittedAt ?? ''))[0];
+  if (post) return { id: post.creatorId, name: post.creatorName };
+  const account = pendingAccounts(s.accounts)[0];
+  if (account?.profiles) return { id: account.profiles.id, name: account.profiles.full_name?.trim() || 'Creator' };
+  return null;
+}
+
 /** One group per creator with posts waiting, oldest submission first inside, most waiting first. */
 export function groupByCreator(posts: ReviewPost[], avatars: Record<string, string | null>): ReviewCreatorGroup[] {
   const groups = new Map<string, ReviewCreatorGroup>();

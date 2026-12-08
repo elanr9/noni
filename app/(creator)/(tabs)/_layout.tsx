@@ -1,10 +1,12 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { Tabs, useFocusEffect, useRouter } from 'expo-router';
 
-import { TabBar, type TabBarEntry } from '../../../components/v2';
+import { TabBar, type TabBarEntry, type TabFace } from '../../../components/v2';
 import { useAuth } from '../../../lib/auth';
 import { useCompany } from '../../../lib/company-context';
 import { useCampaignAttention } from '../../../lib/campaign-attention';
+import { companyLogoUrl } from '../../../lib/companies-api';
+import { NONI_CHAT, noniChatPhoto } from '../../../lib/noni-chat-api';
 import { isSetupCompleteFlag, personReady, profileConfirmed, useSetupState } from '../../../lib/setup';
 import { starterUnlocked, useStarter } from '../../../lib/starter';
 import { color, screenTransition } from '../../../theme/v2';
@@ -37,6 +39,16 @@ export default function CreatorTabsLayout() {
   // Red dot on Home when the manager side has something waiting.
   // The Messages count is the picked campaign's; the others show as a dot on their chip.
   const unread = useCampaignAttention((s) => (s.dm[creatorFilter] ?? 0) + s.noni);
+  // The face on the Messages tab: Jake first, then whoever wrote last in the picked campaign.
+  const noniWaiting = useCampaignAttention((s) => s.noni > 0);
+  const from = useCampaignAttention((s) => s.dmFrom[creatorFilter] ?? null);
+  const face = useMemo<TabFace | null>(() => {
+    if (noniWaiting) return { name: NONI_CHAT.name, photo: noniChatPhoto() };
+    if (!from) return null;
+    if (from.name) return { name: from.name, photo: null };
+    const company = creatorCompanies.find((c) => c.companyId === creatorFilter);
+    return company ? { name: company.name, photo: companyLogoUrl(company.logoPath) } : null;
+  }, [noniWaiting, from, creatorCompanies, creatorFilter]);
   const managerWaiting = elsewhere.some((s) => s.role !== 'creator');
   const ids = creatorCompanies.map((c) => c.companyId).join(',');
 
@@ -66,7 +78,7 @@ export default function CreatorTabsLayout() {
 
   return (
     <Tabs
-      tabBar={(props) => (locked ? null : <TabBar {...props} entries={ENTRIES} onCreate={() => (noCampaign ? router.navigate('/(creator)/(tabs)/market') : router.push('/(creator)/create'))} counts={{ messages: unread || undefined }} dots={{ index: managerWaiting }} />)}
+      tabBar={(props) => (locked ? null : <TabBar {...props} entries={ENTRIES} onCreate={() => (noCampaign ? router.navigate('/(creator)/(tabs)/market') : router.push('/(creator)/create'))} counts={{ messages: unread || undefined }} faces={{ messages: face }} dots={{ index: managerWaiting }} />)}
       screenOptions={{
         headerShown: false,
         sceneStyle: { backgroundColor: color.bg },

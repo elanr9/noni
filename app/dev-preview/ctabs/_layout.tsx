@@ -1,6 +1,7 @@
 import { Tabs } from 'expo-router';
 
 import { TabBar, type TabBarEntry } from '../../../components/v2';
+import { noniChatPhoto } from '../../../lib/noni-chat-api';
 import { color } from '../../../theme/v2';
 
 const ENTRIES: TabBarEntry[] = [
@@ -14,7 +15,7 @@ const ENTRIES: TabBarEntry[] = [
 /** Dev only: the creator's tab bar over Home and Earnings with sample data. */
 export default function PreviewCreatorTabs() {
   return (
-    <Tabs tabBar={(props) => <TabBar {...props} entries={ENTRIES} counts={{ messages: 2 }} onCreate={() => undefined} />} screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: color.bg } }}>
+    <Tabs tabBar={(props) => <TabBar {...props} entries={ENTRIES} counts={{ messages: 1 }} faces={{ messages: { name: 'Jake', photo: noniChatPhoto() } }} onCreate={() => undefined} />} screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: color.bg } }}>
       <Tabs.Screen name="index" />
       <Tabs.Screen name="market" />
       <Tabs.Screen name="messages" />

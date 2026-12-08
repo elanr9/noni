@@ -1,4 +1,5 @@
-// A creator's legal setup, done once so they can be paid. It asks for nothing
+// A creator's ID check, done once, on the way to connecting a bank (it opens
+// from Connect bank, never before: owner, 2026-12-08). It asks for nothing
 // to be typed. It opens on a page that says why and that their details are
 // safe, then one page that lists what Stripe's ID check asks for; starting the
 // check is also their confirmation that they work as an independent
@@ -42,9 +43,13 @@ export interface LegalSetupScreenProps {
   onVerify: () => Promise<IdentityOutcome>;
   onDone: () => void;
   onBack: () => void;
+  /** Part of a longer flow (the bank comes next): where its pages sit on the bar, and what the last button says. */
+  at?: number;
+  total?: number;
+  doneLabel?: string;
 }
 
-export function LegalSetupScreen({ identityStatus, legalName, onAttest, onVerify, onDone, onBack }: LegalSetupScreenProps) {
+export function LegalSetupScreen({ identityStatus, legalName, onAttest, onVerify, onDone, onBack, at, total, doneLabel = 'Done' }: LegalSetupScreenProps) {
   const [step, setStep] = useState<Step>(identityStatus === 'verified' ? 'verified' : identityStatus === 'none' ? 'intro' : 'identity');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -76,7 +81,7 @@ export function LegalSetupScreen({ identityStatus, legalName, onAttest, onVerify
   };
 
   // The end is a moment of its own: the same burst that closes every other setup in the app.
-  if (step === 'done') return <Celebration big title="You're verified!" sub="" action={{ label: 'Done', onPress: onDone }} />;
+  if (step === 'done') return <Celebration big title="You're verified!" sub="" action={{ label: doneLabel, onPress: onDone }} />;
 
   const hero = (icon: IconName, bg: string, weight?: 700) => (
     <View style={{ width: 132, height: 132, borderRadius: radius.pill, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
@@ -86,7 +91,7 @@ export function LegalSetupScreen({ identityStatus, legalName, onAttest, onVerify
 
   if (step === 'verified') {
     return (
-      <FlowScreen step="verified" onBack={onBack} hero={hero('verified', color.green)} title="You're verified" sub={legalName?.trim() || null} cta={{ label: 'Done', onPress: onDone }}>
+      <FlowScreen step="verified" at={at} total={total} onBack={onBack} hero={hero('verified', color.green)} title="You're verified" sub={legalName?.trim() || null} cta={{ label: doneLabel, onPress: onDone }}>
         <Lines lines={PROMISES} />
       </FlowScreen>
     );
@@ -95,7 +100,7 @@ export function LegalSetupScreen({ identityStatus, legalName, onAttest, onVerify
   if (step === 'intro') {
     return (
       // The title is the owner's own line.
-      <FlowScreen step="intro" onBack={onBack} hero={hero('attach_money', color.green, 700)} title="Time to get everything set up so we can pay you!" cta={{ label: 'Get started', onPress: () => setStep('identity') }}>
+      <FlowScreen step="intro" at={at} total={total} onBack={onBack} hero={hero('attach_money', color.green, 700)} title="Time to get everything set up so we can pay you!" cta={{ label: 'Get started', onPress: () => setStep('identity') }}>
         <Lines lines={PROMISES} />
       </FlowScreen>
     );
@@ -104,6 +109,8 @@ export function LegalSetupScreen({ identityStatus, legalName, onAttest, onVerify
   return (
     <FlowScreen
       step="identity"
+      at={at}
+      total={total}
       onBack={identityStatus === 'none' ? () => setStep('intro') : onBack}
       title={busy ? 'Checking your ID' : 'Verify your ID'}
       error={error}

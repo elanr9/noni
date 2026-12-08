@@ -48,16 +48,9 @@ const STEP = {
   bank: { key: 'bank', icon: 'payments', tone: 'green', title: 'Connect your bank', body: 'Where your pay is sent' },
 } as const satisfies Record<SetupStepKey, Omit<SetupStep, 'done'>>;
 
-/** Done once, whatever campaigns come after: the profile, legal details and the bank. */
+/** Done once, whatever campaigns come after: the profile. The ID check and the bank are not steps: they wait in Earnings for the first cash out (owner, 2026-12-08). */
 export function personSteps(state: SetupState): SetupStep[] {
-  const steps: SetupStep[] = [];
-  if (state.full) {
-    steps.push({ ...STEP.profile, done: state.profile === 'done' });
-    steps.push({ ...STEP.legal, done: state.legal === 'done' });
-  }
-  // The bank never holds posting back, so it is open from the moment legal details are in.
-  steps.push({ ...STEP.bank, done: state.bank === 'done', waiting: state.bank === 'in_review', waitingLabel: 'Check your email', anytime: state.legal === 'done' });
-  return steps;
+  return state.full ? [{ ...STEP.profile, done: state.profile === 'done' }] : [];
 }
 
 /** What a campaign asks for before the first post in it, in the order it is done. */
@@ -90,18 +83,15 @@ export function offeredSteps(invited = false, feeds = 2): SetupStep[] {
 
 /** Everything between the creator and a post in this campaign. */
 export function postingSteps(state: SetupState): SetupStep[] {
-  return [...personSteps(state).filter((s) => s.key !== 'bank'), ...campaignSteps(state)];
+  return [...personSteps(state), ...campaignSteps(state)];
 }
 
-/** Before any campaign: the profile, legal details, the bank and the call, then the way to a first campaign. */
-export function starterSteps(s: { profileReady: boolean; legalReady: boolean; bank: 'todo' | 'in_review' | 'done'; call: boolean; campaign: 'none' | 'applied' | 'offered' }): SetupStep[] {
-  // Campaigns open with the profile and legal details: a bank email still unopened never holds them back.
-  const open = s.profileReady && s.legalReady;
+/** Before any campaign: the profile and the call, then the way to a first campaign. */
+export function starterSteps(s: { profileReady: boolean; call: boolean; campaign: 'none' | 'applied' | 'offered' }): SetupStep[] {
+  // Campaigns open with the profile.
+  const open = s.profileReady;
   return [
     { ...STEP.profile, done: s.profileReady },
-    { ...STEP.legal, done: s.legalReady },
-    { ...STEP.bank, done: s.bank === 'done', waiting: s.bank === 'in_review', waitingLabel: 'Check your email' },
-    // A bank email still unopened never holds the call back.
     { ...STEP.call, done: s.call, anytime: open },
     s.campaign === 'offered' ? { ...STEP.agreement, body: 'A brand said yes', done: false, anytime: open } : { ...STEP.campaign, done: false, waiting: s.campaign === 'applied', waitingLabel: 'Applied', anytime: open },
   ];

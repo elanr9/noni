@@ -201,10 +201,15 @@ export async function loadInbox(
   };
 }
 
-/** Messages tab badge: unread direct messages only (creator threads and team DMs), no channels. */
-export async function unreadDmCount(companyId: string, meId: string): Promise<number> {
+/** The Messages tab: the unread direct message count and who wrote the newest of them. */
+export async function unreadDmSummary(companyId: string, meId: string): Promise<{ count: number; from: { id: string; name: string } | null }> {
   const [creators, manager] = await Promise.all([listCreatorInbox(companyId, meId), listManagerInbox(companyId, meId)]);
-  return creators.reduce((sum, c) => sum + c.unread, 0) + manager.dms.reduce((sum, d) => sum + d.unread, 0);
+  const waiting = [
+    ...creators.filter((c) => c.unread > 0).map((c) => ({ id: c.creatorId, name: c.name, at: c.lastMessageAt ?? '' })),
+    ...manager.dms.filter((d) => d.unread > 0 && d.otherId).map((d) => ({ id: d.otherId as string, name: d.otherName ?? d.title, at: d.lastMessageAt ?? '' })),
+  ].sort((a, b) => b.at.localeCompare(a.at));
+  const count = creators.reduce((sum, c) => sum + c.unread, 0) + manager.dms.reduce((sum, d) => sum + d.unread, 0);
+  return { count, from: waiting[0] ? { id: waiting[0].id, name: waiting[0].name } : null };
 }
 
 /** Every unread message: creator thread unread + team DM unread + channel unread. */
