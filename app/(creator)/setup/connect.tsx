@@ -15,7 +15,7 @@ import { Button, Icon, Press, Screen, Sheet, Skeleton, tap } from '../../../comp
 import { toast } from '../../../components/v2/Toast';
 import { disconnectSocialAccounts, getSocialConnectStatus, getSocialConnectUrl, type SocialConnectStatus } from '../../../lib/admin-api';
 import { useAuth } from '../../../lib/auth';
-import { confirmOwnAccounts, refreshSetupState } from '../../../lib/setup';
+import { refreshSetupState } from '../../../lib/setup';
 import { formatHandle, parseSocialAccount, type SocialAccountInfo } from '../../../lib/social-accounts';
 import { briefs, color, radius, shadow, space, text } from '../../../theme/v2';
 
@@ -153,16 +153,13 @@ export default function ConnectAccountsScreen() {
   const accounts = accountsOf(status);
   const allConnected = accounts.tiktok.connected && accounts.instagram.connected;
 
-  // Both linked: setup is told, and for a creator the company brought in the server approves the accounts (false for anyone who applied).
+  // Both linked: setup is told. Nobody's accounts are approved here: they go through warm up and review.
   useEffect(() => {
     if (!allConnected || approved.current || profile === null) return;
     approved.current = true;
     const companyId = profile.active_company_id;
-    void confirmOwnAccounts(companyId, { tiktok: accounts.tiktok.atName ?? accounts.tiktok.handle, instagram: accounts.instagram.atName ?? accounts.instagram.handle })
-      .catch(() => false)
-      .then(() => refreshSetupState(companyId, profile.id))
-      .catch(() => undefined);
-  }, [allConnected, profile, accounts.tiktok.atName, accounts.tiktok.handle, accounts.instagram.atName, accounts.instagram.handle]);
+    void refreshSetupState(companyId, profile.id).catch(() => undefined);
+  }, [allConnected, profile]);
 
   const celebrate = (platform: Platform) => {
     tap();

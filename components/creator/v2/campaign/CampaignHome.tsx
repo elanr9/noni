@@ -3,7 +3,8 @@
 // (the celebration, once, then the path with signing first). After signing:
 // the same path for the campaign the app is on, until its last step is approved.
 import { useCallback, useEffect, useState } from 'react';
-import { AppState, Modal, View } from 'react-native';
+import { AppState, Modal, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 
@@ -17,7 +18,9 @@ import { markAgreementShown } from '../../../../lib/pending-agreement';
 import { callBooked, loadFeedCount, profileConfirmed, startCampaignAgreement, useSetupState } from '../../../../lib/setup';
 import { useStarter } from '../../../../lib/starter';
 import { Celebration } from '../../../admin/v2/newbrief/Celebration';
-import { Screen } from '../../../v2';
+import { color, radius, shadow } from '../../../../theme/v2';
+import { CompanyMark } from '../../../shared/CompanyMark';
+import { Button, Screen } from '../../../v2';
 import { toast } from '../../../v2/Toast';
 import { CreatorBar } from '../HomeHeader';
 import { campaignSteps, offeredSteps, type SetupStepKey } from '../setup/SetupChecklist';
@@ -27,6 +30,9 @@ import { WaitingHome } from './WaitingHome';
 
 const POLL_MS = 20_000;
 const seenKey = (applicationId: string) => `noni.accepted.${applicationId}`;
+
+/** The invite was accepted on this phone, for this company. */
+const inviteKey = (companyId: string, creatorId: string) => `noni.invite.${companyId}.${creatorId}`;
 
 const warmedKey = (companyId: string, creatorId: string) => `noni.warmed.${companyId}.${creatorId}`;
 
@@ -112,7 +118,7 @@ export function FirstCampaignHome() {
     <Screen>
       <CreatorBar chips={false} />
       {offered ? (
-        <CampaignPath company={asCompany(offered)} steps={offeredSteps(offered.kind === 'invited', feeds)} onStep={sign} />
+        <CampaignPath company={asCompany(offered)} steps={offeredSteps(feeds)} onStep={sign} />
       ) : campaigns === null ? null : (
         <WaitingHome applied={applied.map(asCompany)} onBrowse={() => router.navigate('/(creator)/(tabs)/market')} />
       )}
@@ -171,7 +177,7 @@ export function CampaignSetupHome() {
   }, [endsAt, refresh]);
 
   // The 48 hour warm up just ended and the feeds are still to upload: the celebration, once on this phone.
-  const justWarmed = !!state && !state.invited && state.warmed === 'done' && state.warmupEndsAt !== null && state.warmup === 'todo';
+  const justWarmed = !!state && state.warmed === 'done' && state.warmupEndsAt !== null && state.warmup === 'todo';
   useEffect(() => {
     if (!justWarmed || !companyId || !meId) return;
     let live = true;
@@ -184,6 +190,35 @@ export function CampaignSetupHome() {
       live = false;
     };
   }, [justWarmed, companyId, meId]);
+
+  // Brought in by the company and not signed yet: the invite is the first thing seen, once, then the welcome, then the path.
+  const insets = useSafeAreaInsets();
+  const inviteOwed = state ? state.invited && state.agreement === 'todo' : null;
+  const [invite, setInvite] = useState<{ at: string; stage: 'invite' | 'welcome' | 'done' } | null>(null);
+  const inviteAt = companyId && meId ? inviteKey(companyId, meId) : null;
+  const inviteStage = inviteOwed === false ? 'done' : invite && invite.at === inviteAt ? invite.stage : null;
+  useEffect(() => {
+    if (!inviteAt || !inviteOwed) return;
+    let live = true;
+    void AsyncStorage.getItem(inviteAt)
+      .then((seen) => {
+        if (live) setInvite((now) => (now?.at === inviteAt ? now : { at: inviteAt, stage: seen === null ? 'invite' : 'done' }));
+      })
+      .catch(() => {
+        if (live) setInvite((now) => (now?.at === inviteAt ? now : { at: inviteAt, stage: 'done' }));
+      });
+    return () => {
+      live = false;
+    };
+  }, [inviteAt, inviteOwed]);
+  const acceptInvite = () => {
+    if (!inviteAt) return;
+    setInvite({ at: inviteAt, stage: 'welcome' });
+    void AsyncStorage.setItem(inviteAt, '1').catch(() => undefined);
+  };
+  const closeInvite = () => {
+    if (inviteAt) setInvite({ at: inviteAt, stage: 'done' });
+  };
 
   const closeWarmedUp = () => {
     setWarmedUp(false);
@@ -216,9 +251,30 @@ export function CampaignSetupHome() {
   };
 
   if (!companyId) return null;
+  const companyName = activeCompany?.name ?? 'your campaign';
+  const logo = (size: number) => <CompanyMark companyId={companyId} name={companyName} logoPath={activeCompany?.logoPath} size={size} radius={size / 3.5} />;
+  // Nothing of the path shows before the phone has said whether the invite is still to be seen.
+  if (state !== null && inviteStage === null) return <View style={{ flex: 1, backgroundColor: color.card }} />;
   return (
     <Screen>
       <CreatorBar />
+      <Modal visible={inviteStage === 'invite' || inviteStage === 'welcome'} animationType="fade" statusBarTranslucent onRequestClose={() => undefined}>
+        {inviteStage === 'invite' ? (
+          <View style={{ flex: 1, backgroundColor: color.card, paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 20) + 8 }}>
+            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28 }}>
+              <View style={[{ borderRadius: 32 }, shadow.card]}>{logo(112)}</View>
+              <Text style={{ marginTop: 32, fontSize: 30, lineHeight: 37, fontWeight: '800', letterSpacing: -0.7, textAlign: 'center', color: color.ink }}>{`You've been invited to join ${companyName}!`}</Text>
+            </View>
+            <View style={{ flexDirection: 'row', paddingHorizontal: 20 }}>
+              <Button label="Accept invite" onPress={acceptInvite} style={{ borderRadius: radius.pill }} />
+            </View>
+          </View>
+        ) : inviteStage === 'welcome' ? (
+          <View style={{ flex: 1 }}>
+            <Celebration big mark={logo(72)} title={`Welcome to ${companyName}!`} sub="" action={{ label: 'Get set up', onPress: closeInvite }} />
+          </View>
+        ) : null}
+      </Modal>
       <CampaignPath
         company={{ id: companyId, name: activeCompany?.name ?? 'Your campaign', logoPath: activeCompany?.logoPath ?? null }}
         steps={steps}

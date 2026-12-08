@@ -3,7 +3,6 @@ import { AppState } from 'react-native';
 import { useRouter } from 'expo-router';
 
 import { useAgreementUpdates } from './agreement-updates';
-import { loadPendingAgreement } from './marketplace-api';
 
 // Each agreement opens itself once per app run, so backing out is possible
 // and it is still the first thing seen the next time the app opens.
@@ -15,9 +14,9 @@ export function markAgreementShown(applicationId: string): void {
 }
 
 /**
- * When a company accepted this creator and the agreement is not signed yet,
- * or a company they post for sent a new one (migration 226), opening the app
- * (or coming back to it) goes straight to that agreement.
+ * When a company they post for sent a new agreement (migration 226), opening
+ * the app (or coming back to it) goes straight to it. A first agreement never
+ * opens itself: the invite or the yes comes first, and Sign is the path's first step.
  */
 export function usePendingAgreement(creatorId: string | null): void {
   const router = useRouter();
@@ -25,19 +24,16 @@ export function usePendingAgreement(creatorId: string | null): void {
     if (!creatorId) return;
     let live = true;
     const check = () => {
-      void loadPendingAgreement(creatorId).then(async (pending) => {
-        if (!live) return;
-        if (pending && !shown.has(pending.id)) {
-          shown.add(pending.id);
-          router.push(`/(creator)/market/${pending.listing_id}` as never);
-          return;
-        }
-        // A company they already post for changed its terms: the new agreement opens the same way.
-        const update = (await useAgreementUpdates.getState().load(creatorId)).find((u) => !shown.has(u.id));
-        if (!live || !update) return;
-        shown.add(update.id);
-        router.push(`/(creator)/agreement/${update.id}` as never);
-      });
+      void useAgreementUpdates
+        .getState()
+        .load(creatorId)
+        .then((updates) => {
+          const update = updates.find((u) => !shown.has(u.id));
+          if (!live || !update) return;
+          shown.add(update.id);
+          router.push(`/(creator)/agreement/${update.id}` as never);
+        })
+        .catch(() => undefined);
     };
     check();
     const sub = AppState.addEventListener('change', (state) => {

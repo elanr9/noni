@@ -45,7 +45,7 @@ export type CampaignSetup = {
   profileReady: boolean;
   legalReady: boolean;
   agreement: 'none' | 'to_sign' | 'signed';
-  /** Brought in by the company, never applied (migration 209): sign and connect, nothing else. */
+  /** Brought in by the company, never applied (migration 209). They see the invite first; the path is the same as anyone's. */
   invited: boolean;
   applicationId: string | null;
   listingId: string | null;
@@ -56,7 +56,7 @@ export const NO_CAMPAIGN_SETUP: CampaignSetup = { full: false, profileReady: tru
 export type SetupState = {
   /** The campaign asks for the profile, legal details and agreement too. */
   full: boolean;
-  /** Brought in by the company: the path is the agreement and connecting their own accounts. */
+  /** Brought in by the company: the invite shows before the path. */
   invited: boolean;
   /** Age and a TikTok or Instagram on the profile. */
   profile: SetupStepStatus;
@@ -593,21 +593,6 @@ export async function markManagerSetupComplete(
   companyId: string,
 ): Promise<void> {
   await markCompanyFlag(profileId, MANAGER_SETUP_COMPLETE_KEY, companyId);
-}
-
-/**
- * Both accounts linked by a creator the company brought in: the server marks
- * their accounts approved, with no recordings (migration 209). False for anyone
- * who applied, whose accounts go through review.
- */
-export async function confirmOwnAccounts(companyId: string, handles: { tiktok: string | null; instagram: string | null }): Promise<boolean> {
-  const { data, error } = await setupDb.rpc('confirm_own_accounts', {
-    p_company_id: companyId,
-    p_tiktok: handles.tiktok?.replace(/^@/, '') ?? null,
-    p_instagram: handles.instagram?.replace(/^@/, '') ?? null,
-  });
-  if (error) throw new Error(error.message);
-  return data === true;
 }
 
 type WarmupDb = {

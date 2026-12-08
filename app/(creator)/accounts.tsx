@@ -13,7 +13,7 @@ import { toast } from '../../components/v2/Toast';
 import { getSocialConnectStatusAll, getSocialConnectUrl, type CompanySocialStatus } from '../../lib/admin-api';
 import { useAuth } from '../../lib/auth';
 import { useCompany } from '../../lib/company-context';
-import { confirmOwnAccounts, refreshSetupState } from '../../lib/setup';
+import { refreshSetupState } from '../../lib/setup';
 import { parseSocialAccount } from '../../lib/social-accounts';
 import { color, text } from '../../theme/v2';
 
@@ -86,17 +86,14 @@ export default function CreatorAccounts() {
     return () => sub.remove();
   }, [load]);
 
-  /** Both linked for a campaign: its setup is told, and for a creator the company brought in the server approves the accounts. */
+  /** Both linked for a campaign: its setup is told. */
   const settle = (next: CompanySocialStatus[] | null, companyId: string) => {
     const row = next?.find((r) => r.company_id === companyId);
     if (!row || !meId) return;
     const tiktok = parseSocialAccount(row.social_accounts.tiktok);
     const instagram = parseSocialAccount(row.social_accounts.instagram);
     if (!tiktok.connected || !instagram.connected) return;
-    void confirmOwnAccounts(companyId, { tiktok: tiktok.atName ?? tiktok.handle, instagram: instagram.atName ?? instagram.handle })
-      .catch(() => false)
-      .then(() => refreshSetupState(companyId, meId))
-      .catch(() => undefined);
+    void refreshSetupState(companyId, meId).catch(() => undefined);
   };
 
   const connect = async (t: Target) => {
