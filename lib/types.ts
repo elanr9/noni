@@ -8803,6 +8803,15 @@ export type Database = {
         }
         Returns: Json
       }
+      listing_top_posts: {
+        Args: { p_listing_id: string }
+        Returns: {
+          instagram_url: string
+          posted_at: string
+          tiktok_url: string
+          views: number
+        }[]
+      }
       listing_with_terms: {
         Args: {
           l: Omit<
@@ -9085,6 +9094,16 @@ export type Database = {
           read_at: string
           title: string
         }[]
+      }
+      notify_company_admins: {
+        Args: {
+          p_company_id: string
+          p_creator_id: string
+          p_kind: string
+          p_name: string
+          p_note: string
+        }
+        Returns: undefined
       }
       ops_close_terms_request: {
         Args: { p_actor: string; p_id: string; p_reply: string }
