@@ -36,9 +36,10 @@ const alignOf = (a: StText['align']) => (a === 'left' ? 'flex-start' : a === 'ri
  * Bare and outlined text fill the whole width, so the stroke copies are laid
  * out in exactly the box the letters are and always break on the same words.
  * Text on a background hugs its words. `input` is a field laid over the
- * letters at the same metrics, for typing in place.
+ * letters at the same metrics, for typing in place. `onWidth` hears how wide
+ * the drawn words are (the longest line, or the background box), in px.
  */
-export function StTextBlock({ x, scale, width, input }: { x: StText; scale: number; width: number; input?: ReactNode }) {
+export function StTextBlock({ x, scale, width, input, onWidth }: { x: StText; scale: number; width: number; input?: ReactNode; onWidth?: (px: number) => void }) {
   const r = stRender(x, scale);
   const boxed = x.style === 'bg' || x.style === 'inv-bg';
   const body = stSegments(x).map((seg, i) => {
@@ -58,7 +59,7 @@ export function StTextBlock({ x, scale, width, input }: { x: StText; scale: numb
     const padV = r.box.paddingVertical ?? 0;
     return (
       <View style={{ width, alignItems: alignOf(x.align) }}>
-        <View style={[r.box, input ? { minWidth: padH * 2 + 24 } : null]}>
+        <View onLayout={onWidth ? (e) => onWidth(e.nativeEvent.layout.width) : undefined} style={[r.box, input ? { minWidth: padH * 2 + 24 } : null]}>
           <Text allowFontScaling={false} style={r.text}>
             {shown}
           </Text>
@@ -77,7 +78,7 @@ export function StTextBlock({ x, scale, width, input }: { x: StText; scale: numb
           {x.text}
         </Text>
       ))}
-      <Text allowFontScaling={false} style={r.text}>
+      <Text allowFontScaling={false} onTextLayout={onWidth ? (e) => onWidth(e.nativeEvent.lines.reduce((m, l) => Math.max(m, l.width), 0)) : undefined} style={r.text}>
         {shown}
       </Text>
       {input ? <View style={StyleSheet.absoluteFill}>{input}</View> : null}

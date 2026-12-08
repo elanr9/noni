@@ -2,16 +2,19 @@
 // Story editor (V2Story.jsx): a 9:16 canvas you type on. Tap to add text,
 // tap text to select (outline, pencil, close), tap it again to edit, drag to
 // move with centre snapping, drop on the bin to delete, pinch to resize.
-// Dragging runs on the UI thread and commits once on release; gestures are
-// built once per item and read the latest props through a ref, so a re-render
-// never swaps a handler out mid-gesture. The canvas never resizes for the
+// A pinch sizes the text whole, the way TikTok does: the lines break where
+// they did and the text may run past the frame; only the width slider or a
+// return changes the lines. The outline hugs the words.
+// Dragging and pinching run on the UI thread and commit once on release;
+// gestures are built once per item and read the latest props through a ref,
+// so a re-render never swaps a handler out mid-gesture. The canvas never resizes for the
 // keyboard: the text being edited lifts above it instead.
 // Highlight words while editing to colour just those words. The Script pill
 // opens the teleprompter text when the caller passes one.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
-import Animated, { FadeIn, FadeOut, LinearTransition, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut, LinearTransition, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -22,7 +25,7 @@ import { color, editor, motion } from '../../../../theme/v2';
 import { GradientFill, MediaFill, PlayBadge, overlayAspect, overlaySrc } from '../../../admin/v2/newbrief/ClipFrame';
 import { MediaPickerSheet } from '../../../admin/v2/newbrief/MediaPickerSheet';
 import { Icon, Press, tap, type IconName } from '../../../v2';
-import { StTextView } from '../../../v2/StTextView';
+import { StTextBlock } from '../../../v2/StTextView';
 import { TikTokChrome } from './TikTokChrome';
 
 const ST_SWATCH: readonly string[] = editor.swatch;
@@ -40,6 +43,17 @@ const EDIT_PANEL = 136;
 /** An item whose centre is dragged below this percent drops in the bin. */
 const BIN_Y = 91;
 const ST_BG: [string, string] = [editor.panelTop, editor.panel];
+/** Text size, px at a 300 wide frame. */
+const MIN_SIZE = 10;
+const MAX_SIZE = 96;
+/** The widest a text's wrap width gets, percent of the frame: a pinch may carry it well past the edges. */
+const MAX_W = 400;
+/** The outline stands this far off the words. */
+const OUT = 8;
+/** How far a text's centre may be dragged, percent of the frame width. */
+const TEXT_X = { lo: 2, hi: 98 };
+type Limits = { lo: number; hi: number };
+type Zoom = { k: SharedValue<number>; id: SharedValue<string> };
 
 type Tab = 'font' | 'color' | 'style' | 'align';
 type Range = { start: number; end: number };
@@ -91,6 +105,8 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
   const [editH, setEditH] = useState(0);
   const [guides, setGuides] = useState({ v: false, h: false });
   const [range, setRange] = useState<Range | null>(null);
+  /** How wide each text's words are drawn, in multiples of its size: the outline hugs that. */
+  const [ems, setEms] = useState<Record<string, number>>({});
   const [pick, setPick] = useState(false);
   const [scr, setScr] = useState(false);
   const [scrDraft, setScrDraft] = useState(script ?? '');
@@ -118,7 +134,8 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
     else upd(selT.id, patch);
   };
   const addText = () => {
-    const t = stText('');
+    // A template frame has no feed buttons, so new text wraps at the whole safe width.
+    const t = stText('', plain ? { w: SAFE.r - SAFE.l } : {});
     set({ texts: docRef.current.texts.concat([t]) });
     setSel(t.id);
     setEditing(true);
@@ -148,27 +165,46 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
     if (sel) return setSel(null);
     addText();
   };
-  // Pinch on the item or anywhere on the canvas resizes the selected item from its size when the pinch began.
-  const pinch = useRef({ id: '', base: 0 });
-  const pinchStart = (id: string) => {
+  // A pinch on the item, or anywhere on the canvas once it is selected, sizes it. The live scale
+  // is a transform on the UI thread; the document is written once when the fingers lift.
+  const zoomK = useSharedValue(1);
+  const zoomId = useSharedValue('');
+  const zoom = useMemo<Zoom>(() => ({ k: zoomK, id: zoomId }), [zoomK, zoomId]);
+  const textLimits = (t: StText): Limits => ({ lo: MIN_SIZE / (t.size || 24), hi: Math.min(MAX_SIZE / (t.size || 24), MAX_W / (t.w || 60)) });
+  const overlayLimits = (o: StOverlay): Limits => ({ lo: 20 / o.w, hi: 100 / o.w });
+  /** The selected item and how far a pinch may take it, for the canvas pinch. */
+  const selLim = useSharedValue({ id: '', lo: 1, hi: 1 });
+  const scaleItem = (id: string, k: number) => {
     const d = docRef.current;
     const t = d.texts.find((x) => x.id === id);
     const o = d.overlays.find((x) => x.id === id);
-    pinch.current = { id, base: t ? t.size || 24 : o ? o.w : 0 };
-    setSel(id);
-  };
-  const pinchMove = (k: number) => {
-    const { id, base } = pinch.current;
-    if (!id || !base) return;
-    const d = docRef.current;
-    const t = d.texts.find((x) => x.id === id);
-    if (t) return setTextSize(t, base * k);
-    const o = d.overlays.find((x) => x.id === id);
-    if (o) {
-      const w = Math.round(Math.max(20, Math.min(100, base * k)));
-      if (w !== o.w) upd(o.id, { w });
+    let changed = false;
+    if (t) {
+      const from = t.size || 24;
+      const size = Math.round(Math.max(MIN_SIZE, Math.min(MAX_SIZE, from * k)) * 10) / 10;
+      if (size !== t.size) {
+        // The wrap width grows with the size, so every line breaks where it did.
+        upd(id, { size, w: Math.min(MAX_W, Math.round((t.w || 60) * (size / from) * 100) / 100) });
+        changed = true;
+      }
+    } else if (o) {
+      const w = Math.round(Math.max(20, Math.min(100, o.w * k)));
+      if (w !== o.w) {
+        upd(id, { w });
+        changed = true;
+      }
+    }
+    // Nothing to write: the live scale goes back now. Otherwise it settles with the new size, below.
+    if (!changed) {
+      zoomK.set(1);
+      zoomId.set('');
     }
   };
+  // The new size and the settled scale land together, so a pinch let go never flashes at double size.
+  useLayoutEffect(() => {
+    zoomK.set(1);
+    zoomId.set('');
+  }, [doc, zoomK, zoomId]);
   const onGuides = (g: { v: boolean; h: boolean }) => {
     if ((g.v && !guides.v) || (g.h && !guides.h)) tap();
     setGuides(g);
@@ -177,17 +213,7 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
     if (on) tap();
     setOverBin(on);
   };
-  const fitsAt = (it: StText, px: number) => {
-    const h = heights.current.get(it.id);
-    if (!h) return true;
-    const hp = ((h * (px / (it.size || 24))) / size.h) * 100;
-    return it.y - hp / 2 >= SAFE.t && it.y + hp / 2 <= SAFE.b;
-  };
-  const setTextSize = (it: StText, next: number) => {
-    let r = Math.round(Math.max(12, Math.min(56, next)));
-    if (r > it.size) while (r > it.size && !fitsAt(it, r)) r--;
-    if (r !== it.size) upd(it.id, { size: r });
-  };
+  const onEm = (id: string, em: number) => setEms((m) => (Math.abs((m[id] ?? 0) - em) < 0.01 ? m : { ...m, [id]: em }));
   const addOverlay = (m: GsMedia) => {
     const o: StOverlay = { id: uid(), src: m.src, label: m.label ?? '', x: plain ? 50 : 46, y: 50, w: 40, ...(m.kind === 'video' ? { kind: 'video' as const, poster: m.poster ?? null, dur: m.dur } : {}) };
     set({ overlays: docRef.current.overlays.concat([o]) });
@@ -197,48 +223,63 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
 
   const scale = size.w / 300;
   const editT = editing && selT ? selT : null;
-  const sliderVal = selO ? (selO.w - 20) / 80 : selT ? (Math.min(selT.w || 60, SAFE.r - SAFE.l) - 24) / (SAFE.r - SAFE.l - 24) : 0;
+  /** Words drawn `em` sizes wide, as percent of the frame width. */
+  const hugPct = (t: StText) => (ems[t.id] ? (ems[t.id] * (t.size || 24)) / 3 : null);
+  // The width the lines actually break at: a wrap width wider than the words changes nothing, so the slider starts from the words.
+  const selHug = selT ? hugPct(selT) : null;
+  const selW = selT ? Math.min(selT.w || 60, selHug === null ? MAX_W : selHug + 1) : 0;
+  /** The slider's top: the safe width, or wherever a pinch has taken the text past it. Held still while the slider is. */
+  const sliderHi = useRef(SAFE.r - SAFE.l);
+  const textHi = Math.max(SAFE.r - SAFE.l, selW);
+  const sliderVal = selO ? (selO.w - 20) / 80 : selT ? Math.max(0, Math.min(1, (selW - 24) / (textHi - 24))) : 0;
 
   /** True while the width slider is held: the editing box follows the finger with no layout animation. */
   const [sliding, setSliding] = useState(false);
   /** Slider position 0 to 1 becomes a width in half percent steps, fine enough that the box glides. */
   const sliderTo = (p: number) => {
     const lo = selO ? 20 : 24;
-    const hi = selO ? 100 : SAFE.r - SAFE.l;
+    const hi = selO ? 100 : sliderHi.current;
     const w = Math.round((lo + p * (hi - lo)) * 2) / 2;
     if (selO) {
       if (w !== selO.w) upd(selO.id, { w });
     } else if (selT) {
-      if (w === selT.w) return;
-      const half = w / 2;
-      upd(selT.id, { w, x: Math.max(SAFE.l + half, Math.min(SAFE.r - half, selT.x)) });
+      if (w !== selT.w) upd(selT.id, { w });
     }
   };
+  const sliderHeld = (on: boolean) => {
+    if (on) sliderHi.current = textHi;
+    setSliding(on);
+  };
   // Gestures are built once and call the latest handlers through this ref.
-  const api = useRef({ tapCanvas, pinchStart, pinchMove, sel, editing });
+  const api = useRef({ tapCanvas, scaleItem });
   useLayoutEffect(() => {
-    api.current = { tapCanvas, pinchStart, pinchMove, sel, editing };
+    api.current = { tapCanvas, scaleItem };
+    const lim = editing ? null : selT ? textLimits(selT) : selO ? overlayLimits(selO) : null;
+    selLim.set(lim && sel ? { id: sel, ...lim } : { id: '', lo: 1, hi: 1 });
   });
-  const canvasGesture = useMemo(
-    () =>
-      Gesture.Race(
-        Gesture.Pinch()
-          .runOnJS(true)
-          .onStart(() => {
-            const a = api.current;
-            if (a.sel && !a.editing) a.pinchStart(a.sel);
-          })
-          .onUpdate((e) => {
-            if (!api.current.editing) api.current.pinchMove(e.scale);
-          }),
-        Gesture.Tap()
-          .runOnJS(true)
-          .onEnd((_e, ok) => {
-            if (ok) api.current.tapCanvas();
-          }),
-      ),
-    [],
-  );
+  const canvasGesture = useMemo(() => {
+    const commit = (id: string, k: number) => api.current.scaleItem(id, k);
+    return Gesture.Race(
+      Gesture.Pinch()
+        .onUpdate((e) => {
+          'worklet';
+          const l = selLim.get();
+          if (!l.id) return;
+          zoomId.set(l.id);
+          zoomK.set(Math.max(l.lo, Math.min(l.hi, e.scale)));
+        })
+        .onEnd(() => {
+          'worklet';
+          const id = zoomId.get();
+          if (id) scheduleOnRN(commit, id, zoomK.get());
+        }),
+      Gesture.Tap()
+        .runOnJS(true)
+        .onEnd((_e, ok) => {
+          if (ok) api.current.tapCanvas();
+        }),
+    );
+  }, [selLim, zoomId, zoomK]);
   const scrY = useSharedValue(1);
   useEffect(() => {
     scrY.set(withTiming(scr ? 0 : 1, { duration: motion.sheet, easing: motion.sheetEase }));
@@ -327,8 +368,9 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
                   onGuides={onGuides}
                   onOver={onOver}
                   onDrop={() => remove(o.id)}
-                  onPinchStart={() => pinchStart(o.id)}
-                  onPinch={pinchMove}
+                  zoom={zoom}
+                  limits={overlayLimits(o)}
+                  onScale={(k) => scaleItem(o.id, k)}
                   extras={sel === o.id && !drag ? <CornerButton side="right" icon="close" label="Delete" onPress={() => remove(o.id)} /> : null}
                 >
                   <View style={{ width: (o.w / 100) * size.w, aspectRatio: 1 / overlayAspect(o), overflow: 'hidden', boxShadow: `0 6px 18px ${editor.k35}`, borderWidth: 1.5, borderColor: sel === o.id ? editor.white : 'transparent' }}>
@@ -340,7 +382,10 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
 
               {doc.texts.filter((x) => !(editing && x.id === sel)).map((x) => {
                 const on = sel === x.id;
-                const maxW = (Math.min(x.w || 60, SAFE.r - SAFE.l) / 100) * size.w;
+                // The block is as wide as the text wraps, placed the way every preview places it; the outline and the touch area hug the words in it.
+                const bw = ((x.w || 60) / 100) * size.w;
+                const hp = hugPct(x);
+                const hw = hp === null ? bw : Math.min(bw, (hp / 100) * size.w);
                 return (
                   <CanvasItem
                     key={x.id}
@@ -350,7 +395,8 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
                     size={size}
                     isText
                     safe={SAFE}
-                    w={Math.min(x.w || 60, SAFE.r - SAFE.l)}
+                    w={x.w || 60}
+                    hug={{ left: x.align === 'left' ? 0 : x.align === 'right' ? bw - hw : (bw - hw) / 2, width: hw }}
                     selected={on}
                     editing={editing}
                     onSelect={() => setSel(x.id)}
@@ -360,8 +406,9 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
                     onGuides={onGuides}
                     onOver={onOver}
                     onDrop={() => remove(x.id)}
-                    onPinchStart={() => pinchStart(x.id)}
-                    onPinch={pinchMove}
+                    zoom={zoom}
+                    limits={textLimits(x)}
+                    onScale={(k) => scaleItem(x.id, k)}
                     opacity={editing ? 0.35 : !plain && script !== undefined && onScript && !on && !drag ? 0.45 : 1}
                     extras={on && !drag ? (
                       <>
@@ -370,24 +417,29 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
                       </>
                     ) : null}
                   >
-                    <View onLayout={(e) => heights.current.set(x.id, e.nativeEvent.layout.height)} style={{ maxWidth: maxW, padding: 8, borderRadius: 6, borderWidth: 1.5, borderColor: on ? editor.w95 : 'transparent' }}>
-                      <InlineText x={x} frameWidth={size.w} maxWidth={maxW - 19} />
+                    <View onLayout={(e) => heights.current.set(x.id, e.nativeEvent.layout.height)}>
+                      <StTextBlock x={x} scale={scale} width={bw} onWidth={(px) => onEm(x.id, px / Math.max(1, (x.size || 24) * scale))} />
                     </View>
                   </CanvasItem>
                 );
               })}
 
               {editT ? (() => {
-                // Same box as the item on the canvas, so the text does not move when editing starts;
+                // Same block as the item on the canvas, so the text does not move when editing starts.
+                // Text sized or dragged past the frame comes back inside it to be typed on, and it is
                 // lifted only as far as needed to clear the keyboard and the style bar.
-                const mw = (Math.min(editT.w || 60, SAFE.r - SAFE.l) / 100) * size.w;
+                const mw = ((editT.w || 60) / 100) * size.w;
                 const h = editH || heights.current.get(editT.id) || 60;
                 const bottom = keyboard > 0 ? Math.min(size.h, win.height - keyboard - EDIT_PANEL - insets.top - HEADER) : size.h;
-                const cy = Math.max(h / 2 + 12, Math.min((editT.y / 100) * size.h, bottom - h / 2 - 12));
+                const fit = Math.min(1, (size.w - 24) / mw, Math.max(0.2, (bottom - 24) / h));
+                const halfW = (mw * fit) / 2;
+                const halfH = (h * fit) / 2;
+                const cx = Math.max(halfW + 12, Math.min((editT.x / 100) * size.w, size.w - halfW - 12));
+                const cy = Math.max(halfH + 12, Math.min((editT.y / 100) * size.h, bottom - halfH - 12));
                 return (
-                  <Animated.View layout={sliding ? undefined : LinearTransition.duration(motion.sheet)} pointerEvents="box-none" style={{ position: 'absolute', left: (editT.x / 100) * size.w - mw / 2, top: cy, transform: [{ translateY: '-50%' }], width: mw, alignItems: editT.align === 'left' ? 'flex-start' : editT.align === 'right' ? 'flex-end' : 'center' }}>
-                    <View onLayout={(e) => setEditH(e.nativeEvent.layout.height)} style={{ maxWidth: mw, padding: 8, borderWidth: 1.5, borderColor: 'transparent' }}>
-                      <EditingInput x={editT} scale={scale} maxWidth={mw - 19} onText={(t) => upd(editT.id, { text: t })} onRange={setRange} />
+                  <Animated.View layout={sliding ? undefined : LinearTransition.duration(motion.sheet)} pointerEvents="box-none" style={{ position: 'absolute', left: cx - mw / 2, top: cy, transform: [{ translateY: '-50%' }, { scale: fit }], width: mw, alignItems: editT.align === 'left' ? 'flex-start' : editT.align === 'right' ? 'flex-end' : 'center' }}>
+                    <View onLayout={(e) => setEditH(e.nativeEvent.layout.height)} style={{ maxWidth: mw }}>
+                      <EditingInput x={editT} scale={scale} maxWidth={mw} onText={(t) => upd(editT.id, { text: t })} onRange={setRange} />
                     </View>
                   </Animated.View>
                 );
@@ -414,7 +466,7 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
                 return (
                 <View style={{ position: 'absolute', left: 10, top: Math.max(8, (room - sh) / 2), width: 40, height: sh, alignItems: 'center' }}>
                   <Icon name={selO ? 'photo_size_select_large' : 'format_line_spacing'} size={18} color={editor.white} style={{ marginBottom: 8, transform: [{ rotate: selO ? '0deg' : '90deg' }] }} />
-                  <WidthSlider value={sliderVal} onChange={sliderTo} onHeld={setSliding} />
+                  <WidthSlider value={sliderVal} onChange={sliderTo} onHeld={sliderHeld} />
                 </View>
                 );
               })() : null}
@@ -529,19 +581,6 @@ function CornerButton({ side, icon, label, onPress }: { side: 'left' | 'right'; 
 }
 
 /**
- * Text drawn in place at the size the post shows it: scaled by the frame width like every
- * other StTextView, so it matches the editing input and the finished frame.
- */
-function InlineText({ x, frameWidth, maxWidth }: { x: StText; frameWidth: number; maxWidth: number }) {
-  const r = stRender(x, frameWidth / 300);
-  return (
-    <View style={{ width: maxWidth }}>
-      <StTextView x={{ ...x, x: 50, y: 50, w: (maxWidth / frameWidth) * 100 }} width={frameWidth} height={(r.text.lineHeight ?? 24) * Math.max(1, x.text.split('\n').length)} style={{ position: 'relative', left: 0, top: 0, transform: [] }} />
-    </View>
-  );
-}
-
-/**
  * The vertical slider on the left. The thumb and fill move on the UI thread, so they stay
  * under the finger however long the text takes to reflow; a touch on the thumb drags it from
  * where it is, a touch elsewhere on the track brings it there. The thumb swells while held.
@@ -630,8 +669,10 @@ type CanvasItemProps = {
   y: number;
   size: { w: number; h: number };
   isText: boolean;
-  /** Width in percent, for the clamp. */
+  /** Width in percent, for a picture's clamp. */
   w: number;
+  /** Text: where its words sit in the block (px). The outline and the touch area are that, not the whole block. */
+  hug?: { left: number; width: number };
   selected: boolean;
   editing: boolean;
   opacity?: number;
@@ -642,8 +683,11 @@ type CanvasItemProps = {
   onGuides: (g: { v: boolean; h: boolean }) => void;
   onOver: (on: boolean) => void;
   onDrop: () => void;
-  onPinchStart: () => void;
-  onPinch: (k: number) => void;
+  /** The live pinch scale, shared by the whole canvas, and how far this item may go. */
+  zoom: Zoom;
+  limits: Limits;
+  /** A pinch let go at `k` times the size. */
+  onScale: (k: number) => void;
   children: ReactNode;
   /** Corner buttons: outside the gesture area, so pressing one never also selects or edits. */
   extras?: ReactNode;
@@ -651,10 +695,10 @@ type CanvasItemProps = {
 
 /**
  * A draggable, pinchable, tappable item on the canvas. Positions are percent of the frame.
- * The drag moves shared values on the UI thread and commits the position once on release.
+ * The drag and the pinch move shared values on the UI thread and commit once on release.
  */
 function CanvasItem(props: CanvasItemProps) {
-  const { safe, x, y, size, isText, w, editing, opacity = 1, children, extras } = props;
+  const { id, safe, x, y, size, isText, w, hug, selected, editing, opacity = 1, zoom, limits, children, extras } = props;
   const cb = useRef(props);
   useLayoutEffect(() => {
     cb.current = props;
@@ -665,6 +709,10 @@ function CanvasItem(props: CanvasItemProps) {
   const live = useSharedValue(false);
   const flags = useSharedValue({ guides: 0, over: false });
   const shrink = useSharedValue(1);
+  const lim = useSharedValue(limits);
+  useLayoutEffect(() => {
+    lim.set({ lo: limits.lo, hi: limits.hi });
+  }, [limits.lo, limits.hi, lim]);
   useLayoutEffect(() => {
     if (live.get()) return;
     px.set((x / 100) * size.w);
@@ -675,8 +723,9 @@ function CanvasItem(props: CanvasItemProps) {
     const W = size.w;
     const H = size.h;
     const half = w / 2;
-    const lo = isText ? safe.l + half : half;
-    const hi = isText ? safe.r - half : 84 - half;
+    // Text moves freely, part of it past the frame if wanted, the way TikTok lets it.
+    const lo = isText ? TEXT_X.lo : half;
+    const hi = isText ? TEXT_X.hi : 84 - half;
     const begin = () => {
       cb.current.onDrag(true);
       if (!cb.current.selected) cb.current.onSelect();
@@ -751,24 +800,50 @@ function CanvasItem(props: CanvasItemProps) {
         }),
     [],
   );
-  const pinch = useMemo(
-    () =>
-      Gesture.Pinch()
-        .runOnJS(true)
-        .onStart(() => cb.current.onPinchStart())
-        .onUpdate((e) => cb.current.onPinch(e.scale)),
-    [],
-  );
+  const pinch = useMemo(() => {
+    const start = () => {
+      if (!cb.current.selected) cb.current.onSelect();
+    };
+    const end = (k: number) => cb.current.onScale(k);
+    return Gesture.Pinch()
+      .onStart(() => {
+        'worklet';
+        scheduleOnRN(start);
+      })
+      .onUpdate((e) => {
+        'worklet';
+        zoom.id.set(id);
+        zoom.k.set(Math.max(lim.get().lo, Math.min(lim.get().hi, e.scale)));
+      })
+      .onEnd(() => {
+        'worklet';
+        if (zoom.id.get() === id) scheduleOnRN(end, zoom.k.get());
+      });
+  }, [id, zoom, lim]);
   const gesture = useMemo(() => Gesture.Simultaneous(pinch, Gesture.Race(pan, tapped)), [pinch, pan, tapped]);
   const pos = useAnimatedStyle(() => ({ left: px.get(), top: py.get() }));
-  const fx = useAnimatedStyle(() => ({ transform: [{ scale: shrink.get() }], opacity: Math.max(0.4, Math.min(1, 0.4 + 0.6 * ((shrink.get() - 0.55) / 0.45))) }));
+  const fx = useAnimatedStyle(() => ({ transform: [{ scale: shrink.get() * (zoom.id.get() === id ? zoom.k.get() : 1) }], opacity: Math.max(0.4, Math.min(1, 0.4 + 0.6 * ((shrink.get() - 0.55) / 0.45))) }));
   return (
     <Animated.View pointerEvents={editing ? 'none' : 'box-none'} style={[{ position: 'absolute', opacity, transform: [{ translateX: '-50%' as never }, { translateY: '-50%' as never }] }, pos]}>
       <Animated.View pointerEvents="box-none" style={fx}>
-        <GestureDetector gesture={gesture}>
-          <View style={{ alignItems: 'center', justifyContent: 'center' }}>{children}</View>
-        </GestureDetector>
-        {extras}
+        {hug ? (
+          <>
+            <View pointerEvents="none">{children}</View>
+            <View pointerEvents="box-none" style={{ position: 'absolute', top: -OUT, bottom: -OUT, left: hug.left - OUT, width: hug.width + 2 * OUT }}>
+              <GestureDetector gesture={gesture}>
+                <View collapsable={false} hitSlop={10} style={[StyleSheet.absoluteFill, { borderRadius: 6, borderWidth: 1.5, borderColor: selected ? editor.w95 : 'transparent' }]} />
+              </GestureDetector>
+              {extras}
+            </View>
+          </>
+        ) : (
+          <>
+            <GestureDetector gesture={gesture}>
+              <View style={{ alignItems: 'center', justifyContent: 'center' }}>{children}</View>
+            </GestureDetector>
+            {extras}
+          </>
+        )}
       </Animated.View>
     </Animated.View>
   );
