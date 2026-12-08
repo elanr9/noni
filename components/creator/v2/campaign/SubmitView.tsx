@@ -60,13 +60,15 @@ function Working() {
 }
 
 export function SubmitView({ loading = false, accounts, status, reason, sent = false, sending = false, working = [], onConnect, onPick, onSubmit, onDone }: SubmitViewProps) {
+  // Their word that the accounts follow enough of the niche. Noni cannot read who an account follows, so Send waits on this tick.
+  const [followed, setFollowed] = useState(false);
   // Sent: the same blue done page as every other finished step.
   if (sent) return <DoneScreen title="Sent for review!" onDone={onDone} />;
 
   const open = status === null || status === 'needs_changes';
   const connected = accounts.every((a) => a.connected);
   // Every recording is on the server before Send opens, so sending is only the request itself.
-  const ready = connected && working.length === 0 && accounts.every((a) => a.recording !== 'none');
+  const ready = connected && followed && working.length === 0 && accounts.every((a) => a.recording !== 'none');
   const footer = loading ? undefined : !open ? (
     <Button variant="quiet" label="Done" onPress={onDone} />
   ) : !connected ? (
@@ -129,6 +131,15 @@ export function SubmitView({ loading = false, accounts, status, reason, sent = f
                 </View>
               );
             })}
+            {open && connected ? (
+              <Press accessibilityRole="checkbox" accessibilityState={{ checked: followed }} disabled={sending} onPress={() => setFollowed((v) => !v)} style={[styles.follow, followed ? { backgroundColor: color.greenTint } : null]}>
+                <Icon name={followed ? 'check_circle' : 'lock'} size={22} color={followed ? color.green : color.grey4} />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.followTitle, followed ? { color: color.green } : null]}>{accounts.length === 1 ? 'This account follows 20 in my niche' : 'Each account follows 20 in my niche'}</Text>
+                  {followed ? null : <Text style={styles.slotAsk}>Tap once they do. Send stays locked until then</Text>}
+                </View>
+              </Press>
+            ) : null}
             {open && !connected && accounts.some((a) => a.key === 'instagram' && !a.connected) ? (
               <View style={styles.tip}>
                 <Icon name="info" size={20} color={color.amber} />
@@ -149,6 +160,8 @@ const styles = StyleSheet.create({
   slot: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: color.blueTint },
   slotTitle: { fontSize: 16, lineHeight: 21, fontWeight: '700', color: color.blueDeep },
   slotAsk: { marginTop: 1, fontSize: 13, lineHeight: 17, fontWeight: '500', color: color.grey4 },
+  follow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 16, marginBottom: space.cardGap, borderRadius: 20, backgroundColor: color.card, ...shadow.card },
+  followTitle: { fontSize: 16, lineHeight: 21, fontWeight: '700', color: color.ink },
   track: { height: 5, marginTop: 8, borderRadius: 999, backgroundColor: 'rgba(10,127,194,0.16)', overflow: 'hidden' },
   runner: { height: 5, borderRadius: 999, backgroundColor: color.blue },
   change: { fontSize: 14, fontWeight: '700', color: color.green },

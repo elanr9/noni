@@ -133,7 +133,7 @@ export function WarmupGuide({ niche, onBack, onDone, busy = false, startPage = 0
             <View style={[styles.badge, { backgroundColor: color.amberTint }]}>
               <Icon name="local_fire_department" size={60} color={color.amber} />
             </View>
-            <Title oneLine meta={'Warm accounts get far more views.\nMore views = more $'}>
+            <Title oneLine meta={'Follow 20 accounts in your niche before you post.\nWarm accounts get far more views'}>
               Time to warm up your accounts!
             </Title>
           </>
@@ -150,14 +150,14 @@ export function WarmupGuide({ niche, onBack, onDone, busy = false, startPage = 0
         ) : i === 3 ? (
           <>
             <PhoneVideo player={followPlayer} aspect={FOLLOW_ASPECT} height={videoH} onEnd={() => setWatched((w) => ({ ...w, 3: true }))} />
-            <Title meta={'7 to 10 accounts.\nSpread them out, never all at once'}>Follow accounts in your niche</Title>
+            <Title meta={'20 accounts before you start posting.\nA few at a time, never all at once'}>Follow accounts in your niche</Title>
           </>
         ) : (
           <>
             <View style={[styles.badge, { backgroundColor: color.amberTint }]}>
               <Text style={styles.hours}>48h</Text>
             </View>
-            <Title meta={'15 to 20 minutes, a few times a day.\nThen send your accounts and start posting!'}>Warm up for 2 days</Title>
+            <Title meta={'Follow 20 accounts in your niche.\nPosting stays locked until you do'}>Warm up for 2 days</Title>
           </>
         )}
       </Animated.View>
