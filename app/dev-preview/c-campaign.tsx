@@ -86,7 +86,8 @@ export default function Preview() {
     return (
       <Screen>
         {header}
-        <WaitingHome applied={[COMPANY]} onBrowse={none} />
+        {/* &p=N: N applications out. */}
+        <WaitingHome applied={['Inkbound AI', 'Lumen Skin', 'Stride Club', 'Driftwood', 'Orbit Fitness', 'Northwind Coffee', 'Paper Kite', 'Tidal', 'Fable Books', 'Kiln Studio', 'Quill', 'Harbor', 'Mossy', 'Peak Protein'].slice(0, Math.max(1, Number(p ?? 1))).map((name, i) => ({ id: `c${i}`, name, logoPath: null }))} onBrowse={none} />
       </Screen>
     );
   }

@@ -1,12 +1,15 @@
-// Home while a first application is with the company: each campaign applied to
-// as a card with its logo and where it stands. Applied, In review, Accepted.
-import { useEffect } from 'react';
+// Home while a creator is in no campaign and has applications out: each one
+// with its logo and where it stands. A few show as cards with the three
+// stages (Applied, In review, Accepted); more than fit that way become short
+// rows, and more rows than the screen holds are paged sideways. The page
+// never scrolls.
+import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 
 import { color, radius, shadow, space } from '../../../../theme/v2';
 import { CompanyMark } from '../../../shared/CompanyMark';
-import { Button, Icon, useTabBarInset } from '../../../v2';
+import { Button, Chip, Icon, useTabBarInset } from '../../../v2';
 import type { PathCompany } from './CampaignPath';
 
 const STAGES = ['Applied', 'In review', 'Accepted'] as const;
@@ -23,7 +26,7 @@ function Breathing() {
 
 function Tracker() {
   return (
-    <View style={{ flexDirection: 'row', alignSelf: 'stretch', marginTop: 20 }}>
+    <View style={{ flexDirection: 'row', alignSelf: 'stretch', marginTop: 14 }}>
       {STAGES.map((label, i) => {
         const done = i === 0;
         const now = i === 1;
@@ -44,30 +47,105 @@ function Tracker() {
   );
 }
 
+/** A card with the three stages, and its gap. */
+const CARD_H = 148;
+const CARD_GAP = 12;
+/** A short row, and its gap. */
+const ROW_H = 48;
+const ROW_GAP = 6;
+/** The dots under the pages. */
+const DOTS_H = 22;
+
 export function WaitingHome({ applied, onBrowse }: { applied: PathCompany[]; onBrowse: () => void }) {
   const barInset = useTabBarInset();
-  return (
-    <ScrollView showsVerticalScrollIndicator={false} alwaysBounceVertical={false} style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: space.screen, paddingTop: 8, paddingBottom: barInset }}>
-      {applied.map((c) => (
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  const [page, setPage] = useState(0);
+
+  // Cards while they all fit; rows after that; pages when the rows do not fit either.
+  const cards = applied.length * (CARD_H + CARD_GAP) <= box.h;
+  const perPage = cards ? applied.length : Math.max(1, Math.floor((box.h - DOTS_H) / (ROW_H + ROW_GAP)));
+  const fitsOne = cards || applied.length * (ROW_H + ROW_GAP) <= box.h;
+  const pages: PathCompany[][] = [];
+  if (fitsOne) pages.push(applied);
+  else for (let i = 0; i < applied.length; i += perPage) pages.push(applied.slice(i, i + perPage));
+  const at = Math.min(page, pages.length - 1);
+
+  const list = (rows: PathCompany[]) =>
+    rows.map((c) =>
+      cards ? (
         <View key={c.id} accessibilityLabel={`${c.name}, in review`} style={styles.card}>
-          <CompanyMark companyId={c.id} name={c.name} logoPath={c.logoPath} size={72} radius={20} style={shadow.card} />
-          <Text numberOfLines={2} style={styles.name}>
-            {c.name}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, alignSelf: 'stretch', paddingHorizontal: 4 }}>
+            <CompanyMark companyId={c.id} name={c.name} logoPath={c.logoPath} size={44} radius={13} />
+            <Text numberOfLines={1} style={styles.name}>
+              {c.name}
+            </Text>
+          </View>
           <Tracker />
         </View>
-      ))}
-      <View style={{ flexDirection: 'row', marginTop: 4 }}>
+      ) : (
+        <View key={c.id} accessibilityLabel={`${c.name}, in review`} style={styles.row}>
+          <CompanyMark companyId={c.id} name={c.name} logoPath={c.logoPath} size={32} radius={10} />
+          <Text numberOfLines={1} style={styles.rowName}>
+            {c.name}
+          </Text>
+          <View style={{ alignSelf: 'center' }}>
+            <Chip small label="In review" tone="amber" />
+          </View>
+        </View>
+      ),
+    );
+
+  return (
+    <View style={{ flex: 1, paddingTop: 8, paddingBottom: barInset }}>
+      <View
+        style={{ flex: 1, overflow: 'hidden' }}
+        onLayout={(e) => {
+          const next = { w: Math.round(e.nativeEvent.layout.width), h: Math.round(e.nativeEvent.layout.height) };
+          setBox((b) => (b.w === next.w && b.h === next.h ? b : next));
+        }}
+      >
+        {box.h === 0 ? null : pages.length === 1 ? (
+          <View style={{ paddingHorizontal: space.screen }}>{list(pages[0])}</View>
+        ) : (
+          <>
+            <ScrollView
+              horizontal
+              pagingEnabled
+              showsHorizontalScrollIndicator={false}
+              scrollEventThrottle={32}
+              onScroll={(e) => {
+                const next = Math.round(e.nativeEvent.contentOffset.x / Math.max(1, box.w));
+                if (next !== page) setPage(next);
+              }}
+              style={{ flexGrow: 0 }}
+            >
+              {pages.map((rows, i) => (
+                <View key={i} style={{ width: box.w, paddingHorizontal: space.screen }}>
+                  {list(rows)}
+                </View>
+              ))}
+            </ScrollView>
+            <View accessibilityLabel={`Page ${at + 1} of ${pages.length}`} style={{ height: DOTS_H, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+              {pages.map((_, i) => (
+                <View key={i} style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: i === at ? color.ink : color.grey2 }} />
+              ))}
+            </View>
+          </>
+        )}
+      </View>
+      <View style={{ flexDirection: 'row', paddingHorizontal: space.screen, paddingTop: 8 }}>
         <Button variant="secondary" label="See more campaigns" onPress={onBrowse} />
       </View>
-    </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: { alignItems: 'center', paddingTop: 28, paddingBottom: 22, paddingHorizontal: 12, marginBottom: space.cardGap, borderRadius: 24, backgroundColor: color.card, ...shadow.card },
-  name: { marginTop: 14, fontSize: 24, lineHeight: 29, fontWeight: '800', letterSpacing: -0.5, color: color.ink, textAlign: 'center' },
-  node: { width: 28, height: 28, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  card: { height: CARD_H, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, marginBottom: CARD_GAP, borderRadius: 22, backgroundColor: color.card, ...shadow.card },
+  name: { flex: 1, fontSize: 19, lineHeight: 24, fontWeight: '800', letterSpacing: -0.4, color: color.ink },
+  row: { height: ROW_H, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, marginBottom: ROW_GAP, borderRadius: 16, backgroundColor: color.card, ...shadow.card },
+  rowName: { flex: 1, fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.2, color: color.ink },
+  node: { width: 26, height: 26, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   line: { flex: 1, height: 2 },
-  stage: { marginTop: 8, fontSize: 13, lineHeight: 17, fontWeight: '700' },
+  stage: { marginTop: 6, fontSize: 13, lineHeight: 17, fontWeight: '700' },
 });
