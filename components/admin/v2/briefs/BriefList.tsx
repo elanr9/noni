@@ -215,7 +215,15 @@ export function BriefList({ title, right, onOpen, uses, views, back = false, emp
             const fresh = !!jm && jm.ids.includes(b.id);
             const made = <BriefCard b={b} onPress={() => onOpen(b)} words={free} used={usedCount(b)} views={views?.(b) ?? 0} />;
             // The first card is what the first post walkthrough ends on.
-            const card = tour && i === 0 ? <View ref={tourRef('briefs.first')} collapsable={false}>{made}</View> : made;
+            // The marked box is the card itself: its gap to the next card sits outside it.
+            const card =
+              tour && i === 0 ? (
+                <View ref={tourRef('briefs.first')} collapsable={false} style={{ marginBottom: 12 }}>
+                  <View style={{ marginBottom: -12 }}>{made}</View>
+                </View>
+              ) : (
+                made
+              );
             return fresh ? (
               <PopIn key={b.id} delay={i * 90} style={{ borderRadius: 20, marginBottom: 12, boxShadow: `0 0 0 2px ${color.blue}` }}>
                 <View style={{ marginBottom: -12 }}>{card}</View>

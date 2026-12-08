@@ -20,8 +20,8 @@ import { Press } from '../Press';
 
 const DIM_OPACITY = 0.65;
 const AnimatedPath = Animated.createAnimatedComponent(Path);
-/** Air between the target and the spotlight's edge. */
-const PAD = 6;
+/** The spotlight is the target's own box, edge for edge: nothing beside it is ever lit (owner, 2026-12-08). */
+const PAD = 0;
 /** Air between the spotlight and the card. */
 const GAP = 14;
 const SIDE = 16;

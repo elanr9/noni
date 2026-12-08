@@ -81,8 +81,9 @@ export function CreateSheet({ onPick, onClose, top }: CreateSheetProps) {
 }
 
 const styles = StyleSheet.create({
-  card: { flexDirection: 'row', paddingVertical: 16, paddingHorizontal: 6, backgroundColor: color.card, borderRadius: radius.card, ...shadow.card },
-  choice: { flex: 1, minWidth: 0, alignItems: 'center', gap: 8 },
+  // The room above and below the icons is each choice's own, so a walkthrough's spotlight on one has air in it.
+  card: { flexDirection: 'row', paddingVertical: 6, paddingHorizontal: 6, backgroundColor: color.card, borderRadius: radius.card, ...shadow.card },
+  choice: { flex: 1, minWidth: 0, alignItems: 'center', gap: 8, paddingVertical: 10, borderRadius: 16 },
   icon: { width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   label: { maxWidth: '100%', fontSize: 13, lineHeight: 17, fontWeight: '600', color: color.ink, textAlign: 'center' },
 });

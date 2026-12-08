@@ -100,12 +100,12 @@ export async function markTourSeen(tourId: string, userId: string): Promise<void
 
 /** The first post: from the Post 1 card, through the three ways to make one, to picking a brief. */
 export const FIRST_POST_TOUR: Tour = {
-  id: 'first-post.2',
+  id: 'first-post.3',
   steps: [
     { screen: 'home', target: 'home.post1', radius: 16, title: 'Create your first post', body: 'This is where you complete your daily posts. Once you complete a post, your next one unlocks.', next: 'Get started' },
-    { screen: 'create', target: 'create.library', radius: 18, title: 'Already recorded a video?', body: 'Upload a video directly from your camera roll to edit and prepare it for posting.' },
-    { screen: 'create', target: 'create.record', radius: 18, title: 'Create something new', body: 'Start with a blank project and create your own content directly inside Noni.' },
-    { screen: 'create', target: 'create.briefs', radius: 18, title: 'Need inspiration?', body: 'Explore content briefs from your campaign, giving you ideas and direction for what to create.' },
+    { screen: 'create', target: 'create.library', radius: 16, title: 'Already recorded a video?', body: 'Upload a video directly from your camera roll to edit and prepare it for posting.' },
+    { screen: 'create', target: 'create.record', radius: 16, title: 'Create something new', body: 'Start with a blank video and create your own content directly inside Noni.' },
+    { screen: 'create', target: 'create.briefs', radius: 16, title: 'Need inspiration?', body: 'Explore briefs from your campaign: automated videos, done for you. Just follow along and film.' },
     { screen: 'briefs', target: 'briefs.guided', radius: 999, title: 'Follow a guided brief', body: 'Get step-by-step instructions that guide you through creating a video from start to finish.' },
     { screen: 'briefs', target: 'briefs.outline', radius: 999, title: 'Make it your own', body: 'Get the general concept and direction for a video, with more freedom to create it in your own style.' },
     { screen: 'briefs', target: 'briefs.first', radius: 20, title: 'You’re ready to create', body: 'Choose a brief to start creating content for your campaign.', next: 'Let’s create' },
