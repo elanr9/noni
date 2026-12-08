@@ -1,7 +1,9 @@
-// Making the new accounts a campaign asks for, all on one page: the company's
-// screenshot of an account that gets it right, and under it one list: the
-// username (Another swaps in the next idea), the name, the bio and the link,
-// each with its own Copy button that stays green once used.
+// Making the new accounts a campaign asks for. First how: where in TikTok and
+// in Instagram a new account is added, in one line each. Then what goes in
+// them: the company's screenshot of an account that gets it right, marked as
+// the example, and under it one list to copy from: the username (Another swaps
+// in the next idea), the name, the bio and the link, each with its own Copy
+// button that stays green once used.
 import { useEffect, useState } from 'react';
 import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
@@ -79,6 +81,19 @@ function ProfileMock({ photoUrl, name, username, bio, link }: { photoUrl: string
   );
 }
 
+/** Where a new account is added in one app, in a line. */
+function HowRow({ mark, app, path, first = false }: { mark: React.ReactNode; app: string; path: string; first?: boolean }) {
+  return (
+    <View accessible accessibilityLabel={`${app}: ${path}`} style={[styles.item, first ? null : styles.itemRule]}>
+      {mark}
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={styles.itemLabel}>{app}</Text>
+        <Text style={[styles.value, { marginTop: 1, fontSize: 15, lineHeight: 20 }]}>{path}</Text>
+      </View>
+    </View>
+  );
+}
+
 /** One thing to paste: what it is, the value and its Copy button. The value and the button both copy; the button stays green once it has. */
 function CopyItem({ label, value, show, copied, first = false, onPress, onAnother }: { label: string; value: string; show?: string; copied: boolean; first?: boolean; onPress: () => void; onAnother?: () => void }) {
   return (
@@ -143,11 +158,25 @@ export function AccountsGuide({ company, loading = false, usernames, names, inst
               <SocialMark k="instagram" size={92} />
             </View>
             <GuideTitle center meta={`One TikTok and one Instagram, only for ${company}`}>Make 2 new accounts</GuideTitle>
+            <View style={[styles.list, { marginTop: 20 }]}>
+              <HowRow first mark={<SocialMark k="tiktok" size={34} />} app="TikTok" path="Profile, tap your name, Add account" />
+              <HowRow mark={<SocialMark k="instagram" size={34} />} app="Instagram" path="Profile, tap your username, Add account" />
+              <HowRow mark={<View style={styles.howIcon}><Icon name="content_copy" size={18} color={color.blueDeep} /></View>} app="Then" path="Fill both in with the info on the next page" />
+            </View>
           </Animated.View>
         ) : (
           <Animated.View key="copy" entering={FadeIn.duration(200)}>
-            {exampleUrl ? <ExampleShot url={exampleUrl} /> : <ProfileMock photoUrl={photoUrl} name={name} username={username} bio={bio} link={link} />}
-            <View style={styles.list}>
+            <View>
+              {exampleUrl ? <ExampleShot url={exampleUrl} /> : <ProfileMock photoUrl={photoUrl} name={name} username={username} bio={bio} link={link} />}
+              {/* Said on the picture itself, so it is never read as their own account. */}
+              {exampleUrl ? (
+                <View pointerEvents="none" style={styles.exampleTag}>
+                  <Text style={styles.exampleTagText}>Example account</Text>
+                </View>
+              ) : null}
+            </View>
+            <Text style={styles.listTitle}>Copy this into both accounts</Text>
+            <View style={[styles.list, { marginTop: 8 }]}>
               {username ? <CopyItem first label="Username" value={username} show={`@${username}`} copied={has(username)} onPress={() => copy(username)} onAnother={picks.length > 1 ? () => setPick((n) => (n + 1) % picks.length) : undefined} /> : null}
               {name ? <CopyItem first={!username} label="Name" value={name} copied={has(name)} onPress={() => copy(name)} /> : null}
               {twoBios ? (
@@ -180,7 +209,11 @@ export function AccountsGuide({ company, loading = false, usernames, names, inst
 }
 
 const styles = StyleSheet.create({
-  apps: { flexDirection: 'row', justifyContent: 'center', gap: 20, paddingTop: 120, paddingBottom: 8 },
+  apps: { flexDirection: 'row', justifyContent: 'center', gap: 20, paddingTop: 36, paddingBottom: 8 },
+  howIcon: { width: 34, height: 34, borderRadius: 10, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' },
+  exampleTag: { position: 'absolute', top: 10, left: 10, height: 26, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: color.ink, justifyContent: 'center' },
+  exampleTagText: { fontSize: 12, lineHeight: 16, fontWeight: '700', color: color.white },
+  listTitle: { marginTop: 16, marginLeft: 4, fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.ink },
   shot: { width: '100%', borderRadius: 24, backgroundColor: color.card, overflow: 'hidden', ...shadow.card },
   mock: { padding: 16, borderRadius: 24, backgroundColor: color.card, ...shadow.card },
   mockPhoto: { width: 68, height: 68, borderRadius: radius.pill },
