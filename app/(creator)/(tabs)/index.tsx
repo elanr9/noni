@@ -16,14 +16,14 @@ import { earnedThisWeek } from '../../../lib/creator-earnings';
 import { loadMyCampaigns } from '../../../lib/marketplace-api';
 import { DEFAULT_PER_DAY } from '../../../lib/post-progress';
 import { supabase } from '../../../lib/supabase';
-import { dayKey, parseDayKey, today } from '../../../lib/v2-format';
+import { dayKey, parseDayKey } from '../../../lib/v2-format';
 import { discardCreatorPost } from '../../../lib/creator-posts-api';
 import { planResume, postTapHref } from '../../../lib/creator-resume';
 import { draftReady, warmDraft } from '../../../lib/draft-warm';
 import { forgetPostDrafts } from '../../../components/creator/v2/record/model';
 import { creatorIntroSeen, isSetupCompleteFlag, markCreatorIntroSeen, personReady, profileConfirmed, useSetupState } from '../../../lib/setup';
-import { useV2Data, type V2Post } from '../../../lib/v2-posts';
-import { DEMO_LINKS, DEMO_STATS, useViralWinners } from '../../../lib/dev-viral';
+import { useV2Data } from '../../../lib/v2-posts';
+import { useViralWinners } from '../../../lib/dev-viral';
 import { CampaignSetupHome, FirstCampaignHome } from '../../../components/creator/v2/campaign/CampaignHome';
 import { ReadyScreen } from '../../../components/creator/v2/campaign/ReadyScreen';
 import { CreatorIntro } from '../../../components/creator/v2/setup/CreatorIntro';
@@ -101,16 +101,6 @@ export default function CreatorHome() {
   useEffect(() => warmDrafts(false), [warmDrafts]);
   useFocusEffect(useCallback(() => warmDrafts(true), [warmDrafts]));
   const viral = useViralWinners(FAKE_DUE);
-  // One post done today, to see the day part way through: a sample wearing the first viral video's cover.
-  // It is live on four platforms, so a tap asks where to watch it.
-  const [demoLive, setDemoLive] = useState(true);
-  const demoPosts = useMemo<V2Post[]>(
-    () =>
-      FAKE_DUE && viral[0]
-        ? [{ ...viral[0].post, id: 'demo-live', title: 'Sample post', sentDay: today(), date: today(), state: demoLive ? 'Posted' : 'Waiting', ...DEMO_STATS, postUrls: DEMO_LINKS }]
-        : [],
-    [viral, demoLive],
-  );
   const [earned, setEarned] = useState<Record<string, number> | null>(null);
   // Posts a day and the start date of each campaign the creator is in, for the week on Home.
   const [pace, setPace] = useState<Record<string, { perDay: number; perDayMax: number; postDays: number[] | null; postCents: number | null; start: Date | null }>>({});
@@ -278,7 +268,6 @@ export default function CreatorHome() {
         onEarnings={() => router.navigate('/(creator)/(tabs)/earnings')}
         perDay={FAKE_DUE ? 3 : myPace?.perDay}
         perDayMax={FAKE_DUE ? 3 : myPace?.perDayMax}
-        demoPosts={FAKE_DUE ? demoPosts : undefined}
         formats={myFormats}
         demoWinners={FAKE_DUE ? viral : undefined}
         peekAhead={FAKE_DUE}
@@ -293,10 +282,6 @@ export default function CreatorHome() {
         onBrief={(b) => router.push({ pathname: '/(creator)/open-brief/[id]', params: { id: b.id, fresh: '1' } })}
         onAllBriefs={() => router.push('/(creator)/briefs')}
         onPost={async (p) => {
-          if (p.id === 'demo-live') {
-            setDemoLive(true);
-            return;
-          }
           const href = postTapHref(p);
           if (!href) return;
           if (p.companyId) await enterCompany(p.companyId);
