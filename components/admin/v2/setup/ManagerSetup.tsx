@@ -6,7 +6,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, Modal, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import * as ImagePicker from 'expo-image-picker';
 import * as Haptics from 'expo-haptics';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 
@@ -16,6 +15,7 @@ import { uploadMyAvatar } from '../../../../lib/creator-settings-api';
 import { fetchManagerSetupState, managerSetupDone, markCreatorInvited, markManagerSetupComplete, type ManagerSetupState } from '../../../../lib/setup';
 import { color, motion, radius, text } from '../../../../theme/v2';
 import { Button, Card, Chip, Icon, Sheet, Skeleton, type IconName } from '../../../v2';
+import { useAvatarPicker } from '../../../v2/AvatarCropper';
 import { toast } from '../../../v2/Toast';
 import { Celebration } from '../newbrief/Celebration';
 import { InvitePersonSheet } from '../review/InviteCreatorsSheet';
@@ -196,10 +196,10 @@ export function ManagerSetup() {
     }, [refresh]),
   );
 
-  /** The phone's own move and scale crop, then the preview sheet: nothing saves until Save. */
+  const avatar = useAvatarPicker();
+  /** The circle crop, then the preview sheet: nothing saves until Save. */
   const pickPhoto = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.9 });
-    const uri = result.canceled ? null : result.assets[0]?.uri;
+    const uri = await avatar.pick().catch(() => null);
     if (!uri) return;
     setPhoto(uri);
     setSheet('photo');
@@ -297,6 +297,7 @@ export function ManagerSetup() {
         }}
         onSent={() => void refresh()}
       />
+      {avatar.element}
     </View>
   );
 }

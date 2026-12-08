@@ -2,11 +2,11 @@
 // campaigns cover every company they create for; a creator no company has taken
 // on yet sees the same screen with no posts.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useRouter } from 'expo-router';
 
 import { ProfileView, type PhotoState, type ProfileExperience } from '../../components/creator/v2/profile/ProfileView';
 import { tap } from '../../components/v2';
+import { useAvatarPicker } from '../../components/v2/AvatarCropper';
 import { toast } from '../../components/v2/Toast';
 import { useAuth } from '../../lib/auth';
 import { useCompany } from '../../lib/company-context';
@@ -77,17 +77,18 @@ export default function CreatorProfile() {
     [],
   );
 
+  const avatar = useAvatarPicker();
   const changePhoto = async () => {
     if (!meId || photoState === 'uploading') return;
-    let result: ImagePicker.ImagePickerResult;
+    let uri: string | null;
     try {
-      result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.9 });
+      uri = await avatar.pick();
     } catch {
       toast.error('Could not open your photos. Check photo access in Settings.');
       return;
     }
-    const asset = result.canceled ? undefined : result.assets[0];
-    if (!asset) return;
+    if (!uri) return;
+    const asset = { uri };
     const before = photo;
     setPhoto(asset.uri);
     setPhotoState('uploading');
@@ -127,6 +128,7 @@ export default function CreatorProfile() {
   if (!profile) return null;
 
   return (
+    <>
     <ProfileView
       name={profile.full_name?.trim() || null}
       photo={photo}
@@ -169,5 +171,7 @@ export default function CreatorProfile() {
       refreshing={refreshing}
       onRefresh={() => void onRefresh()}
     />
+      {avatar.element}
+    </>
   );
 }

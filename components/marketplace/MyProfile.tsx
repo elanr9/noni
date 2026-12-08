@@ -2,7 +2,6 @@
 // profile screen, Settings or the Campaigns tab (onBack).
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
-import * as ImagePicker from 'expo-image-picker';
 
 import { useAuth } from '../../lib/auth';
 import type { CreatorResume } from '../../lib/marketplace';
@@ -12,6 +11,7 @@ import { loadMyResume, saveMyResume } from '../../lib/marketplace-api';
 import { space } from '../../theme/v2';
 import { LoadError } from '../admin/v2/posts/LoadError';
 import { Screen, Skeleton, tap } from '../v2';
+import { useAvatarPicker } from '../v2/AvatarCropper';
 import { toast } from '../v2/Toast';
 import { ResumeEditor, type Tab } from './ResumeEditor';
 
@@ -28,17 +28,18 @@ export function MyProfile({ onBack, onFinish, startTab }: { onBack: () => void; 
   const stored = useMyAvatar();
   const [picked, setPicked] = useState<string | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const avatar = useAvatarPicker();
   const changePhoto = async () => {
     if (!meId || photoBusy) return;
-    let result: ImagePicker.ImagePickerResult;
+    let uri: string | null;
     try {
-      result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.9 });
+      uri = await avatar.pick();
     } catch {
       toast.error('Could not open your photos. Check photo access in Settings.');
       return;
     }
-    const asset = result.canceled ? undefined : result.assets[0];
-    if (!asset) return;
+    if (!uri) return;
+    const asset = { uri };
     const before = picked;
     setPicked(asset.uri);
     setPhotoBusy(true);
@@ -92,6 +93,7 @@ export function MyProfile({ onBack, onFinish, startTab }: { onBack: () => void; 
     );
   }
   return (
+    <>
     <ResumeEditor
       resume={resume}
       onBack={onBack}
@@ -105,5 +107,7 @@ export function MyProfile({ onBack, onFinish, startTab }: { onBack: () => void; 
         await saveMyResume(patch);
       }}
     />
+      {avatar.element}
+    </>
   );
 }
