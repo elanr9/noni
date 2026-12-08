@@ -935,7 +935,7 @@ async function sendStayActive(
 const WARMUP_PINGS: { title: (n: string) => string; body: string }[] = [
   { title: (n) => `${n}, warm up time!`, body: 'Spend 15 to 20 minutes on TikTok. Watch videos all the way through, like, comment and save.' },
   { title: (n) => `Quick warm up, ${n}!`, body: 'Open Instagram for 15 to 20 minutes. Watch reels all the way through, like, comment and save.' },
-  { title: (n) => `${n}, follow a few accounts!`, body: 'Follow accounts in your niche on TikTok and Instagram.' },
+  { title: (n) => `${n}, follow a few accounts!`, body: 'Follow a couple of accounts in your niche on TikTok and Instagram. 7 to 10 in all, spread out.' },
   { title: (n) => `Warm up break, ${n}!`, body: 'Scroll your For You page for 15 to 20 minutes. More views, more pay!' },
 ];
 
@@ -982,7 +982,8 @@ async function sendWarmupPings(admin: Admin): Promise<{ warmup_pings: number; wa
       if (!claimed || claimed.length === 0) continue;
       done += await sendPush(admin, to, {
         title: `You're warmed up, ${name}!`,
-        body: 'Send your accounts and start posting!',
+        // The 48 hours are up: the next step on their list is the feeds.
+        body: 'Time to upload your feeds!',
         data: { event: 'warmup_done', company_id: row.company_id, deep_link: link },
       });
       continue;

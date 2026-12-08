@@ -145,12 +145,12 @@ export function WarmupGuide({ niche, onBack, onDone, busy = false, startPage = 0
         ) : i === 2 ? (
           <>
             <PhoneVideo player={engagePlayer} aspect={ENGAGE_ASPECT} height={videoH} onEnd={() => setWatched((w) => ({ ...w, 2: true }))} />
-            <Title meta={'Watch each video all the way through.\n15 to 20 minutes, a few times a day'}>Scroll, like, comment, save</Title>
+            <Title meta={'Watch each video to the end.\nNever spam the buttons'}>Scroll, like, comment, save</Title>
           </>
         ) : i === 3 ? (
           <>
             <PhoneVideo player={followPlayer} aspect={FOLLOW_ASPECT} height={videoH} onEnd={() => setWatched((w) => ({ ...w, 3: true }))} />
-            <Title>Follow accounts in your niche</Title>
+            <Title meta={'7 to 10 accounts.\nSpread them out, never all at once'}>Follow accounts in your niche</Title>
           </>
         ) : (
           <>
