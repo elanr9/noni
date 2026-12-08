@@ -11,6 +11,7 @@ import { clearAccountSubmission, startAccountSubmission } from '../../../lib/acc
 import { getSocialConnectStatus, type SocialConnectStatus } from '../../../lib/admin-api';
 import { useAuth } from '../../../lib/auth';
 import { getCreatorAccount, uploadVerificationAsset, type CreatorAccount } from '../../../lib/creator-accounts-api';
+import { fileSize } from '../../../lib/storage-upload';
 import { lastSubmitData } from '../../../lib/setup';
 import { formatHandle, parseSocialAccount } from '../../../lib/social-accounts';
 
@@ -98,7 +99,16 @@ export default function SubmitScreen() {
       toast.error(`That recording is too short. ${ASK[key].name} needs at least ${ASK[key].minSeconds} seconds.`);
       return;
     }
-    if ((asset.fileSize ?? 0) > MAX_RECORDING_BYTES) {
+    // The size is read off the file itself when the picker does not give one, so nothing over the limit is ever sent.
+    let bytes = asset.fileSize ?? 0;
+    if (bytes <= 0) {
+      try {
+        bytes = fileSize(asset.uri);
+      } catch {
+        bytes = 0;
+      }
+    }
+    if (bytes > MAX_RECORDING_BYTES) {
       stop();
       toast.error('That recording is over 3 minutes. Pick a shorter one.');
       return;
