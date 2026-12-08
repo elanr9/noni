@@ -43,7 +43,7 @@ const STEP = {
   call: { key: 'call', icon: 'calendar_today', tone: 'purple', title: 'Book a call', body: 'Meet the Noni team', cta: 'Pick a time' },
   made: { key: 'made', icon: 'person_add', tone: 'pink', title: 'Make and connect your accounts', body: 'A new TikTok and Instagram', cta: 'Start' },
   warmed: { key: 'warmed', icon: 'local_fire_department', tone: 'amber', title: 'Warm them up', body: 'Get them ready for your first post', cta: 'Start' },
-  submit: { key: 'submit', icon: 'send', tone: 'green', title: 'Upload your feeds', body: 'Add a screen recording of each', cta: 'Start' },
+  submit: { key: 'submit', icon: 'upload', tone: 'green', title: 'Upload your feeds', body: 'Add a screen recording of each', cta: 'Start' },
   connect: { key: 'connect', icon: 'link', tone: 'blue', title: 'Connect your accounts', body: 'Your TikTok and Instagram', cta: 'Connect' },
   bank: { key: 'bank', icon: 'payments', tone: 'green', title: 'Connect your bank', body: 'Where your pay is sent' },
 } as const satisfies Record<SetupStepKey, Omit<SetupStep, 'done'>>;

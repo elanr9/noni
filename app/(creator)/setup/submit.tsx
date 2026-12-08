@@ -17,8 +17,8 @@ import { formatHandle, parseSocialAccount } from '../../../lib/social-accounts';
 type Key = SubmitAccount['key'];
 
 const ASK: Record<Key, { name: string; ask: string; minSeconds: number }> = {
-  tiktok: { name: 'TikTok', ask: '15 seconds of your For You page', minSeconds: 15 },
-  instagram: { name: 'Instagram', ask: '15 seconds of your Explore tab', minSeconds: 15 },
+  tiktok: { name: 'TikTok', ask: '30 to 60 seconds scrolling your For You page', minSeconds: 30 },
+  instagram: { name: 'Instagram', ask: '30 to 60 seconds scrolling your Explore tab', minSeconds: 30 },
 };
 const KEYS: Key[] = ['tiktok', 'instagram'];
 /** Storage takes 50 MB a file; the small copy reaches this at about three minutes. */

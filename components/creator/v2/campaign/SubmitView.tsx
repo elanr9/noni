@@ -119,7 +119,7 @@ export function SubmitView({ loading = false, accounts, status, reason, sent = f
                       <Press accessibilityRole="button" accessibilityLabel={`${a.name} screen recording, ${filled ? 'added' : 'to add'}`} disabled={sending} onPress={() => onPick(a.key)} style={[styles.slot, filled ? { backgroundColor: color.greenTint } : null]}>
                         <Icon name={filled ? 'check_circle' : 'videocam'} size={22} color={filled ? color.green : color.blueDeep} />
                         <View style={{ flex: 1, minWidth: 0 }}>
-                          <Text style={[styles.slotTitle, filled ? { color: color.green } : null]}>{filled ? 'Recording added' : 'Add screen recording'}</Text>
+                          <Text style={[styles.slotTitle, filled ? { color: color.green } : null]}>{filled ? 'Recording added' : 'Add a screen recording'}</Text>
                           <Text style={styles.slotAsk}>{a.ask}</Text>
                         </View>
                         {filled ? <Text style={styles.change}>Change</Text> : <Icon name="add" size={22} weight={700} color={color.blueDeep} />}

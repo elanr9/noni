@@ -149,6 +149,7 @@ const CODEPOINTS = {
   cloud_off: 0xe2c1,
   info: 0xe88e,
   error: 0xe000,
+  upload: 0xf09b,
   upload_file: 0xe9fc,
   description: 0xe873,
   radio_button_unchecked: 0xe836,
