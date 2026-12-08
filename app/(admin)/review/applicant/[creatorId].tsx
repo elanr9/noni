@@ -58,9 +58,10 @@ export default function ApplicantScreen() {
     if (accept) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
     leave();
     void decideApplication(id, accept)
-      .then(() => {
+      .then((decided) => {
         if (!accept) return toast.show(`Declined ${first}`);
-        toast.success('Agreement sent');
+        // Signed at apply: the yes takes them on. An older application still has the agreement to sign.
+        toast.success(decided.status === 'accepted' ? `${first} is in` : 'Agreement sent');
         if (companyId) void load(companyId, { quiet: true });
       })
       .catch((e: unknown) => {

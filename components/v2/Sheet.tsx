@@ -13,6 +13,8 @@ export interface SheetProps {
   children: ReactNode;
   /** Buttons in a row, gap 8, 16 above. */
   footer?: ReactNode;
+  /** The body is laid out as it is, with no scroll view around it: for a sheet that takes a drawn signature. */
+  fixed?: boolean;
 }
 
 /** Drag past this, or flick down, to close. */
@@ -23,7 +25,7 @@ const PAD = 34;
 const PAD_KEYBOARD = 12;
 
 /** Bottom sheet: white, r20 top, float shadow, padding 12 20 34, 36x4 grabber, scrim behind. 320ms on the sheet curve. */
-export function Sheet({ open, onClose, title, children, footer }: SheetProps) {
+export function Sheet({ open, onClose, title, children, footer, fixed = false }: SheetProps) {
   const { height } = useWindowDimensions();
   const keyboard = useKeyboardHeight();
   const [shown, setShown] = useState(open);
@@ -128,9 +130,13 @@ export function Sheet({ open, onClose, title, children, footer }: SheetProps) {
               {title ? <Text style={[text.card, { fontSize: 24, lineHeight: 30, marginTop: 16 }]}>{title}</Text> : null}
             </View>
           </GestureDetector>
-          <ScrollView bounces={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 1 }}>
-            {children}
-          </ScrollView>
+          {fixed ? (
+            <View>{children}</View>
+          ) : (
+            <ScrollView bounces={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 1 }}>
+              {children}
+            </ScrollView>
+          )}
           {footer ? <View style={{ flexDirection: 'row', gap: 8, paddingTop: 16 }}>{footer}</View> : null}
         </Animated.View>
       </GestureHandlerRootView>

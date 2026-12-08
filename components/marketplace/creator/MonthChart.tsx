@@ -1,8 +1,8 @@
-// A month of posting drawn as two lines from day 1 to day 30: the least the
-// campaign pays for the fewest posts a day, and the most for the top of its
-// range. The band between them is what a creator can expect. The key in the
-// empty corner above the lines says what each end takes. Every figure comes from monthlyRange with the
-// campaign's own numbers. The chart takes whatever height the card has left.
+// A month of posting as one line: pay climbing from day 1 to the most the
+// campaign pays in a month, with a dashed mark at what the posts alone come
+// to. Two labels, each on its own mark, and nothing else. Every figure comes
+// from monthlyRange with the campaign's own numbers. The chart takes whatever
+// height the card has left.
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
@@ -12,26 +12,27 @@ import { sales } from '../../../lib/v2-format';
 import { color, text } from '../../../theme/v2';
 
 const MIN_H = 96;
-/** Room above the top line for its dot. */
-const TOP = 8;
+/** Room above the line's end for its dot and label. */
+const TOP = 14;
 /** Room under the baseline for the day labels. */
 const AXIS = 22;
-const DOT = 5;
-const LABEL_H = 18;
+const DOT = 6;
+const LABEL_H = 20;
 
 export function MonthChart({ terms, accent, minHeight = MIN_H }: { terms: CampaignTerms; accent: string; minHeight?: number }) {
   const [box, setBox] = useState({ w: 0, h: minHeight });
   const { low, high } = monthlyRange(terms);
   const ends = monthRangeEnds(terms);
-  // A campaign that pays on views alone has no floor to draw: one line, the top end.
+  // A campaign that pays on views alone, or the same at both ends, has no second mark to draw.
   const flat = high <= low || low <= 0;
 
   const { w, h } = box;
   const base = h - AXIS;
-  const x1 = Math.max(1, w - DOT - 1);
-  const yHigh = TOP;
-  const yLow = high <= low ? TOP : TOP + (1 - low / high) * (base - TOP);
-  const weeks = [7, 14, 21].map((d) => (d / MONTH_DAYS) * x1);
+  const x1 = Math.max(1, w - DOT - 2);
+  const rise = base - TOP;
+  const yLow = flat ? TOP : TOP + (1 - low / high) * rise;
+  // Slow at first, then climbing: how a month of posts adds up.
+  const line = `M0 ${base} C${x1 * 0.42} ${base} ${x1 * 0.72} ${TOP + rise * 0.5} ${x1} ${TOP}`;
 
   return (
     <View
@@ -41,27 +42,28 @@ export function MonthChart({ terms, accent, minHeight = MIN_H }: { terms: Campai
       }}
       accessible
       accessibilityLabel={low <= 0 ? `Up to ${sales(high)} a month at ${ends.high}` : flat ? `${sales(low)} a month, ${ends.low}` : `${sales(low)} a month at ${ends.low}, up to ${sales(high)} at ${ends.high}`}
-      style={{ flex: 1, minHeight, marginTop: 10 }}
+      style={{ flex: 1, minHeight, marginTop: 14 }}
     >
       {w > 0 ? (
         <>
           <Svg width={w} height={h} style={{ position: 'absolute', top: 0, left: 0 }}>
-            {weeks.map((x) => (
-              <Line key={x} x1={x} y1={TOP} x2={x} y2={base} stroke={color.grey1} strokeWidth={1} />
-            ))}
+            <Path d={`${line} L${x1} ${base} Z`} fill={accent} fillOpacity={0.1} />
             <Line x1={0} y1={base} x2={w} y2={base} stroke={color.grey2} strokeWidth={1} />
-            <Path d={`M0 ${base} L${x1} ${yLow} L${x1} ${base} Z`} fill={accent} fillOpacity={0.07} />
-            {flat ? null : <Path d={`M0 ${base} L${x1} ${yHigh} L${x1} ${yLow} Z`} fill={accent} fillOpacity={0.2} />}
-            {flat ? null : <Path d={`M0 ${base} L${x1} ${yLow}`} fill="none" stroke={accent} strokeOpacity={0.45} strokeWidth={2.5} strokeLinecap="round" />}
-            <Path d={`M0 ${base} L${x1} ${yHigh}`} fill="none" stroke={accent} strokeWidth={3} strokeLinecap="round" />
-            {flat ? null : <Circle cx={x1} cy={yLow} r={DOT - 1} fill={color.card} stroke={accent} strokeWidth={2.5} />}
-            <Circle cx={x1} cy={yHigh} r={DOT} fill={accent} />
+            {flat ? null : <Line x1={0} y1={yLow} x2={w} y2={yLow} stroke={color.grey3} strokeWidth={1.5} strokeDasharray="2 6" strokeLinecap="round" />}
+            <Path d={line} fill="none" stroke={accent} strokeWidth={4} strokeLinecap="round" />
+            <Circle cx={x1} cy={TOP} r={DOT} fill={accent} stroke={color.card} strokeWidth={2.5} />
           </Svg>
 
-          <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, gap: 4 }}>
-            <End solid accent={accent} amount={sales(high)} what={ends.high} />
-            {flat ? null : <End accent={accent} amount={sales(low)} what={ends.low} />}
+          {/* The top of the range, beside the dot it belongs to. */}
+          <View pointerEvents="none" style={{ position: 'absolute', top: TOP - LABEL_H / 2, left: 0, right: DOT * 2 + 12, alignItems: 'flex-end' }}>
+            <Mark amount={sales(high)} what={ends.high} />
           </View>
+          {/* What the posts alone pay, sitting on its dashed line. */}
+          {flat ? null : (
+            <View pointerEvents="none" style={{ position: 'absolute', top: yLow - LABEL_H - 4, left: 0 }}>
+              <Mark amount={sales(low)} what={ends.low} />
+            </View>
+          )}
 
           <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', justifyContent: 'space-between' }}>
             <Text style={[text.meta, { fontSize: 12, lineHeight: 16 }]}>Day 1</Text>
@@ -73,12 +75,11 @@ export function MonthChart({ terms, accent, minHeight = MIN_H }: { terms: Campai
   );
 }
 
-/** One end of the range in the key: its dot as drawn on the chart, the amount, then what it takes. */
-function End({ solid, accent, amount, what }: { solid?: boolean; accent: string; amount: string; what: string }) {
+/** An amount and what it takes, on one line. */
+function Mark({ amount, what }: { amount: string; what: string }) {
   return (
     <View style={{ height: LABEL_H, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-      <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: solid ? accent : color.card, borderWidth: solid ? 0 : 2.5, borderColor: accent }} />
-      <Text allowFontScaling={false} style={{ fontSize: 14, lineHeight: LABEL_H, fontWeight: '800', color: color.ink, fontVariant: ['tabular-nums'] }}>{amount}</Text>
+      <Text allowFontScaling={false} style={{ fontSize: 16, lineHeight: LABEL_H, fontWeight: '800', color: color.ink, fontVariant: ['tabular-nums'] }}>{amount}</Text>
       <Text allowFontScaling={false} numberOfLines={1} style={{ fontSize: 13, lineHeight: LABEL_H, fontWeight: '500', color: color.grey4, fontVariant: ['tabular-nums'] }}>{what}</Text>
     </View>
   );

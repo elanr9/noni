@@ -13,7 +13,7 @@ import { registerPushToken } from '../../../lib/notifications';
 import { applyToListing, loadFeed, loadListingBriefs, loadMyResume, loadThreadUnread, loadTopPosts, signAgreement, withdrawApplication } from '../../../lib/marketplace-api';
 import { space, text } from '../../../theme/v2';
 
-/** One campaign: read it and apply; once accepted, sign the agreement made for you. */
+/** One campaign: read it, then sign to apply. An invite is signed here the same way. */
 export default function CreatorListing() {
   const router = useRouter();
   const { id, view } = useLocalSearchParams<{ id: string; view?: string }>();
@@ -134,10 +134,12 @@ export default function CreatorListing() {
       onMessagesRead={() => setUnread(0)}
       onBack={() => router.back()}
       onEditProfile={() => router.push('/(creator)/market/profile')}
-      onApply={async (why) => {
-        const result = await applyToListing(listing.id, why);
+      onApply={async (name, signature) => {
+        const result = await applyToListing(listing.id, name, signature);
         // The answer comes as a push: this is the moment to ask for them.
         if (meId) void registerPushToken(meId);
+        // A campaign that says yes on the spot: the new company must be in the switcher.
+        if (result.status === 'accepted') await Promise.all([refreshCompanies(), refreshProfile()]).catch(() => undefined);
         await load();
         return result;
       }}

@@ -31,6 +31,9 @@ import { WaitingHome } from './WaitingHome';
 const POLL_MS = 20_000;
 const seenKey = (applicationId: string) => `noni.accepted.${applicationId}`;
 
+/** The yes was celebrated on this phone, for this company. */
+const acceptedKey = (companyId: string, creatorId: string) => `noni.accepted.${companyId}.${creatorId}`;
+
 /** The invite was accepted on this phone, for this company. */
 const inviteKey = (companyId: string, creatorId: string) => `noni.invite.${companyId}.${creatorId}`;
 
@@ -106,6 +109,8 @@ export function FirstCampaignHome() {
   const closeCelebrate = () => {
     setCelebrate(false);
     if (offerId) void AsyncStorage.setItem(seenKey(offerId), '1').catch(() => undefined);
+    // Seen here, so the campaign's own Home does not play it again after signing.
+    if (offeredCompanyId && meId) void AsyncStorage.setItem(acceptedKey(offeredCompanyId, meId), '1').catch(() => undefined);
   };
 
   const sign = () => {
@@ -220,6 +225,27 @@ export function CampaignSetupHome() {
     if (inviteAt) setInvite({ at: inviteAt, stage: 'done' });
   };
 
+  // Signed at apply, so the company's yes lands them straight here (migration 242): the celebration plays
+  // once, before the path, while nothing on it is started.
+  const acceptedOwed = !!state && state.full && !state.invited && state.agreement === 'done' && state.made !== 'done';
+  const [acceptedNow, setAcceptedNow] = useState(false);
+  useEffect(() => {
+    if (!acceptedOwed || !companyId || !meId) return;
+    let live = true;
+    void AsyncStorage.getItem(acceptedKey(companyId, meId))
+      .then((seen) => {
+        if (live && seen === null) setAcceptedNow(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [acceptedOwed, companyId, meId]);
+  const closeAccepted = () => {
+    setAcceptedNow(false);
+    if (companyId && meId) void AsyncStorage.setItem(acceptedKey(companyId, meId), '1').catch(() => undefined);
+  };
+
   const closeWarmedUp = () => {
     setWarmedUp(false);
     if (companyId && meId) void AsyncStorage.setItem(warmedKey(companyId, meId), '1').catch(() => undefined);
@@ -282,7 +308,11 @@ export function CampaignSetupHome() {
         onStep={(key) => void onStep(key)}
         notice={submission.status === 'failed' ? { title: 'Your accounts did not send', body: submission.error ?? 'Tap to try again.', onPress: retrySend } : null}
       />
-      {state?.full && state.call !== 'done' ? <CalendlyPreload /> : null}
+      <Modal visible={acceptedNow && acceptedOwed} animationType="fade" statusBarTranslucent onRequestClose={closeAccepted}>
+        <View style={{ flex: 1 }}>
+          {acceptedNow && acceptedOwed ? <Accepted company={{ id: companyId, name: companyName, logoPath: activeCompany?.logoPath ?? null }} onStart={closeAccepted} /> : null}
+        </View>
+      </Modal>
       <Modal visible={warmedUp && justWarmed} animationType="fade" statusBarTranslucent onRequestClose={closeWarmedUp}>
         <View style={{ flex: 1 }}>
           {warmedUp && justWarmed ? (

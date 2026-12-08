@@ -4796,6 +4796,11 @@ export type Database = {
       }
       marketplace_applications: {
         Row: {
+          apply_signature_svg: string | null
+          apply_signed_at: string | null
+          apply_signed_ip: string | null
+          apply_signed_name: string | null
+          apply_signed_user_agent: string | null
           company_id: string
           contract_body: string | null
           contract_sha256: string | null
@@ -4825,6 +4830,11 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          apply_signature_svg?: string | null
+          apply_signed_at?: string | null
+          apply_signed_ip?: string | null
+          apply_signed_name?: string | null
+          apply_signed_user_agent?: string | null
           company_id: string
           contract_body?: string | null
           contract_sha256?: string | null
@@ -4853,6 +4863,11 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          apply_signature_svg?: string | null
+          apply_signed_at?: string | null
+          apply_signed_ip?: string | null
+          apply_signed_name?: string | null
+          apply_signed_user_agent?: string | null
           company_id?: string
           contract_body?: string | null
           contract_sha256?: string | null
@@ -8111,6 +8126,53 @@ export type Database = {
       }
     }
     Functions: {
+      accept_signed_application: {
+        Args: {
+          p_decided_by: string
+          p_id: string
+          p_note?: string
+          p_start_date?: string
+        }
+        Returns: {
+          apply_signature_svg: string | null
+          apply_signed_at: string | null
+          apply_signed_ip: string | null
+          apply_signed_name: string | null
+          apply_signed_user_agent: string | null
+          company_id: string
+          contract_body: string | null
+          contract_sha256: string | null
+          contract_title: string | null
+          contract_version: number | null
+          created_at: string
+          creator_id: string
+          decided_at: string | null
+          decided_by: string | null
+          decision_note: string | null
+          id: string
+          invite_message: string | null
+          invited_by: string | null
+          listing_id: string
+          note: string | null
+          origin: string
+          pay_terms: Json | null
+          signature_svg: string | null
+          signed_at: string | null
+          signed_ip: string | null
+          signed_name: string | null
+          signed_user_agent: string | null
+          start_date: string | null
+          status: string
+          terms_from: string | null
+          updated_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "marketplace_applications"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       accept_terms: {
         Args: { p_audience: string; p_company_id?: string; p_version: string }
         Returns: undefined
@@ -8159,8 +8221,18 @@ export type Database = {
         Returns: boolean
       }
       apply_to_listing: {
-        Args: { p_listing_id: string; p_note?: string; p_signed_name?: string }
+        Args: {
+          p_listing_id: string
+          p_note?: string
+          p_signature?: string
+          p_signed_name?: string
+        }
         Returns: {
+          apply_signature_svg: string | null
+          apply_signed_at: string | null
+          apply_signed_ip: string | null
+          apply_signed_name: string | null
+          apply_signed_user_agent: string | null
           company_id: string
           contract_body: string | null
           contract_sha256: string | null
@@ -8518,6 +8590,11 @@ export type Database = {
           p_start_date?: string
         }
         Returns: {
+          apply_signature_svg: string | null
+          apply_signed_at: string | null
+          apply_signed_ip: string | null
+          apply_signed_name: string | null
+          apply_signed_user_agent: string | null
           company_id: string
           contract_body: string | null
           contract_sha256: string | null
@@ -8670,6 +8747,11 @@ export type Database = {
       invite_creator_to_listing: {
         Args: { p_creator_id: string; p_listing_id: string; p_message?: string }
         Returns: {
+          apply_signature_svg: string | null
+          apply_signed_at: string | null
+          apply_signed_ip: string | null
+          apply_signed_name: string | null
+          apply_signed_user_agent: string | null
           company_id: string
           contract_body: string | null
           contract_sha256: string | null
@@ -9591,6 +9673,11 @@ export type Database = {
           p_signed_name: string
         }
         Returns: {
+          apply_signature_svg: string | null
+          apply_signed_at: string | null
+          apply_signed_ip: string | null
+          apply_signed_name: string | null
+          apply_signed_user_agent: string | null
           company_id: string
           contract_body: string | null
           contract_sha256: string | null
@@ -9850,6 +9937,11 @@ export type Database = {
       withdraw_marketplace_application: {
         Args: { p_id: string }
         Returns: {
+          apply_signature_svg: string | null
+          apply_signed_at: string | null
+          apply_signed_ip: string | null
+          apply_signed_name: string | null
+          apply_signed_user_agent: string | null
           company_id: string
           contract_body: string | null
           contract_sha256: string | null

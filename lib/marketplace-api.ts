@@ -53,12 +53,13 @@ export async function saveMyResume(patch: Partial<Omit<CreatorResume, 'user_id'>
   return data as CreatorResume;
 }
 
-/** Apply to a campaign with the creator's answer to why this company. Nothing is signed until the company accepts (migration 169). */
-export async function applyToListing(listingId: string, note = ''): Promise<{ status: string; start_date: string | null }> {
+/** Apply to a campaign, signed. The signature waits on the company: their yes makes it the agreement (migration 242). */
+export async function applyToListing(listingId: string, signedName: string, signature: string): Promise<{ status: string; start_date: string | null }> {
   const { data, error } = await db.rpc('apply_to_listing', {
     p_listing_id: listingId,
-    p_signed_name: null,
-    p_note: note.trim() || null,
+    p_signed_name: signedName,
+    p_note: null,
+    p_signature: signature || null,
   });
   fail(error);
   return data as { status: string; start_date: string | null };

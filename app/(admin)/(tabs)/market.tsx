@@ -111,9 +111,10 @@ export default function AdminMarket() {
     if (!c.application_id || busy) return;
     setBusy(true);
     try {
-      await decideApplication(c.application_id, accept);
+      const decided = await decideApplication(c.application_id, accept);
       const first = c.full_name?.trim().split(/\s+/)[0] || 'They';
-      if (accept) toast.success('Agreement sent');
+      // Signed at apply: the yes takes them on. An older application still has the agreement to sign.
+      if (accept) toast.success(decided.status === 'accepted' ? `${first} is in` : 'Agreement sent');
       else toast.show(`Declined ${first}`);
       setOpenCreator(null);
       await load();

@@ -84,7 +84,8 @@ export default function Preview() {
         topPostThumb={previewTopPostThumb}
         briefs={sheet === 'nobriefs' ? [] : PREVIEW_BRIEFS}
         initialBrief={sheet === 'brief'}
-        initialApply={sheet === 'apply'}
+        initialApply={sheet === 'apply' || sheet === 'contract'}
+        initialContract={sheet === 'contract'}
         onApply={async () => ({ status: accept ? 'offered' : 'applied', start_date: null })}
         onSign={async () => ({ status: 'accepted', start_date: new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10) })}
       />
