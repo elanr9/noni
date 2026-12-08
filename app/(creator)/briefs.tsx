@@ -20,7 +20,7 @@ export default function CreatorBriefs() {
   const count = useLibStore((s) => s.briefs.length);
 
   // The first look at briefs starts with what the two kinds are, once on this phone.
-  const seenKey = profile ? `noni.briefs.explained.${profile.id}` : null;
+  const seenKey = profile ? `noni.briefs.explained.2.${profile.id}` : null;
   const [explain, setExplain] = useState<boolean | null>(null);
   useEffect(() => {
     if (!seenKey) return;

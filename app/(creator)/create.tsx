@@ -52,7 +52,7 @@ export default function CreateRoute() {
   const gated = !setupFlagged && setup.state !== null && !setup.state.complete;
   const [preparing, setPreparing] = useState(false);
   // Before a creator's first post the sheet says what each way is; once they have picked one, it is the plain row.
-  const explainKey = profile ? `noni.create.explained.${profile.id}` : null;
+  const explainKey = profile ? `noni.create.explained.2.${profile.id}` : null;
   const [explain, setExplain] = useState<boolean | null>(null);
   useEffect(() => {
     if (!explainKey) return;
