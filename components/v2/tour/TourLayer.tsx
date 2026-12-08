@@ -8,7 +8,8 @@
 // window. It draws nothing unless a tour is on a step for that screen.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { FadeIn, useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
+import Svg, { Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 
@@ -17,9 +18,8 @@ import { markTourSeen, measureTarget, useTour, type TourRect } from '../../../li
 import { color, motion, radius, shadow } from '../../../theme/v2';
 import { Press } from '../Press';
 
-const DIM = 'rgba(0,0,0,0.65)';
-/** Thick enough to cover any phone from a hole anywhere on it. */
-const EDGE = 2400;
+const DIM_OPACITY = 0.65;
+const AnimatedPath = Animated.createAnimatedComponent(Path);
 /** Air between the target and the spotlight's edge. */
 const PAD = 6;
 /** Air between the spotlight and the card. */
@@ -43,7 +43,8 @@ export function TourLayer({ screen }: { screen: string }) {
   // The target's place, kept with its name so one step's answer is never drawn for the next.
   const [found, setFound] = useState<{ id: string; rect: TourRect } | null>(null);
   const rect = found && found.id === target ? found.rect : null;
-  const [tipH, setTipH] = useState(0);
+  // A fair guess until the card has been laid out once, so it is never held back waiting on its own height.
+  const [tipH, setTipH] = useState(190);
 
   const finish = useCallback(() => {
     const t = useTour.getState().tour;
@@ -101,7 +102,8 @@ export function TourLayer({ screen }: { screen: string }) {
     }, [screen, finish]),
   );
 
-  // The hole: a clear box inside a border thick enough to be the dim. It slides and reshapes between targets.
+  // The dim is one shape the size of the screen with a rounded hole cut out of it (even-odd), so nothing bigger
+  // than the screen is ever drawn. The hole slides and reshapes between targets.
   const x = useSharedValue(W / 2);
   const y = useSharedValue(H / 2);
   const w = useSharedValue(0);
@@ -124,13 +126,15 @@ export function TourLayer({ screen }: { screen: string }) {
     // A new visit to this screen starts the spotlight where its first target is, not where the last one was.
     if (!active) placed.current = false;
   }, [active]);
-  const hole = useAnimatedStyle(() => ({
-    left: x.get() - EDGE,
-    top: y.get() - EDGE,
-    width: w.get() + EDGE * 2,
-    height: h.get() + EDGE * 2,
-    borderRadius: r.get() + EDGE,
-  }));
+  const dim = useAnimatedProps(() => {
+    const hx = x.get();
+    const hy = y.get();
+    const hw = Math.max(0, w.get());
+    const hh = Math.max(0, h.get());
+    const rr = Math.max(0, Math.min(r.get(), hw / 2, hh / 2));
+    const hole = hw > 0 && hh > 0 ? ` M${hx + rr} ${hy} H${hx + hw - rr} A${rr} ${rr} 0 0 1 ${hx + hw} ${hy + rr} V${hy + hh - rr} A${rr} ${rr} 0 0 1 ${hx + hw - rr} ${hy + hh} H${hx + rr} A${rr} ${rr} 0 0 1 ${hx} ${hy + hh - rr} V${hy + rr} A${rr} ${rr} 0 0 1 ${hx + rr} ${hy} Z` : '';
+    return { d: `M0 0 H${W} V${H} H0 Z${hole}` };
+  });
 
   if (!active || !step || !tour) return null;
 
@@ -148,15 +152,13 @@ export function TourLayer({ screen }: { screen: string }) {
       {/* Takes every touch: nothing under the walkthrough can be pressed. */}
       <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={() => undefined} />
       <Animated.View entering={FadeIn.duration(200)} pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <Animated.View style={[{ position: 'absolute', borderWidth: EDGE, borderColor: DIM }, hole]} />
+        <Svg width={W} height={H}>
+          <AnimatedPath animatedProps={dim} fill="#000000" fillOpacity={DIM_OPACITY} fillRule="evenodd" />
+        </Svg>
       </Animated.View>
-      <Animated.View key={at} entering={FadeIn.duration(220)} onLayout={(e) => setTipH(Math.round(e.nativeEvent.layout.height))} style={[styles.tip, { top, left: SIDE, right: SIDE, opacity: tipH ? 1 : 0 }]}>
-        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}>
-          <Text accessibilityRole="header" style={styles.title}>{step.title}</Text>
-          <Press accessibilityRole="button" accessibilityLabel="Skip the walkthrough" onPress={finish} hitSlop={12} haptic={false}>
-            <Text style={styles.skip}>Skip</Text>
-          </Press>
-        </View>
+      <Animated.View key={at} entering={FadeIn.duration(220)} onLayout={(e) => setTipH(Math.round(e.nativeEvent.layout.height))} style={[styles.tip, { top, left: SIDE, right: SIDE }]}>
+        {/* No way to skip (owner, 2026-12-08): Next and Back are the only ways through. */}
+        <Text accessibilityRole="header" style={styles.title}>{step.title}</Text>
         <Text style={styles.body}>{step.body}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 16 }}>
           <Text style={styles.count}>{`${at + 1} of ${tour.steps.length}`}</Text>
@@ -177,8 +179,7 @@ export function TourLayer({ screen }: { screen: string }) {
 
 const styles = StyleSheet.create({
   tip: { position: 'absolute', padding: 18, borderRadius: 22, backgroundColor: color.card, ...shadow.float },
-  title: { flex: 1, fontSize: 19, lineHeight: 24, fontWeight: '800', letterSpacing: -0.4, color: color.ink },
-  skip: { fontSize: 14, lineHeight: 24, fontWeight: '600', color: color.grey4 },
+  title: { fontSize: 19, lineHeight: 24, fontWeight: '800', letterSpacing: -0.4, color: color.ink },
   body: { marginTop: 6, fontSize: 15, lineHeight: 21, fontWeight: '500', color: color.grey4 },
   count: { fontSize: 13, lineHeight: 18, fontWeight: '700', color: color.grey3, fontVariant: ['tabular-nums'] },
   back: { height: 42, paddingHorizontal: 16, justifyContent: 'center' },

@@ -100,7 +100,7 @@ export async function markTourSeen(tourId: string, userId: string): Promise<void
 
 /** The first post: from the Post 1 card, through the three ways to make one, to picking a brief. */
 export const FIRST_POST_TOUR: Tour = {
-  id: 'first-post.1',
+  id: 'first-post.2',
   steps: [
     { screen: 'home', target: 'home.post1', radius: 16, title: 'Create your first post', body: 'This is where you complete your daily posts. Once you complete a post, your next one unlocks.', next: 'Get started' },
     { screen: 'create', target: 'create.library', radius: 18, title: 'Already recorded a video?', body: 'Upload a video directly from your camera roll to edit and prepare it for posting.' },
