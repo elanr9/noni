@@ -14,6 +14,7 @@ import { color, editor, radius, space, text } from '../../../theme/v2';
 import { PostFrame } from '../../admin/v2/posts/PostFrame';
 import { Icon, Press, Screen } from '../../v2';
 import { InstagramMark, TikTokMark } from '../../v2/PlatformMark';
+import { VideoTile } from './profile/VideoTile';
 
 const GAP = 8;
 const COLS = 3;
@@ -76,6 +77,14 @@ const Poster = memo(function Poster({ item, tint, width, height, onPost, onLink,
           </View>
         </Press>
         {use}
+      </View>
+    );
+  }
+  if (item.kind === 'link') {
+    // A reference video the manager pinned: its own cover, and a tap opens it where it lives.
+    return (
+      <View style={{ width, height, flexDirection: 'row' }}>
+        <VideoTile url={item.url} ratio={width / height} onPress={() => onLink?.(item.url)} />
       </View>
     );
   }
@@ -188,14 +197,18 @@ export function WinningList({ items, onPost, onLink, onUse, onClose }: { items: 
         contentContainerStyle={{ paddingHorizontal: space.screen, paddingTop: 4, paddingBottom: 32, gap: 10 }}
         renderItem={({ item, index }) => {
           const brief = item.brief;
-          const url = item.kind === 'post' && onLink ? item.url : undefined;
-          const title = item.kind === 'post' ? item.post.title : briefHook(item.brief);
-          const open = () => (item.kind === 'post' ? (url ? onLink?.(url) : onPost(item.post)) : onUse(item.brief));
+          const url = item.kind === 'link' ? item.url : item.kind === 'post' && onLink ? item.url : undefined;
+          const title = item.kind === 'post' ? item.post.title : item.kind === 'link' ? `${item.platform === 'instagram' ? 'Instagram' : 'TikTok'} video` : briefHook(item.brief);
+          const open = () => (item.kind === 'link' ? onLink?.(item.url) : item.kind === 'post' ? (url ? onLink?.(url) : onPost(item.post)) : onUse(item.brief));
           return (
             <View style={styles.row}>
               <Press accessibilityRole={url ? 'link' : 'button'} accessibilityLabel={`${title}${item.views > 0 ? `, ${fmt(item.views)} views` : ''}${url ? '. Open the video' : ''}`} onPress={open} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, minWidth: 0 }}>
                 {item.kind === 'post' ? (
                   <PostFrame post={item.post} width={54} height={ROW_H - 16} radius={12} />
+                ) : item.kind === 'link' ? (
+                  <View style={{ width: 54, height: ROW_H - 16, flexDirection: 'row' }}>
+                    <VideoTile url={item.url} ratio={54 / (ROW_H - 16)} />
+                  </View>
                 ) : (
                   <View style={{ width: 54, height: ROW_H - 16, borderRadius: 12, backgroundColor: POSTER[index % POSTER.length], alignItems: 'center', justifyContent: 'center' }}>
                     <Icon name="bolt" size={22} color={color.white} />
@@ -203,7 +216,7 @@ export function WinningList({ items, onPost, onLink, onUse, onClose }: { items: 
                 )}
                 <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
                   <Text numberOfLines={2} style={[text.row, { fontWeight: '700' }]}>{title}</Text>
-                  <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 17, fontWeight: '600', color: color.grey4 }}>{item.kind === 'post' ? item.post.creatorName : briefHow(item.brief)}</Text>
+                  <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 17, fontWeight: '600', color: color.grey4 }}>{item.kind === 'post' ? item.post.creatorName : item.kind === 'link' ? 'Reference' : briefHow(item.brief)}</Text>
                   {item.views > 0 ? (
                     <View style={{ flexDirection: 'row' }}>
                       <Views n={item.views} platform={item.kind === 'post' && item.url ? item.platform : undefined} />

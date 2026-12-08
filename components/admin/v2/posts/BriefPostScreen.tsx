@@ -148,9 +148,11 @@ export interface BriefPostScreenProps {
   onRefresh?: () => void;
   /** Try again after a failed load. */
   onRetry?: () => void;
+  /** Pins this post as a winning format on creators' Home, or takes it off. Left out when the campaign cannot be read. */
+  format?: { on: boolean; busy: boolean; onToggle: () => void } | null;
 }
 
-export function BriefPostScreen({ id, onCreator, refreshing = false, onRefresh, onRetry }: BriefPostScreenProps) {
+export function BriefPostScreen({ id, onCreator, refreshing = false, onRefresh, onRetry, format = null }: BriefPostScreenProps) {
   const insets = useSafeAreaInsets();
   const posts = useV2Data((s) => s.posts);
   const creators = useV2Data((s) => s.creators);
@@ -246,6 +248,13 @@ export function BriefPostScreen({ id, onCreator, refreshing = false, onRefresh, 
               <Count key={m.key} v={fmt(stats[m.key])} label={m.label} icon={m.icon} tint={m.tint} />
             ))}
           </View>
+          {/* A top performer goes on creators' Home as a format to copy, from here. */}
+          {format && p.assignmentId ? (
+            <Press accessibilityRole="button" accessibilityState={{ selected: format.on }} accessibilityLabel={format.on ? 'Winning format. Remove' : 'Add to winning formats'} disabled={format.busy} onPress={format.onToggle} style={[styles.format, format.on ? { backgroundColor: color.greenTint } : null, format.busy ? { opacity: 0.6 } : null]}>
+              <Icon name={format.on ? 'check_circle' : 'bolt'} size={20} color={format.on ? color.green : color.blueDeep} />
+              <Text style={[styles.formatText, format.on ? { color: color.green } : null]}>{format.on ? 'Winning format' : 'Add to winning formats'}</Text>
+            </Press>
+          ) : null}
         </View>
       ) : null}
 
@@ -255,6 +264,8 @@ export function BriefPostScreen({ id, onCreator, refreshing = false, onRefresh, 
 }
 
 const styles = StyleSheet.create({
+  format: { marginTop: 12, height: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 999, backgroundColor: color.blueTint },
+  formatText: { fontSize: 16, lineHeight: 21, fontWeight: '700', color: color.blueDeep },
   creator: { flexDirection: 'row', alignItems: 'center', gap: 9, flexShrink: 0, maxWidth: '45%' },
   frame: { flex: 1, minHeight: 220, borderRadius: 28, overflow: 'hidden', backgroundColor: color.ink },
   playDisc: { width: 72, height: 72, borderRadius: 999, backgroundColor: editor.k45, alignItems: 'center', justifyContent: 'center' },

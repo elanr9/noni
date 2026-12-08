@@ -80,6 +80,7 @@ export default function AdminLayout() {
         options={{ title: 'Account approval' }}
       />
       <Stack.Screen name="account-template" options={{ title: 'Account template' }} />
+      <Stack.Screen name="reference-videos" options={{ title: 'Reference videos', headerShown: false, contentStyle: { backgroundColor: v2.bg } }} />
       <Stack.Screen name="messages/[chatId]" options={{ title: 'Chat', headerShown: false }} />
       <Stack.Screen name="post/[id]" options={{ title: 'Post', headerShown: false }} />
       <Stack.Screen name="brief/kind" options={{ title: 'Kind of post', headerShown: false }} />

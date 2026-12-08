@@ -13,7 +13,9 @@ import type { ListingPatch } from '../../lib/marketplace-api';
 import { color, editor, num, radius, shadow, space, text } from '../../theme/v2';
 import { Avatar, Button, Chip, Icon, IconButton, Press, Screen, Sheet, Toggle, tap } from '../v2';
 import { DAY_LETTERS, DAY_NAMES, fmt } from '../../lib/v2-format';
-import type { TopPost } from '../../lib/inspiration';
+import { FORMAT_PICKS, isFormatLink, type TopPost } from '../../lib/inspiration';
+import { resolveVideoLink } from '../../lib/video-thumb';
+import { VideoTile } from '../creator/v2/profile/VideoTile';
 import { PostFrame } from '../admin/v2/posts/PostFrame';
 import { brandAccent } from './creator/BrandButton';
 import { CampaignHead, PayCard, Requirements } from './creator/CampaignPage';
@@ -52,7 +54,7 @@ const WIN_H = 150;
 const WIN_PAGE = 6;
 const NO_WINNERS: TopPost[] = [];
 /** How many winning formats a manager can pick to lead a creator's Home. */
-const PICKS = 3;
+const PICKS = FORMAT_PICKS;
 
 const digits = (v: string) => v.replace(/[^0-9]/g, '');
 /** Digits with at most one point and two decimals. */
@@ -79,7 +81,11 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
   const [days, setDays] = useState<number[]>(() => postDays(listing));
   // The videos the manager picked to lead Winning formats on a creator's Home; '' leaves that place to the top performers.
   const [formats, setFormats] = useState<string[]>(() => (listing.post_formats ?? []).slice());
-  const canFormat = !!onFormats && Array.isArray(listing.post_formats) && winners.length > 0;
+  // Offered from the first day: a campaign with no posts yet pins reference videos by their links.
+  const canFormat = !!onFormats && Array.isArray(listing.post_formats);
+  const [linkDraft, setLinkDraft] = useState('');
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const [linking, setLinking] = useState(false);
   const [picking, setPicking] = useState<number | null>(null);
   const [winPage, setWinPage] = useState(0);
   const winPages = Math.max(1, Math.ceil(winners.length / WIN_PAGE));
@@ -89,6 +95,21 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
     if (i === null) return;
     setFormats((all) => Array.from({ length: PICKS }, (_, k) => (k === i ? id : (all[k] ?? ''))));
     setPicking(null);
+    setLinkDraft('');
+    setLinkError(null);
+  };
+  /** A pasted link becomes the video it points at, share links included; only TikTok and Instagram posts are taken. */
+  const pinLink = async () => {
+    if (linking || !linkDraft.trim()) return;
+    setLinking(true);
+    setLinkError(null);
+    const link = await resolveVideoLink(linkDraft).catch(() => null);
+    setLinking(false);
+    if (!link || !/^https:\/\/((www|vm|vt|m)\.)?(tiktok|instagram)\.com\//i.test(link)) {
+      setLinkError('Paste a link to a TikTok or Instagram video');
+      return;
+    }
+    pin(link);
   };
   const [spots, setSpots] = useState(listing.spots != null ? String(listing.spots) : '');
   const [startDays, setStartDays] = useState(String(listing.start_days));
@@ -277,9 +298,33 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
         <Line label="Campaign name" value={title} onChange={setTitle} maxLength={80} last />
       </Sheet>
 
-      <Sheet open={picking !== null} onClose={() => setPicking(null)} title="Winning format" footer={<Button variant="quiet" label="Auto" onPress={() => pin('')} />}>
+      <Sheet open={picking !== null} onClose={() => setPicking(null)} title="Winning format" footer={<Button variant="quiet" label={winners.length > 0 ? 'Auto' : 'Clear'} onPress={() => pin('')} />}>
         <View style={{ gap: 8 }}>
-          {[0, 1].map((row) => (
+          {/* Any TikTok or Instagram video, this campaign's or not. */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 48, paddingLeft: 14, paddingRight: 5, borderRadius: radius.pill, backgroundColor: color.grey1 }}>
+            <Icon name="link" size={18} color={color.grey4} />
+            <TextInput
+              value={linkDraft}
+              onChangeText={(v) => {
+                setLinkDraft(v);
+                setLinkError(null);
+              }}
+              onSubmitEditing={() => void pinLink()}
+              placeholder="Paste a TikTok or Instagram link"
+              placeholderTextColor={color.grey3}
+              accessibilityLabel="Link to a TikTok or Instagram video"
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              returnKeyType="done"
+              style={{ flex: 1, minWidth: 0, height: 48, padding: 0, margin: 0, fontSize: 15, fontWeight: '600', color: color.ink }}
+            />
+            <Press accessibilityRole="button" accessibilityLabel="Add link" disabled={linking || !linkDraft.trim()} onPress={() => void pinLink()} style={{ height: 38, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center', opacity: linking || !linkDraft.trim() ? 0.4 : 1 }}>
+              <Text style={{ fontSize: 14, fontWeight: '700', color: color.white }}>{linking ? 'Adding' : 'Add'}</Text>
+            </Press>
+          </View>
+          {linkError ? <Text style={[text.meta, { color: color.pink }]}>{linkError}</Text> : null}
+          {(winners.length > 0 ? [0, 1] : []).map((row) => (
             <View key={row} style={{ flexDirection: 'row', gap: 8, height: WIN_H }}>
               {[0, 1, 2].map((c) => {
                 const w = winners[winAt * WIN_PAGE + row * 3 + c];
@@ -353,11 +398,23 @@ export function ListingEditor({ listing, companyName, logoPath, startPart, onSav
             <Text style={[text.meta, { marginBottom: 8 }]}>Winning formats</Text>
             <View style={{ flexDirection: 'row', gap: 6 }}>
               {Array.from({ length: PICKS }, (_, i) => {
-                const won = winners.find((w) => w.post.assignmentId === formats[i]);
+                const entry = formats[i] ?? '';
+                const link = isFormatLink(entry) ? entry : null;
+                const won = link ? undefined : winners.find((w) => w.post.assignmentId === entry);
                 return (
-                  <Press key={i} accessibilityRole="button" accessibilityLabel={`Winning format ${i + 1}, ${won ? won.post.title : 'top performer, automatic'}. Change`} onPress={() => { setWinPage(0); setPicking(i); }} style={{ flex: 1, maxWidth: 64, height: 88, borderRadius: radius.option, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: color.grey1 }}>
-                    {won ? <PostFrame post={won.post} width="100%" height={88} radius={0} style={{ position: 'absolute', top: 0, left: 0 }} /> : <Text style={{ fontSize: 13, lineHeight: 17, fontWeight: '700', color: color.grey4 }}>Auto</Text>}
-                    <View style={{ position: 'absolute', top: 5, left: 5, minWidth: 20, height: 20, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: won ? color.white : color.card }}>
+                  <Press key={i} accessibilityRole="button" accessibilityLabel={`Winning format ${i + 1}, ${link ? 'a linked video' : won ? won.post.title : winners.length > 0 ? 'top performer, automatic' : 'empty'}. Change`} onPress={() => { setWinPage(0); setPicking(i); }} style={{ flex: 1, maxWidth: 64, height: 88, borderRadius: radius.option, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: color.grey1 }}>
+                    {link ? (
+                      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, flexDirection: 'row' }}>
+                        <VideoTile url={link} ratio={64 / 88} />
+                      </View>
+                    ) : won ? (
+                      <PostFrame post={won.post} width="100%" height={88} radius={0} style={{ position: 'absolute', top: 0, left: 0 }} />
+                    ) : winners.length > 0 ? (
+                      <Text style={{ fontSize: 13, lineHeight: 17, fontWeight: '700', color: color.grey4 }}>Auto</Text>
+                    ) : (
+                      <Icon name="add" size={22} color={color.grey4} />
+                    )}
+                    <View style={{ position: 'absolute', top: 5, left: 5, minWidth: 20, height: 20, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: won || link ? color.white : color.card }}>
                       <Text style={{ fontSize: 11, lineHeight: 14, fontWeight: '800', color: color.ink }}>{i + 1}</Text>
                     </View>
                   </Press>

@@ -17,9 +17,11 @@ import {
   MADE_OUTLINE_KEY,
   MANAGER_SETUP_COMPLETE_KEY,
   SETUP_COMPLETE_KEY,
+  REFERENCES_SAVED_KEY,
   TEMPLATE_SAVED_KEY,
   withCompanyFlag,
 } from './profile';
+import { REFERENCE_VIDEOS, isFormatLink } from './inspiration';
 import { parseSocialAccount } from './social-accounts';
 import { supabase } from './supabase';
 import type { Json } from './types';
@@ -483,13 +485,17 @@ export type ManagerSetupState = {
   /** The company steps this manager sees: one a teammate already finished is not on their list. */
   showTemplate: boolean;
   showCreators: boolean;
+  /** The campaign has its five reference videos (migration 243), so creators always have a format to copy. */
+  references: boolean;
+  /** A company step like the template: the manager who adds them sees it, a teammate who comes after does not. */
+  showReferences: boolean;
 };
 
 /** Which steps this person has: one they have no access to is the company admin's. */
 export type ManagerSetupNeeds = { creators: boolean; template: boolean };
 
 export function managerSetupDone(state: ManagerSetupState, needs: ManagerSetupNeeds, hasPhoto: boolean): boolean {
-  return hasPhoto && state.guided && state.outline && state.message && (!needs.template || state.template) && (!needs.creators || state.creators);
+  return hasPhoto && state.guided && state.outline && state.message && (!needs.template || state.template) && (!needs.creators || state.creators) && (!state.showReferences || state.references);
 }
 
 /** The template has everything a creator needs to set an account up. */
@@ -519,7 +525,7 @@ export async function fetchManagerSetupState(
   answers: Json | null,
   meId: string,
 ): Promise<ManagerSetupState> {
-  const [guided, outline, sent, general, creators, company, me] = await Promise.all([
+  const [guided, outline, sent, general, creators, company, me, listings] = await Promise.all([
     supabase.from('library_briefs').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('kind', 'Guided').eq('created_by', meId),
     // A Guided brief saves an Outline twin under its id plus "-o": that one is not an Outline post someone made.
     supabase.from('library_briefs').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('kind', 'Outline').eq('created_by', meId).not('id', 'like', '%-o'),
@@ -535,7 +541,11 @@ export async function fetchManagerSetupState(
     supabase.from('companies').select('settings').eq('id', companyId).maybeSingle(),
     // Read fresh: a flag set on another screen may not be on the signed-in profile yet.
     supabase.from('profiles').select('onboarding_answers').eq('id', meId).maybeSingle(),
+    supabase.from('marketplace_listings').select('post_formats').eq('company_id', companyId),
   ]);
+  // Links only: a pinned post of the campaign's own is not a reference video.
+  const referenceCount = Math.max(0, ...((listings.data ?? []) as { post_formats: string[] | null }[]).map((l) => (l.post_formats ?? []).filter(isFormatLink).length));
+  const referencesDone = referenceCount >= REFERENCE_VIDEOS;
   const flags = me.data?.onboarding_answers ?? answers;
   const settings = company.data?.settings ?? null;
   const template = parseAccountTemplate(settings);
@@ -561,7 +571,14 @@ export async function fetchManagerSetupState(
     creators: hasCreators || invited,
     showTemplate: !templateDone || hasCompanyFlag(flags, TEMPLATE_SAVED_KEY, companyId),
     showCreators: !hasCreators || invited,
+    references: referencesDone,
+    showReferences: !referencesDone || hasCompanyFlag(flags, REFERENCES_SAVED_KEY, companyId),
   };
+}
+
+/** This manager added the company's reference videos: the step stays on their list, ticked. */
+export async function markReferencesSaved(profileId: string, companyId: string): Promise<void> {
+  await markCompanyFlag(profileId, REFERENCES_SAVED_KEY, companyId);
 }
 
 /** This manager saved the account template, so the step stays on their own list, checked. */

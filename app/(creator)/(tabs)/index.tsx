@@ -23,7 +23,6 @@ import { draftReady, warmDraft } from '../../../lib/draft-warm';
 import { forgetPostDrafts } from '../../../components/creator/v2/record/model';
 import { creatorIntroSeen, isSetupCompleteFlag, markCreatorIntroSeen, personReady, profileConfirmed, useSetupState } from '../../../lib/setup';
 import { useV2Data } from '../../../lib/v2-posts';
-import { useViralWinners } from '../../../lib/dev-viral';
 import { CampaignSetupHome, FirstCampaignHome } from '../../../components/creator/v2/campaign/CampaignHome';
 import { ReadyScreen } from '../../../components/creator/v2/campaign/ReadyScreen';
 import { CreatorIntro } from '../../../components/creator/v2/setup/CreatorIntro';
@@ -100,7 +99,6 @@ export default function CreatorHome() {
   );
   useEffect(() => warmDrafts(false), [warmDrafts]);
   useFocusEffect(useCallback(() => warmDrafts(true), [warmDrafts]));
-  const viral = useViralWinners(FAKE_DUE);
   const [earned, setEarned] = useState<Record<string, number> | null>(null);
   // Posts a day and the start date of each campaign the creator is in, for the week on Home.
   const [pace, setPace] = useState<Record<string, { perDay: number; perDayMax: number; postDays: number[] | null; postCents: number | null; start: Date | null }>>({});
@@ -269,7 +267,6 @@ export default function CreatorHome() {
         perDay={FAKE_DUE ? 3 : myPace?.perDay}
         perDayMax={FAKE_DUE ? 3 : myPace?.perDayMax}
         formats={myFormats}
-        demoWinners={FAKE_DUE ? viral : undefined}
         peekAhead={FAKE_DUE}
         postDays={FAKE_DUE ? null : myPace?.postDays}
         startDate={FAKE_DUE ? null : myPace?.start}

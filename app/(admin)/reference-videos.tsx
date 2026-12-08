@@ -1,0 +1,86 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Linking } from 'react-native';
+import { useRouter } from 'expo-router';
+
+import { ReferenceVideos } from '../../components/admin/v2/setup/ReferenceVideos';
+import { toast } from '../../components/v2/Toast';
+import { useAuth } from '../../lib/auth';
+import { FORMAT_PICKS, REFERENCE_VIDEOS, isFormatLink } from '../../lib/inspiration';
+import { loadOrMakeListing, saveListingFormats } from '../../lib/marketplace-api';
+import { markReferencesSaved } from '../../lib/setup';
+import { resolveVideoLink } from '../../lib/video-thumb';
+
+const VIDEO = /^https:\/\/((www|vm|vt|m)\.)?(tiktok|instagram)\.com\//i;
+
+/** The company's five reference videos, a step of the manager's setup. Each paste saves on the spot. */
+export default function ReferenceVideosRoute() {
+  const router = useRouter();
+  const { profile } = useAuth();
+  const companyId = profile?.active_company_id ?? null;
+  const meId = profile?.id ?? null;
+  // The campaign's pinned formats: the links are the reference videos, the rest are posts of its own and stay as they are.
+  const [listing, setListing] = useState<{ id: string; formats: string[] } | null>(null);
+  const [working, setWorking] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!companyId) return;
+    let live = true;
+    void loadOrMakeListing(companyId)
+      .then((l) => {
+        if (live) setListing({ id: l.id, formats: (l.post_formats ?? []).filter(Boolean) });
+      })
+      .catch((e: unknown) => toast.error(e instanceof Error ? e.message : 'Could not open this. Try again.'));
+    return () => {
+      live = false;
+    };
+  }, [companyId]);
+
+  const links = listing ? listing.formats.filter(isFormatLink).slice(0, REFERENCE_VIDEOS) : null;
+
+  const save = useCallback(
+    async (nextLinks: string[]) => {
+      if (!listing) return false;
+      const posts = listing.formats.filter((f) => !isFormatLink(f));
+      try {
+        const saved = await saveListingFormats(listing.id, [...nextLinks, ...posts].slice(0, FORMAT_PICKS));
+        setListing({ id: listing.id, formats: saved.filter(Boolean) });
+        // The step is this manager's from here: it stays on their list, ticked.
+        if (nextLinks.length >= REFERENCE_VIDEOS && meId && companyId) void markReferencesSaved(meId, companyId).catch(() => undefined);
+        return true;
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : 'That did not save. Try again.');
+        return false;
+      }
+    },
+    [listing, meId, companyId],
+  );
+
+  const paste = async (at: number, text: string) => {
+    if (!links || working !== null) return;
+    if (!text) return toast.error('Copy a video link first');
+    setWorking(at);
+    const link = await resolveVideoLink(text).catch(() => null);
+    if (!link || !VIDEO.test(link)) {
+      setWorking(null);
+      return toast.error('That is not a TikTok or Instagram video');
+    }
+    if (links.includes(link)) {
+      setWorking(null);
+      return toast.error('That video is already here');
+    }
+    await save([...links, link]);
+    setWorking(null);
+  };
+
+  return (
+    <ReferenceVideos
+      links={links}
+      working={working}
+      onPaste={(at, text) => void paste(at, text)}
+      onRemove={(at) => links && void save(links.filter((_, i) => i !== at))}
+      onOpen={(url) => void Linking.openURL(url).catch(() => toast.error('Could not open the video'))}
+      onDone={() => router.back()}
+      onBack={() => router.back()}
+    />
+  );
+}

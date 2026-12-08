@@ -39,6 +39,7 @@ export const CREATOR_INVITED_KEY = 'creator_invited_companies';
 export const MADE_GUIDED_KEY = 'made_guided_companies';
 export const MADE_OUTLINE_KEY = 'made_outline_companies';
 export const TEMPLATE_SAVED_KEY = 'template_saved_companies';
+export const REFERENCES_SAVED_KEY = 'references_saved_companies';
 
 function jsonRecord(value: Json | null | undefined): Record<string, Json> {
   return value && typeof value === 'object' && !Array.isArray(value)

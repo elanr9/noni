@@ -225,6 +225,8 @@ export function ManagerSetup() {
       : [
           { key: 'photo', icon: 'photo_camera', title: 'Profile photo', done: hasPhoto, onPress: () => void pickPhoto() },
           ...(needsTemplate && state.showTemplate ? [{ key: 'template', icon: 'list_alt' as IconName, title: 'Account template', done: state.template, onPress: () => router.push('/(admin)/account-template') }] : []),
+          // Before the posts: creators always have a format to copy, from the campaign's first day.
+          ...(state.showReferences ? [{ key: 'references', icon: 'movie' as IconName, title: 'Add 5 reference videos', done: state.references, onPress: () => router.push('/(admin)/reference-videos' as never) }] : []),
           { key: 'guided', icon: 'format_list_numbered', title: 'Make your first guided post', done: state.guided, onPress: () => router.push({ pathname: '/(admin)/new-brief', params: { slot: 'new', kind: 'Guided' } }) },
           { key: 'outline', icon: 'segment', title: 'Make your first outline post', done: state.outline, onPress: () => router.push({ pathname: '/(admin)/new-brief', params: { slot: 'new', kind: 'Outline' } }) },
           {

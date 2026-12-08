@@ -105,7 +105,20 @@ export function briefPicks(briefs: Brief[], posts: V2Post[], meId: string, count
 /** One poster under Trending: someone's live post, or a brief nobody here has a live post for yet. */
 export type TrendItem =
   | { kind: 'post'; key: string; post: V2Post; views: number; /** The brief it was made from, when the campaign still has it. */ brief: Brief | null; /** Where it did best, and its own link there: a tap opens the video itself. */ platform?: Winner['platform']; url?: string }
-  | { kind: 'brief'; key: string; brief: Brief; views: number };
+  | { kind: 'brief'; key: string; brief: Brief; views: number }
+  /** A reference video the manager pinned by its link: any TikTok or Instagram post, the campaign's own or not. */
+  | { kind: 'link'; key: string; url: string; platform: Winner['platform']; brief: null; views: 0 };
+
+/** How many winning formats a manager can pin (the server keeps seven). */
+export const FORMAT_PICKS = 7;
+
+/** The reference videos a company gives before its first creators arrive, so Winning formats is never empty. */
+export const REFERENCE_VIDEOS = 5;
+
+/** A pinned entry that is a link to a video, not a post's id. */
+export function isFormatLink(entry: string | null | undefined): entry is string {
+  return !!entry && /^https:\/\//i.test(entry);
+}
 
 /**
  * What Home offers to copy, best first: the campaign's most viewed posts, then
@@ -142,13 +155,31 @@ export function briefHow(b: Pick<Brief, 'type' | 'kind'>): string {
 }
 
 /**
- * Home's Winning formats: the campaign's top performing videos (each once, where it did best; see winningPosts), the
- * ones the manager picked first. Only videos with a link of their own: a brief nobody has a live post for is not here.
+ * Home's Winning formats: what the manager pinned first, in their order (a post of the campaign's, or a reference
+ * video by its link), then the campaign's top performing videos (each once, where it did best; see winningPosts).
+ * Only videos with a link of their own: a brief nobody has a live post for is not here. Empty when nothing is pinned
+ * and nothing is live yet, and Home then leaves the section out.
  */
 export function winningFormats(winners: Winner[], briefs: Brief[], picked: readonly string[] | null = null, count = 6): TrendItem[] {
   const byId = new Map(briefs.map((b) => [b.id, b]));
-  const first = (picked ?? []).map((id) => winners.find((w) => !!id && w.post.assignmentId === id)).filter((w): w is Winner => !!w);
-  const order = [...new Set([...first, ...winners])].slice(0, count);
-  const out: TrendItem[] = order.map((w) => ({ kind: 'post', key: `p:${w.post.id}`, post: w.post, views: w.views, brief: (w.post.libraryBriefId && byId.get(w.post.libraryBriefId)) || null, platform: w.platform, url: w.url }));
+  const ofPost = (w: Winner): TrendItem => ({ kind: 'post', key: `p:${w.post.id}`, post: w.post, views: w.views, brief: (w.post.libraryBriefId && byId.get(w.post.libraryBriefId)) || null, platform: w.platform, url: w.url });
+  const out: TrendItem[] = [];
+  const seen = new Set<string>();
+  const add = (t: TrendItem) => {
+    if (seen.has(t.key)) return;
+    seen.add(t.key);
+    out.push(t);
+  };
+  for (const entry of picked ?? []) {
+    if (isFormatLink(entry)) {
+      add({ kind: 'link', key: `l:${entry}`, url: entry, platform: /instagram\.com/i.test(entry) ? 'instagram' : 'tiktok', brief: null, views: 0 });
+      continue;
+    }
+    const w = entry ? winners.find((x) => x.post.assignmentId === entry) : undefined;
+    if (w) add(ofPost(w));
+  }
+  // A pinned link to one of the campaign's own posts is that post once, not twice.
+  const linked = new Set(out.filter((t) => t.kind === 'link').map((t) => (t.kind === 'link' ? t.url : '')));
+  for (const w of winners) if (!linked.has(w.url)) add(ofPost(w));
   return out.slice(0, count);
 }
