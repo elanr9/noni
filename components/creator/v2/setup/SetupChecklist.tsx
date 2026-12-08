@@ -56,9 +56,9 @@ export function personSteps(state: SetupState): SetupStep[] {
 /** What a campaign asks for before the first post in it, in the order it is done. */
 export function campaignSteps(state: SetupState, submitting = false): SetupStep[] {
   const steps: SetupStep[] = [];
-  // Invited or applied, the path is the same (owner, 2026-12-08).
-  // Signed stays on the path, ticked, with the call beside it.
-  if (state.agreement !== null) steps.push({ ...STEP.agreement, done: state.agreement === 'done' });
+  // Signing is a step only for someone the company brought in; it stays on their path, ticked. A creator who
+  // applied signed with the application (migration 242), so it is not on theirs (owner, 2026-12-08).
+  if (state.agreement !== null && (state.invited || state.agreement !== 'done')) steps.push({ ...STEP.agreement, done: state.agreement === 'done' });
   if (state.full || state.agreement !== null) steps.push({ ...STEP.call, done: state.call === 'done' });
   // Ticked once both are linked, not when the guide is closed.
   steps.push({ ...STEP.made, done: state.made === 'done' && state.connect === 'done' });
@@ -73,6 +73,11 @@ export function campaignSteps(state: SetupState, submitting = false): SetupStep[
 /** The same path before the agreement is signed: only signing is open. */
 export function offeredSteps(feeds = 2): SetupStep[] {
   return [STEP.agreement, STEP.call, STEP.made, STEP.warmed, submitStep(feeds)].map((s) => ({ ...s, done: false }));
+}
+
+/** Brought in by a company with the profile still to do: the company's own steps wait behind it, as one row. */
+export function companyStep(company: string): SetupStep {
+  return { ...STEP.campaign, icon: 'rocket_launch', title: `Get started with ${company}`, body: 'Set up to start posting', done: false };
 }
 
 /** Everything between the creator and a post in this campaign. */

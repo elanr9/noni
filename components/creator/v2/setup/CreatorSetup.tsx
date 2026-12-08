@@ -16,7 +16,7 @@ import { starterReady, useStarter } from '../../../../lib/starter';
 import { Celebration } from '../../../admin/v2/newbrief/Celebration';
 import { Screen } from '../../../v2';
 import { HomeHeader } from '../HomeHeader';
-import { SetupChecklist, personSteps, starterSteps, type SetupStep, type SetupStepKey } from './SetupChecklist';
+import { SetupChecklist, companyStep, personSteps, starterSteps, type SetupStep, type SetupStepKey } from './SetupChecklist';
 
 function useHeader(chips: boolean, profileButton?: boolean) {
   const router = useRouter();
@@ -39,7 +39,7 @@ function useHeader(chips: boolean, profileButton?: boolean) {
 /** Home until the profile and legal details are in. */
 export function CreatorSetupChecklist() {
   const router = useRouter();
-  const { profile } = useAuth();
+  const { profile, activeCompany } = useAuth();
   const { state, refresh } = useSetupState(profile);
   // No profile button while the profile and legal details are still owed.
   const header = useHeader(false, false);
@@ -66,7 +66,8 @@ export function CreatorSetupChecklist() {
     else if (key === 'bank') router.push('/(creator)/bank' as Href);
   };
 
-  const steps = state !== null ? personSteps(state) : null;
+  // The company that brought them in is what comes next: once the profile is done, Home becomes its steps.
+  const steps = state !== null ? [...personSteps(state), ...(activeCompany?.name ? [companyStep(activeCompany.name)] : [])] : null;
   return (
     <>
       <Screen>
