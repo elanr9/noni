@@ -1,7 +1,6 @@
 import { Text, View } from 'react-native';
 
 import { color, radius, text, type Tone } from '../../../../theme/v2';
-import { HashDisc } from '../../../shared/messages';
 import { Avatar, Icon, Label, Press, Sheet } from '../../../v2';
 
 export type NewMessagePerson = { id: string; name: string; meta: string | null; kind: 'creator' | 'team'; photo: string | null; tone: Tone };
@@ -41,7 +40,9 @@ export function NewMessageSheet({ open, onClose, people, onPick, onInvite, onNew
     <Sheet open={open} onClose={onClose} title="New message">
       {onNewChannel ? (
         <Press onPress={onNewChannel} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, marginBottom: 12 }}>
-          <HashDisc size={40} />
+          <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="add" size={22} color={color.blueDeep} />
+          </View>
           <Text style={[text.row, { flex: 1 }]}>New channel</Text>
           <Icon name="chevron_right" size={22} color={color.grey3} />
         </Press>

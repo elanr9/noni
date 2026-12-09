@@ -35,8 +35,10 @@ export default function CreatorManagerChat() {
         setReadOnly(!!h.announcements);
         // The main campaign chat wears the campaign's name and logo.
         if (h.main) setHeader({ name: campaign ?? h.name, meta: h.meta, photo: logo, tone: 'blue' });
-        else if (h.announcements) setHeader({ name: h.name, meta: campaign ?? h.meta, icon: 'campaign', tone: 'amber' });
-        else setHeader({ name: h.name, meta: h.meta, tone: h.kind === 'dm' ? 'pink' : 'purple', channel: h.kind !== 'dm' });
+        else if (h.announcements) setHeader({ name: h.name, meta: campaign ?? h.meta, photo: logo, tone: 'blue' });
+        else if (h.kind === 'dm') setHeader({ name: h.name, meta: h.meta, tone: 'pink' });
+        // Every channel wears the campaign's logo.
+        else setHeader({ name: h.name, meta: h.meta, photo: logo, tone: 'blue' });
       })
       .catch(() => undefined);
     return () => {

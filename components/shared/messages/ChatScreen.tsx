@@ -10,8 +10,8 @@ import { chatMediaUrl, type ChatMedia, type ChatMessage, type ChatPost } from '.
 import { useKeyboardHeight } from '../../../lib/keyboard';
 import { usePostFrame } from '../../../lib/v2-media';
 import { color, motion, radius, shadow, text, type Tone } from '../../../theme/v2';
-import { Avatar, Button, Chip, Icon, Press, Skeleton, Thumb, type IconName } from '../../v2';
-import { HashDisc, IconDisc } from './InboxScreen';
+import { Avatar, Button, Chip, Icon, Press, Skeleton, Thumb } from '../../v2';
+import { HashDisc } from './InboxScreen';
 import { MediaViewer } from './MediaViewer';
 import { bubbleAt, needsStamp, stampAt } from './model';
 
@@ -24,8 +24,6 @@ export type ChatHeader = {
   online?: boolean;
   /** Channel: a "#" disc instead of an avatar. */
   channel?: boolean;
-  /** A disc with this icon instead of an avatar (Announcements). */
-  icon?: IconName;
 };
 
 /**
@@ -129,7 +127,7 @@ export function ChatScreen({ header, messages, error, onReload, onBack, onHeader
           <Icon name="chevron_left" size={32} color={color.ink} />
         </Press>
         <Press accessibilityRole="button" accessibilityLabel={header.name} onPress={onHeaderPress} disabled={!onHeaderPress} haptic={!!onHeaderPress} scaleTo={onHeaderPress ? undefined : 1} style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          {header.icon ? <IconDisc name={header.icon} size={36} /> : header.channel ? <HashDisc size={36} /> : <Avatar name={header.name} photo={header.photo} tone={header.tone ?? 'blue'} size={36} ring={false} online={header.online} />}
+          {header.channel ? <HashDisc size={36} /> : <Avatar name={header.name} photo={header.photo} tone={header.tone ?? 'blue'} size={36} ring={false} online={header.online} />}
           <View style={{ minWidth: 0, flex: 1 }}>
             <Text numberOfLines={1} style={text.row}>{header.name}</Text>
             {header.meta ? <Text numberOfLines={1} style={text.meta}>{header.meta}</Text> : null}
@@ -162,7 +160,7 @@ export function ChatScreen({ header, messages, error, onReload, onBack, onHeader
           )
         ) : messages.length === 0 ? (
           <Animated.View entering={FadeIn.duration(motion.tabIn)} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-            {header.icon ? <IconDisc name={header.icon} size={72} /> : header.channel ? <HashDisc size={72} /> : <Avatar name={header.name} photo={header.photo} tone={header.tone ?? 'blue'} size={72} ring={false} />}
+            {header.channel ? <HashDisc size={72} /> : <Avatar name={header.name} photo={header.photo} tone={header.tone ?? 'blue'} size={72} ring={false} />}
             <Text style={[text.row, { color: color.grey4, textAlign: 'center' }]}>{emptyText}</Text>
           </Animated.View>
         ) : (

@@ -128,8 +128,8 @@ export default function AdminManagerChat() {
         ? // The main campaign chat wears the campaign's name and logo.
           { name: activeCompany?.name ?? 'Campaign', meta: `${chat.memberCount} ${chat.memberCount === 1 ? 'member' : 'members'}`, photo: companyLogoUrl(activeCompany?.logoPath), tone: 'blue' }
         : chat.isAnnouncements
-          ? { name: 'Announcements', meta: `${chat.memberCount} ${chat.memberCount === 1 ? 'member' : 'members'}`, icon: 'campaign', tone: 'amber' }
-        : { name: `#${chat.name ?? 'channel'}`, meta: `${chat.memberCount} ${chat.memberCount === 1 ? 'member' : 'members'}`, channel: true, tone: 'purple' }
+          ? { name: 'Announcements', meta: `${chat.memberCount} ${chat.memberCount === 1 ? 'member' : 'members'}`, photo: companyLogoUrl(activeCompany?.logoPath), tone: 'blue' }
+        : { name: chat.title, meta: `${chat.memberCount} ${chat.memberCount === 1 ? 'member' : 'members'}`, photo: companyLogoUrl(activeCompany?.logoPath), tone: 'blue' }
     : { name: 'Chat', meta: '' };
 
   const run = async (what: string, fn: () => Promise<void>) => {

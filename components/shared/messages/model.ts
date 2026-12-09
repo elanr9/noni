@@ -25,11 +25,11 @@ export const TAG_NONI = { label: 'Noni CEO', tone: 'green' } as const;
 
 export type InboxChannel = {
   id: string;
-  /** "#everyone"; the main campaign chat carries the company's name. */
+  /** The main campaign chat carries the company's name; the rest their own, with no "#". */
   name: string;
   /** The main campaign chat: everyone on the campaign is in it. First in the list, drawn with the company's logo. */
   main?: boolean;
-  /** The Announcements chat: second in the list, drawn with a megaphone. */
+  /** The Announcements chat: second in the list. */
   announcements?: boolean;
   photo?: string | null;
   last: string;

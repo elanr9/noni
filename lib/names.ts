@@ -8,3 +8,9 @@ export function tidyName(name: string): string {
   if (n !== n.toUpperCase() && n !== n.toLowerCase()) return n;
   return n.toLowerCase().replace(/(^|[\s\-'’.])(\p{L})/gu, (_, before: string, letter: string) => before + letter.toUpperCase());
 }
+
+/** A channel's name as it is shown: no "#", spaces for dashes, a capital first. "ugc-tips" is "Ugc tips". */
+export function channelTitle(slug: string | null | undefined): string {
+  const n = (slug ?? '').replace(/^#/, '').replace(/[-_]+/g, ' ').trim() || 'channel';
+  return n.charAt(0).toUpperCase() + n.slice(1);
+}

@@ -19,7 +19,7 @@ import { Screen } from '../../v2';
 import { toast } from '../../v2/Toast';
 import { LoadError } from './LoadError';
 
-import { tidyName } from '../../../lib/names';
+import { channelTitle, tidyName } from '../../../lib/names';
 import { TAG_CREATOR, TAG_MANAGER, TAG_NONI } from '../../shared/messages/model';
 
 const POLL_MS = 20_000;
@@ -100,7 +100,7 @@ export function CreatorInbox() {
       dms: dms.sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? '')),
       // A campaign's main chat is the campaign itself: its name and its logo.
       channels: shown.flatMap(({ companyId, name, logo, inbox: box }) =>
-        box.channels.map((c) => ({ id: `${companyId}:${c.chatId}`, name: c.isGeneral ? name : c.isAnnouncements ? 'Announcements' : `#${c.name}`, main: c.isGeneral, announcements: c.isAnnouncements, photo: c.isGeneral ? logo : null, last: c.preview, lastAt: c.lastMessageAt, unread: c.unread })),
+        box.channels.map((c) => ({ id: `${companyId}:${c.chatId}`, name: c.isGeneral ? name : c.isAnnouncements ? 'Announcements' : channelTitle(c.name), main: c.isGeneral, announcements: c.isAnnouncements, photo: logo, last: c.preview, lastAt: c.lastMessageAt, unread: c.unread })),
       ),
     };
   }, [inbox, creatorFilter, noni]);

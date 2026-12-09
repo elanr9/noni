@@ -177,7 +177,7 @@ function ThreadRow({ thread, last, onPress }: { thread: Thread; last: boolean; o
   const unread = thread.unread > 0;
   return (
     <Press accessibilityRole="button" accessibilityLabel={unread ? `${row.name}, ${thread.unread} unread` : row.name} onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 14 }}>
-      {dm ? <Avatar name={dm.name} photo={dm.photo} tone={dm.tone} size={AVATAR} ring={false} online={dm.online} /> : channel.main ? <Avatar name={channel.name} photo={channel.photo ?? null} tone="blue" size={AVATAR} ring={false} /> : channel.announcements ? <IconDisc name="campaign" size={AVATAR} /> : <HashDisc size={AVATAR} />}
+      {dm ? <Avatar name={dm.name} photo={dm.photo} tone={dm.tone} size={AVATAR} ring={false} online={dm.online} /> : <Avatar name={channel.name} photo={channel.photo ?? null} tone="blue" size={AVATAR} ring={false} />}
       <View style={{ flex: 1, minWidth: 0, minHeight: 76, marginLeft: 12, paddingRight: 14, flexDirection: 'row', alignItems: 'center', gap: 10, borderBottomWidth: last ? 0 : 1, borderBottomColor: color.grey1 }}>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -203,16 +203,7 @@ function ThreadRow({ thread, last, onPress }: { thread: Thread; last: boolean; o
   );
 }
 
-/** A tinted disc with one icon: the Announcements chat's avatar. */
-export function IconDisc({ name, size }: { name: IconName; size: number }) {
-  return (
-    <View style={{ width: size, height: size, borderRadius: radius.pill, backgroundColor: color.amberTint, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-      <Icon name={name} size={Math.round(size * 0.5)} color={color.amber} />
-    </View>
-  );
-}
-
-/** Grey disc with a bold "#": a channel's avatar. */
+/** Grey disc with a bold "#". Channels wear the company's logo now; kept for the dev previews. */
 export function HashDisc({ size }: { size: number }) {
   return (
     <View style={{ width: size, height: size, borderRadius: radius.pill, backgroundColor: color.grey1, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>

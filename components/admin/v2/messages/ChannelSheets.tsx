@@ -4,6 +4,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
 
 import type { TeamMember } from '../../../../lib/inbox-api';
 import { createChannel, roleLabel, slugifyChannelName, type ChannelMember, type ManagerChatInfo } from '../../../../lib/manager-messages-api';
+import { channelTitle } from '../../../../lib/names';
 import { color, motion, radius, text } from '../../../../theme/v2';
 import { Avatar, Button, Icon, Label, Press, Sheet, Toggle } from '../../../v2';
 import { toast } from '../../../v2/Toast';
@@ -75,7 +76,7 @@ export function NewChannelSheet({ open, onClose, companyId, meId, team, approved
       onCreated(chatId, slug);
     } catch (e) {
       const msg = e instanceof Error ? e.message : '';
-      toast.error(/duplicate|unique/i.test(msg) ? `#${slug} already exists. Pick another name.` : 'Could not create the channel. Try again.');
+      toast.error(/duplicate|unique/i.test(msg) ? `${channelTitle(slug)} already exists. Pick another name.` : 'Could not create the channel. Try again.');
       setBusy(false);
     }
   };
@@ -85,11 +86,10 @@ export function NewChannelSheet({ open, onClose, companyId, meId, team, approved
       open={open}
       onClose={onClose}
       title="New channel"
-      footer={<Button label={busy ? 'Creating...' : `Create #${slug || 'channel'}`} disabled={!canCreate} onPress={() => void create()} />}
+      footer={<Button label={busy ? 'Creating...' : 'Create channel'} disabled={!canCreate} onPress={() => void create()} />}
     >
       <Text style={[text.meta, { marginTop: -8, marginBottom: 14 }]}>Pick who is in it. You can let creators in too.</Text>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 52, paddingHorizontal: 14, borderRadius: radius.option, borderWidth: 1.5, borderColor: name ? color.blue : color.grey2, marginBottom: 16 }}>
-        <Text style={{ fontSize: 17, fontWeight: '700', color: color.grey3 }}>#</Text>
         <TextInput
           autoFocus
           value={name}

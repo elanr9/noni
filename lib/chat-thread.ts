@@ -14,6 +14,7 @@ import {
   uploadManagerChatMedia,
   formatVoiceDuration,
 } from './manager-messages-api';
+import { channelTitle } from './names';
 import {
   listThread,
   markCreatorThreadRead,
@@ -265,7 +266,7 @@ export async function loadManagerChatHeader(companyId: string, meId: string, cha
   if (chat.kind === 'dm') {
     return { kind: 'dm', name: chat.otherName ?? 'Chat', meta: chat.otherRole === 'creator' ? 'Creator' : roleWord(chat.otherRole), otherId: chat.otherId, otherRole: chat.otherRole };
   }
-  const name = chat.isGeneral ? 'Campaign' : chat.isAnnouncements ? 'Announcements' : `#${chat.name ?? 'channel'}`;
+  const name = chat.isGeneral ? 'Campaign' : chat.isAnnouncements ? 'Announcements' : channelTitle(chat.name);
   return { kind: chat.kind, name, meta: `${chat.memberCount} people`, otherId: null, otherRole: null, main: !!chat.isGeneral, announcements: chat.isAnnouncements };
 }
 

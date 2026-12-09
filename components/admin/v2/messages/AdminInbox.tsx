@@ -8,7 +8,7 @@ import { useAuth } from '../../../../lib/auth';
 import { companyLogoUrl } from '../../../../lib/companies-api';
 import { loadInbox, type Inbox } from '../../../../lib/inbox-api';
 import { getOrCreateDm } from '../../../../lib/manager-messages-api';
-import { tidyName } from '../../../../lib/names';
+import { channelTitle, tidyName } from '../../../../lib/names';
 import { ensureNoniWelcome, loadNoniInbox, NONI_CHAT, noniChatPhoto, type NoniInboxRow } from '../../../../lib/noni-chat-api';
 import { subscribePresence } from '../../../../lib/presence';
 import { creatorById, useV2Data } from '../../../../lib/v2-posts';
@@ -139,8 +139,8 @@ export function AdminInbox() {
         // Jake's chat is always there, whether or not anything has been said in it.
         ...(showNoni ? [{ id: NONI_ROW, name: NONI_CHAT.name, photo: NONI_PHOTO, tone: 'blue' as const, online: false, last: noni?.preview ?? '', lastAt: noni?.lastMessageAt ?? null, unread: noni?.unread ?? 0, kind: 'team' as const, tag: TAG_NONI, pinned: true }] : []),
       ],
-      // The main campaign chat is the campaign itself: its name and its logo.
-      channels: inbox.channels.map((c) => ({ id: c.chatId, name: c.isGeneral ? campaign : c.isAnnouncements ? 'Announcements' : `#${c.name ?? 'channel'}`, main: !!c.isGeneral, announcements: !!c.isAnnouncements, photo: c.isGeneral ? logo : null, last: c.preview, lastAt: c.lastMessageAt, unread: c.unread })),
+      // Every channel wears the campaign's logo, no "#": the main chat under the campaign's name, then Announcements, then any the team added.
+      channels: inbox.channels.map((c) => ({ id: c.chatId, name: c.isGeneral ? campaign : c.isAnnouncements ? 'Announcements' : channelTitle(c.name), main: !!c.isGeneral, announcements: !!c.isAnnouncements, photo: logo, last: c.preview, lastAt: c.lastMessageAt, unread: c.unread })),
     };
   }, [inbox, rows, creators, online, campaign, logo, noni, showNoni]);
 
@@ -237,7 +237,7 @@ export function AdminInbox() {
           approvedCreatorCount={inbox?.approvedCreatorCount ?? 0}
           onCreated={(chatId, slug) => {
             setChannelOpen(false);
-            toast.success(`#${slug} is ready`);
+            toast.success(`${channelTitle(slug)} is ready`);
             void load();
             router.push({ pathname: '/(admin)/messages/[chatId]', params: { chatId } });
           }}

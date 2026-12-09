@@ -1,4 +1,5 @@
 import { listCampaignManagers, listCampaigns } from './briefs-api';
+import { channelTitle } from './names';
 import { supabase } from './supabase';
 import type { Database } from './types';
 
@@ -473,7 +474,7 @@ export async function getManagerChat(
     return {
       id: data.id,
       kind,
-      title: data.is_general ? 'Campaign chat' : data.is_announcements ? 'Announcements' : `#${data.name ?? 'channel'}`,
+      title: data.is_general ? 'Campaign chat' : data.is_announcements ? 'Announcements' : channelTitle(data.name),
       campaignId: null,
       otherId: null,
       otherName: null,
@@ -647,7 +648,7 @@ export async function listManagerInbox(
   const channels = channelList
     .map((c) => {
       const members = c.members == null ? [] : Array.isArray(c.members) ? c.members : [c.members];
-      return toRow(c.id, c.is_general ? 'Campaign chat' : c.is_announcements ? 'Announcements' : `#${c.name ?? 'channel'}`, 'channel', {
+      return toRow(c.id, c.is_general ? 'Campaign chat' : c.is_announcements ? 'Announcements' : channelTitle(c.name), 'channel', {
         name: c.name ?? 'channel',
         memberCount: c.is_general || c.is_announcements ? companyMembers.length : members.length,
         allCreators: c.all_creators,
@@ -695,7 +696,7 @@ export async function createChannel(params: {
     .select('id')
     .single();
   if (error) {
-    if (error.code === '23505') throw new Error(`#${name} already exists`);
+    if (error.code === '23505') throw new Error(`${channelTitle(name)} already exists`);
     throw error;
   }
   const ids = [...new Set([params.myId, ...params.memberIds])];

@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Linking, Platform, RefreshControl, ScrollView, Text, View, type ScrollViewInstance } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter, useScrollToTop } from 'expo-router';
-import Animated, { FadeIn, FadeInDown, FadeOut, LinearTransition } from 'react-native-reanimated';
+import Animated, { FadeInDown, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AccountCard, ApplicantCard, CreatorQueueCard, MusicCard } from '../../../components/admin/v2/review/ReviewCards';
@@ -144,8 +144,6 @@ function ReviewScreen() {
   const total = reviewTotal({ posts, music, accounts, applicants });
   const loading = queueCompany !== companyId || status === 'idle' || (status === 'loading' && !refreshing) || held;
   const failed = status === 'error';
-  // Nothing in any lane: the page says so in the middle, under the four tabs.
-  const caughtUp = !loading && !failed && posts.length === 0 && music.length === 0 && accounts.length === 0 && applicants.length === 0;
 
   const openPost = (id: string, creatorId?: string) =>
     router.push({ pathname: '/(admin)/review/[id]', params: creatorId ? { id, creator: creatorId } : { id } });
@@ -237,27 +235,7 @@ function ReviewScreen() {
             <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.blueDeep }}>Invite creators</Text>
           </Press>
         ) : null}
-        {caughtUp ? (
-          <Animated.View entering={FadeIn.duration(220)} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingBottom: 40 }}>
-            <View style={{ width: 96, height: 96, borderRadius: radius.pill, backgroundColor: color.greenTint, alignItems: 'center', justifyContent: 'center' }}>
-              <View style={{ width: 64, height: 64, borderRadius: radius.pill, backgroundColor: color.green, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="check" size={38} weight={700} color={color.white} style={{ width: 42, height: 42, lineHeight: 42 }} />
-              </View>
-            </View>
-            <Text style={{ marginTop: 20, textAlign: 'center', fontSize: 28, lineHeight: 33, fontWeight: '800', letterSpacing: -0.7, color: color.ink }}>{"You're all caught up!"}</Text>
-            {/* Inviting belongs to Applicants: the button shows on that tab only, and its room is kept on the others so nothing shifts. */}
-            <View style={{ height: 48, marginTop: 24 }}>
-              {lane === 'creators' ? (
-                <Press accessibilityRole="button" accessibilityLabel="Invite creators" onPress={() => setInvite('pick')} style={{ height: 48, paddingLeft: 16, paddingRight: 22, borderRadius: radius.pill, backgroundColor: color.blue, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Icon name="add" size={22} weight={700} color={color.white} />
-                  <Text style={{ fontSize: 16, lineHeight: 21, fontWeight: '800', color: color.white }}>Invite creators</Text>
-                </Press>
-              ) : null}
-            </View>
-          </Animated.View>
-        ) : (
-          <TabPane k={loading ? 'loading' : lane}>{body()}</TabPane>
-        )}
+        <TabPane k={loading ? 'loading' : lane}>{body()}</TabPane>
       </ScrollView>
       <Sheet open={invite === 'pick'} onClose={() => setInvite(null)} title="Invite creators">
         <View style={{ flexDirection: 'row', gap: 12, paddingBottom: 6 }}>
