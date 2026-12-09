@@ -17,8 +17,7 @@
  * clip-variants function (supabase/functions), which shares the fingerprint
  * and the number marker below byte for byte.
  */
-import type { Brief, BriefClip, ClipPool, StText } from './brief-library';
-import { slideOnScreen } from './brief-template-slides';
+import type { Brief, BriefClip, ClipPool } from './brief-library';
 import { hash, liveVariants, longTextMaster, typedVersions } from './long-text';
 
 /**
@@ -27,9 +26,6 @@ import { hash, liveVariants, longTextMaster, typedVersions } from './long-text';
  * punctuation (group 3): "10 minutes a day" is plain text. Use markerNumber.
  */
 export const NUMBER_MARKER = /^\s*((?:#|no\.?\s*|tip\s*|number\s*)?)(\d{1,2})([.):]?)(\s+)/i;
-
-/** More clips than this would give more orders than there will ever be creators; the rest stay put. */
-const MAX_MOVABLE = 7;
 
 /** The number in front of a text when it is a list marker, else null. */
 export function markerNumber(text: string | null | undefined): number | null {
@@ -62,7 +58,7 @@ export function sayFingerprint(clips: BriefClip[]): string {
 /** The pool as the row carries it; null for anything that is not one. */
 export function parseClipPool(v: unknown): ClipPool | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
-  const p = v as { for?: unknown; at?: unknown; pending?: unknown; movable?: unknown; texts?: unknown; sayFor?: unknown };
+  const p = v as { for?: unknown; at?: unknown; pending?: unknown; movable?: unknown; texts?: unknown; sayFor?: unknown; sayFrom?: unknown };
   if (typeof p.for !== 'string') return null;
   const texts: Record<string, string[]> = {};
   if (p.texts && typeof p.texts === 'object' && !Array.isArray(p.texts)) {
@@ -77,6 +73,9 @@ export function parseClipPool(v: unknown): ClipPool | null {
     movable: Array.isArray(p.movable) ? p.movable.filter((id): id is string => typeof id === 'string') : [],
     texts,
     ...(typeof p.sayFor === 'string' ? { sayFor: p.sayFor } : {}),
+    ...(p.sayFrom && typeof p.sayFrom === 'object' && !Array.isArray(p.sayFrom)
+      ? { sayFrom: Object.fromEntries(Object.entries(p.sayFrom as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string')) }
+      : {}),
   };
 }
 
@@ -90,9 +89,14 @@ export function livePool(b: Pick<Brief, 'clips' | 'clipVariants'>): ClipPool | n
 /** The key a clip's script rewordings sit under in the pool. */
 const sayKey = (c: BriefClip): string => `${c.id}/say`;
 
-/** True when a Talking Head's pool holds rewordings of the scripts as they stand now. */
-function sayLive(b: Pick<Brief, 'type' | 'clips'>, pool: ClipPool | null): pool is ClipPool {
-  return b.type === 'Talking Head' && !!pool && !!b.clips?.length && pool.sayFor === sayFingerprint(b.clips);
+/** True when the pool holds rewordings of the scripts as they stand now. */
+function sayLive(b: Pick<Brief, 'clips'>, pool: ClipPool | null): pool is ClipPool {
+  return !!pool && !!b.clips?.length && pool.sayFor === sayFingerprint(b.clips);
+}
+
+/** True when a brief has teleprompter lines after the hook to reword. */
+export function hasScripts(b: Pick<Brief, 'clips'>): boolean {
+  return (b.clips ?? []).slice(1).some((c) => /\S/.test(c.text ?? ''));
 }
 
 /**
@@ -104,42 +108,7 @@ function sayLive(b: Pick<Brief, 'type' | 'clips'>, pool: ClipPool | null): pool 
 export function currentPool(b: Pick<Brief, 'type' | 'clips' | 'clipVariants'>): ClipPool | null {
   const pool = livePool(b);
   if (!pool) return null;
-  return b.type !== 'Talking Head' || sayLive(b, pool) ? pool : null;
-}
-
-/** One on-screen text of a clip: an entry of its text document, or its single line. */
-type Entry = { key: string; text: string; /** Index in doc.texts; -1 for onScreen. */ ti: number };
-
-function entriesOf(c: BriefClip): Entry[] {
-  if (c.doc?.texts?.length) return c.doc.texts.map((t, ti) => ({ key: `${c.id}/${t.id}`, text: t.text ?? '', ti }));
-  return c.onScreen ? [{ key: `${c.id}/_`, text: c.onScreen, ti: -1 }] : [];
-}
-
-/** The text that carries the clip's number: the first one with a marker. */
-function numberedEntry(c: BriefClip): { ti: number; marker: Marker } | null {
-  for (const e of entriesOf(c)) {
-    const marker = markerOf(e.text);
-    if (marker) return { ti: e.ti, marker };
-  }
-  return null;
-}
-
-/**
- * With no pool yet, a plain numbered list can still trade places: the clips
- * after the hook that are numbered, when there are at least three and they
- * count 1, 2, 3 upward. Anything else keeps its order.
- */
-function listPositions(clips: BriefClip[]): number[] {
-  const pos: number[] = [];
-  const nums: number[] = [];
-  clips.forEach((c, i) => {
-    const n = i > 0 ? numberedEntry(c) : null;
-    if (n) {
-      pos.push(i);
-      nums.push(Number(n.marker.num));
-    }
-  });
-  return pos.length >= 3 && nums.every((n, j) => n === j + 1) ? pos : [];
+  return sayLive(b, pool) ? pool : null;
 }
 
 function factorial(n: number): number {
@@ -205,130 +174,51 @@ function rewordings(list: string[] | undefined, original: string): string[] {
 type VariantBrief = Pick<Brief, 'id' | 'type' | 'clips' | 'clipVariants'>;
 
 /**
- * The clips this creator records from. The hook is clip 0 and comes back
- * untouched; movable clips trade places among their own positions; texts with
- * rewordings take one of them; numbers follow position. A Talking Head keeps
- * every clip in its place and takes a rewording of each script line instead.
- * The input is never changed and every clip keeps its id.
+ * The clips this creator records from: the manager's clips exactly, in the
+ * manager's order, with what is said on the teleprompter reworded (owner
+ * 2026-12-08: never change the order of a brief's clips, only randomize the
+ * teleprompter words). The hook's script is never reworded. On-screen text,
+ * pictures and order stay as the manager made them. The input is never
+ * changed and every clip keeps its id.
  */
 export function variantClips(brief: VariantBrief, slot: number): BriefClip[] {
   const clips = brief.clips ?? [];
   if (clips.length < 2 || brief.type === 'Long Text') return clips.slice();
-  const pool = livePool(brief);
-  const talking = brief.type === 'Talking Head';
+  // A pool that says which words each line's rewordings came from is good line by line, even while the server
+  // rewrites the lines an edit changed: lines left alone keep their rewording at once. An older pool is all or nothing.
+  const raw = brief.clipVariants;
+  const byLine = !!raw?.sayFrom;
+  const pool = byLine ? raw : livePool(brief);
+  if (!pool || (!byLine && !sayLive(brief, pool))) return clips.slice();
 
-  let pos: number[];
-  if (talking) {
-    // Someone talking to the camera says it in the manager's order.
-    pos = [];
-  } else if (pool) {
-    const ids = new Set(pool.movable);
-    pos = clips.map((c, i) => (i > 0 && ids.has(c.id) ? i : -1)).filter((i) => i > 0);
-  } else {
-    pos = listPositions(clips);
-  }
-  pos = pos.length >= 2 ? pos.slice(0, MAX_MOVABLE) : [];
-
-  // The wordings on offer per text: none for the hook, which is never reworded.
+  // The wordings on offer per script line after the hook, the number it opens on left as it is.
   const options = new Map<string, string[]>();
-  if (pool) {
-    clips.forEach((c, i) => {
-      if (i === 0) return;
-      for (const e of entriesOf(c)) {
-        const m = markerOf(e.text);
-        const alts = rewordings(pool.texts[e.key], m ? e.text.slice(m.raw.length) : e.text);
-        if (alts.length) options.set(e.key, alts);
-      }
-    });
-  }
-  // What the creator says, on every clip after the hook, with the number it opens on left as it is.
-  if (sayLive(brief, pool)) {
-    clips.forEach((c, i) => {
-      if (i === 0 || !/\S/.test(c.text ?? '')) return;
-      const m = markerOf(c.text);
-      const alts = rewordings(pool.texts[sayKey(c)], (m ? c.text.slice(m.raw.length) : c.text).trim());
-      if (alts.length) options.set(sayKey(c), alts);
-    });
-  }
+  clips.forEach((c, i) => {
+    if (i === 0 || !/\S/.test(c.text ?? '')) return;
+    const m = markerOf(c.text);
+    const body = (m ? c.text.slice(m.raw.length) : c.text).trim();
+    if (byLine && pool.sayFrom?.[sayKey(c)] !== body) return;
+    const alts = rewordings(pool.texts[sayKey(c)], body);
+    if (alts.length) options.set(sayKey(c), alts);
+  });
   const keys = [...options.keys()].sort();
+  if (!keys.length) return clips.slice();
 
-  // The choices as one mixed radix number: the order first, then one digit per text.
-  const radices = [factorial(pos.length), ...keys.map((k) => (options.get(k)?.length ?? 0) + 1)];
+  // The choices as one mixed radix number, one digit per line: two slots never pick the same set until all are used.
+  const radices = keys.map((k) => (options.get(k)?.length ?? 0) + 1);
   const total = radices.reduce((t, r) => t * BigInt(r), BigInt(1));
   let n = scrambleSlot(slot, total, brief.id);
-  const digits = radices.map((r) => {
-    const d = Number(n % BigInt(r));
-    n /= BigInt(r);
-    return d;
-  });
-  const pick = new Map(keys.map((k, i) => [k, digits[i + 1]]));
-
-  const order = clips.slice();
-  unrankPermutation(digits[0], pos.length).forEach((src, i) => {
-    order[pos[i]] = clips[pos[src]];
+  const pick = new Map<string, number>();
+  keys.forEach((k, i) => {
+    pick.set(k, Number(n % BigInt(radices[i])));
+    n /= BigInt(radices[i]);
   });
 
-  // The markers as the master shows them top to bottom; the numbered clips take them back in their new order.
-  const markers: Marker[] = [];
-  clips.forEach((c, i) => {
-    const num = i > 0 ? numberedEntry(c) : null;
-    if (num) markers.push(num.marker);
-  });
-  let next = 0;
-
-  return order.map((c, i) => {
+  return clips.map((c, i) => {
     if (i === 0) return c;
-    const own = numberedEntry(c);
-    const placed = own ? (markers[next++] ?? own.marker) : null;
-    const hasDoc = !!c.doc?.texts?.length;
-    let changed = false;
-    let line = c.onScreen;
-    const texts: StText[] | null = hasDoc && c.doc ? c.doc.texts.slice() : null;
-
-    for (const e of entriesOf(c)) {
-      const m = markerOf(e.text);
-      const choice = pick.get(e.key) ?? 0;
-      // The clip's number follows its position; any other number typed in front of a text stays as it is.
-      const front = m ? (own && placed && e.ti === own.ti ? placed.raw : m.raw) : '';
-      const body = choice > 0 ? (options.get(e.key)?.[choice - 1] ?? '') : m ? e.text.slice(m.raw.length) : e.text;
-      const text = front + body;
-      if (text === e.text) continue;
-      changed = true;
-      if (texts && e.ti >= 0) {
-        const t = texts[e.ti];
-        // Coloured word ranges only still line up when the wording stayed and the number is as wide as before.
-        const keepSpans = choice === 0 && front.length === (m?.raw.length ?? 0);
-        texts[e.ti] = { ...t, text, spans: keepSpans ? t.spans : [] };
-      } else {
-        line = text;
-      }
-    }
-
-    let script = c.text;
-    const said = pick.get(sayKey(c)) ?? 0;
-    if (said > 0) {
-      const alt = options.get(sayKey(c))?.[said - 1];
-      if (alt) {
-        script = (markerOf(c.text)?.raw ?? '') + alt;
-        changed = true;
-      }
-    }
-    // A number said out loud follows the one on screen.
-    if (own && placed && placed.num !== own.marker.num) {
-      const sm = markerOf(c.text);
-      if (sm && Number(sm.num) === Number(own.marker.num)) {
-        script = c.text.slice(0, sm.at) + placed.num + c.text.slice(sm.at + sm.num.length);
-        changed = true;
-      }
-    }
-
-    if (!changed) return c;
-    if (texts && c.doc) {
-      const doc = { ...c.doc, texts };
-      // The same line both template editors write on save: the texts joined.
-      return { ...c, text: script, doc, onScreen: slideOnScreen(doc) };
-    }
-    return { ...c, text: script, onScreen: line };
+    const choice = pick.get(sayKey(c)) ?? 0;
+    const alt = choice > 0 ? options.get(sayKey(c))?.[choice - 1] : undefined;
+    return alt ? { ...c, text: (markerOf(c.text)?.raw ?? '') + alt } : c;
   });
 }
 

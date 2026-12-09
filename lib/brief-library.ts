@@ -120,7 +120,7 @@ export type LongTextState = { title: string; onScreen: string; notes: string; do
  * `<clip id>/<text id>` (`<clip id>/_` for a clip with no text document).
  * `for` is the fingerprint of the clips it was written from.
  */
-export type ClipPool = { for: string; at?: string; pending?: boolean; movable: string[]; texts: Record<string, string[]>; /** Talking Head: the fingerprint of the scripts its `/say` rewordings were written from. */ sayFor?: string };
+export type ClipPool = { for: string; at?: string; pending?: boolean; movable: string[]; texts: Record<string, string[]>; /** The fingerprint of the scripts its `/say` rewordings were written from. */ sayFor?: string; /** Each `/say` key's line as it read when its rewordings were written. */ sayFrom?: Record<string, string> };
 
 export type Brief = {
   id: string;

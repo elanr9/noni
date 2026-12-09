@@ -14,7 +14,7 @@ import { useAuth } from './auth';
 import type { Brief, BriefClip } from './brief-library';
 import { ensureClipVariants, libFind, refreshBrief, useLibStore } from './brief-library-api';
 import { liveVariants, longTextMaster } from './long-text';
-import { currentPool, livePool, nudgeClips, offlineSlot, variantClips, variantLongText } from './post-variant';
+import { currentPool, hasScripts, livePool, nudgeClips, offlineSlot, variantClips, variantLongText } from './post-variant';
 import { supabase } from './supabase';
 import type { Database, Json } from './types';
 
@@ -287,23 +287,68 @@ export function loadCreatorVersion(brief: Brief, creatorId: string): Promise<Cre
   return run;
 }
 
+/** Each creator's slot on a clip brief: from the server (no two creators share one), kept on this phone. */
+const slots = new Map<string, number>();
+const SLOT_KEY = (creatorId: string, briefId: string) => `noni.variant.slot.${creatorId}.${briefId}`;
+
+async function loadSlot(briefId: string, creatorId: string): Promise<number> {
+  const k = memKey(creatorId, briefId);
+  const hit = slots.get(k);
+  if (hit != null) return hit;
+  const kept = Number(await AsyncStorage.getItem(SLOT_KEY(creatorId, briefId)).catch(() => null));
+  const row = await claim(briefId);
+  const slot = row ? row.slot : Number.isInteger(kept) && kept > 0 ? kept : offlineSlot(creatorId, briefId);
+  slots.set(k, slot);
+  if (row) AsyncStorage.setItem(SLOT_KEY(creatorId, briefId), String(row.slot)).catch(() => undefined);
+  return slot;
+}
+
 /**
- * The brief as this creator records it: the store's brief with their clips in
- * place of the master's. `ready` is false while their version loads; do not
- * show the brief's clips or text until then. Only people who make posts get a
- * version: a manager looking at a brief sees the master, and so does anything
- * that is not a guided brief.
+ * The brief as this creator records it. A clip brief is the manager's brief exactly as it is saved right now, clips in
+ * the manager's order, with the teleprompter lines reworded for this creator (owner 2026-12-08: never change the order
+ * of clips, only randomize the teleprompter words; a manager's edit shows at once). Nothing is frozen: the version is
+ * worked out from the live brief and the creator's slot every time, so an edit is on screen as soon as it lands. A
+ * Long Text keeps its own copy of the text (loadCreatorVersion). `ready` is false while that loads, or while the
+ * creator's slot is first read; do not show the brief's clips or text until then. A manager sees the master.
  */
 export function useCreatorBrief(briefId: string | null | undefined): { brief: Brief | undefined; ready: boolean; /** Long Text: this creator's text. */ longText: string | null } {
   const { profile } = useAuth();
   const brief = useLibStore((s) => (briefId ? s.briefs.find((b) => b.id === briefId) : undefined));
   const creatorId = profile && profileCanCreate(profile) ? profile.id : null;
   const needs = !!brief && !!creatorId && brief.kind === 'Guided' && !!brief.clips?.length;
-  // The brief's saved time is in the key, so an edit that lands while it is open loads their version again.
-  const key = needs && creatorId && brief ? `${memKey(creatorId, brief.id)}@${brief.ts}` : null;
+  const longText = needs && !!brief && isLongText(brief);
+
+  // The brief as the server has it now, every time it is opened: an edit made a moment ago is what they record from.
+  useEffect(() => {
+    if (briefId && creatorId) void refreshBrief(briefId);
+  }, [briefId, creatorId]);
+
+  // Clip briefs: the creator's slot, then rewordings for the scripts as they stand (written in the background).
+  const sk = needs && !longText && creatorId && brief ? memKey(creatorId, brief.id) : null;
+  const [slot, setSlot] = useState<{ key: string; n: number } | null>(null);
+  const known = sk ? slots.get(sk) : undefined;
+  const mySlot = sk ? (slot?.key === sk ? slot.n : known ?? null) : null;
+  useEffect(() => {
+    if (!sk || !creatorId || !briefId) return;
+    let live = true;
+    void loadSlot(briefId, creatorId).then((n) => {
+      if (live) setSlot({ key: sk, n });
+    });
+    return () => {
+      live = false;
+    };
+  }, [sk, creatorId, briefId]);
+  const stale = !!sk && !!brief && hasScripts(brief) && !currentPool(brief);
+  useEffect(() => {
+    if (stale && briefId) void withClipPool(libFind(briefId) ?? (brief as Brief));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stale, briefId, brief?.ts]);
+  const clipBrief = useMemo(() => (brief && sk && mySlot != null ? { ...brief, clips: variantClips(brief, mySlot) } : undefined), [brief, sk, mySlot]);
+
+  // Long Text: its own copy, kept on the server.
+  const key = longText && creatorId && brief ? `${memKey(creatorId, brief.id)}@${brief.ts}` : null;
   const [got, setGot] = useState<{ key: string; version: CreatorVersion } | null>(null);
   const [attempt, setAttempt] = useState(0);
-
   useEffect(() => {
     if (!key || !creatorId || !briefId) return;
     const b = libFind(briefId);
@@ -324,11 +369,12 @@ export function useCreatorBrief(briefId: string | null | undefined): { brief: Br
       if (timer) clearTimeout(timer);
     };
   }, [key, creatorId, briefId, attempt]);
-
-  // A version already frozen this session is there on the first render.
   const frozen = key && creatorId && brief ? mem.get(memKey(creatorId, brief.id)) : undefined;
   const version: CreatorVersion | null = key ? (got && got.key === key ? got.version : frozen?.frozen && brief && fresh(frozen, brief) ? frozen : null) : null;
-  const clips = version?.clips ?? null;
-  const mine = useMemo(() => (brief && clips ? { ...brief, clips } : brief), [brief, clips]);
-  return { brief: mine, ready: !needs || !!version, longText: version?.longText ?? null };
+  const ltClips = version?.clips ?? null;
+  const ltBrief = useMemo(() => (brief && ltClips ? { ...brief, clips: ltClips } : brief), [brief, ltClips]);
+
+  if (!needs) return { brief, ready: true, longText: null };
+  if (longText) return { brief: ltBrief, ready: !!version, longText: version?.longText ?? null };
+  return { brief: clipBrief ?? brief, ready: mySlot != null, longText: null };
 }

@@ -25,7 +25,7 @@ export const COPIES_MAX = 24;
 /** On-screen texts one brief sends to the model. More than this is not a post. */
 const MAX_TEXTS = 40;
 
-export type ClipVariantPool = { for: string; at: string; pending?: true; movable: string[]; texts: Record<string, string[]>; /** Talking Head: the fingerprint of the scripts the `/say` copies were written from. */ sayFor?: string };
+export type ClipVariantPool = { for: string; at: string; pending?: true; movable: string[]; texts: Record<string, string[]>; /** The fingerprint of the scripts the `/say` copies were written from. */ sayFor?: string; /** Each `/say` key's line as it read when its copies were written: a line not edited since keeps its copies. */ sayFrom?: Record<string, string> };
 
 /** The parts of a saved clip this file reads. Everything is unknown until checked: the row is jsonb. */
 type RawText = { id?: unknown; text?: unknown };
@@ -96,7 +96,7 @@ const text = (v: unknown): string => (typeof v === 'string' ? v : '');
  * With `say`, what the creator says on each clip after the hook is reworded
  * as well, under `${clip.id}/say`.
  */
-export function readClips(clips: unknown, opts: { say?: boolean } = {}): { clips: ClipForPrompt[]; texts: ClipText[] } {
+export function readClips(clips: unknown, opts: { say?: boolean; /** On-screen texts are context only: never reworded. */ onlySay?: boolean } = {}): { clips: ClipForPrompt[]; texts: ClipText[] } {
   const out: ClipForPrompt[] = [];
   const texts: ClipText[] = [];
   const seen = new Set<string>();
@@ -110,7 +110,7 @@ export function readClips(clips: unknown, opts: { say?: boolean } = {}): { clips
     for (const t of raw) {
       const body = splitMarker(t.text).body;
       if (!body) continue;
-      const key = i > 0 && t.id && texts.length < MAX_TEXTS ? `${id}/${t.id}` : null;
+      const key = !opts.onlySay && i > 0 && t.id && texts.length < MAX_TEXTS ? `${id}/${t.id}` : null;
       clip.texts.push({ key, body });
       if (key) texts.push({ key, clipId: id, body });
     }
@@ -331,8 +331,10 @@ export async function writeClipVariants(
     productName: string;
     clips: unknown;
     companyId: string | null;
-    /** A Talking Head: no clip ever trades places, and what the creator says after the hook is reworded too. */
+    /** Unused: every brief now keeps its order and has only its scripts reworded (owner 2026-12-08). */
     talkingHead?: boolean;
+    /** Copies already written for lines not edited since: kept, and only the other lines are asked for. */
+    keep?: Record<string, string[]>;
     /** A pool to add to: more creators opened the brief than it has versions. The order it settled stays. */
     grow?: { movable: string[]; texts: Record<string, string[]> };
   },
@@ -340,12 +342,14 @@ export async function writeClipVariants(
 ): Promise<{ movable: string[]; texts: Record<string, string[]>; answered: boolean }> {
   const gen = deps.generate ?? generate;
   const now = deps.now ?? (() => Date.now());
-  const talking = input.talkingHead === true;
-  const { clips, texts } = readClips(input.clips, { say: talking });
+  // Owner 2026-12-08: never change the order of a brief's clips, only randomize the teleprompter words.
+  const talking = true;
+  const { clips, texts } = readClips(input.clips, { say: true, onlySay: true });
   const grow = input.grow ?? null;
   const pool: Record<string, string[]> = {};
-  if (grow) for (const t of texts) if (grow.texts[t.key]?.length) pool[t.key] = grow.texts[t.key].slice(0, COPIES_MAX);
-  let movable: string[] = grow && !talking ? grow.movable : [];
+  const seed = grow?.texts ?? input.keep ?? {};
+  for (const t of texts) if (seed[t.key]?.length) pool[t.key] = seed[t.key].slice(0, COPIES_MAX);
+  const movable: string[] = [];
   const cap = grow ? COPIES_MAX : COPIES_TARGET;
   // Growing asks for a few more of every text than it holds; a first pool only tops up the short ones.
   const wanted = new Map(texts.map((t) => [t.key, grow ? Math.min(cap, (pool[t.key]?.length ?? 0) + COPIES_MIN) : COPIES_MIN]));
@@ -354,7 +358,8 @@ export async function writeClipVariants(
 
   const brief = { title: input.title, productName: input.productName, clips, lockOrder: talking };
   const deadline = now() + 110_000;
-  let answered = !!grow;
+  // Kept copies mean the order question is settled (it always is now): only the lines without copies are asked for.
+  let answered = !!grow || Object.keys(pool).length > 0;
   for (let round = 0; round < 2; round += 1) {
     const short = texts.filter((t) => (pool[t.key]?.length ?? 0) < (wanted.get(t.key) ?? COPIES_MIN));
     if (short.length === 0) break;
@@ -376,7 +381,6 @@ export async function writeClipVariants(
         timeoutMs: Math.min(70_000, left),
         safety: true,
       });
-      if (!answered && !grow && !talking) movable = acceptMovable(data.movable, clips);
       answered = true;
       for (const entry of Array.isArray(data.texts) ? (data.texts as { key?: unknown; copies?: unknown }[]) : []) {
         const t = asked.find((x) => x.key === entry?.key);

@@ -193,19 +193,17 @@ describe('writeClipVariants', () => {
   it('uses a schema structured outputs accepts', () => {
     assertStrictSchema(CLIP_VARIANTS_SCHEMA);
   });
-  it('checks everything, and asks once more only for the texts still short', async () => {
-    const c1 = ['Lead with your best clips', 'Start with your best clips', 'Your best clips go first', 'Open with your best clips'];
+  it('rewords only the scripts, never moves a clip, and asks once more only for the lines still short', async () => {
+    const clips = [
+      { id: 'h', text: 'Two tips for your highlight video.', onScreen: '2 tips', cta: false, doc: null },
+      { id: 'c1', text: 'Put your best clips first.', onScreen: '1. Best clips first', cta: false, doc: null },
+      { id: 'c2', text: 'Keep it under 30 seconds.', onScreen: '2. Under 30 seconds', cta: false, doc: null },
+    ];
+    const c1 = ['Lead with your best clips.', 'Start with your best clips.', 'Your best clips go first.', 'Open with your best clips.'];
+    const c2 = ['Stay under 30 seconds.', 'Keep it below 30 seconds.'];
     const answers = [
-      {
-        movable: ['h', 'c1', 'c2', 'c3', 'c4', 'ghost'],
-        texts: [
-          { key: 'c1/_', copies: [...c1, 'Put your best clips first', '1. Best clips first always'] },
-          { key: 'c2/_', copies: ['Stay under 30 seconds', 'Keep it under 20 seconds'] },
-          { key: 'h/_', copies: ['4 tips for better highlight videos'] },
-          { key: 'ghost/_', copies: ['Nothing'] },
-        ],
-      },
-      { movable: ['c4', 'h'], texts: [{ key: 'c2/_', copies: ['Stay under 30 seconds', 'Keep it below 30 seconds'] }, { key: 'c1/_', copies: ['Best clips come first ok'] }] },
+      { movable: ['c1', 'c2'], texts: [{ key: 'c1/say', copies: c1 }, { key: 'c2/say', copies: [c2[0]] }, { key: 'c1/_', copies: ['Best clips go first'] }] },
+      { movable: ['c2'], texts: [{ key: 'c2/say', copies: [c2[1]] }] },
     ];
     // deno-lint-ignore no-explicit-any
     const calls: any[] = [];
@@ -215,13 +213,31 @@ describe('writeClipVariants', () => {
       return { data: answers.shift() };
       // deno-lint-ignore no-explicit-any
     }) as any;
-    const out = await writeClipVariants({ title: 'Highlights', productName: 'Clipsy', clips: POST, companyId: null }, { generate });
+    const out = await writeClipVariants({ title: 'Highlights', productName: '', clips, companyId: null }, { generate });
     expect(out.answered).toBe(true);
-    expect(out.movable).toEqual(['c1', 'c2', 'c3']);
-    expect(out.texts).toEqual({ 'c1/_': c1, 'c2/_': ['Stay under 30 seconds', 'Keep it below 30 seconds'] });
+    expect(out.movable).toEqual([]);
+    expect(out.texts).toEqual({ 'c1/say': c1, 'c2/say': c2 });
     expect(calls).toHaveLength(2);
-    expect(calls[1].input).toContain('Write copies only for these keys: c2/_, c3/_, c4/_.');
-    expect(calls[1].input).toContain('<text>Put your best clips first</text>');
+    expect(calls[1].input).toContain('Write copies only for these keys: c2/say.');
+  });
+  it('keeps the copies of lines an edit left alone and asks only for the rest', async () => {
+    const clips = [
+      { id: 'h', text: 'Hook line.', onScreen: '', cta: false, doc: null },
+      { id: 'a', text: 'Put your best clips first.', onScreen: '', cta: false, doc: null },
+      { id: 'b', text: 'Keep it under a minute.', onScreen: '', cta: false, doc: null },
+    ];
+    const kept = ['Lead with your best clips.', 'Start with your best clips.', 'Your best clips go first.', 'Open with your best clips.'];
+    const B = ['Keep it below a minute.', 'Hold it under a minute.', 'Keep it to under a minute.', 'Make it under a minute.'];
+    const inputs: string[] = [];
+    const generate = ((req: { input: string }) => {
+      inputs.push(req.input);
+      return Promise.resolve({ data: { movable: [], texts: [{ key: 'b/say', copies: B }] } });
+    }) as never;
+    const out = await writeClipVariants({ title: '', productName: '', clips, companyId: null, keep: { 'a/say': kept } }, { generate });
+    expect(out.texts['a/say']).toEqual(kept);
+    expect(out.texts['b/say']).toEqual(B);
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]).toContain('Write copies only for these keys: b/say.');
   });
   it('never throws when the model fails, and says it got no answer', async () => {
     // deno-lint-ignore no-explicit-any
@@ -239,28 +255,29 @@ describe('writeClipVariants', () => {
 });
 
 describe('writeClipVariants grow', () => {
-  it('adds copies to the pool it was given and keeps its order', async () => {
+  it('adds copies to the pool it was given, and no clip ever moves', async () => {
     const clips = [
-      { id: 'h', text: '', onScreen: '3 tips', cta: false, doc: null },
-      { id: 'a', text: '', onScreen: 'Put your best clips first', cta: false, doc: null },
-      { id: 'b', text: '', onScreen: 'Keep it under a minute', cta: false, doc: null },
+      { id: 'h', text: 'Three tips.', onScreen: '3 tips', cta: false, doc: null },
+      { id: 'a', text: 'Put your best clips first.', onScreen: 'Put your best clips first', cta: false, doc: null },
+      { id: 'b', text: 'Keep it under a minute.', onScreen: 'Keep it under a minute', cta: false, doc: null },
     ];
-    const have = { movable: ['a', 'b'], texts: { 'a/_': ['Lead with your best clips'], 'b/_': ['Stay under a minute'] } };
+    const have = { movable: ['a', 'b'], texts: { 'a/say': ['Lead with your best clips.'], 'b/say': ['Stay under a minute.'] } };
     const inputs: string[] = [];
     const generate = ((req: { input: string }) => {
       inputs.push(req.input);
       return Promise.resolve({ data: { movable: [], texts: [
-        { key: 'a/_', copies: ['Lead with your best clips', 'Open with your best clips', 'Start with your best clips', 'Your best clips go first', 'Show your best clips first'] },
-        { key: 'b/_', copies: ['Keep it below a minute', 'Hold it under a minute', 'Keep it to under a minute', 'Make it under a minute'] },
+        { key: 'a/say', copies: ['Lead with your best clips.', 'Open with your best clips.', 'Start with your best clips.', 'Your best clips go first.', 'Show your best clips first.'] },
+        { key: 'b/say', copies: ['Keep it below a minute.', 'Hold it under a minute.', 'Keep it to under a minute.', 'Make it under a minute.'] },
       ] } });
     }) as never;
     const out = await writeClipVariants({ title: '3 tips', productName: '', clips, companyId: null, grow: have }, { generate });
     expect(out.answered).toBe(true);
-    expect(out.movable).toEqual(['a', 'b']);
-    expect(out.texts['a/_'][0]).toBe('Lead with your best clips');
-    expect(out.texts['a/_'].length).toBeGreaterThanOrEqual(5);
-    expect(new Set(out.texts['a/_']).size).toBe(out.texts['a/_'].length);
-    expect(out.texts['b/_'].length).toBeGreaterThanOrEqual(5);
+    expect(out.movable).toEqual([]);
+    expect(out.texts['a/say'][0]).toBe('Lead with your best clips.');
+    expect(out.texts['a/say'].length).toBeGreaterThanOrEqual(5);
+    expect(new Set(out.texts['a/say']).size).toBe(out.texts['a/say'].length);
+    expect(out.texts['b/say'].length).toBeGreaterThanOrEqual(5);
+    expect(out.texts['a/_']).toBeUndefined();
     expect(inputs[0]).toContain('These copies already exist');
   });
 });
@@ -306,7 +323,8 @@ describe('a Talking Head', () => {
     expect(out.texts['a/say']).toEqual(A);
     expect(out.texts['b/say']).toEqual(B);
     expect(out.texts['h/say']).toBeUndefined();
-    expect(out.texts['a/_']).toEqual(['Best clips go first', 'Best clips up first']);
+    // What is on screen is never reworded.
+    expect(out.texts['a/_']).toBeUndefined();
   });
 
   it('writes script copies for a post with nothing on screen', async () => {

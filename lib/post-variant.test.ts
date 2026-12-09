@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { stText, type Brief, type BriefClip, type ClipPool } from './brief-library';
-import { NUMBER_MARKER, clipsFingerprint, currentPool, markerNumber, livePool, sayFingerprint, nudgeClips, offlineSlot, parseClipPool, scrambleSlot, unrankPermutation, variantClips, variantLongText, longTextVersions } from './post-variant';
+import { clipsFingerprint, currentPool, livePool, sayFingerprint, nudgeClips, offlineSlot, parseClipPool, scrambleSlot, unrankPermutation, variantClips, variantLongText, longTextVersions } from './post-variant';
 import { typedVersions } from './long-text';
 
 const clip = (id: string, onScreen: string, o: Partial<BriefClip> = {}): BriefClip => ({ id, text: '', onScreen, cta: false, green: false, gs: null, doc: null, ...o });
@@ -32,7 +32,6 @@ function tips(style: (n: number) => string = (n) => `${n}. `): { clips: BriefCli
 }
 
 const onScreens = (clips: BriefClip[]) => clips.map((c) => c.onScreen);
-const numbers = (clips: BriefClip[]) => clips.slice(1).map((c) => Number(NUMBER_MARKER.exec(c.onScreen)?.[2]));
 
 describe('clipsFingerprint', () => {
   // The clip-variants function must print the same value for the same clips.
@@ -94,262 +93,72 @@ describe('the slot scramble', () => {
 });
 
 describe('variantClips', () => {
-  it('never moves or changes the hook', () => {
-    const { clips, pool } = tips();
-    // Even a pool that wrongly names the hook leaves it alone.
-    const b = brief(clips, { ...pool, movable: ['h', ...(pool.movable ?? [])], texts: { ...pool.texts, 'h/ht': ['Another title'] } });
-    for (let s = 0; s < 200; s += 1) expect(variantClips(b, s)[0]).toBe(clips[0]);
-  });
+  // Owner 2026-12-08: never change the order of a brief's clips, only randomize the teleprompter words.
+  const said = (i: number) => `Line ${i} said out loud.`;
+  const sayClips = (n = 5) => [docClip('h', 'Hook', { text: 'Hook said.' }), ...POINTS.slice(0, n).map((pt, i) => docClip(`p${i + 1}`, `${i + 1}. ${pt}`, { text: said(i + 1) }))];
+  const sayPool = (clips: BriefClip[]) => {
+    const texts: Record<string, string[]> = {};
+    const sayFrom: Record<string, string> = {};
+    clips.slice(1).forEach((c) => {
+      texts[`${c.id}/say`] = [`${c.text.slice(0, -1)} for sure.`, `Honestly, ${c.text.toLowerCase()}`];
+      sayFrom[`${c.id}/say`] = c.text;
+    });
+    return { texts, sayFrom, sayFor: sayFingerprint(clips), movable: clips.map((c) => c.id) };
+  };
 
-  it('keeps every clip, by id, and never changes the input', () => {
-    const { clips, pool } = tips();
-    const b = brief(clips, pool);
-    const before = JSON.stringify(b);
-    for (let s = 0; s < 50; s += 1) {
-      const out = variantClips(b, s);
-      expect(out.map((c) => c.id).sort()).toEqual(clips.map((c) => c.id).sort());
+  it('never moves a clip or changes what is on screen, for any type, whatever the pool says', () => {
+    const clips = sayClips();
+    for (const type of ['Greenscreen', 'Talking Head', 'Slideshow'] as const) {
+      for (let slot = 0; slot < 50; slot += 1) {
+        const out = variantClips({ ...brief(clips, sayPool(clips)), type }, slot);
+        expect(out.map((c) => c.id)).toEqual(clips.map((c) => c.id));
+        expect(onScreens(out)).toEqual(onScreens(clips));
+        expect(out.map((c) => c.doc)).toEqual(clips.map((c) => c.doc));
+      }
     }
-    expect(JSON.stringify(b)).toBe(before);
   });
 
-  it('leaves clips that are not movable at their index', () => {
-    const { clips, pool } = tips();
-    const b = brief(clips, { ...pool, movable: ['p1', 'p3', 'p5', 'gone'] });
-    const orders = new Set<string>();
-    for (let s = 0; s < 60; s += 1) {
-      const out = variantClips(b, s);
-      expect(out[2].id).toBe('p2');
-      expect(out[4].id).toBe('p4');
-      expect([out[1].id, out[3].id, out[5].id].sort()).toEqual(['p1', 'p3', 'p5']);
-      orders.add(out.map((c) => c.id).join());
-    }
-    expect(orders.size).toBe(6);
+  it('keeps the order with no pool at all', () => {
+    const { clips } = tips();
+    for (let slot = 0; slot < 30; slot += 1) expect(variantClips(brief(clips, null), slot)).toEqual(clips);
   });
 
-  it('keeps the order when fewer than two clips may move', () => {
-    const { clips, pool } = tips();
-    const b = brief(clips, { ...pool, movable: ['p2'] });
-    for (let s = 0; s < 20; s += 1) expect(variantClips(b, s).map((c) => c.id)).toEqual(clips.map((c) => c.id));
-  });
-
-  it('lands the call to action at different positions', () => {
-    const clips = [clip('h', '4 things scouts look for'), ...['Speed', 'Vision', 'Work rate', 'Attitude'].map((p, i) => clip(`p${i}`, `${i + 1}. ${p}`)), clip('cta', 'Follow for more', { cta: true })];
-    const b = brief(clips, { movable: clips.slice(1).map((c) => c.id) });
-    const at = new Set<number>();
-    for (let s = 0; s < 120; s += 1) {
-      const out = variantClips(b, s);
-      at.add(out.findIndex((c) => c.id === 'cta'));
-      // The list still counts 1 to 4 around it, wherever it landed.
-      expect(out.filter((c) => c.id !== 'cta' && c.id !== 'h').map((c) => Number(NUMBER_MARKER.exec(c.onScreen)?.[2]))).toEqual([1, 2, 3, 4]);
-      expect(out.find((c) => c.id === 'cta')?.onScreen).toBe('Follow for more');
-    }
-    expect([...at].sort()).toEqual([1, 2, 3, 4, 5]);
-  });
-
-  it.each([
-    ['1. ', (n: number) => `${n}. `],
-    ['#1 ', (n: number) => `#${n} `],
-    ['1) ', (n: number) => `${n}) `],
-    ['Tip 1: ', (n: number) => `Tip ${n}: `],
-  ])('numbers read in order after a shuffle, written as "%s"', (_label, style) => {
-    const { clips, pool } = tips(style);
-    const b = brief(clips, pool);
-    let moved = 0;
-    for (let s = 0; s < 80; s += 1) {
-      const out = variantClips(b, s);
-      expect(numbers(out)).toEqual([1, 2, 3, 4, 5]);
-      out.slice(1).forEach((c, i) => {
-        expect(c.onScreen.startsWith(style(i + 1))).toBe(true);
-        expect(c.doc?.texts[0].text).toBe(c.onScreen);
-        // The number said out loud follows the one on screen.
-        expect(c.text.startsWith(`${i + 1}. Say `)).toBe(true);
-        expect(c.text).toContain(POINTS[Number(c.id.slice(1)) - 1]);
-      });
-      if (out.some((c, i) => c.id !== clips[i].id)) moved += 1;
-    }
-    expect(moved).toBeGreaterThan(60);
-  });
-
-  it('treats a text that only starts with a number as plain text', () => {
-    expect(markerNumber('10 minutes a day')).toBeNull();
-    expect(markerNumber('5 tips for the perfect highlight video')).toBeNull();
-    expect([markerNumber('1. x'), markerNumber('2) x'), markerNumber('3: x'), markerNumber('#4 x'), markerNumber('Tip 5 x'), markerNumber('no. 6 x'), markerNumber('Number 7: x')]).toEqual([1, 2, 3, 4, 5, 6, 7]);
-    // In a shuffled list it keeps its own words and takes no number from the list.
-    const clips = [clip('h', '3 habits'), clip('a', '1. Stretch', { text: '10 minutes is enough' }), clip('m', '10 minutes a day', { text: '10 minutes a day, no more' }), clip('b', '2. Sleep'), clip('c', '3. Walk')];
-    const b = brief(clips, { movable: ['a', 'm', 'b', 'c'], texts: { 'm/_': ['10 minutes daily'] } });
-    const at = new Set<number>();
-    const words = new Set<string>();
-    for (let s = 0; s < 48; s += 1) {
-      const out = variantClips(b, s);
-      const m = out.find((c) => c.id === 'm');
-      at.add(out.findIndex((c) => c.id === 'm'));
-      words.add(m?.onScreen ?? '');
-      expect(m?.text).toBe('10 minutes a day, no more');
-      expect(out.find((c) => c.id === 'a')?.text).toBe('10 minutes is enough');
-      expect(out.filter((c) => c.id !== 'm' && c.id !== 'h').map((c) => markerNumber(c.onScreen))).toEqual([1, 2, 3]);
-    }
-    expect(at.size).toBe(4);
-    expect([...words].sort()).toEqual(['10 minutes a day', '10 minutes daily']);
-    // With no pool it is not part of the numbered list either, so it stays where it is.
-    for (let s = 0; s < 12; s += 1) expect(variantClips(brief(clips), s)[2]).toBe(clips[2]);
-    const plain = [clip('h', 'My day'), clip('a', '10 minutes a day'), clip('b', '2 coffees'), clip('c', '3 calls')];
-    for (let s = 0; s < 12; s += 1) expect(variantClips(brief(plain), s)).toEqual(plain);
-  });
-
-  it('keeps a countdown counting down', () => {
-    const clips = [clip('h', 'Top 3 goals this season'), clip('a', '3. The chip'), clip('b', '2. The volley'), clip('c', '1. The free kick')];
-    const b = brief(clips, { movable: ['a', 'b', 'c'] });
-    for (let s = 0; s < 12; s += 1) expect(numbers(variantClips(b, s))).toEqual([3, 2, 1]);
-  });
-
-  it('takes wording from the original and the rewordings, with the number in front', () => {
-    const { clips, pool } = tips();
-    const b = brief(clips, { ...pool, movable: [] });
+  it('rewords the teleprompter lines, never the hook, and gives slots different wordings', () => {
+    const clips = sayClips();
     const seen = new Set<string>();
-    for (let s = 0; s < 300; s += 1) {
-      const out = variantClips(b, s);
-      expect(out.map((c) => c.id)).toEqual(clips.map((c) => c.id));
-      seen.add(out[1].onScreen);
+    for (let slot = 0; slot < 100; slot += 1) {
+      const out = variantClips(brief(clips, sayPool(clips)), slot);
+      expect(out[0]).toBe(clips[0]);
+      seen.add(out.map((c) => c.text).join('|'));
     }
-    expect([...seen].sort()).toEqual(['1. Put your best clips first', '1. Put your best clips first always', '1. Put your best clips first every time', '1. Put your best clips first for real']);
+    expect(seen.size).toBe(100);
   });
 
-  it('rewords a clip that has no text document through its on-screen line', () => {
-    const clips = [clip('h', 'Why I train alone'), clip('a', 'Nobody sees the early work'), clip('b', 'That is the point')];
-    const b = brief(clips, { texts: { 'a/_': ['No one sees the early work'] } });
-    const seen = new Set(Array.from({ length: 10 }, (_, s) => variantClips(b, s)[1].onScreen));
-    expect([...seen].sort()).toEqual(['No one sees the early work', 'Nobody sees the early work']);
-  });
-
-  it('clears coloured word ranges only when the wording changes', () => {
-    const span = [{ start: 3, end: 8, color: '#FF0000' }];
-    const clips = [
-      clip('h', '3 rules'),
-      ...['Sleep', 'Eat', 'Train'].map((p, i) => clip(`p${i}`, `${i + 1}. ${p} well`, { doc: { texts: [stText(`${i + 1}. ${p} well`, { id: 't', x: 12, y: 34, size: 30, font: 2, color: '#00FF00', spans: span })], overlays: [] } })),
-    ];
-    const order = brief(clips, { movable: ['p0', 'p1', 'p2'] });
-    let renumbered = 0;
-    for (let s = 0; s < 12; s += 1) {
-      for (const c of variantClips(order, s).slice(1)) {
-        const t = c.doc?.texts[0];
-        const was = clips.find((x) => x.id === c.id)?.doc?.texts[0];
-        expect(t?.spans).toEqual(span);
-        expect({ ...t, text: '', spans: [] }).toEqual({ ...was, text: '', spans: [] });
-        if (t?.text !== was?.text) renumbered += 1;
-      }
+  it('after an edit keeps the rewording of every line left alone and says the edited line as written', () => {
+    const clips = sayClips(3);
+    const pool = sayPool(clips);
+    const edited = clips.map((c, i) => (i === 2 ? { ...c, text: 'Sixty seconds, no more.' } : c));
+    // The pool still has the old fingerprint: it is being rewritten.
+    const b = { ...brief(clips, pool), clips: edited };
+    let reworded = 0;
+    for (let slot = 0; slot < 30; slot += 1) {
+      const out = variantClips(b, slot);
+      expect(out[2].text).toBe('Sixty seconds, no more.');
+      if (out[1].text !== edited[1].text || out[3].text !== edited[3].text) reworded += 1;
     }
-    expect(renumbered).toBeGreaterThan(0);
-
-    const words = brief(clips, { texts: { 'p0/t': ['Sleep enough'] } });
-    const outs = Array.from({ length: 4 }, (_, s) => variantClips(words, s)[1].doc?.texts[0]);
-    const reworded = outs.find((t) => t?.text === '1. Sleep enough');
-    const kept = outs.find((t) => t?.text === '1. Sleep well');
-    expect(reworded?.spans).toEqual([]);
-    expect(reworded).toMatchObject({ id: 't', x: 12, y: 34, size: 30, font: 2, color: '#00FF00' });
-    expect(kept?.spans).toEqual(span);
-  });
-
-  it('clears the ranges when the number gets wider', () => {
-    const span = [{ start: 3, end: 6 }];
-    const clips = [clip('h', 'Big list'), ...Array.from({ length: 10 }, (_, i) => clip(`p${i}`, `${i + 1}. Point`, { doc: { texts: [stText(`${i + 1}. Point`, { id: 't', spans: span })], overlays: [] } }))];
-    const b = brief(clips, { movable: clips.slice(1).map((c) => c.id) });
-    for (let s = 0; s < 40; s += 1) {
-      const out = variantClips(b, s);
-      expect(numbers(out)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-      for (const c of out.slice(1)) {
-        const was = clips.find((x) => x.id === c.id)?.doc?.texts[0].text ?? '';
-        const now = c.doc?.texts[0].text ?? '';
-        expect(c.doc?.texts[0].spans).toEqual(now.length === was.length ? span : []);
-      }
-      // Only seven clips trade places; the rest stay where the manager put them.
-      expect(out.slice(8).map((c) => c.id)).toEqual(['p7', 'p8', 'p9']);
-    }
-  });
-
-  it('joins a slide with several texts the way the editor does', () => {
-    const slide = (id: string, a: string, b: string) => clip(id, `${a} · ${b}`, { doc: { texts: [stText(a, { id: 'a' }), stText(b, { id: 'b' })], overlays: [] } });
-    const clips = [slide('h', 'My 3 rules', 'swipe'), slide('s1', '1. Sleep', 'eight hours'), slide('s2', '2. Eat', 'real food'), slide('s3', '3. Train', 'every day')];
-    const b: B = { ...brief(clips, { movable: ['s1', 's2', 's3'], texts: { 's1/b': ['8 hours'] } }), type: 'Slideshow' };
-    const seen = new Set<string>();
-    for (let s = 0; s < 12; s += 1) {
-      const out = variantClips(b, s);
-      for (const c of out) expect(c.onScreen).toBe(c.doc?.texts.map((t) => t.text).join(' · '));
-      expect(numbers(out)).toEqual([1, 2, 3]);
-      seen.add(out.find((c) => c.id === 's1')?.doc?.texts[1].text ?? '');
-    }
-    // A number that is part of a second text is not the clip's number and stays as written.
-    expect([...seen].sort()).toEqual(['8 hours', 'eight hours']);
-  });
-
-  describe('with no pool', () => {
-    it('shuffles a plain numbered list and leaves the rest', () => {
-      const { clips } = tips();
-      const withCta = [...clips, clip('cta', 'Follow for more', { cta: true })];
-      const orders = new Set<string>();
-      for (let s = 0; s < 120; s += 1) {
-        const out = variantClips(brief(withCta), s);
-        expect(out[0]).toBe(withCta[0]);
-        expect(out[6]).toBe(withCta[6]);
-        expect(numbers(out.slice(0, 6))).toEqual([1, 2, 3, 4, 5]);
-        orders.add(out.map((c) => c.id).join());
-      }
-      expect(orders.size).toBe(120);
-    });
-    it('uses the list when the pool is stale or still being written', () => {
-      const { clips, pool } = tips();
-      const stale = brief(clips, { ...pool, for: 'older' });
-      const pending = brief(clips, { ...pool, pending: true });
-      for (let s = 0; s < 30; s += 1) {
-        for (const c of [...variantClips(stale, s), ...variantClips(pending, s)]) expect(c.onScreen).not.toMatch(/always|every time|for real/);
-      }
-      expect(new Set(Array.from({ length: 30 }, (_, s) => variantClips(stale, s).map((c) => c.id).join())).size).toBeGreaterThan(10);
-    });
-    it('returns the input order when there is no numbered list', () => {
-      const plain = [clip('h', 'Why I left'), clip('a', 'It was time'), clip('b', 'No regrets'), clip('c', 'Follow for more', { cta: true })];
-      const two = [clip('h', '2 things'), clip('a', '1. First'), clip('b', '2. Second'), clip('c', 'Follow')];
-      const gap = [clip('h', 'Things'), clip('a', '1. First'), clip('b', '3. Third'), clip('c', '4. Fourth')];
-      const down = [clip('h', 'Top 3'), clip('a', '3. Third'), clip('b', '2. Second'), clip('c', '1. First')];
-      for (const list of [plain, two, gap, down]) {
-        for (let s = 0; s < 25; s += 1) {
-          const out = variantClips(brief(list), s);
-          expect(out).toEqual(list);
-          out.forEach((c, i) => expect(c).toBe(list[i]));
-        }
-      }
-    });
-  });
-
-  it('gives 500 slots 500 different posts', () => {
-    const { clips, pool } = tips();
-    const b = brief(clips, pool);
-    const posts = new Set<string>();
-    const orders = new Set<string>();
-    for (let s = 0; s < 500; s += 1) {
-      const out = variantClips(b, s);
-      posts.add(JSON.stringify(out.map((c) => [c.id, c.onScreen, c.doc?.texts.map((t) => t.text)])));
-      orders.add(out.map((c) => c.id).join());
-    }
-    expect(posts.size).toBe(500);
-    // The first 120 creators each get their own order as well.
-    expect(new Set(Array.from({ length: 120 }, (_, s) => variantClips(b, s).map((c) => c.id).join())).size).toBe(120);
-    expect(orders.size).toBe(120);
-    // Another brief hands the same slots other versions.
-    const other = brief(clips, pool, 'brief-2');
-    expect(Array.from({ length: 10 }, (_, s) => onScreens(variantClips(other, s)))).not.toEqual(Array.from({ length: 10 }, (_, s) => onScreens(variantClips(b, s))));
+    expect(reworded).toBeGreaterThan(20);
   });
 
   it('is the same every time for the same slot', () => {
-    const { clips, pool } = tips();
-    const b = brief(clips, pool);
-    expect(variantClips(b, 41)).toEqual(variantClips(b, 41));
+    const clips = sayClips();
+    expect(variantClips(brief(clips, sayPool(clips)), 7)).toEqual(variantClips(brief(clips, sayPool(clips)), 7));
   });
 
   it('leaves a Long Text and a one clip post alone', () => {
-    const one = [clip('h', 'Just this')];
-    expect(variantClips(brief(one), 3)).toEqual(one);
-    const lt: B = { id: 'lt', type: 'Long Text', clips: [clip('c', '1. a\n2. b\n3. c')], clipVariants: null };
+    const one = [clip('h', 'Hook')];
+    expect(variantClips(brief(one, null), 3)).toEqual(one);
+    const lt: B = { ...brief(sayClips(), null), type: 'Long Text' };
     expect(variantClips(lt, 3)).toEqual(lt.clips);
-    expect(variantClips({ id: 'x', type: 'Talking Head', clips: null, clipVariants: null }, 0)).toEqual([]);
   });
 });
 
@@ -489,9 +298,9 @@ describe('a Talking Head', () => {
     for (let slot = 0; slot < 20; slot += 1) expect(variantClips(stale, slot).map((c) => c.text)).toEqual(edited.map((c) => c.text));
   });
 
-  it('does not reword the script of any other type', () => {
+  it('rewords the scripts of every type the same way', () => {
     const green: B = { ...head(live), type: 'Greenscreen' };
-    for (let slot = 0; slot < 20; slot += 1) expect(variantClips(green, slot).map((c) => c.text).sort()).toEqual(clips.map((c) => c.text).sort());
+    for (let slot = 0; slot < 20; slot += 1) expect(variantClips(green, slot)).toEqual(variantClips(head(live), slot));
   });
 
   it('asks for a new pool until one holds rewordings of the scripts as they are', () => {
@@ -499,6 +308,6 @@ describe('a Talking Head', () => {
     expect(currentPool(head({ texts, sayFor: 'older' }))).toBeNull();
     expect(currentPool(head(live))).not.toBeNull();
     expect(livePool(head({ texts }))).not.toBeNull();
-    expect(currentPool({ ...head({ texts }), type: 'Greenscreen' })).not.toBeNull();
+    expect(currentPool({ ...head({ texts }), type: 'Greenscreen' })).toBeNull();
   });
 });
