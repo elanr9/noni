@@ -54,6 +54,8 @@ export interface ChatScreenProps {
   above?: ReactNode;
   /** Show the author above a group from someone else (channels). */
   showAuthors?: boolean;
+  /** Each author's photo by id, shown beside their name in a group chat. */
+  authorPhotos?: Record<string, string | null>;
   /** Reply quotes and reactions by message id. */
   extras?: Map<string, MessageExtras>;
   /** Long press: open the message actions sheet. */
@@ -75,7 +77,7 @@ const INPUT_MIN = 44;
 const INPUT_MAX = 128;
 
 /** Pinned header and composer; only the thread scrolls. New rows scroll into view. */
-export function ChatScreen({ header, messages, error, onReload, onBack, onHeaderPress, onSend, onRetry, onOpenPost, describePost, onAttach, pendingPost, placeholder = 'Message', above, showAuthors, extras, onLongPressMessage, onToggleReaction, replyingTo, emptyText = 'No messages yet', readOnly = false }: ChatScreenProps) {
+export function ChatScreen({ header, messages, error, onReload, onBack, onHeaderPress, onSend, onRetry, onOpenPost, describePost, onAttach, pendingPost, placeholder = 'Message', above, showAuthors, authorPhotos, extras, onLongPressMessage, onToggleReaction, replyingTo, emptyText = 'No messages yet', readOnly = false }: ChatScreenProps) {
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardHeight();
   const [draft, setDraft] = useState('');
@@ -188,7 +190,12 @@ export function ChatScreen({ header, messages, error, onReload, onBack, onHeader
                 style={{ alignItems: m.mine ? 'flex-end' : 'flex-start', marginTop: i > 0 && newGroup && !stamp ? 10 : 0, opacity: m.pending ? 0.6 : 1 }}
               >
                 {stamp ? <Text style={[text.meta, { alignSelf: 'center', fontSize: 12, fontWeight: '600', color: color.grey3, marginTop: i > 0 ? 16 : 0, marginBottom: 10 }]}>{stampAt(m.at)}</Text> : null}
-                {showAuthors && newGroup && !m.mine ? <Text style={[text.meta, { marginBottom: 4, marginLeft: 4 }]}>{m.authorName}</Text> : null}
+                {showAuthors && newGroup && !m.mine ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 5, marginLeft: 2 }}>
+                    <Avatar name={m.authorName} photo={m.authorId ? (authorPhotos?.[m.authorId] ?? null) : null} tone="blue" size={22} ring={false} />
+                    <Text numberOfLines={1} style={[text.meta, { fontWeight: '600', color: color.ink }]}>{m.authorName}</Text>
+                  </View>
+                ) : null}
                 {m.post ? <PostBubble post={m.post} eventLabel={m.eventLabel} describe={describePost} onPress={onOpenPost ? () => onOpenPost(m.post as ChatPost) : undefined} /> : null}
                 {m.media ? <MediaBubble media={m.media} localUri={m.localUri} mine={m.mine} uploading={!!m.pending} onOpen={openMedia} onLongPress={longPress} /> : null}
                 {m.text ? (

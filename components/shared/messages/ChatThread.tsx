@@ -26,6 +26,7 @@ import {
   type ChatPost,
   type ChatTarget,
 } from '../../../lib/chat-thread';
+import { creatorAvatars } from '../../../lib/admin-review-queue';
 import { openReport, useBlocks } from '../../../lib/moderation';
 import type { PostSummary } from '../../../lib/post-event-labels';
 import { usePostFrame } from '../../../lib/v2-media';
@@ -86,6 +87,23 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
   const rich = !!allowReactions && supportsReplies(target);
   const blockedUsers = useBlocks((b) => b.users);
   // Nothing from a blocked person is shown.
+  // Everyone who wrote in a group chat, by photo: read once per person from the company's roster.
+  const [photos, setPhotos] = useState<Record<string, string | null>>({});
+  const authorKey = useMemo(() => (showAuthors ? [...new Set((messages ?? []).filter((m) => !m.mine && m.authorId).map((m) => m.authorId as string))].sort().join(',') : ''), [messages, showAuthors]);
+  useEffect(() => {
+    const ids = authorKey ? authorKey.split(',').filter((id) => !(id in photos)) : [];
+    if (!ids.length) return;
+    let live = true;
+    void creatorAvatars(companyId, ids)
+      .then((got) => {
+        if (live) setPhotos((cur) => ({ ...cur, ...got }));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authorKey, companyId]);
   const shown = useMemo(() => (messages && blockedUsers.size > 0 ? messages.filter((m) => m.mine || !m.authorId || !blockedUsers.has(m.authorId)) : messages), [messages, blockedUsers]);
 
   const merge = useCallback((server: ChatMessage[]) => {
@@ -262,6 +280,7 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
         pendingPost={pendingPost ? { title: pendingPost.title, onClear: () => setPendingPost(null) } : null}
         placeholder={replyTo ? 'Reply' : placeholder}
         showAuthors={showAuthors}
+        authorPhotos={photos}
         readOnly={readOnly}
         extras={rich ? extras : undefined}
         onLongPressMessage={(m) => setActionFor(m)}
