@@ -30,6 +30,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Image, Linking, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useIsFocused, useNavigation } from 'expo-router';
+import * as Brightness from 'expo-brightness';
 import { CameraView, type CameraType } from 'expo-camera';
 import { useKeepAwake } from 'expo-keep-awake';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -72,6 +73,10 @@ const SAY_SIZES = [[22, 30], [20, 27], [18, 24], [16, 22]] as const;
 const SAY_MAX_H = 180;
 /** A flip re-sets the camera and nothing reports when it is done: a take may start this long after one (plus the arm wait). */
 const FLIP_SETTLE_MS = 200;
+/** After a flip or a camera start, the torch is turned on again this long after: past the camera's own change. */
+const TORCH_REARM_MS = 250;
+/** The front light's white ring, a share of the frame's width. */
+const RING = 0.14;
 const SHADOW = { textShadowColor: editor.k50, textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3 } as const;
 
 /** Milliseconds into the live take. Only the small piece that shows the time re-renders, never the camera screen. */
@@ -369,12 +374,44 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
     if (guided && after !== undefined) setTimeout(() => update((x) => (x.ci === slot ? { ...x, ci: after } : x)), 350);
   };
 
-  const recorder = useRecorder({ cameraRef, cameraReadyAt, frontFlash: flash && facing === 'front', onAsset: handleAsset });
+  const recorder = useRecorder({ cameraRef, cameraReadyAt, onAsset: handleAsset });
   // What the screen shows follows the taps; the camera catches up behind it.
   // A flip mid take is one recording to the person filming: the screen stays on it while the camera turns.
   const rec = recorder.live || !!swap?.resume || resume;
   /** A take stopped on screen whose file is still being closed or read. */
   const saving = recorder.pending > 0 || (recorder.phase === 'recording' && !recorder.live);
+
+  // Light, back camera: the torch, in the picture and the take. expo-camera only turns it on when the prop changes,
+  // and a flip (new lens) or the camera starting again (back from the editor) leaves it off while the prop still
+  // says on. So after each of those it is held off a moment, then turned on again, behind the camera's own change.
+  const torchFor = `${facing}|${focused}|${cameraReadyAt}`;
+  const [torchArmed, setTorchArmed] = useState<string | null>(null);
+  useEffect(() => {
+    const t0 = setTimeout(() => setTorchArmed(torchFor), TORCH_REARM_MS);
+    return () => clearTimeout(t0);
+  }, [torchFor]);
+  const torch = flash && facing === 'back';
+  // Light, front camera: no torch there, so the screen lights the face while a take runs, a flip mid take included.
+  const lit = flash && facing === 'front' && rec;
+  useEffect(() => {
+    if (!lit) return;
+    let gone = false;
+    let prev: number | null = null;
+    void (async () => {
+      try {
+        const now = await Brightness.getBrightnessAsync();
+        if (gone) return;
+        prev = now;
+        await Brightness.setBrightnessAsync(1);
+      } catch {
+        // The white still lights the face at the brightness the phone is at.
+      }
+    })();
+    return () => {
+      gone = true;
+      if (prev !== null) Brightness.setBrightnessAsync(prev).catch(() => undefined);
+    };
+  }, [lit]);
 
   // Timed clips stop themselves at the limit; on the app's own camera so does a take at the longest a clip may be.
   const stop = recorder.stop;
@@ -762,14 +799,14 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: editor.black }}>
+    <View style={{ flex: 1, backgroundColor: lit ? editor.white : editor.black }}>
       <View style={{ position: 'absolute', left: frameLeft, top: frameTop, width: FW, height: FH, borderRadius: frameRadius, overflow: 'hidden', backgroundColor: editor.black }}>
         {granted ? (
           TakeCamera ? (
-            <TakeCamera ref={ownCam} style={StyleSheet.absoluteFill} facing={facing} zoom={zoom} torch={flash && facing === 'back'} active={focused} bitrate={VIDEO_BITRATE} onReady={() => setCameraReadyAt(Date.now())} onError={(e) => toast.error(`The camera did not start. ${e.nativeEvent.message}`)} />
+            <TakeCamera ref={ownCam} style={StyleSheet.absoluteFill} facing={facing} zoom={zoom} torch={torch} active={focused} bitrate={VIDEO_BITRATE} onReady={() => setCameraReadyAt(Date.now())} onError={(e) => toast.error(`The camera did not start. ${e.nativeEvent.message}`)} />
           ) : (
             // Stabilisation stays off: turning it on as a take starts re-sets the camera, which stalls the picture and zooms the recording in past what the frame shows.
-            <CameraView ref={expoCam} style={StyleSheet.absoluteFill} facing={facing} mode="video" mute={false} mirror={facing === 'front'} zoom={zoom} enableTorch={flash && facing === 'back'} videoQuality="1080p" videoBitrate={VIDEO_BITRATE} videoStabilizationMode="off" active={focused} onCameraReady={() => setCameraReadyAt(Date.now())} onMountError={(e) => toast.error(`The camera did not start. ${e.message}`)} />
+            <CameraView ref={expoCam} style={StyleSheet.absoluteFill} facing={facing} mode="video" mute={false} mirror={facing === 'front'} zoom={zoom} enableTorch={torch && torchArmed === torchFor} videoQuality="1080p" videoBitrate={VIDEO_BITRATE} videoStabilizationMode="off" active={focused} onCameraReady={() => setCameraReadyAt(Date.now())} onMountError={(e) => toast.error(`The camera did not start. ${e.message}`)} />
           )
         ) : permissions.state === 'loading' ? (
           <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
@@ -781,6 +818,9 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
 
         {/* The one Long Text take, playing back under its words once it is filmed. */}
         {sevenClip?.asset.localUri ? <ClipLoop key={sevenClip.asset.id} uri={sevenClip.asset.localUri} /> : null}
+
+        {/* The front light: a white ring around the picture, so the face is lit and still in sight. */}
+        {lit ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderWidth: Math.round(FW * RING), borderColor: editor.white, borderRadius: frameRadius }]} /> : null}
 
         {/* Pinch anywhere on the picture to zoom, double tap to flip. */}
         {granted ? (

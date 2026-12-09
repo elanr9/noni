@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
-import * as Brightness from 'expo-brightness';
 import { Directory, File, Paths } from 'expo-file-system';
 
 import type { MediaAsset } from '../../../../lib/edit-document';
@@ -34,8 +33,6 @@ export type TakeCam = {
 type Params = {
   cameraRef: RefObject<TakeCam | null>;
   cameraReadyAt: number | null;
-  /** True when the creator wants flash on the front camera: max screen brightness. */
-  frontFlash: boolean;
   onAsset(asset: MediaAsset): void;
 };
 
@@ -70,7 +67,7 @@ function sleep(ms: number): Promise<void> {
  * at once; the file is finished and read behind it. A tap on record while the
  * last file is still closing is held and starts the moment the camera is free.
  */
-export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: Params): Recorder {
+export function useRecorder({ cameraRef, cameraReadyAt, onAsset }: Params): Recorder {
   const [phase, setPhaseState] = useState<RecorderPhase>('idle');
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [queued, setQueued] = useState(false);
@@ -87,7 +84,6 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
   const nativeRef = useRef(false);
   const recordStartAtRef = useRef(0);
   const stopAtRef = useRef(0);
-  const prevBrightnessRef = useRef<number | null>(null);
   const stopDelayRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const watchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onAssetRef = useRef(onAsset);
@@ -131,17 +127,6 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
     watchdogRef.current = null;
   }, []);
 
-  const restoreBrightness = useCallback(async () => {
-    const prev = prevBrightnessRef.current;
-    prevBrightnessRef.current = null;
-    if (prev === null) return;
-    try {
-      await Brightness.setBrightnessAsync(prev);
-    } catch {
-      // Nothing to do; the system resets brightness when the app backgrounds.
-    }
-  }, []);
-
   // Leaving mid take: stop the camera while it is still mounted so the file
   // is finished, and let the result through. A take is never dropped because
   // the screen closed.
@@ -154,13 +139,7 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
       if (nativeRef.current) cameraRef.current?.stopRecording();
     };
   }, [cameraRef]);
-  useEffect(
-    () => () => {
-      clearTimers();
-      void restoreBrightness();
-    },
-    [clearTimers, restoreBrightness],
-  );
+  useEffect(() => () => clearTimers(), [clearTimers]);
 
   /** The camera is free again: back to idle, and a held record tap starts now. */
   const release = useCallback(() => {
@@ -168,12 +147,11 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
     setStop(false);
     if (mountedRef.current) setStartedAt(null);
     setPhase('idle');
-    void restoreBrightness();
     if (queuedRef.current) {
       setQueue(false);
       if (mountedRef.current) startRef.current();
     }
-  }, [clearTimers, restoreBrightness, setPhase, setStop, setQueue]);
+  }, [clearTimers, setPhase, setStop, setQueue]);
 
   const start = useCallback((retries = 0) => {
     const cam = cameraRef.current;
@@ -189,19 +167,10 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
     setPhase('starting');
 
     void (async () => {
-      if (frontFlash) {
-        try {
-          prevBrightnessRef.current = await Brightness.getBrightnessAsync();
-          await Brightness.setBrightnessAsync(1);
-        } catch {
-          prevBrightnessRef.current = null;
-        }
-      }
       const armWait = Math.max(0, cameraReadyAt + RECORD_ARM_MS - Date.now());
       if (armWait > 0) await sleep(armWait);
       if (sessionRef.current !== session) return;
       if (cancelRef.current) {
-        await restoreBrightness();
         setPhase('idle');
         return;
       }
@@ -261,7 +230,7 @@ export function useRecorder({ cameraRef, cameraReadyAt, frontFlash, onAsset }: P
           if (mountedRef.current) setPending((n) => Math.max(0, n - 1));
         });
     })();
-  }, [cameraRef, cameraReadyAt, frontFlash, restoreBrightness, setPhase, setQueue, release, fly, land]);
+  }, [cameraRef, cameraReadyAt, setPhase, setQueue, release, fly, land]);
   useEffect(() => {
     startRef.current = start;
   }, [start]);
