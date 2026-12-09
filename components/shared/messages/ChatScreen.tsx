@@ -10,8 +10,8 @@ import { chatMediaUrl, type ChatMedia, type ChatMessage, type ChatPost } from '.
 import { useKeyboardHeight } from '../../../lib/keyboard';
 import { usePostFrame } from '../../../lib/v2-media';
 import { color, motion, radius, shadow, text, type Tone } from '../../../theme/v2';
-import { Avatar, Button, Chip, Icon, Press, Skeleton, Thumb } from '../../v2';
-import { HashDisc } from './InboxScreen';
+import { Avatar, Button, Chip, Icon, Press, Skeleton, Thumb, type IconName } from '../../v2';
+import { HashDisc, IconDisc } from './InboxScreen';
 import { MediaViewer } from './MediaViewer';
 import { bubbleAt, needsStamp, stampAt } from './model';
 
@@ -24,6 +24,8 @@ export type ChatHeader = {
   online?: boolean;
   /** Channel: a "#" disc instead of an avatar. */
   channel?: boolean;
+  /** A disc with this icon instead of an avatar (Announcements). */
+  icon?: IconName;
 };
 
 /**
@@ -64,6 +66,8 @@ export interface ChatScreenProps {
   replyingTo?: { authorName: string; snippet: string; onClear: () => void } | null;
   /** Shown when the thread has no messages. */
   emptyText?: string;
+  /** Nothing to write with: the thread is only read (a creator in Announcements). */
+  readOnly?: boolean;
 }
 
 const BUBBLE_MAX = 280;
@@ -73,7 +77,7 @@ const INPUT_MIN = 44;
 const INPUT_MAX = 128;
 
 /** Pinned header and composer; only the thread scrolls. New rows scroll into view. */
-export function ChatScreen({ header, messages, error, onReload, onBack, onHeaderPress, onSend, onRetry, onOpenPost, describePost, onAttach, pendingPost, placeholder = 'Message', above, showAuthors, extras, onLongPressMessage, onToggleReaction, replyingTo, emptyText = 'No messages yet' }: ChatScreenProps) {
+export function ChatScreen({ header, messages, error, onReload, onBack, onHeaderPress, onSend, onRetry, onOpenPost, describePost, onAttach, pendingPost, placeholder = 'Message', above, showAuthors, extras, onLongPressMessage, onToggleReaction, replyingTo, emptyText = 'No messages yet', readOnly = false }: ChatScreenProps) {
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardHeight();
   const [draft, setDraft] = useState('');
@@ -125,7 +129,7 @@ export function ChatScreen({ header, messages, error, onReload, onBack, onHeader
           <Icon name="chevron_left" size={32} color={color.ink} />
         </Press>
         <Press accessibilityRole="button" accessibilityLabel={header.name} onPress={onHeaderPress} disabled={!onHeaderPress} haptic={!!onHeaderPress} scaleTo={onHeaderPress ? undefined : 1} style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          {header.channel ? <HashDisc size={36} /> : <Avatar name={header.name} photo={header.photo} tone={header.tone ?? 'blue'} size={36} ring={false} online={header.online} />}
+          {header.icon ? <IconDisc name={header.icon} size={36} /> : header.channel ? <HashDisc size={36} /> : <Avatar name={header.name} photo={header.photo} tone={header.tone ?? 'blue'} size={36} ring={false} online={header.online} />}
           <View style={{ minWidth: 0, flex: 1 }}>
             <Text numberOfLines={1} style={text.row}>{header.name}</Text>
             {header.meta ? <Text numberOfLines={1} style={text.meta}>{header.meta}</Text> : null}
@@ -158,7 +162,7 @@ export function ChatScreen({ header, messages, error, onReload, onBack, onHeader
           )
         ) : messages.length === 0 ? (
           <Animated.View entering={FadeIn.duration(motion.tabIn)} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-            {header.channel ? <HashDisc size={72} /> : <Avatar name={header.name} photo={header.photo} tone={header.tone ?? 'blue'} size={72} ring={false} />}
+            {header.icon ? <IconDisc name={header.icon} size={72} /> : header.channel ? <HashDisc size={72} /> : <Avatar name={header.name} photo={header.photo} tone={header.tone ?? 'blue'} size={72} ring={false} />}
             <Text style={[text.row, { color: color.grey4, textAlign: 'center' }]}>{emptyText}</Text>
           </Animated.View>
         ) : (
@@ -243,6 +247,8 @@ export function ChatScreen({ header, messages, error, onReload, onBack, onHeader
         )}
       </ScrollView>
 
+      {readOnly ? <View style={{ height: Math.max(insets.bottom, 12) }} /> : (
+      <>
       {above}
       {replyingTo ? (
         <Animated.View entering={FadeInDown.duration(motion.tabInShort)} exiting={FadeOut.duration(motion.press * 2)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 20, paddingVertical: 8, backgroundColor: color.card, boxShadow: `0 -1px 0 ${color.grey2}` }}>
@@ -299,6 +305,8 @@ export function ChatScreen({ header, messages, error, onReload, onBack, onHeader
           </Animated.View>
         </View>
       </View>
+      </>
+      )}
       <MediaViewer media={viewing?.media ?? null} url={viewing?.url ?? null} onClose={() => setViewing(null)} />
     </View>
   );

@@ -4559,6 +4559,7 @@ export type Database = {
           created_at: string
           created_by: string | null
           id: string
+          is_announcements: boolean
           is_general: boolean
           kind: string
           name: string | null
@@ -4573,6 +4574,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           id?: string
+          is_announcements?: boolean
           is_general?: boolean
           kind: string
           name?: string | null
@@ -4586,6 +4588,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           id?: string
+          is_announcements?: boolean
           is_general?: boolean
           kind?: string
           name?: string | null
@@ -8356,6 +8359,10 @@ export type Database = {
       can_create: { Args: Record<PropertyKey, never>; Returns: boolean }
       can_create_in: { Args: { p_company_id: string }; Returns: boolean }
       can_email_sign_in: { Args: { p_email: string }; Returns: boolean }
+      can_post_in_manager_chat: {
+        Args: { p_chat_id: string }
+        Returns: boolean
+      }
       cancel_leave_request: {
         Args: { p_company_id: string }
         Returns: undefined

@@ -12,12 +12,26 @@ export type InboxDm = {
   lastAt: string | null;
   unread: number;
   kind: 'creator' | 'team';
+  /** What the person is, as a small tag beside the name: "Creator", "Campaign Manager", "Noni CEO". */
+  tag?: { label: string; tone: Tone };
+  /** Always listed (the chat with Jake): an inbox holding nothing else still counts as empty. */
+  pinned?: boolean;
 };
+
+export const TAG_CREATOR = { label: 'Creator', tone: 'blue' } as const;
+export const TAG_MANAGER = { label: 'Campaign Manager', tone: 'purple' } as const;
+export const TAG_ADMIN = { label: 'Admin', tone: 'purple' } as const;
+export const TAG_NONI = { label: 'Noni CEO', tone: 'green' } as const;
 
 export type InboxChannel = {
   id: string;
-  /** "#everyone" */
+  /** "#everyone"; the main campaign chat carries the company's name. */
   name: string;
+  /** The main campaign chat: everyone on the campaign is in it. First in the list, drawn with the company's logo. */
+  main?: boolean;
+  /** The Announcements chat: second in the list, drawn with a megaphone. */
+  announcements?: boolean;
+  photo?: string | null;
   last: string;
   lastAt: string | null;
   unread: number;

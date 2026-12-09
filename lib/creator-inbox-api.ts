@@ -6,8 +6,10 @@ import { supabase } from './supabase';
 export type CreatorChannelRow = {
   chatId: string;
   name: string;
-  /** The company-wide General chat, pinned first. */
+  /** The main campaign chat everyone on the campaign is in, pinned first. */
   isGeneral: boolean;
+  /** The Announcements chat: read by everyone, written by the campaign's managers. Pinned after the main chat. */
+  isAnnouncements: boolean;
   preview: string;
   lastMessageAt: string | null;
   unread: number;
@@ -28,11 +30,26 @@ export type CreatorTeamThread = {
   unread: number;
 };
 
+/** Another creator on the campaign: someone to message. */
+export type CreatorPeer = { id: string; name: string };
+
 export type CreatorInbox = {
   team: CreatorTeamThread;
+  /** Private chats with each campaign manager. */
   dms: CreatorDmRow[];
+  /** Private chats with other creators on the campaign (managerId holds the other creator's id). */
+  peers: CreatorDmRow[];
+  /** The other creators on the campaign. Empty until the server lets creators see each other (migration 246). */
+  creators: CreatorPeer[];
   channels: CreatorChannelRow[];
 };
+
+/** The other creators on a campaign, by name. Reads nothing but the name: never a phone or an email. */
+export async function listFellowCreators(companyId: string): Promise<CreatorPeer[]> {
+  const { data, error } = await (supabase.rpc as unknown as (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>)('campaign_creators', { p_company_id: companyId });
+  if (error || !Array.isArray(data)) return [];
+  return (data as { id: string; full_name: string | null }[]).map((r) => ({ id: r.id, name: r.full_name?.trim() || 'Creator' })).sort((a, b) => a.name.localeCompare(b.name));
+}
 
 type LatestJoin = {
   chat_id: string;
@@ -146,12 +163,15 @@ function byRecency<T extends { lastMessageAt: string | null }>(a: T, b: T): numb
 }
 
 export async function loadCreatorInbox(companyId: string, meId: string): Promise<CreatorInbox> {
-  const [team, managers, { data: channelRows, error: channelError }] = await Promise.all([
+  const [team, managers, creators, { data: peerRows }, { data: channelRows, error: channelError }] = await Promise.all([
     loadTeamThread(companyId, meId),
     listCampaignManagers(companyId),
+    listFellowCreators(companyId).catch(() => [] as CreatorPeer[]),
+    // Every private chat I am in; the ones with a manager are listed from the roster below.
+    supabase.from('manager_chats').select('id, user_a, user_b').eq('company_id', companyId).eq('kind', 'dm').or(`user_a.eq.${meId},user_b.eq.${meId}`),
     supabase
       .from('manager_chats')
-      .select('id, name, created_at, is_general')
+      .select('id, name, created_at, is_general, is_announcements')
       .eq('company_id', companyId)
       .eq('kind', 'channel'),
   ]);
@@ -164,8 +184,15 @@ export async function loadCreatorInbox(companyId: string, meId: string): Promise
       .map(async (manager) => ({ manager, chatId: await getOrCreateDm(companyId, meId, manager.id) })),
   );
 
+  const managerIds = new Set(managers.map((m) => m.id));
+  const names = new Map(creators.map((c) => [c.id, c.name]));
+  const peerPairs = (peerRows ?? [])
+    .map((r) => ({ chatId: r.id, otherId: (r.user_a === meId ? r.user_b : r.user_a) ?? '' }))
+    .filter((p) => p.otherId && !managerIds.has(p.otherId));
+
   const { latest, unreadByChat } = await loadChatActivity(companyId, meId, [
     ...dmPairs.map((p) => p.chatId),
+    ...peerPairs.map((p) => p.chatId),
     ...channelList.map((c) => c.id),
   ]);
 
@@ -188,16 +215,26 @@ export async function loadCreatorInbox(companyId: string, meId: string): Promise
       const last = latest.get(c.id);
       return {
         chatId: c.id,
-        name: c.is_general ? 'General' : c.name ?? 'channel',
+        name: c.is_general ? 'Campaign chat' : c.name ?? 'channel',
         isGeneral: c.is_general,
+        isAnnouncements: c.is_announcements,
         preview: chatPreview(last, meId, true),
         lastMessageAt: last?.created_at ?? c.created_at,
         unread: unreadByChat.get(c.id) ?? 0,
       };
     })
-    .sort((a, b) => Number(b.isGeneral) - Number(a.isGeneral) || byRecency(a, b));
+    .sort((a, b) => Number(b.isGeneral) - Number(a.isGeneral) || Number(b.isAnnouncements) - Number(a.isAnnouncements) || byRecency(a, b));
 
-  return { team, dms, channels };
+  const peers = peerPairs
+    .map(({ chatId, otherId }): CreatorDmRow => {
+      const last = latest.get(chatId);
+      return { chatId, managerId: otherId, name: names.get(otherId) ?? 'Creator', preview: chatPreview(last, meId, false), lastMessageAt: last?.created_at ?? null, unread: unreadByChat.get(chatId) ?? 0 };
+    })
+    // A chat opened and never written in is not listed.
+    .filter((p) => p.lastMessageAt !== null)
+    .sort(byRecency);
+
+  return { team, dms, peers, creators, channels };
 }
 
 /** Every unread message: team thread plus every chat's unread. */

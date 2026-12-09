@@ -9,6 +9,7 @@ import { ChatThread, type ChatHeader } from '../../../components/shared/messages
 import { toast } from '../../../components/v2/Toast';
 import { chatPostRoute, chatPostState } from '../../../lib/admin-messages-extras';
 import { useAuth } from '../../../lib/auth';
+import { companyLogoUrl } from '../../../lib/companies-api';
 import { useShowManagerSetup } from '../../../lib/setup';
 import { supabase } from '../../../lib/supabase';
 import { listTeam, type TeamMember } from '../../../lib/inbox-api';
@@ -40,7 +41,7 @@ export default function AdminManagerChat() {
   const params = useLocalSearchParams<{ chatId: string }>();
   const chatId = param(params.chatId) ?? '';
   const router = useRouter();
-  const { profile } = useAuth();
+  const { profile, activeCompany } = useAuth();
   const companyId = profile?.active_company_id ?? null;
   const meId = profile?.id ?? null;
   const [chat, setChat] = useState<ManagerChatInfo | null>(null);
@@ -103,7 +104,7 @@ export default function AdminManagerChat() {
       const [list, roster] = await Promise.all([
         chat.kind === 'brief' && chat.campaignId
           ? listBriefChatMembers(companyId, chat.campaignId)
-          : chat.isGeneral
+          : chat.isGeneral || chat.isAnnouncements
             ? listGeneralMembers(companyId)
             : listChannelMembers(chat.id),
         listTeam(companyId),
@@ -123,7 +124,12 @@ export default function AdminManagerChat() {
   const header: ChatHeader = chat
     ? chat.kind === 'dm'
       ? { name: chat.otherName ?? 'Chat', meta: roleWord(chat.otherRole), tone: chat.otherRole === 'creator' ? 'blue' : 'pink' }
-      : { name: chat.isGeneral ? '#general' : `#${chat.name ?? 'channel'}`, meta: `${chat.memberCount} ${chat.memberCount === 1 ? 'member' : 'members'}`, channel: true, tone: 'purple' }
+      : chat.isGeneral
+        ? // The main campaign chat wears the campaign's name and logo.
+          { name: activeCompany?.name ?? 'Campaign', meta: `${chat.memberCount} ${chat.memberCount === 1 ? 'member' : 'members'}`, photo: companyLogoUrl(activeCompany?.logoPath), tone: 'blue' }
+        : chat.isAnnouncements
+          ? { name: 'Announcements', meta: `${chat.memberCount} ${chat.memberCount === 1 ? 'member' : 'members'}`, icon: 'campaign', tone: 'amber' }
+        : { name: `#${chat.name ?? 'channel'}`, meta: `${chat.memberCount} ${chat.memberCount === 1 ? 'member' : 'members'}`, channel: true, tone: 'purple' }
     : { name: 'Chat', meta: '' };
 
   const run = async (what: string, fn: () => Promise<void>) => {

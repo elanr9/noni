@@ -146,7 +146,7 @@ export interface MembersSheetProps {
 /** Channel header tap: who is in it, add teammates, let creators in, leave. */
 export function MembersSheet({ open, onClose, chat, meId, members, team, busy, onToggleAllCreators, onAddMembers, onLeave }: MembersSheetProps) {
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
-  const isChannel = chat.kind === 'channel' && !chat.isGeneral;
+  const isChannel = chat.kind === 'channel' && !chat.isGeneral && !chat.isAnnouncements;
   const memberIds = new Set((members ?? []).map((m) => m.id));
   const candidates = team.filter((t) => !memberIds.has(t.id));
   const canLeave = isChannel && chat.createdBy !== meId;
@@ -172,7 +172,7 @@ export function MembersSheet({ open, onClose, chat, meId, members, team, busy, o
       footer={canLeave ? <Button label="Leave channel" variant="quiet" disabled={busy} onPress={onLeave} /> : undefined}
     >
       <Text style={[text.meta, { marginTop: -8, marginBottom: 12 }]}>
-        {chat.isGeneral ? 'Everyone on the team' : chat.kind === 'brief' ? 'Everyone on this week’s brief' : `${members?.length ?? chat.memberCount} ${(members?.length ?? chat.memberCount) === 1 ? 'member' : 'members'}`}
+        {chat.isGeneral || chat.isAnnouncements ? 'Everyone on the campaign' : chat.kind === 'brief' ? 'Everyone on this week’s brief' : `${members?.length ?? chat.memberCount} ${(members?.length ?? chat.memberCount) === 1 ? 'member' : 'members'}`}
       </Text>
       {members === null ? (
         <Text style={[text.body, { color: color.grey4, paddingVertical: 8 }]}>Loading members...</Text>

@@ -4,8 +4,8 @@ import { useScrollToTop } from 'expo-router';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { color, motion, radius, shadow, space, text } from '../../../theme/v2';
-import { Avatar, Button, Icon, IconButton, Press, RootTitle, Skeleton, useTabBarInset } from '../../v2';
+import { color, motion, radius, shadow, space, text, tone } from '../../../theme/v2';
+import { Avatar, Button, Icon, IconButton, Label, Press, RootTitle, Skeleton, useTabBarInset, type IconName } from '../../v2';
 import { inboxAt, type InboxChannel, type InboxData, type InboxDm } from './model';
 
 export interface InboxScreenProps {
@@ -18,6 +18,17 @@ export interface InboxScreenProps {
   onOpenChannel: (c: InboxChannel) => void;
   /** The pencil in the header; hidden when absent. */
   onNew?: () => void;
+  /** A New channel row closes the Channels section; absent for people who cannot make one. */
+  onNewChannel?: () => void;
+  /** What the private chats that are not with a creator are called. */
+  teamLabel?: string;
+  /** What the private chats with creators are called. */
+  creatorLabel?: string;
+  /** The team's section comes before the creators' (the creator side: campaign managers, then direct messages). */
+  teamFirst?: boolean;
+  /** A last row in the team's section and in the creators' section: one thing to do there. */
+  teamAction?: SectionAction;
+  creatorAction?: SectionAction;
   /** Above the title: the company switcher row. */
   top?: ReactNode;
   /** The creator tabs open on the campaign bar, with no title under it. */
@@ -29,14 +40,19 @@ export interface InboxScreenProps {
   firstRun?: ReactNode;
 }
 
+export type SectionAction = { label: string; icon: IconName; onPress: () => void };
+
 type Thread = { key: string; unread: number; lastAt: string | null } & ({ dm: InboxDm; channel?: undefined } | { channel: InboxChannel; dm?: undefined });
 
 /** Search only earns its row once the list is longer than a glance. */
 const SEARCH_FROM = 7;
 const AVATAR = 52;
 
-/** Messages tab root: one list of every thread, unread first, then newest. Only the list scrolls. */
-export function InboxScreen({ data, refreshing = false, onRefresh, onOpenReview, onOpenDm, onOpenChannel, onNew, top, untitled = false, error, onRetry, firstRun }: InboxScreenProps) {
+/**
+ * Messages tab root. Channels on top, the main campaign chat first; then the private chats, creators
+ * before the team. Inside a section: unread first, then newest. Only the list scrolls.
+ */
+export function InboxScreen({ data, refreshing = false, onRefresh, onOpenReview, onOpenDm, onOpenChannel, onNew, onNewChannel, teamLabel = 'Internal team chats', creatorLabel = 'Creators', teamFirst = false, teamAction, creatorAction, top, untitled = false, error, onRetry, firstRun }: InboxScreenProps) {
   const insets = useSafeAreaInsets();
   const barInset = useTabBarInset();
   const [q, setQ] = useState('');
@@ -54,12 +70,19 @@ export function InboxScreen({ data, refreshing = false, onRefresh, onOpenReview,
     return list.sort((a, b) => Number(b.unread > 0) - Number(a.unread > 0) || (b.lastAt ?? '').localeCompare(a.lastAt ?? ''));
   }, [data]);
   const threads = useMemo(() => (needle ? all.filter((t) => (t.dm ?? t.channel).name.toLowerCase().includes(needle)) : all), [all, needle]);
+  const sections = useMemo(() => {
+    const channels = threads.filter((t) => t.channel).sort((a, b) => Number(b.channel?.main ?? false) - Number(a.channel?.main ?? false) || Number(b.channel?.announcements ?? false) - Number(a.channel?.announcements ?? false));
+    const newChannel: SectionAction | undefined = !needle && onNewChannel ? { label: 'New channel', icon: 'add', onPress: onNewChannel } : undefined;
+    const creators = { key: 'creators', label: creatorLabel, rows: threads.filter((t) => t.dm?.kind === 'creator'), add: needle ? undefined : creatorAction };
+    const team = { key: 'team', label: teamLabel, rows: threads.filter((t) => t.dm?.kind === 'team'), add: needle ? undefined : teamAction };
+    return [{ key: 'channels', label: 'Campaign channels', rows: channels, add: newChannel }, ...(teamFirst ? [team, creators] : [creators, team])].filter((s) => s.rows.length || s.add);
+  }, [threads, needle, onNewChannel, teamLabel, creatorLabel, teamFirst, teamAction, creatorAction]);
 
   const review = data?.review ?? null;
   const showSearch = all.length >= SEARCH_FROM || q.length > 0;
   const showReview = loaded && review !== null && review.count > 0 && !needle;
-  const showFirstRun = !!firstRun && loaded && data.dms.length === 0 && !needle;
-  const nothing = loaded && !threads.length && !showReview && !showFirstRun;
+  const showFirstRun = !!firstRun && loaded && data.dms.every((d) => d.pinned) && !needle;
+  const nothing = loaded && !threads.length && !showReview && !showFirstRun && (!!needle || !onNewChannel);
 
   return (
     <View style={{ flex: 1, backgroundColor: color.bg, paddingTop: insets.top }}>
@@ -117,15 +140,26 @@ export function InboxScreen({ data, refreshing = false, onRefresh, onOpenReview,
           </Press>
         ) : null}
         {showFirstRun ? firstRun : null}
-        {threads.length ? (
-          <View style={{ backgroundColor: color.card, borderRadius: radius.card, marginBottom: space.cardGap, ...shadow.card }}>
-            {threads.map((t, i) => (
-              <Animated.View key={t.key} entering={FadeInDown.delay(Math.min(i, 8) * 30).duration(motion.tabInShort)}>
-                <ThreadRow thread={t} last={i === threads.length - 1} onPress={() => (t.dm ? onOpenDm(t.dm) : onOpenChannel(t.channel))} />
+        {loaded && (threads.length || !needle)
+          ? sections.map((s, n) => (
+              <Animated.View key={s.key} entering={FadeInDown.delay(n * 60).duration(motion.tabInShort)}>
+                <Label style={{ marginBottom: 8, marginLeft: 4 }}>{s.label}</Label>
+                <View style={{ backgroundColor: color.card, borderRadius: radius.card, marginBottom: space.cardGap, ...shadow.card }}>
+                  {s.rows.map((t, i) => (
+                    <ThreadRow key={t.key} thread={t} last={i === s.rows.length - 1 && !s.add} onPress={() => (t.dm ? onOpenDm(t.dm) : onOpenChannel(t.channel))} />
+                  ))}
+                  {s.add ? (
+                    <Press accessibilityRole="button" accessibilityLabel={s.add.label} onPress={s.add.onPress} style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 14, minHeight: 64 }}>
+                      <View style={{ width: AVATAR, height: AVATAR, borderRadius: radius.pill, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' }}>
+                        <Icon name={s.add.icon} size={24} color={color.blueDeep} />
+                      </View>
+                      <Text style={[text.row, { marginLeft: 12, color: color.blueDeep }]}>{s.add.label}</Text>
+                    </Press>
+                  ) : null}
+                </View>
               </Animated.View>
-            ))}
-          </View>
-        ) : null}
+            ))
+          : null}
         {nothing ? (
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
             <Text style={[text.row, { color: color.grey3 }]}>{needle ? 'No results' : 'No messages yet'}</Text>
@@ -143,10 +177,17 @@ function ThreadRow({ thread, last, onPress }: { thread: Thread; last: boolean; o
   const unread = thread.unread > 0;
   return (
     <Press accessibilityRole="button" accessibilityLabel={unread ? `${row.name}, ${thread.unread} unread` : row.name} onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 14 }}>
-      {dm ? <Avatar name={dm.name} photo={dm.photo} tone={dm.tone} size={AVATAR} ring={false} online={dm.online} /> : <HashDisc size={AVATAR} />}
+      {dm ? <Avatar name={dm.name} photo={dm.photo} tone={dm.tone} size={AVATAR} ring={false} online={dm.online} /> : channel.main ? <Avatar name={channel.name} photo={channel.photo ?? null} tone="blue" size={AVATAR} ring={false} /> : channel.announcements ? <IconDisc name="campaign" size={AVATAR} /> : <HashDisc size={AVATAR} />}
       <View style={{ flex: 1, minWidth: 0, minHeight: 76, marginLeft: 12, paddingRight: 14, flexDirection: 'row', alignItems: 'center', gap: 10, borderBottomWidth: last ? 0 : 1, borderBottomColor: color.grey1 }}>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Text numberOfLines={1} style={[text.row, unread ? { fontWeight: '700' } : null]}>{row.name}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text numberOfLines={1} style={[text.row, { flexShrink: 1 }, unread ? { fontWeight: '700' } : null]}>{row.name}</Text>
+            {dm?.tag ? (
+              <View style={{ height: 20, paddingHorizontal: 8, borderRadius: radius.pill, backgroundColor: tone[dm.tag.tone].tint, justifyContent: 'center' }}>
+                <Text allowFontScaling={false} numberOfLines={1} style={{ fontSize: 11, lineHeight: 14, fontWeight: '700', color: tone[dm.tag.tone].text }}>{dm.tag.label}</Text>
+              </View>
+            ) : null}
+          </View>
           {row.last ? <Text numberOfLines={1} style={[text.body, { color: unread ? color.ink : color.grey4, fontWeight: unread ? '500' : '400' }]}>{row.last}</Text> : null}
         </View>
         <View style={{ alignItems: 'flex-end', gap: 4 }}>
@@ -159,6 +200,15 @@ function ThreadRow({ thread, last, onPress }: { thread: Thread; last: boolean; o
         </View>
       </View>
     </Press>
+  );
+}
+
+/** A tinted disc with one icon: the Announcements chat's avatar. */
+export function IconDisc({ name, size }: { name: IconName; size: number }) {
+  return (
+    <View style={{ width: size, height: size, borderRadius: radius.pill, backgroundColor: color.amberTint, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+      <Icon name={name} size={Math.round(size * 0.5)} color={color.amber} />
+    </View>
   );
 }
 

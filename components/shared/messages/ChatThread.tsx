@@ -58,6 +58,8 @@ export interface ChatThreadProps {
   initialPost?: { assignmentId: string; title: string } | null;
   placeholder?: string;
   showAuthors?: boolean;
+  /** The thread is only read: no composer. */
+  readOnly?: boolean;
   /** Creator threads on the manager side: the "A post" attach option. */
   allowPostAttach?: boolean;
   /** Manager chats: long press offers reply and reactions (copy is always there). */
@@ -68,7 +70,7 @@ export interface ChatThreadProps {
 }
 
 /** Loads, subscribes, marks read and sends optimistically for any ChatTarget. */
-export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPress, onOpenPost, describePost, initialPost = null, placeholder, showAuthors, allowPostAttach, allowReactions, emptyText, onSent }: ChatThreadProps) {
+export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPress, onOpenPost, describePost, initialPost = null, placeholder, showAuthors, readOnly, allowPostAttach, allowReactions, emptyText, onSent }: ChatThreadProps) {
   const [messages, setMessages] = useState<ChatRow[] | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [extras, setExtras] = useState<Map<string, MessageExtras>>(() => new Map());
@@ -260,6 +262,7 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
         pendingPost={pendingPost ? { title: pendingPost.title, onClear: () => setPendingPost(null) } : null}
         placeholder={replyTo ? 'Reply' : placeholder}
         showAuthors={showAuthors}
+        readOnly={readOnly}
         extras={rich ? extras : undefined}
         onLongPressMessage={(m) => setActionFor(m)}
         onToggleReaction={rich ? (m, emoji) => void react(m, emoji) : undefined}

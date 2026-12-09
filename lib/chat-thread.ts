@@ -250,6 +250,12 @@ export type ManagerChatHeader = {
   meta: string;
   otherId: string | null;
   otherRole: string | null;
+  /** The main campaign chat: the screen shows the campaign's own name and logo for it. */
+  main?: boolean;
+  /** The Announcements chat. */
+  announcements?: boolean;
+  /** I can read this chat and not write in it (a creator in Announcements). */
+  readOnly?: boolean;
 };
 
 /** Header facts for a manager chat: the other person for a DM, "#name" and the head count for a channel. */
@@ -259,8 +265,8 @@ export async function loadManagerChatHeader(companyId: string, meId: string, cha
   if (chat.kind === 'dm') {
     return { kind: 'dm', name: chat.otherName ?? 'Chat', meta: chat.otherRole === 'creator' ? 'Creator' : roleWord(chat.otherRole), otherId: chat.otherId, otherRole: chat.otherRole };
   }
-  const name = chat.isGeneral ? '#general' : `#${chat.name ?? 'channel'}`;
-  return { kind: chat.kind, name, meta: `${chat.memberCount} people`, otherId: null, otherRole: null };
+  const name = chat.isGeneral ? 'Campaign' : chat.isAnnouncements ? 'Announcements' : `#${chat.name ?? 'channel'}`;
+  return { kind: chat.kind, name, meta: `${chat.memberCount} people`, otherId: null, otherRole: null, main: !!chat.isGeneral, announcements: chat.isAnnouncements };
 }
 
 function roleWord(role: string | null): string {

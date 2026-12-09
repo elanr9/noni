@@ -22,8 +22,10 @@ export type InboxRow = {
   name?: string;
   memberCount?: number;
   allCreators?: boolean;
-  /** The company-wide General chat, pinned first. */
+  /** The main campaign chat everyone on the campaign is in, pinned first. */
   isGeneral?: boolean;
+  /** The Announcements chat: everyone on the campaign reads it, only the admin side writes. Pinned after the main chat. */
+  isAnnouncements?: boolean;
 };
 
 export type ManagerChatInfo = {
@@ -40,6 +42,7 @@ export type ManagerChatInfo = {
   allCreators: boolean;
   createdBy: string | null;
   isGeneral: boolean;
+  isAnnouncements: boolean;
 };
 
 export type ChannelMember = {
@@ -459,17 +462,18 @@ export async function getManagerChat(
       allCreators: false,
       createdBy: null,
       isGeneral: false,
+      isAnnouncements: false,
     };
   }
 
   if (kind === 'channel') {
-    const members = data.is_general
+    const members = data.is_general || data.is_announcements
       ? await listGeneralMembers(companyId)
       : await listChannelMembers(chatId);
     return {
       id: data.id,
       kind,
-      title: data.is_general ? 'General' : `#${data.name ?? 'channel'}`,
+      title: data.is_general ? 'Campaign chat' : data.is_announcements ? 'Announcements' : `#${data.name ?? 'channel'}`,
       campaignId: null,
       otherId: null,
       otherName: null,
@@ -479,6 +483,7 @@ export async function getManagerChat(
       allCreators: data.all_creators,
       createdBy: data.created_by,
       isGeneral: data.is_general,
+      isAnnouncements: data.is_announcements,
     };
   }
 
@@ -496,6 +501,7 @@ export async function getManagerChat(
     allCreators: false,
     createdBy: null,
     isGeneral: false,
+      isAnnouncements: false,
   };
 }
 
@@ -504,6 +510,7 @@ type ChannelRow = {
   name: string | null;
   all_creators: boolean;
   is_general: boolean;
+  is_announcements: boolean;
   created_at: string;
   created_by: string | null;
   members: { profile_id: string }[] | { profile_id: string } | null;
@@ -523,7 +530,7 @@ export async function listManagerInbox(
     supabase
       .from('manager_chats')
       .select(
-        'id, name, all_creators, is_general, created_at, created_by, members:manager_chat_members ( profile_id )',
+        'id, name, all_creators, is_general, is_announcements, created_at, created_by, members:manager_chat_members ( profile_id )',
       )
       .eq('company_id', companyId)
       .eq('kind', 'channel'),
@@ -595,6 +602,7 @@ export async function listManagerInbox(
       memberCount?: number;
       allCreators?: boolean;
       isGeneral?: boolean;
+      isAnnouncements?: boolean;
     },
   ): InboxRow => {
     const last = latest.get(chatId);
@@ -639,25 +647,26 @@ export async function listManagerInbox(
   const channels = channelList
     .map((c) => {
       const members = c.members == null ? [] : Array.isArray(c.members) ? c.members : [c.members];
-      return toRow(c.id, c.is_general ? 'General' : `#${c.name ?? 'channel'}`, 'channel', {
+      return toRow(c.id, c.is_general ? 'Campaign chat' : c.is_announcements ? 'Announcements' : `#${c.name ?? 'channel'}`, 'channel', {
         name: c.name ?? 'channel',
-        memberCount: c.is_general ? companyMembers.length : members.length,
+        memberCount: c.is_general || c.is_announcements ? companyMembers.length : members.length,
         allCreators: c.all_creators,
         isGeneral: c.is_general,
+        isAnnouncements: c.is_announcements,
       });
     })
     .map((row) => {
       const channel = channelList.find((c) => c.id === row.chatId);
       if (row.lastMessageAt !== null || channel === undefined) return row;
       const creator = others.find((m) => m.id === channel.created_by);
-      const preview = channel.is_general
+      const preview = channel.is_general || channel.is_announcements
         ? ''
         : channel.created_by === myId || creator === undefined
           ? 'You created this channel.'
           : `${firstName(creator.name)} created this channel.`;
       return { ...row, lastMessageAt: channel.created_at, timeLabel: inboxTimeLabel(channel.created_at), preview };
     })
-    .sort((a, b) => Number(b.isGeneral ?? false) - Number(a.isGeneral ?? false) || byRecency(a, b));
+    .sort((a, b) => Number(b.isGeneral ?? false) - Number(a.isGeneral ?? false) || Number(b.isAnnouncements ?? false) - Number(a.isAnnouncements ?? false) || byRecency(a, b));
 
   const unread = [...unreadByChat.values()].reduce((sum, n) => sum + n, 0);
   return { dms, channels, unread };

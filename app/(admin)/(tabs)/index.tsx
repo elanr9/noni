@@ -144,7 +144,7 @@ function ReviewScreen() {
   const total = reviewTotal({ posts, music, accounts, applicants });
   const loading = queueCompany !== companyId || status === 'idle' || (status === 'loading' && !refreshing) || held;
   const failed = status === 'error';
-  // Nothing in any lane: the whole page says so, in the middle, in place of four empty lanes.
+  // Nothing in any lane: the page says so in the middle, under the four tabs.
   const caughtUp = !loading && !failed && posts.length === 0 && music.length === 0 && accounts.length === 0 && applicants.length === 0;
 
   const openPost = (id: string, creatorId?: string) =>
@@ -214,22 +214,6 @@ function ReviewScreen() {
           </View>
         </View>
         <ElsewhereStrip style={{ marginTop: 4, marginBottom: 4 }} />
-        {caughtUp ? (
-          <Animated.View entering={FadeIn.duration(220)} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingBottom: 40 }}>
-            <View style={{ width: 96, height: 96, borderRadius: radius.pill, backgroundColor: color.greenTint, alignItems: 'center', justifyContent: 'center' }}>
-              <View style={{ width: 64, height: 64, borderRadius: radius.pill, backgroundColor: color.green, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="check" size={38} weight={700} color={color.white} style={{ width: 42, height: 42, lineHeight: 42 }} />
-              </View>
-            </View>
-            <Text style={{ marginTop: 20, textAlign: 'center', fontSize: 28, lineHeight: 33, fontWeight: '800', letterSpacing: -0.7, color: color.ink }}>{"You're all caught up!"}</Text>
-            <Text style={{ marginTop: 8, textAlign: 'center', fontSize: 17, lineHeight: 23, fontWeight: '600', color: color.grey4 }}>New posts and applicants land here</Text>
-            <Press accessibilityRole="button" accessibilityLabel="Invite creators" onPress={() => setInvite('pick')} style={{ marginTop: 24, height: 48, paddingLeft: 16, paddingRight: 22, borderRadius: radius.pill, backgroundColor: color.blue, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Icon name="add" size={22} weight={700} color={color.white} />
-              <Text style={{ fontSize: 16, lineHeight: 21, fontWeight: '800', color: color.white }}>Invite creators</Text>
-            </Press>
-          </Animated.View>
-        ) : (
-        <>
         <Seg<Lane>
           style={{ marginTop: 8, marginBottom: 16 }}
           value={lane}
@@ -253,8 +237,26 @@ function ReviewScreen() {
             <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.blueDeep }}>Invite creators</Text>
           </Press>
         ) : null}
-        <TabPane k={loading ? 'loading' : lane}>{body()}</TabPane>
-        </>
+        {caughtUp ? (
+          <Animated.View entering={FadeIn.duration(220)} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingBottom: 40 }}>
+            <View style={{ width: 96, height: 96, borderRadius: radius.pill, backgroundColor: color.greenTint, alignItems: 'center', justifyContent: 'center' }}>
+              <View style={{ width: 64, height: 64, borderRadius: radius.pill, backgroundColor: color.green, alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name="check" size={38} weight={700} color={color.white} style={{ width: 42, height: 42, lineHeight: 42 }} />
+              </View>
+            </View>
+            <Text style={{ marginTop: 20, textAlign: 'center', fontSize: 28, lineHeight: 33, fontWeight: '800', letterSpacing: -0.7, color: color.ink }}>{"You're all caught up!"}</Text>
+            {/* Inviting belongs to Applicants: the button shows on that tab only, and its room is kept on the others so nothing shifts. */}
+            <View style={{ height: 48, marginTop: 24 }}>
+              {lane === 'creators' ? (
+                <Press accessibilityRole="button" accessibilityLabel="Invite creators" onPress={() => setInvite('pick')} style={{ height: 48, paddingLeft: 16, paddingRight: 22, borderRadius: radius.pill, backgroundColor: color.blue, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Icon name="add" size={22} weight={700} color={color.white} />
+                  <Text style={{ fontSize: 16, lineHeight: 21, fontWeight: '800', color: color.white }}>Invite creators</Text>
+                </Press>
+              ) : null}
+            </View>
+          </Animated.View>
+        ) : (
+          <TabPane k={loading ? 'loading' : lane}>{body()}</TabPane>
         )}
       </ScrollView>
       <Sheet open={invite === 'pick'} onClose={() => setInvite(null)} title="Invite creators">

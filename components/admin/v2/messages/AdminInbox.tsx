@@ -3,13 +3,18 @@ import { Text } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
+import { profileIsPlatformAdmin } from '../../../../lib/active-mode';
 import { useAuth } from '../../../../lib/auth';
+import { companyLogoUrl } from '../../../../lib/companies-api';
 import { loadInbox, type Inbox } from '../../../../lib/inbox-api';
 import { getOrCreateDm } from '../../../../lib/manager-messages-api';
+import { tidyName } from '../../../../lib/names';
+import { ensureNoniWelcome, loadNoniInbox, NONI_CHAT, noniChatPhoto, type NoniInboxRow } from '../../../../lib/noni-chat-api';
 import { subscribePresence } from '../../../../lib/presence';
 import { creatorById, useV2Data } from '../../../../lib/v2-posts';
 import { motion, text } from '../../../../theme/v2';
 import { InboxScreen, type InboxData } from '../../../shared/messages';
+import { TAG_ADMIN, TAG_CREATOR, TAG_MANAGER, TAG_NONI, type InboxDm } from '../../../shared/messages/model';
 import { Button } from '../../../v2';
 import { toast } from '../../../v2/Toast';
 import { InviteCreatorsSheet } from '../review/InviteCreatorsSheet';
@@ -17,12 +22,16 @@ import { NewChannelSheet } from './ChannelSheets';
 import { NewMessageSheet, type NewMessagePerson } from './NewMessageSheet';
 
 const POLL_MS = 20_000;
+const NONI_PHOTO = noniChatPhoto();
+const NONI_ROW = 'noni';
 
-/** Campaign manager inbox: review card, creator threads and team DMs, channels. */
+/** Campaign manager inbox: review card, channels with the main campaign chat first, then every creator's private chat and team DMs. */
 export function AdminInbox() {
   const router = useRouter();
-  const { profile } = useAuth();
+  const { profile, activeCompany } = useAuth();
   const companyId = profile?.active_company_id ?? null;
+  const campaign = activeCompany?.name ?? 'Campaign';
+  const logo = companyLogoUrl(activeCompany?.logoPath);
   const meId = profile?.id ?? null;
   const creators = useV2Data((s) => s.creators);
   const loadData = useV2Data((s) => s.load);
@@ -38,13 +47,22 @@ export function AdminInbox() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [opening, setOpening] = useState(false);
   const seq = useRef(0);
+  // The thread with Jake belongs to the person, not the company. Noni's own accounts have none (they answer it).
+  const showNoni = !!profile && (__DEV__ || !profileIsPlatformAdmin(profile));
+  const [noni, setNoni] = useState<NoniInboxRow | null>(null);
+  // Jake's hello is written the first time, once.
+  const welcomed = useRef<Promise<void>>(Promise.resolve());
+  useEffect(() => {
+    if (showNoni) welcomed.current = ensureNoniWelcome().catch(() => undefined);
+  }, [showNoni, meId]);
 
   const load = useCallback(async (manual = false) => {
     if (!companyId || !meId) return;
     const mine = ++seq.current;
     try {
-      const next = await loadInbox(companyId, meId);
+      const [next, jake] = await Promise.all([loadInbox(companyId, meId), showNoni ? welcomed.current.then(() => loadNoniInbox(meId)).catch(() => null) : null]);
       if (mine !== seq.current) return;
+      if (jake) setNoni(jake);
       setLoaded({ companyId, inbox: next, failed: false });
     } catch {
       if (mine !== seq.current) return;
@@ -54,7 +72,7 @@ export function AdminInbox() {
     } finally {
       if (mine === seq.current) setRefreshing(false);
     }
-  }, [companyId, meId]);
+  }, [companyId, meId, showNoni]);
 
   useFocusEffect(
     useCallback(() => {
@@ -70,39 +88,77 @@ export function AdminInbox() {
     return subscribePresence(companyId, setOnline);
   }, [companyId, loadData]);
 
+  // One row a creator. A creator has two threads with the team (the one every manager shares and a private one
+  // with me): the row is whichever was written in last, and carries what is unread in both.
+  const rows = useMemo(() => {
+    if (!inbox) return [];
+    const out: Inbox['dms'] = [];
+    const at = new Map<string, number>();
+    for (const d of inbox.dms) {
+      if (d.kind === 'member') {
+        out.push(d);
+        continue;
+      }
+      const i = at.get(d.personId);
+      if (i === undefined) {
+        at.set(d.personId, out.length);
+        out.push(d);
+        continue;
+      }
+      const a = out[i];
+      // The one with something unread opens; with neither or both, the one written in last, then the shared thread.
+      const pick = (x: typeof d) => [Number(x.unread > 0), x.lastMessageAt ?? '', Number(x.kind === 'creator')] as const;
+      const [pa, pd] = [pick(a), pick(d)];
+      const keepD = pd[0] !== pa[0] ? pd[0] > pa[0] : pd[1] !== pa[1] ? pd[1] > pa[1] : pd[2] > pa[2];
+      const top = keepD ? d : a;
+      out[i] = { ...top, unread: a.unread + d.unread };
+    }
+    return out;
+  }, [inbox]);
+
   const data = useMemo<InboxData | null>(() => {
     if (!inbox) return null;
     return {
       review: inbox.queue.length ? { count: inbox.queue.length, names: [...new Set(inbox.queue.map((q) => q.creatorShort))] } : null,
-      dms: inbox.dms.map((d) => {
-        const c = d.kind === 'member' ? undefined : creatorById(creators, d.personId);
-        return {
-          id: d.id,
-          name: d.name,
-          photo: c?.photo ?? null,
-          tone: c?.tone ?? (d.kind === 'member' ? 'pink' : 'blue'),
-          online: d.kind !== 'member' && online.has(d.personId),
-          last: d.preview,
-          lastAt: d.lastMessageAt,
-          unread: d.unread,
-          kind: d.kind === 'member' ? 'team' : 'creator',
-        };
-      }),
-      channels: inbox.channels.map((c) => ({ id: c.chatId, name: c.isGeneral ? '#general' : `#${c.name ?? 'channel'}`, last: c.preview, lastAt: c.lastMessageAt, unread: c.unread })),
+      dms: [
+        ...rows.map((d): InboxDm => {
+          const c = d.kind === 'member' ? undefined : creatorById(creators, d.personId);
+          return {
+            id: d.id,
+            name: tidyName(d.name),
+            photo: c?.photo ?? null,
+            tone: c?.tone ?? (d.kind === 'member' ? 'pink' : 'blue'),
+            online: d.kind !== 'member' && online.has(d.personId),
+            last: d.preview,
+            lastAt: d.lastMessageAt,
+            unread: d.unread,
+            kind: d.kind === 'member' ? 'team' : 'creator',
+            tag: d.kind !== 'member' ? TAG_CREATOR : d.role === 'Admin' ? TAG_ADMIN : TAG_MANAGER,
+          };
+        }),
+        // Jake's chat is always there, whether or not anything has been said in it.
+        ...(showNoni ? [{ id: NONI_ROW, name: NONI_CHAT.name, photo: NONI_PHOTO, tone: 'blue' as const, online: false, last: noni?.preview ?? '', lastAt: noni?.lastMessageAt ?? null, unread: noni?.unread ?? 0, kind: 'team' as const, tag: TAG_NONI, pinned: true }] : []),
+      ],
+      // The main campaign chat is the campaign itself: its name and its logo.
+      channels: inbox.channels.map((c) => ({ id: c.chatId, name: c.isGeneral ? campaign : c.isAnnouncements ? 'Announcements' : `#${c.name ?? 'channel'}`, main: !!c.isGeneral, announcements: !!c.isAnnouncements, photo: c.isGeneral ? logo : null, last: c.preview, lastAt: c.lastMessageAt, unread: c.unread })),
     };
-  }, [inbox, creators, online]);
+  }, [inbox, rows, creators, online, campaign, logo, noni, showNoni]);
 
   const people = useMemo<NewMessagePerson[]>(() => {
     if (!inbox) return [];
-    const creatorRows = inbox.dms
-      .filter((d) => d.kind === 'creator')
-      .map((d) => ({ id: d.personId, name: d.name, meta: null, kind: 'creator' as const, photo: creatorById(creators, d.personId)?.photo ?? null, tone: creatorById(creators, d.personId)?.tone ?? ('blue' as const) }));
-    const team = inbox.team.filter((t) => t.id !== meId).map((t) => ({ id: t.id, name: t.name, meta: t.roleLabel, kind: 'team' as const, photo: null, tone: 'pink' as const }));
+    const creatorRows = rows
+      .filter((d) => d.kind !== 'member')
+      .map((d) => ({ id: d.personId, name: tidyName(d.name), meta: null, kind: 'creator' as const, photo: creatorById(creators, d.personId)?.photo ?? null, tone: creatorById(creators, d.personId)?.tone ?? ('blue' as const) }));
+    const team = inbox.team.filter((t) => t.id !== meId).map((t) => ({ id: t.id, name: tidyName(t.name), meta: t.roleLabel, kind: 'team' as const, photo: null, tone: 'pink' as const }));
     return [...creatorRows, ...team];
-  }, [inbox, creators, meId]);
+  }, [inbox, rows, creators, meId]);
 
   const openDm = (id: string) => {
-    const row = inbox?.dms.find((d) => d.id === id);
+    if (id === NONI_ROW) {
+      router.push('/(admin)/noni-chat');
+      return;
+    }
+    const row = rows.find((d) => d.id === id);
     if (!row) return;
     if (row.kind === 'creator') router.push({ pathname: '/(admin)/chat/[creatorId]', params: { creatorId: row.targetId } });
     else router.push({ pathname: '/(admin)/messages/[chatId]', params: { chatId: row.targetId } });
@@ -160,6 +216,7 @@ export function AdminInbox() {
         onOpenDm={(d) => openDm(d.id)}
         onOpenChannel={(c) => router.push({ pathname: '/(admin)/messages/[chatId]', params: { chatId: c.id } })}
         onNew={() => setNewOpen(true)}
+        onNewChannel={() => setChannelOpen(true)}
         firstRun={firstRun}
       />
       <NewMessageSheet

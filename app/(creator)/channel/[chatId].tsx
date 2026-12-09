@@ -3,6 +3,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { ChatThread, type ChatHeader } from '../../../components/shared/messages';
 import { useAuth } from '../../../lib/auth';
+import { companyLogoUrl } from '../../../lib/companies-api';
 import { loadManagerChatHeader } from '../../../lib/chat-thread';
 
 function param(value: string | string[] | undefined): string | undefined {
@@ -14,11 +15,15 @@ export default function CreatorManagerChat() {
   const params = useLocalSearchParams<{ chatId: string }>();
   const chatId = param(params.chatId) ?? '';
   const router = useRouter();
-  const { profile } = useAuth();
+  const { profile, activeCompany } = useAuth();
+  const campaign = activeCompany?.name ?? null;
+  const logo = companyLogoUrl(activeCompany?.logoPath);
   const companyId = profile?.active_company_id ?? null;
   const meId = profile?.id ?? null;
   const [header, setHeader] = useState<ChatHeader>({ name: 'Chat', meta: '' });
   const [channel, setChannel] = useState(false);
+  // Announcements is read by creators and written by the campaign's managers.
+  const [readOnly, setReadOnly] = useState(false);
 
   useEffect(() => {
     if (!companyId || !meId || !chatId) return;
@@ -27,13 +32,17 @@ export default function CreatorManagerChat() {
       .then((h) => {
         if (!live || !h) return;
         setChannel(h.kind !== 'dm');
-        setHeader({ name: h.name, meta: h.meta, tone: h.kind === 'dm' ? 'pink' : 'purple', channel: h.kind !== 'dm' });
+        setReadOnly(!!h.announcements);
+        // The main campaign chat wears the campaign's name and logo.
+        if (h.main) setHeader({ name: campaign ?? h.name, meta: h.meta, photo: logo, tone: 'blue' });
+        else if (h.announcements) setHeader({ name: h.name, meta: campaign ?? h.meta, icon: 'campaign', tone: 'amber' });
+        else setHeader({ name: h.name, meta: h.meta, tone: h.kind === 'dm' ? 'pink' : 'purple', channel: h.kind !== 'dm' });
       })
       .catch(() => undefined);
     return () => {
       live = false;
     };
-  }, [companyId, meId, chatId]);
+  }, [companyId, meId, chatId, campaign, logo]);
 
   if (!companyId || !meId || !chatId) return null;
   return (
@@ -45,6 +54,7 @@ export default function CreatorManagerChat() {
       onBack={() => router.back()}
       onOpenPost={(p) => router.push(p.creatorId === meId ? `/(creator)/posts/${p.assignmentId}` : `/(creator)/shared-post/${p.assignmentId}`)}
       showAuthors={channel}
+      readOnly={readOnly}
     />
   );
 }

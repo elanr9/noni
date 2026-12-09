@@ -180,6 +180,8 @@ export async function loadInbox(
     .sort((a, b) => {
       const general = Number(b.isGeneral ?? false) - Number(a.isGeneral ?? false);
       if (general !== 0) return general;
+      const news = Number(b.isAnnouncements ?? false) - Number(a.isAnnouncements ?? false);
+      if (news !== 0) return news;
       const ta = a.lastMessageAt ?? '';
       const tb = b.lastMessageAt ?? '';
       if (ta !== tb) return ta < tb ? 1 : -1;

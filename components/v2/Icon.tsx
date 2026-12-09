@@ -19,6 +19,7 @@ export const ICON_FONT_FILES = {
 
 const CODEPOINTS = {
   add: 0xe145,
+  campaign: 0xef49,
   repeat: 0xe040,
   download: 0xf090,
   donut_large: 0xe917,

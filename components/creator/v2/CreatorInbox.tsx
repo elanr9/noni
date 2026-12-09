@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as Haptics from 'expo-haptics';
 import { View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 
@@ -8,17 +9,23 @@ import { HomeHeader } from './HomeHeader';
 import { companyLogoUrl } from '../../../lib/companies-api';
 import { useCompany } from '../../../lib/company-context';
 import { loadCreatorInbox, type CreatorInbox as CreatorInboxData } from '../../../lib/creator-inbox-api';
+import { getOrCreateDm, sendManagerMessage } from '../../../lib/manager-messages-api';
 import { loadNoniInbox, NONI_CHAT, noniChatPhoto, type NoniInboxRow } from '../../../lib/noni-chat-api';
+import { NewMessageSheet, type NewMessagePerson } from '../../admin/v2/messages/NewMessageSheet';
+import { OfficeHoursSheet, type OfficeHoursManager } from './OfficeHoursSheet';
 import { inCreatorFilter } from '../../shared';
 import { InboxScreen, type InboxData, type InboxDm } from '../../shared/messages';
 import { Screen } from '../../v2';
 import { toast } from '../../v2/Toast';
 import { LoadError } from './LoadError';
 
+import { tidyName } from '../../../lib/names';
+import { TAG_CREATOR, TAG_MANAGER, TAG_NONI } from '../../shared/messages/model';
+
 const POLL_MS = 20_000;
 const NONI_PHOTO = noniChatPhoto();
 
-/** Creator inbox: the thread with the team, DMs with each manager, channels. */
+/** Creator inbox: campaign channels with each campaign's main chat first; then the campaign managers (the thread with the team, a private chat with each manager, and Request office hours); then direct messages with other creators on the campaign. */
 export function CreatorInbox() {
   const router = useRouter();
   const { profile } = useAuth();
@@ -31,6 +38,8 @@ export function CreatorInbox() {
   const [refreshing, setRefreshing] = useState(false);
   const [failed, setFailed] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [newOpen, setNewOpen] = useState(false);
+  const [hoursOpen, setHoursOpen] = useState(false);
   const seq = useRef(0);
   const shown = useRef(false);
   const retry = useRef<() => void>(() => undefined);
@@ -80,18 +89,56 @@ export function CreatorInbox() {
     const dms: InboxDm[] = shown.flatMap(({ companyId, name, logo, inbox: box }) => [
       // The team thread wears the company's logo.
       { id: `team:${companyId}`, kind: 'team' as const, name: `${name} team`, photo: logo, tone: 'blue' as const, online: false, last: box.team.preview, lastAt: box.team.lastMessageAt, unread: box.team.unread },
-      ...box.dms.map((d): InboxDm => ({ id: `dm:${companyId}:${d.chatId}`, kind: 'team', name: d.name, photo: null, tone: 'pink', online: false, last: d.preview, lastAt: d.lastMessageAt, unread: d.unread })),
+      ...box.dms.map((d): InboxDm => ({ id: `dm:${companyId}:${d.chatId}`, kind: 'team', tag: TAG_MANAGER, name: tidyName(d.name), photo: null, tone: 'pink', online: false, last: d.preview, lastAt: d.lastMessageAt, unread: d.unread })),
+      // Other creators on the campaign: the Direct messages section.
+      ...box.peers.map((d): InboxDm => ({ id: `dm:${companyId}:${d.chatId}`, kind: 'creator', tag: TAG_CREATOR, name: tidyName(d.name), photo: null, tone: 'blue', online: false, last: d.preview, lastAt: d.lastMessageAt, unread: d.unread })),
     ]);
-    // The thread with Noni belongs to no campaign: it shows under every one, and before the first.
-    if (noni?.lastMessageAt) dms.push({ id: 'noni', kind: 'team', name: NONI_CHAT.name, photo: NONI_PHOTO, tone: 'blue', online: false, last: noni.preview, lastAt: noni.lastMessageAt, unread: noni.unread });
+    // The thread with Jake belongs to no campaign: it is always there, under every one and before the first.
+    dms.push({ id: 'noni', kind: 'creator', tag: TAG_NONI, pinned: true, name: NONI_CHAT.name, photo: NONI_PHOTO, tone: 'blue', online: false, last: noni?.preview ?? '', lastAt: noni?.lastMessageAt ?? null, unread: noni?.unread ?? 0 });
     return {
       review: null,
       dms: dms.sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? '')),
-      channels: shown.flatMap(({ companyId, inbox: box }) =>
-        box.channels.map((c) => ({ id: `${companyId}:${c.chatId}`, name: c.isGeneral ? '#general' : `#${c.name}`, last: c.preview, lastAt: c.lastMessageAt, unread: c.unread })),
+      // A campaign's main chat is the campaign itself: its name and its logo.
+      channels: shown.flatMap(({ companyId, name, logo, inbox: box }) =>
+        box.channels.map((c) => ({ id: `${companyId}:${c.chatId}`, name: c.isGeneral ? name : c.isAnnouncements ? 'Announcements' : `#${c.name}`, main: c.isGeneral, announcements: c.isAnnouncements, photo: c.isGeneral ? logo : null, last: c.preview, lastAt: c.lastMessageAt, unread: c.unread })),
       ),
     };
   }, [inbox, creatorFilter, noni]);
+
+  // Who a new direct message can go to, and who office hours can be asked of: the campaigns in sight.
+  const inSight = useMemo(() => (inbox ?? []).filter((x) => inCreatorFilter(creatorFilter, x.companyId)), [inbox, creatorFilter]);
+  const people = useMemo<(NewMessagePerson & { companyId: string })[]>(
+    () => inSight.flatMap((x) => x.inbox.creators.map((c) => ({ id: c.id, name: c.name, meta: inSight.length > 1 ? x.name : null, kind: 'creator' as const, photo: null, tone: 'blue' as const, companyId: x.companyId }))),
+    [inSight],
+  );
+  const managers = useMemo<OfficeHoursManager[]>(() => inSight.flatMap((x) => x.inbox.dms.map((d) => ({ id: d.managerId, name: d.name, companyId: x.companyId, chatId: d.chatId }))), [inSight]);
+
+  const openPeer = async (p: NewMessagePerson) => {
+    const to = people.find((x) => x.id === p.id);
+    if (!to || !meId) return;
+    try {
+      await enterCompany(to.companyId);
+      const chatId = await getOrCreateDm(to.companyId, meId, to.id);
+      setNewOpen(false);
+      router.push({ pathname: '/(creator)/channel/[chatId]', params: { chatId } });
+    } catch {
+      toast.error(`Could not open a chat with ${to.name.split(' ')[0]}. Try again.`);
+    }
+  };
+
+  const requestHours = async (to: OfficeHoursManager, body: string) => {
+    if (!meId) return;
+    try {
+      await enterCompany(to.companyId);
+      await sendManagerMessage({ companyId: to.companyId, chatId: to.chatId, authorId: meId, body });
+      setHoursOpen(false);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+      toast.success(`Sent to ${to.name.split(' ')[0]}`);
+      void load();
+    } catch {
+      toast.error('Could not send. Try again.');
+    }
+  };
 
   if (failed && !inbox) {
     return (
@@ -113,6 +160,7 @@ export function CreatorInbox() {
   }
 
   return (
+    <>
     <InboxScreen
       data={data}
       refreshing={refreshing}
@@ -136,11 +184,19 @@ export function CreatorInbox() {
         router.push({ pathname: '/(creator)/channel/[chatId]', params: { chatId } });
       }}
       untitled
+      teamFirst
+      teamLabel="Campaign managers"
+      creatorLabel="Direct messages"
+      teamAction={managers.length ? { label: 'Request office hours', icon: 'calendar_month', onPress: () => setHoursOpen(true) } : undefined}
+      creatorAction={people.length ? { label: 'New message', icon: 'edit', onPress: () => setNewOpen(true) } : undefined}
       top={
         <View style={{ paddingBottom: 12 }}>
           <HomeHeader />
         </View>
       }
     />
+    <NewMessageSheet open={newOpen} onClose={() => setNewOpen(false)} people={people} onPick={(person) => void openPeer(person)} />
+    <OfficeHoursSheet open={hoursOpen} onClose={() => setHoursOpen(false)} managers={managers} onSend={requestHours} />
+    </>
   );
 }
