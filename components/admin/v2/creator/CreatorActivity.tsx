@@ -82,6 +82,7 @@ export function CreatorActivity({
   onPost,
   bottomInset,
   refreshControl,
+  cardOnly = false,
 }: {
   /** The creator's posts sent for review or live: each counts on the day it was sent. */
   posts: V2Post[];
@@ -93,6 +94,8 @@ export function CreatorActivity({
   onPost: (p: V2Post) => void;
   bottomInset: number;
   refreshControl?: ReactElement<RefreshControlProps>;
+  /** Just the week card, sitting inside another page (the Profile): no posts under it, no day to pick. */
+  cardOnly?: boolean;
 }) {
   const [week, setWeek] = useState(0);
   const [sel, setSel] = useState<Date | null>(null);
@@ -134,10 +137,9 @@ export function CreatorActivity({
       if (Math.abs(e.translationX) > 40) go(e.translationX > 0 ? -1 : 1);
     });
 
-  return (
-    <View style={{ flex: 1 }}>
+  const card = (
       <GestureDetector gesture={swipe}>
-        <View style={styles.card}>
+        <View style={[styles.card, cardOnly ? { marginHorizontal: 0, marginBottom: 0, marginTop: 12 } : null]}>
           <View style={styles.head}>
             <Press accessibilityRole="button" accessibilityLabel="Week before" disabled={week <= minWeek} onPress={() => go(-1)} hitSlop={8} style={[styles.arrow, week <= minWeek ? { opacity: 0.3 } : null]}>
               <Icon name="chevron_left" size={20} color={color.ink} />
@@ -161,14 +163,19 @@ export function CreatorActivity({
                 letter={DAY_LETTERS[i]}
                 today={sameDay(d, now)}
                 future={d > now || (!posting(d) && on(d).length === 0)}
-                selected={!!sel && sameDay(sel, d)}
-                label={d.toDateString()}
-                onPress={() => setSel(sel && sameDay(sel, d) ? null : d)}
+                selected={!cardOnly && !!sel && sameDay(sel, d)}
+                label={`${d.toDateString()}, ${on(d).length} posts`}
+                onPress={() => (cardOnly ? undefined : setSel(sel && sameDay(sel, d) ? null : d))}
               />
             ))}
           </Animated.View>
         </View>
       </GestureDetector>
+  );
+  if (cardOnly) return card;
+  return (
+    <View style={{ flex: 1 }}>
+      {card}
       <PostGrid posts={shown} onPost={onPost} empty={sel ? 'No posts this day' : 'No posts this week'} bottomInset={bottomInset} refreshControl={refreshControl} />
     </View>
   );

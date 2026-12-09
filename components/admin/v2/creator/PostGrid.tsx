@@ -13,7 +13,7 @@ import { PostFrame } from '../posts/PostFrame';
 const COLS = 3;
 const GAP = 2;
 /** Tile height over width. */
-const RATIO = 4 / 3;
+export const RATIO = 4 / 3;
 
 /** Who made a post, on its frame: their photo (or letter) and first name. */
 export function CreatorTag({ creator, max, style }: { creator: V2Creator; max: number; style?: StyleProp<ViewStyle> }) {
