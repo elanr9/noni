@@ -135,12 +135,14 @@ export function useDraftMedia<P extends Pick<V2Post, 'mediaPath' | 'mediaFormat'
     let live = true;
     let entry = draftMedia.get(assignmentId);
     if (!entry || Date.now() - entry.at > DRAFT_TTL_MS) {
-      const made = { at: Date.now(), job: findDraftMedia(companyId, assignmentId).catch(() => null) };
+      // The cover found last time stays on show while the new look runs.
+      const made: { at: number; job: Promise<DraftMedia | null>; got?: DraftMedia | null } = { at: Date.now(), job: findDraftMedia(companyId, assignmentId).catch(() => null), got: entry?.got };
       entry = made;
       draftMedia.set(assignmentId, made);
       // No cover found is not kept: the next look tries again, since a clip may have been recorded or uploaded since.
       void made.job.then((media) => {
         if (!media && draftMedia.get(assignmentId) === made) draftMedia.delete(assignmentId);
+        else made.got = media;
       });
     }
     void entry.job.then((media) => {
@@ -150,6 +152,8 @@ export function useDraftMedia<P extends Pick<V2Post, 'mediaPath' | 'mediaFormat'
       live = false;
     };
   }, [wanted, assignmentId, companyId]);
-  const media = wanted && found?.id === assignmentId ? found.media : null;
+  // A cover found before (switching tabs, coming back to Home) is used on the first render, never a blank beat.
+  const known = wanted && assignmentId ? (draftMedia.get(assignmentId)?.got ?? null) : null;
+  const media = wanted && found?.id === assignmentId ? found.media : known;
   return media ? { ...post, ...media } : post;
 }

@@ -10,7 +10,7 @@ import { Linking, StyleSheet, Text, View } from 'react-native';
 
 import { weekProgress, type DayCell } from '../../../lib/post-progress';
 import { DAY_LETTERS, DAY_NAMES, fmt, sameDay, today } from '../../../lib/v2-format';
-import { useDraftMedia, usePostFrame } from '../../../lib/v2-media';
+import { useDraftMedia } from '../../../lib/v2-media';
 import type { V2Post } from '../../../lib/v2-posts';
 import { tourRef } from '../../../lib/tour';
 import { color, editor, radius, shadow } from '../../../theme/v2';
@@ -83,13 +83,9 @@ function stateLabel(p: V2Post): string {
 function PostTile({ post, draft, height, onPress, onDiscard, more = 0 }: { post: V2Post; draft: boolean; height: number; onPress: () => void; onDiscard?: () => void; /** Drafts stacked in this frame; it shows the newest. */ more?: number }) {
   // A draft's frame is its own first clip, so two drafts never look the same.
   const p = useDraftMedia(post);
-  const cover = usePostFrame(p);
   return (
     <Press accessibilityRole="button" accessibilityLabel={more > 1 ? `${more} drafts` : `${p.title}, ${stateLabel(p)}`} onPress={onPress} style={{ flex: 1, height }}>
-      <PostFrame post={p} width="100%" height={height} radius={16} />
-      {draft && !cover && more <= 1 ? (
-        <Text numberOfLines={3} style={styles.draftTitle}>{p.title}</Text>
-      ) : null}
+      <PostFrame post={p} width="100%" height={height} radius={16} plain={draft} />
       {/* Sent: this one is done for the day. */}
       {!draft && (p.state === 'Posted' || p.state === 'Waiting' || p.state === 'Approved') ? (
         // In the middle, the size of the plus it took the place of.
@@ -362,6 +358,5 @@ const styles = StyleSheet.create({
   watchViews: { marginTop: -6, fontSize: 15, lineHeight: 19, fontWeight: '700', color: color.ink, fontVariant: ['tabular-nums'] },
   pill: { position: 'absolute', left: 6, bottom: 6, height: 22, paddingHorizontal: 8, borderRadius: radius.pill, backgroundColor: editor.k55, justifyContent: 'center', maxWidth: '85%' },
   pillText: { fontSize: 12, lineHeight: 16, fontWeight: '700', color: color.white },
-  draftTitle: { position: 'absolute', left: 8, right: 34, top: 8, fontSize: 12, lineHeight: 15, fontWeight: '700', color: color.white },
   discard: { position: 'absolute', top: 6, right: 6, width: 24, height: 24, borderRadius: radius.pill, backgroundColor: editor.k55, alignItems: 'center', justifyContent: 'center' },
 });

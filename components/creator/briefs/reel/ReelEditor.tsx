@@ -86,6 +86,8 @@ export type ReelEditorProps = {
   onBack: () => void;
   /** Next in the creator flow; Save when `onClose` is given. */
   onNext: () => void;
+  /** Keeps the post as a draft and leaves for Home; without it the top bar has no Save draft. */
+  onSaveDraft?: () => void;
   onAddClip: () => void;
   /** Re record a clip; without it the clip tools have no Retake. */
   onRedoClip?: (item: ReelPlanItem) => void;
@@ -347,7 +349,7 @@ function SplitTool({ doc, blockId }: { doc: VideoDocument; blockId: string }): J
 }
 
 export function ReelEditor(props: ReelEditorProps): JSX.Element {
-  const { doc, items, companyId, cuts, place, onBack, onNext, onAddClip, onRedoClip, onAi, status, aiLabel = 'AI', captions = false, onClose, title = '', scripts, onScript, soundMode = null, talkingHead = false, missing } = props;
+  const { doc, items, companyId, cuts, place, onBack, onNext, onSaveDraft, onAddClip, onRedoClip, onAi, status, aiLabel = 'AI', captions = false, onClose, title = '', scripts, onScript, soundMode = null, talkingHead = false, missing } = props;
   const [soundOpen, setSoundOpen] = useState(false);
   const insets = useSafeAreaInsets();
   const selection = useStudioStore((s) => s.selection);
@@ -566,9 +568,16 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
             <Text style={styles.pillText}>Save</Text>
           </Press>
         ) : (
-          <Press accessibilityRole="button" accessibilityLabel="Next" accessibilityState={{ disabled: empty }} disabled={empty} onPress={leave(onNext)} style={[styles.pill, empty ? styles.off : null]}>
-            <Text style={styles.pillText}>Next</Text>
-          </Press>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            {onSaveDraft && !empty ? (
+              <Press accessibilityRole="button" accessibilityLabel="Save draft" onPress={leave(onSaveDraft)} style={[styles.pill, styles.ghost]}>
+                <Text style={styles.pillText}>Save draft</Text>
+              </Press>
+            ) : null}
+            <Press accessibilityRole="button" accessibilityLabel="Next" accessibilityState={{ disabled: empty }} disabled={empty} onPress={leave(onNext)} style={[styles.pill, empty ? styles.off : null]}>
+              <Text style={styles.pillText}>Next</Text>
+            </Press>
+          </View>
         )}
       </View>
 
@@ -727,6 +736,7 @@ const styles = StyleSheet.create({
   pill: { height: 34, minWidth: 64, paddingHorizontal: 16, borderRadius: 999, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center' },
   pillText: { fontSize: 14, lineHeight: 18, fontWeight: '700', color: editor.white },
   off: { opacity: 0.35 },
+  ghost: { minWidth: 0, paddingHorizontal: 14, backgroundColor: 'rgba(255,255,255,0.16)' },
   transport: { height: 44, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12 },
   transportSide: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingLeft: 4 },
   transportEnd: { justifyContent: 'flex-end', paddingLeft: 0 },

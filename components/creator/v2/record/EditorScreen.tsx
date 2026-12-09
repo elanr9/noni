@@ -408,6 +408,19 @@ export function EditorScreen({ assignmentId, fromCamera = false }: { assignmentI
           setSendError(null);
           setSendOpen(true);
         }}
+        onSaveDraft={() => {
+          // Home only once the draft is really saved; a failed save stays here with a retry.
+          const save = () =>
+            void flushProjectSave(scope).then((ok) => {
+              if (!ok) {
+                toast.error('Draft not saved', { label: 'Retry', onPress: save });
+                return;
+              }
+              toast.show('Draft saved');
+              router.dismissTo('/(creator)/(tabs)');
+            });
+          save();
+        }}
         onAddClip={() => router.push({ pathname: '/(creator)/capture', params: { mode: 'free', post: assignmentId, add: '1' } })}
         scripts={hasScripts ? scripts : undefined}
         onScript={hasScripts ? (blockId, t) => setHandoff((h) => (h ? { ...h, scripts: { ...h.scripts, [blockId]: t } } : h)) : undefined}
