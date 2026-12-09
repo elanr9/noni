@@ -5,9 +5,9 @@
 import type { ReactNode } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 
-import type { ClipDoc } from '../../../../lib/brief-library';
+import type { ClipDoc, StOverlay } from '../../../../lib/brief-library';
 import { editor } from '../../../../theme/v2';
-import { GradientFill, MediaFill, PlayBadge, overlayAspect, overlaySrc } from '../../../admin/v2/newbrief/ClipFrame';
+import { GradientFill, OverlayFill, PlayBadge, useOverlayShape } from '../../../admin/v2/newbrief/ClipFrame';
 import { StTextView } from '../../../v2/StTextView';
 import type { SlideCrop } from '../slides/model';
 
@@ -28,6 +28,19 @@ export function SlidePhoto({ uri, crop, width, height }: { uri: string; crop?: S
   return <Image source={{ uri }} resizeMode="cover" style={[StyleSheet.absoluteFill, { transform: [{ translateX: (c.x / 100) * width }, { translateY: (c.y / 100) * height }, { scale: c.z }] }]} />;
 }
 
+/** A placed picture or recording on a slide, at the file's own shape or its crop, as the editor shows it. */
+function SlidePic({ o, w, h }: { o: StOverlay; w: number; h: number }) {
+  const shape = useOverlayShape(o);
+  const ow = (o.w / 100) * w;
+  const oh = ow / shape;
+  return (
+    <View style={{ position: 'absolute', left: (o.x / 100) * w - ow / 2, top: (o.y / 100) * h - oh / 2, width: ow, height: oh, overflow: 'hidden' }}>
+      <OverlayFill o={o} />
+      {o.kind === 'video' ? <PlayBadge size={Math.max(12, Math.min(28, ow * 0.22))} /> : null}
+    </View>
+  );
+}
+
 export function SlideView({ slide, width, height, base, radius = 0, texts = true, children }: { slide: EdSlide; width: number; height: number; base?: number; radius?: number; texts?: boolean; children?: ReactNode }) {
   const w = base && base > width ? base : width;
   const h = (w * height) / width;
@@ -35,16 +48,7 @@ export function SlideView({ slide, width, height, base, radius = 0, texts = true
     <>
       {slide.photo ? <SlidePhoto uri={slide.photo} crop={slide.crop} width={w} height={h} /> : <GradientFill colors={FRAME} />}
       {texts
-        ? slide.doc.overlays.map((o) => {
-            const ow = (o.w / 100) * w;
-            const oh = ow * overlayAspect(o);
-            return (
-              <View key={o.id} style={{ position: 'absolute', left: (o.x / 100) * w - ow / 2, top: (o.y / 100) * h - oh / 2, width: ow, height: oh, overflow: 'hidden' }}>
-                <MediaFill src={overlaySrc(o)} />
-                {o.kind === 'video' ? <PlayBadge size={Math.max(12, Math.min(28, ow * 0.22))} /> : null}
-              </View>
-            );
-          })
+        ? slide.doc.overlays.map((o) => <SlidePic key={o.id} o={o} w={w} h={h} />)
         : null}
       {texts ? slide.doc.texts.map((x) => <StTextView key={x.id} x={x} width={w} height={h} />) : null}
     </>

@@ -5,7 +5,6 @@
 // drag anything to move it (cyan lines mark the centre, the feed's buttons
 // show through so nothing lands under them), pinch to resize, drop on the bin
 // to delete. Nothing here scrolls and nothing opens a second editor.
-import { TEXT_SAFE_TOP } from '../../slides/frame';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -15,7 +14,11 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { stText, uid, type ClipDoc, type GsMedia, type StOverlay, type StText } from '../../../../lib/brief-library';
 import { color, editor } from '../../../../theme/v2';
-import { MediaFill, PlayBadge, overlayAspect, overlaySrc } from '../../../admin/v2/newbrief/ClipFrame';
+import { OverlayFill, PlayBadge, overlayAspect, overlaySrc, useOverlayShape } from '../../../admin/v2/newbrief/ClipFrame';
+import type { OverlayCrop } from '../../../../lib/edit-document';
+import { useMediaAspect } from '../../../../lib/media-aspect';
+import { TEXT_SAFE_TOP } from '../../slides/frame';
+import { OverlayCropper } from '../../studio/overlays/OverlayCropper';
 import { MediaPickerSheet } from '../../../admin/v2/newbrief/MediaPickerSheet';
 import { Icon, Press, tap, type IconName } from '../../../v2';
 import { StTextBlock } from '../../../v2/StTextView';
@@ -72,6 +75,10 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
   const [overBin, setOverBin] = useState(false);
   const [guides, setGuides] = useState({ v: false, h: false });
   const [cropping, setCropping] = useState(false);
+  /** The placed picture tapped last: Crop is on the rail for it. */
+  const [picSel, setPicSel] = useState<string | null>(null);
+  /** The placed picture on the crop screen. */
+  const [cropPic, setCropPic] = useState<string | null>(null);
   const [pick, setPick] = useState(false);
 
   // Handlers read the slide in view when they fire, so two changes in one frame build on each other.
@@ -309,17 +316,11 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
                 <View pointerEvents="none" style={{ position: 'absolute', left: '50%', top: 0, bottom: 0, width: 1.5, marginLeft: -0.75, backgroundColor: editor.guide, opacity: guides.v ? 1 : 0 }} />
                 <View pointerEvents="none" style={{ position: 'absolute', top: '50%', left: 0, right: 0, height: 1.5, marginTop: -0.75, backgroundColor: editor.guide, opacity: guides.h ? 1 : 0 }} />
 
-                {cur.doc.overlays.map((o) => {
-                  const ow = (o.w / 100) * fw;
-                  return (
-                    <StageItem key={o.id} x={o.x} y={o.y} size={size} disabled={busy} opacity={cropping ? 0.5 : 1} onMove={(p) => setOverlay(o.id, p)} onDrag={setDrag} onGuides={onGuides} onOver={onOver} onDrop={() => remove(o.id)} onPinchStart={() => pinchStart(o.id)} onPinch={pinchMove}>
-                      <View style={{ width: ow, height: ow * overlayAspect(o), overflow: 'hidden' }}>
-                        <MediaFill src={overlaySrc(o)} />
-                        {o.kind === 'video' ? <PlayBadge size={22} /> : null}
-                      </View>
-                    </StageItem>
-                  );
-                })}
+                {cur.doc.overlays.map((o) => (
+                  <StageItem key={o.id} x={o.x} y={o.y} size={size} disabled={busy} opacity={cropping ? 0.5 : 1} onTap={() => setPicSel(picSel === o.id ? null : o.id)} onMove={(p) => setOverlay(o.id, p)} onDrag={setDrag} onGuides={onGuides} onOver={onOver} onDrop={() => remove(o.id)} onPinchStart={() => pinchStart(o.id)} onPinch={pinchMove}>
+                    <PicBox o={o} width={(o.w / 100) * fw} selected={picSel === o.id} />
+                  </StageItem>
+                ))}
                 {cur.doc.texts
                   .filter((x) => x.id !== editId)
                   .map((x) => (
@@ -364,6 +365,7 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
           cur?.crop ? railBtn('Reset', () => cur && onCrop?.(cur.id, null), railIcon('replay')) : null
         ) : cur ? (
           <View style={{ gap: 6 }}>
+            {picSel && cur.doc.overlays.some((o) => o.id === picSel) ? railBtn('Crop', () => setCropPic(picSel), railIcon('crop')) : null}
             {railBtn('Text', addText, <Text style={[{ fontSize: 24, lineHeight: 30, fontWeight: '700', color: editor.white }, SHADOW]}>Aa</Text>)}
             {onPhoto ? railBtn(cur.photo ? 'Change photo' : 'Add photo', () => onPhoto(cur.id), railIcon('photo_library')) : null}
             {onCrop && cur.photo ? railBtn('Crop', () => setCropping(true), railIcon('crop')) : null}
@@ -407,9 +409,40 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
 
       {editT ? <TextMode key={editT.id} t={editT} frameW={fw} onChange={(next) => setText(editT.id, next)} onDone={finishEdit} /> : null}
       <MediaPickerSheet open={pick} onClose={() => setPick(false)} onPick={addOverlay} />
+      {(() => {
+        const target = cropPic ? cur?.doc.overlays.find((o) => o.id === cropPic) : null;
+        return target ? (
+          <PicCropper
+            o={target}
+            onClose={() => setCropPic(null)}
+            onDone={(crop) => {
+              setOverlay(target.id, { crop });
+              setCropPic(null);
+              tap();
+            }}
+          />
+        ) : null;
+      })()}
       {children}
     </View>
   );
+}
+
+/** A placed picture or recording at the shape the post shows it: the file's own, or its crop. */
+function PicBox({ o, width, selected }: { o: StOverlay; width: number; selected: boolean }) {
+  const shape = useOverlayShape(o);
+  return (
+    <View style={{ width, height: width / shape, overflow: 'hidden', borderWidth: 1.5, borderColor: selected ? editor.white : 'transparent' }}>
+      <OverlayFill o={o} />
+      {o.kind === 'video' ? <PlayBadge size={22} /> : null}
+    </View>
+  );
+}
+
+/** The crop screen for a placed picture: the whole file with a frame to drag. A recording is cropped on its still. */
+function PicCropper({ o, onDone, onClose }: { o: StOverlay; onDone: (crop: OverlayCrop | null) => void; onClose: () => void }) {
+  const aspect = useMediaAspect(overlaySrc(o), 1 / overlayAspect(o));
+  return <OverlayCropper overlay={{ crop: o.crop ?? undefined }} asset={null} source={{ uri: overlaySrc(o), aspect }} onDone={onDone} onClose={onClose} />;
 }
 
 const SHADOW = { textShadowColor: editor.k50, textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3 } as const;
