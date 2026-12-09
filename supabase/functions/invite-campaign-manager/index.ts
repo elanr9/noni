@@ -56,7 +56,9 @@ type InviteRow = {
 };
 
 type Body = {
-  action?: 'invite' | 'resend' | 'accept';
+  action?: 'invite' | 'resend' | 'accept' | 'join_link';
+  /** join_link: the company's group link code (usenoni.app/j/<code>). */
+  code?: string;
   company_id?: string;
   email?: string;
   /** Invitee's name, used only to address the invite email. */
@@ -412,12 +414,104 @@ async function handleAccept(
   });
 }
 
+/* Most people one group link may add in an hour. A link pasted somewhere
+   public cannot fill the company's creator seats with junk. */
+const LINK_JOINS_PER_HOUR = 60;
+
+/* Someone opened a company's group link (usenoni.app/j/<code>) and typed
+   their name and email. No account needed: the code is the credential. It
+   makes a normal creator invite (via_link), so they join without applying,
+   and returns its token for the page's Open Noni step (noni://join/<token>,
+   claim_link_invite). A second visit with the same email reuses the invite. */
+async function handleJoinLink(admin: SupabaseClient, body: Body): Promise<Response> {
+  const code = (body.code ?? '').trim().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16);
+  const email = (body.email ?? '').trim().toLowerCase();
+  const name = (body.name ?? '').trim().slice(0, 120);
+  if (!code || !name || !EMAIL_RE.test(email)) {
+    return jsonResponse({ error: 'expected { code, name, email }' }, 400);
+  }
+  const { data: company } = await admin
+    .from('companies')
+    .select('id, name')
+    .eq('creator_link_code', code)
+    .maybeSingle();
+  if (!company) return jsonResponse({ error: 'link_closed' }, 404);
+  const companyId = company.id as string;
+  const companyName = company.name as string;
+
+  const existingUserId = await userIdForEmail(email);
+  if (existingUserId) {
+    const { data: seat } = await admin
+      .from('company_members')
+      .select('role, can_create')
+      .eq('company_id', companyId)
+      .eq('profile_id', existingUserId)
+      .is('removed_at', null)
+      .maybeSingle();
+    if (seat && (seat.role === 'creator' || seat.can_create === true)) {
+      return jsonResponse({ joined: true, company_name: companyName });
+    }
+  }
+
+  const { data: open } = await admin
+    .from('company_invites')
+    .select('id, token')
+    .eq('company_id', companyId)
+    .eq('role', 'creator')
+    .ilike('email', email)
+    .is('accepted_at', null)
+    .gt('expires_at', new Date().toISOString())
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (open) {
+    await admin
+      .from('company_invites')
+      .update({ invited_name: name, expires_at: new Date(Date.now() + INVITE_TTL_MS).toISOString() })
+      .eq('id', open.id);
+    return jsonResponse({ token: open.token, company_name: companyName });
+  }
+
+  const { count } = await admin
+    .from('company_invites')
+    .select('id', { count: 'exact', head: true })
+    .eq('company_id', companyId)
+    .eq('via_link', true)
+    .gt('created_at', new Date(Date.now() - 60 * 60 * 1000).toISOString());
+  if ((count ?? 0) >= LINK_JOINS_PER_HOUR) return jsonResponse({ error: 'busy' }, 429);
+
+  /* Same paywall and creator cap as an emailed invite. */
+  const block = await creatorInviteBlock(admin, companyId, 'manager');
+  if (block) return jsonResponse({ error: 'link_closed' }, 402);
+
+  const { data: invite, error } = await admin
+    .from('company_invites')
+    .insert({ company_id: companyId, email, role: 'creator', permissions: {}, invited_by: null, invited_name: name, via_link: true })
+    .select('*')
+    .single();
+  if (error) throw error;
+  const row = invite as InviteRow;
+
+  /* The same email an emailed invite gets: the TestFlight steps, for when
+     they leave the page. Never fails the join. */
+  try {
+    await sendInviteEmail(email, companyName, 'creator', row.token, name, null);
+  } catch (e) {
+    console.error('link join email failed', e);
+  }
+  await pushCreatorInvite(admin, existingUserId, companyId, companyName);
+  return jsonResponse({ token: row.token, company_name: companyName });
+}
+
 Deno.serve(async (req) => {
   const preflight = handleCors(req);
   if (preflight) return preflight;
 
   try {
     const admin = adminClient();
+
+    const peek = (await req.clone().json().catch(() => null)) as Body | null;
+    if (peek?.action === 'join_link') return await handleJoinLink(admin, peek);
 
     // Auth by JWT directly: accept must work for users whose profile does not
     // exist yet, which the shared authenticate() helper rejects.

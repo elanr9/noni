@@ -1,13 +1,13 @@
 // Invite someone by name and email. One grouped card, one button, and a
 // popped check when the invite is out.
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Keyboard, Text, TextInput, View, type TextInputInstance } from 'react-native';
+import { ActivityIndicator, Keyboard, Share, Text, TextInput, View, type TextInputInstance } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import Animated, { FadeIn, ZoomIn } from 'react-native-reanimated';
 
-import { inviteCreator } from '../../../../lib/admin-api';
-import { color, radius, text } from '../../../../theme/v2';
-import { Button, Icon, Sheet, type IconName } from '../../../v2';
+import { companyCreatorLink, inviteCreator } from '../../../../lib/admin-api';
+import { color, motion, radius, text } from '../../../../theme/v2';
+import { Button, Icon, Press, Sheet, type IconName } from '../../../v2';
 import { toast } from '../../../v2/Toast';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -22,9 +22,11 @@ export interface InvitePersonSheetProps {
   send: (name: string, email: string) => Promise<void>;
   /** After a successful invite. */
   onSent?: (email: string) => void;
+  /** Under the fields, e.g. the group link row. */
+  aside?: React.ReactNode;
 }
 
-export function InvitePersonSheet({ open, onClose, title, send, onSent }: InvitePersonSheetProps) {
+export function InvitePersonSheet({ open, onClose, title, send, onSent, aside }: InvitePersonSheetProps) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [sending, setSending] = useState(false);
@@ -95,6 +97,7 @@ export function InvitePersonSheet({ open, onClose, title, send, onSent }: Invite
           <Text numberOfLines={1} style={[text.body, { color: color.grey4, marginTop: 4 }]}>{sentTo}</Text>
         </Animated.View>
       ) : (
+        <View style={{ gap: 12 }}>
         <View style={{ backgroundColor: color.grey1, borderRadius: radius.card }}>
           <InputRow
             icon="person"
@@ -123,6 +126,8 @@ export function InvitePersonSheet({ open, onClose, title, send, onSent }: Invite
             onSubmitEditing={() => void submit()}
             right={sending ? <ActivityIndicator size="small" color={color.blue} /> : undefined}
           />
+        </View>
+        {aside}
         </View>
       )}
     </Sheet>
@@ -170,14 +175,44 @@ export interface InviteCreatorsSheetProps {
   onSent?: (email: string) => void;
 }
 
-/** Invite a creator to the company by email, from Review, Creators, Messages or Settings. */
+/** Invite a creator to the company by email, from Review, Creators, Messages or Settings, or share the company's group link. */
 export function InviteCreatorsSheet({ open, companyId, onClose, onSent }: InviteCreatorsSheetProps) {
+  const [linking, setLinking] = useState(false);
+  const shareLink = async () => {
+    if (!companyId || linking) return;
+    setLinking(true);
+    try {
+      const url = await companyCreatorLink(companyId);
+      Keyboard.dismiss();
+      onClose();
+      // iOS shows one sheet at a time: the share sheet opens once this one has closed.
+      setTimeout(() => {
+        void Share.share({ message: url }).catch(() => undefined);
+      }, motion.sheet + 80);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not make the link. Try again.');
+    } finally {
+      setLinking(false);
+    }
+  };
   return (
     <InvitePersonSheet
       open={open}
       onClose={onClose}
       title="Invite a creator"
       onSent={onSent}
+      aside={
+        <Press
+          accessibilityRole="button"
+          accessibilityLabel="Share group link"
+          onPress={() => void shareLink()}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 12, height: 56, paddingHorizontal: 16, borderRadius: radius.card, backgroundColor: color.grey1 }}
+        >
+          <Icon name="link" size={24} color={color.blueDeep} />
+          <Text style={{ flex: 1, fontSize: 17, fontWeight: '600', color: color.blueDeep }}>Share group link</Text>
+          {linking ? <ActivityIndicator size="small" color={color.blue} /> : <Icon name="open_in_new" size={20} color={color.grey3} />}
+        </Press>
+      }
       send={async (name, email) => {
         if (!companyId) throw new Error('Could not send. Try again.');
         await inviteCreator(companyId, name, email);

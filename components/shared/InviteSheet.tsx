@@ -7,6 +7,7 @@ import * as Notifications from 'expo-notifications';
 import { useAuth } from '../../lib/auth';
 import { useCompany } from '../../lib/company-context';
 import { answerInvite, loadPendingInvites, type PendingInvite } from '../../lib/invites-api';
+import { onJoinLinkClaimed } from '../../lib/join-link';
 import { text } from '../../theme/v2';
 import { Button, Sheet } from '../v2';
 import { toast } from '../v2/Toast';
@@ -15,7 +16,7 @@ import { CompanyMark } from './CompanyMark';
 /**
  * A company invited this creator: the sheet shows the company with Accept and
  * Decline. It checks when the app opens, when it comes back to the front and
- * when the invite push arrives. Closing it without answering hides it until
+ * when the invite push arrives, and when a group link invite is claimed. Closing it without answering hides it until
  * the app is opened again.
  */
 export function InviteSheet() {
@@ -48,9 +49,12 @@ export function InviteSheet() {
         : Notifications.addNotificationReceivedListener((n) => {
             if ((n.request.content.data as Record<string, unknown> | null)?.event === 'creator_invite') check();
           });
+    // A group link opened while signed in: its invite is this account's now.
+    const joined = onJoinLinkClaimed(check);
     return () => {
       front.remove();
       push?.remove();
+      joined();
     };
   }, [userId, check]);
 

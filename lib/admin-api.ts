@@ -1,6 +1,8 @@
 import { Image } from 'react-native';
 import * as ImageManipulator from 'expo-image-manipulator';
 
+import type { SupabaseClient } from '@supabase/supabase-js';
+
 import { supabase } from './supabase';
 import { assertTransition, type Assignment, type ContentTask, type TaskStatus } from './tasks';
 import { parseAssignmentMetrics, transitionAssignment, type Brief } from './tasks-api';
@@ -479,6 +481,23 @@ export async function inviteCreator(
   email: string,
 ): Promise<void> {
   await callInvites({ action: 'invite', company_id: companyId, role: 'creator', name, email });
+}
+
+/** The public site, where a group link opens. */
+const GROUP_LINK_ORIGIN = 'https://www.usenoni.app';
+
+/**
+ * The company's group link (migration 252): one link for a group chat, and
+ * everyone who opens it joins as an invited creator, no applying. `reset`
+ * replaces it, so the old link stops working.
+ */
+export async function companyCreatorLink(companyId: string, reset = false): Promise<string> {
+  const { data, error } = await (supabase as unknown as SupabaseClient).rpc('company_creator_link', {
+    p_company_id: companyId,
+    p_reset: reset,
+  });
+  if (error) throw new Error(error.message === 'forbidden' ? 'Ask your company admin for the link' : 'Could not make the link. Try again.');
+  return `${GROUP_LINK_ORIGIN}/j/${String(data)}`;
 }
 
 export type PendingCreatorInvite = { id: string; email: string; name: string | null; createdAt: string };

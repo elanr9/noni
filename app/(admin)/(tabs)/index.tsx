@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { Linking, Platform, RefreshControl, ScrollView, Text, View, type ScrollViewInstance } from 'react-native';
+import { RefreshControl, ScrollView, Share, Text, View, type ScrollViewInstance } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter, useScrollToTop } from 'expo-router';
 import Animated, { FadeInDown, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,6 +12,7 @@ import { ElsewhereStrip } from '../../../components/shared';
 import { Icon as LineIcon } from '../../../components/ui/Icon';
 import { Chip, Icon, Press, Seg, Sheet, Skeleton, TabPane, useTabBarInset } from '../../../components/v2';
 import { toast } from '../../../components/v2/Toast';
+import { companyCreatorLink } from '../../../lib/admin-api';
 import { useAuth } from '../../../lib/auth';
 import { groupByCreator, pendingAccounts, reviewTotal, useReviewQueue } from '../../../lib/admin-review-queue';
 import { useCompany } from '../../../lib/company-context';
@@ -23,8 +24,6 @@ type Lane = 'posts' | 'music' | 'accounts' | 'creators';
 const LANES: readonly Lane[] = ['posts', 'creators', 'accounts', 'music'];
 
 /** Where a creator gets the app and finds the campaign to apply to. */
-const INVITE_LINK = 'https://www.usenoni.app/get';
-
 /** Spec: a short skeleton before content so the list never flashes in half loaded. */
 const SKELETON_MS = 500;
 
@@ -96,17 +95,22 @@ function ReviewScreen() {
   }
   const [refreshing, setRefreshing] = useState(false);
   const [held, setHeld] = useState(true);
-  // Invite creators, from the Applicants lane: a text from the manager's own phone, or the invite email.
+  // Invite creators, from the Applicants lane: the company's group link for a group chat, or the invite email.
   const [invite, setInvite] = useState<'pick' | 'email' | null>(null);
-  const inviteByText = async () => {
-    setInvite(null);
-    const body = `Hey! Come create for ${activeCompany?.name ?? 'our campaign'} on Noni. Get the app and apply here: ${INVITE_LINK}`;
+  const inviteByLink = async () => {
+    if (!companyId) return;
+    let url: string;
     try {
-      // iOS takes the body after "&", Android after "?".
-      await Linking.openURL(`sms:${Platform.OS === 'ios' ? '&' : '?'}body=${encodeURIComponent(body)}`);
-    } catch {
-      toast.error('Could not open Messages');
+      url = await companyCreatorLink(companyId);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not make the link. Try again.');
+      return;
     }
+    setInvite(null);
+    // The share sheet waits for the invite sheet to close; it has Copy and every chat app.
+    setTimeout(() => {
+      void Share.share({ message: `Join ${activeCompany?.name ?? 'us'} on Noni: ${url}` }).catch(() => undefined);
+    }, motion.sheet + 80);
   };
   const inviteByEmail = () => {
     // iOS shows one sheet at a time: the email sheet opens once this one has closed.
@@ -241,7 +245,7 @@ function ReviewScreen() {
         <View style={{ flexDirection: 'row', gap: 12, paddingBottom: 6 }}>
           {(
             [
-              { label: 'Text', icon: 'chat_bubble', onPress: () => void inviteByText() },
+              { label: 'Link', icon: 'link', onPress: () => void inviteByLink() },
               { label: 'Email', icon: 'mail', onPress: inviteByEmail },
             ] as const
           ).map((o) => (

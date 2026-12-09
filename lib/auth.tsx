@@ -31,6 +31,7 @@ import {
   setActiveCompany,
   type CompanyMembership,
 } from './companies-api';
+import { claimSavedJoinLink } from './join-link';
 import { registerPushToken } from './notifications';
 import { destinationForProfile, type Profile } from './profile';
 import { supabase } from './supabase';
@@ -162,6 +163,8 @@ export function companyContextChanged(
 }
 
 async function fetchProfile(userId: string): Promise<Profile | null> {
+  // A group link invite opened before signing in becomes this account's first.
+  await claimSavedJoinLink();
   const existing = await selectProfile(userId);
   if (existing) return existing;
   const { error } = await supabase.rpc('claim_pending_invite');
