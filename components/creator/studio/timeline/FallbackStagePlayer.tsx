@@ -189,6 +189,11 @@ function Slot(props: {
       const now = live.current;
       if (!now.seg || !now.uri || loaded.current !== now.uri) return;
       tune(player, silent || now.seg.muted, now.seg.speed);
+      // Still on its trial run: it has moved past its first frame, so it goes back there or the clip starts late.
+      if (priming.current) {
+        priming.current = false;
+        seek(player, now.seg.inMs / 1000, 0.02);
+      }
       early.current = true;
       lag.askedAt = performance.now();
       lag.slot = n;
@@ -231,12 +236,11 @@ function Slot(props: {
           if (!alive) return;
           loaded.current = uri;
           settle();
-          // A waiting player gets a trial run: its first start is the slow one, and it is timed, so the cut
-          // itself gets a quick start of known length.
+          // A waiting player gets a trial run: its first start is the slow one, so the cut itself gets a quick
+          // start. The trial is not timed: its slow start would make the next cut start the player too early,
+          // and the first part of the clip would be skipped.
           if (live.current.active) return;
           priming.current = true;
-          lag.askedAt = performance.now();
-          lag.slot = n;
           player.play();
         })
         .catch(() => {
@@ -269,13 +273,17 @@ function Slot(props: {
   useEffect(() => {
     const time = player.addListener('timeUpdate', (e) => {
       const now = live.current;
-      // Its first moving frame after being started: that is how long a start takes on this phone.
-      if (lag.slot === n && now.seg && e.currentTime * 1000 > now.seg.inMs + 5) {
+      const moved = !!now.seg && e.currentTime * 1000 > now.seg.inMs + 5;
+      // Its first moving frame after being started ahead of a cut: that is how long a start takes on this phone.
+      if (moved && now.seg && lag.slot === n) {
         const took = performance.now() - lag.askedAt - (e.currentTime * 1000 - now.seg.inMs) / now.seg.speed;
         lag.slot = -1;
         lag.ms = Math.max(LAG_MIN_MS, Math.min(LAG_MAX_MS, lag.ms * 0.4 + took * 0.6));
-        if (priming.current && !early.current && !now.active) settle();
+      }
+      // The trial run moved: back to rest on the first frame.
+      if (moved && priming.current) {
         priming.current = false;
+        if (!early.current && !now.active) settle();
       }
       // Ticks from a paused or waiting player are the echo of a seek, not playback.
       if (!now.seg || !now.uri || loaded.current !== now.uri || !now.active || !useStudioStore.getState().playing) return;
