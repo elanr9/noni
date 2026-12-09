@@ -8,6 +8,7 @@ import { loadRecordDraft, postDraftKey } from '../components/creator/v2/record/m
 import { posterForVideo } from '../components/ui/MediaThumb';
 import type { MediaAsset } from './edit-document';
 import { loadProject } from './projects-api';
+import { loadDraftSegments } from './recording-drafts';
 import { resolveLocalUri } from './studio-uploads';
 import { supabase } from './supabase';
 import type { V2Post } from './v2-posts';
@@ -50,7 +51,9 @@ export function postFrame(p: Pick<V2Post, 'mediaPath' | 'mediaFormat'>): Promise
   })()
     .catch(() => null)
     .then((u) => {
-      ready.set(path, u);
+      // A frame that could not be made is asked for again next time (the upload may not have landed yet): only a real one is kept.
+      if (u) ready.set(path, u);
+      else frames.delete(path);
       return u;
     });
   frames.set(path, job);
@@ -83,27 +86,40 @@ type DraftMedia = Pick<V2Post, 'mediaPath' | 'mediaFormat'>;
 const DRAFT_TTL_MS = 30_000;
 const draftMedia = new Map<string, { at: number; job: Promise<DraftMedia | null>; got?: DraftMedia | null }>();
 
-function mediaOf(asset: MediaAsset | null | undefined): DraftMedia | null {
-  if (!asset) return null;
-  // The file on this phone first: it is there before the upload is, and costs no download.
-  const path = resolveLocalUri(asset.localUri) ?? asset.storagePath;
-  return path ? { mediaPath: path, mediaFormat: asset.kind === 'video' ? 'video' : 'photo_carousel' } : null;
+/** Every place an asset's file may be, the copy on this phone first: it is there before the upload is, and costs no download. */
+function mediaOf(asset: MediaAsset | null | undefined): DraftMedia[] {
+  if (!asset) return [];
+  const mediaFormat = asset.kind === 'video' ? 'video' : 'photo_carousel';
+  const paths = [resolveLocalUri(asset.localUri), asset.storagePath].filter((x): x is string => !!x);
+  return [...new Set(paths)].map((mediaPath) => ({ mediaPath, mediaFormat }));
 }
 
-/** What a draft opens on: the first clip of its edit, else the first take still in the camera. */
+/**
+ * A draft always shows a picture of its own video. Everything that could be that picture, best first: the first clip
+ * of its edit, the edit's other clips, the takes still in the camera on this phone, then the takes saved to the server.
+ * The first one a frame can really be made from is the cover, so a file that has left this phone, or an upload that
+ * has not landed, never leaves a draft blank while another copy exists.
+ */
 async function findDraftMedia(companyId: string, assignmentId: string): Promise<DraftMedia | null> {
-  const project = await loadProject(companyId, assignmentId).catch(() => null);
+  const [project, local, segments] = await Promise.all([
+    loadProject(companyId, assignmentId).catch(() => null),
+    loadRecordDraft(postDraftKey(assignmentId)),
+    loadDraftSegments(companyId, assignmentId).catch(() => []),
+  ]);
+  const options: DraftMedia[] = [];
   const doc = project?.document;
-  if (doc?.format === 'video') {
-    const first = doc.blocks[0]?.cells[0]?.assetId;
-    const hit = mediaOf(doc.assets.find((a) => a.id === first) ?? doc.assets.find((a) => a.kind === 'video'));
-    if (hit) return hit;
-  } else if (doc) {
-    const hit = mediaOf(doc.assets.find((a) => a.kind === 'image'));
-    if (hit) return hit;
+  if (doc) {
+    const first = doc.format === 'video' ? doc.blocks[0]?.cells[0]?.assetId : undefined;
+    const lead = doc.assets.find((a) => a.id === first);
+    const rest = doc.assets.filter((a) => a !== lead);
+    for (const a of [lead, ...rest.filter((x) => x.kind === 'video'), ...rest.filter((x) => x.kind !== 'video')]) options.push(...mediaOf(a));
   }
-  const draft = await loadRecordDraft(postDraftKey(assignmentId));
-  return mediaOf(draft?.clips.find((c) => !!c)?.asset);
+  for (const c of local?.clips ?? []) if (c) options.push(...mediaOf(c.asset));
+  for (const seg of segments) options.push({ mediaPath: seg.storage_path, mediaFormat: seg.kind === 'slide' ? 'photo_carousel' : 'video' });
+  for (const option of options) {
+    if (await postFrame(option)) return option;
+  }
+  return null;
 }
 
 /**
@@ -119,8 +135,13 @@ export function useDraftMedia<P extends Pick<V2Post, 'mediaPath' | 'mediaFormat'
     let live = true;
     let entry = draftMedia.get(assignmentId);
     if (!entry || Date.now() - entry.at > DRAFT_TTL_MS) {
-      entry = { at: Date.now(), job: findDraftMedia(companyId, assignmentId).catch(() => null) };
-      draftMedia.set(assignmentId, entry);
+      const made = { at: Date.now(), job: findDraftMedia(companyId, assignmentId).catch(() => null) };
+      entry = made;
+      draftMedia.set(assignmentId, made);
+      // No cover found is not kept: the next look tries again, since a clip may have been recorded or uploaded since.
+      void made.job.then((media) => {
+        if (!media && draftMedia.get(assignmentId) === made) draftMedia.delete(assignmentId);
+      });
     }
     void entry.job.then((media) => {
       if (live) setFound({ id: assignmentId, media });

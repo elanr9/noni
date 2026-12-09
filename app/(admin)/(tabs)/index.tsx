@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, Text, View, type ScrollViewInstance } from 'react-native';
-import { useFocusEffect, useRouter, useScrollToTop } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter, useScrollToTop } from 'expo-router';
 import Animated, { FadeInDown, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -17,6 +17,7 @@ import { useShowManagerSetup } from '../../../lib/setup';
 import { color, radius, shadow, text } from '../../../theme/v2';
 
 type Lane = 'posts' | 'music' | 'accounts' | 'creators';
+const LANES: readonly Lane[] = ['posts', 'music', 'accounts', 'creators'];
 
 /** Spec: a short skeleton before content so the list never flashes in half loaded. */
 const SKELETON_MS = 500;
@@ -78,7 +79,15 @@ function ReviewScreen() {
   const queueCompany = useReviewQueue((s) => s.companyId);
   const load = useReviewQueue((s) => s.load);
 
-  const [lane, setLane] = useState<Lane>('posts');
+  // The Dashboard's Review card names the lane it was tapped on.
+  const { lane: asked } = useLocalSearchParams<{ lane?: string }>();
+  const [lane, setLane] = useState<Lane>(() => LANES.find((l) => l === asked) ?? 'posts');
+  const [seen, setSeen] = useState(asked);
+  if (asked !== seen) {
+    setSeen(asked);
+    const to = LANES.find((l) => l === asked);
+    if (to) setLane(to);
+  }
   const [refreshing, setRefreshing] = useState(false);
   const [held, setHeld] = useState(true);
 

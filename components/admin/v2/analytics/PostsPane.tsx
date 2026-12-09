@@ -1,4 +1,4 @@
-// Posts pane. It opens on Progress: who is sending their posts a day this week
+// Creators pane (creators and their posts in one). It opens on Progress: who is sending their posts a day this week
 // (ProgressPane). The toggle also has every post as a grid and by calendar day.
 // For those two: one header row, with what is showing on the left (the post count
 // over its views; in calendar mode the month over both) and the grid / calendar
@@ -55,6 +55,8 @@ export interface PostsPaneProps {
   onCreator?: (id: string) => void;
   onMessage?: (id: string) => void;
   onNudge?: (id: string, body: string) => Promise<void>;
+  /** What it opens on: Progress unless a See all asked for every post. */
+  initialMode?: 'progress' | 'list';
   bottomInset: number;
   refreshControl?: ReactElement<RefreshControlProps>;
 }
@@ -80,12 +82,12 @@ const FormatPill = memo(function FormatPill({ format, on, onPick }: { format: Fo
   );
 });
 
-export function PostsPane({ posts, all, creators, perDay = DEFAULT_PER_DAY, postDays, onPost, onCreator, onMessage, onNudge, bottomInset, refreshControl }: PostsPaneProps) {
+export function PostsPane({ posts, all, creators, perDay = DEFAULT_PER_DAY, postDays, onPost, onCreator, onMessage, onNudge, initialMode = 'progress', bottomInset, refreshControl }: PostsPaneProps) {
   const listRef = useRef<FlatList<V2Post>>(null);
   useScrollToTop(listRef);
   const { width: screen } = useWindowDimensions();
   const tile = Math.floor((screen - SIDE * 2 - GAP * (COLS - 1)) / COLS);
-  const [mode, setMode] = useState<Mode>('progress');
+  const [mode, setMode] = useState<Mode>(initialMode);
   const [pWeek, setPWeek] = useState(0);
   const [week, setWeek] = useState(0);
   const [day, setDay] = useState<Date | null>(null);

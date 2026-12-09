@@ -24,6 +24,8 @@ export default function AnalyticsPreview() {
   return (
     <AnalyticsScreen
       openTab={q.tab}
+      onReview={() => undefined}
+      onCreate={() => undefined}
       onMessage={() => undefined}
       onNudge={async () => undefined}
       onCreator={(id) => router.push({ pathname: '/dev-preview/creator/[id]', params: { id } })}

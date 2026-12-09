@@ -9,7 +9,7 @@
 // that takes off shows on the day it did. Posts only ever show views: no sale
 // is put on a post, since nothing says which post it came from. The page itself never scrolls: the
 // chart takes all the height the rest leaves.
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, Text, View, type RefreshControlProps, type ScrollViewInstance } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
@@ -38,10 +38,20 @@ export interface AnalyticsPaneProps {
   bottomInset: number;
   /** Pull to refresh; the pane still fits the screen without scrolling. */
   refreshControl?: ReactElement<RefreshControlProps>;
+  /** Dashboard: the last 30 days only, with no span pills and no platform split. The full pane is one tap away (onOpen). */
+  snapshot?: boolean;
+  onOpen?: () => void;
+  /** Above everything: the Dashboard's Review card. */
+  header?: ReactNode;
+  /** Nothing is live yet: the numbers are the real ones (zeros), and Top posts asks for the first post. */
+  first?: boolean;
+  onCreate?: () => void;
 }
 
 const NO_SALES: SalesView = { sales: false };
 const CHART_MIN_H = 150;
+/** The Dashboard shares its height with Review, so its chart may run shorter. */
+const SNAP_CHART_MIN_H = 48;
 const TOP_HEAD_H = 36;
 const TOP_PAD = 12;
 const TOP_MAX = 12;
@@ -87,7 +97,7 @@ function MetricTab({ m, on, value, change, onPress }: { m: Metric; on: boolean; 
   );
 }
 
-export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = NO_SALES, bottomInset, refreshControl }: AnalyticsPaneProps) {
+export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = NO_SALES, bottomInset, refreshControl, snapshot = false, onOpen, header, first = false, onCreate }: AnalyticsPaneProps) {
   const [span, setSpan] = useState<Span>('30d');
   const [picked, setPicked] = useState<MetricKey[]>(['views']);
   const [sel, setSel] = useState<number | null>(null);
@@ -162,23 +172,34 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
         paddingBottom: bottomInset,
       }}
     >
-      <PillTabs
-        items={SPANS}
-        value={span}
-        onChange={(s) => {
-          setSpan(s);
-          setSel(null);
-        }}
-        style={{ marginBottom: 10 }}
-      />
+      {header}
+      {snapshot ? null : (
+        <PillTabs
+          items={SPANS}
+          value={span}
+          onChange={(s) => {
+            setSpan(s);
+            setSel(null);
+          }}
+          style={{ marginBottom: 10 }}
+        />
+      )}
 
-      <View style={[styles.card, { flex: 1, padding: 8 }]}>
+      <View style={[styles.card, { flex: 1, padding: 8 }, snapshot ? { paddingTop: 0 } : null]}>
+        {snapshot ? (
+          <Press accessibilityRole="button" accessibilityLabel="Analytics" onPress={onOpen} style={styles.snapHead}>
+            <Text style={styles.topTitle}>Analytics</Text>
+            <Text style={styles.snapSpan}>Last 30 days</Text>
+            <View style={{ flex: 1 }} />
+            <Icon name="chevron_right" size={22} color={color.grey3} />
+          </Press>
+        ) : null}
         <View style={{ flexDirection: 'row', gap: 6 }}>
           {metrics.map((m) => (
             <MetricTab key={m.key} m={m} on={shown.includes(m)} value={m.format(at ? m.of(at) : sumOf(buckets, m))} change={at || !before ? null : changeOf(sumOf(buckets, m), sumOf(before, m))} onPress={() => toggle(m.key)} />
           ))}
         </View>
-        <View style={{ flex: 1, minHeight: CHART_MIN_H, paddingHorizontal: 6 }} onLayout={(e) => setChartH(Math.round(e.nativeEvent.layout.height))}>
+        <View style={{ flex: 1, minHeight: snapshot ? SNAP_CHART_MIN_H : CHART_MIN_H, paddingHorizontal: 6 }} onLayout={(e) => setChartH(Math.round(e.nativeEvent.layout.height))}>
           {/* Laid over its slot, so the chart never props the card taller than the screen allows. */}
           {chartH > 0 ? (
             <View style={{ position: 'absolute', top: 0, left: 6, right: 6 }}>
@@ -186,6 +207,7 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
             </View>
           ) : null}
         </View>
+        {snapshot ? null : (
         <View style={{ paddingHorizontal: 2, paddingTop: 6 }}>
           <PlatformSplit
             tiktok={allViews - igViews}
@@ -198,6 +220,7 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
             }}
           />
         </View>
+        )}
       </View>
 
       <View style={[styles.card, styles.top]}>
@@ -213,6 +236,7 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
               </Press>
             ) : null}
           </View>
+          {first ? null : (
           <Press accessibilityRole="button" onPress={onSeeAll} hitSlop={8}>
             <Text
               style={{
@@ -225,9 +249,17 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
               See all
             </Text>
           </Press>
+          )}
         </View>
         <View style={{ height: posterH }}>
-          {top.length === 0 ? (
+          {first ? (
+            <Press accessibilityRole="button" accessibilityLabel="Make your first post" disabled={!onCreate} onPress={onCreate} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+              <View style={{ width: 44, height: 44, borderRadius: radius.pill, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name="add" size={26} weight={700} color={color.blueDeep} />
+              </View>
+              <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.ink }}>Make your first post</Text>
+            </Press>
+          ) : top.length === 0 ? (
             <View
               style={{
                 flex: 1,
@@ -290,6 +322,8 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     ...shadow.card,
   },
+  snapHead: { height: 42, paddingLeft: 6, paddingRight: 2, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  snapSpan: { fontSize: 13, lineHeight: 18, fontWeight: '600', color: color.grey4 },
   metric: {
     flex: 1,
     minWidth: 0,

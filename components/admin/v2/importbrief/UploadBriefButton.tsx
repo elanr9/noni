@@ -29,6 +29,35 @@ export function AddLinkButton({ onPress }: { onPress: () => void }) {
   return <Pill icon="link" label="Add link" onPress={onPress} />;
 }
 
+/** One of the two on the Create screen: a card the size and look of the post type cards under it, icon disc over the label. */
+function SourceCard({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }) {
+  return (
+    <Press
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={{ flex: 1, minWidth: 0, height: 116, borderRadius: 22, paddingTop: 16, paddingHorizontal: 18, backgroundColor: color.card, gap: 12, ...shadow.card }}
+    >
+      <View style={{ width: 48, height: 48, borderRadius: radius.pill, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' }}>
+        <Icon name={icon} size={26} color={color.blueDeep} />
+      </View>
+      <Text numberOfLines={1} style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.2, color: color.ink }}>
+        {label}
+      </Text>
+    </Press>
+  );
+}
+
+/** Top of the Create screen: Add link and Upload brief as two equal cards. */
+export function CreateSources({ onLink, onUpload }: { onLink: () => void; onUpload: () => void }) {
+  return (
+    <View style={{ flexDirection: 'row', gap: 12 }}>
+      <SourceCard icon="link" label="Add link" onPress={onLink} />
+      <SourceCard icon="upload_file" label="Upload brief" onPress={onUpload} />
+    </View>
+  );
+}
+
 /** The two ways to bring a post in from outside, side by side: a link on the left, a brief on the right. */
 export function BriefSources({ onLink, onUpload }: { onLink: () => void; onUpload: () => void }) {
   return (
