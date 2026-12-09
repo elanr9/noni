@@ -154,8 +154,11 @@ export function OverlayCropper({ overlay, asset, source, onDone, onClose }: Over
       <View style={styles.area} onLayout={(e) => setArea({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
         {pic ? (
           <GestureDetector gesture={pan}>
-            <View style={{ width: pic.w, height: pic.h }}>
-              {uri && clip ? <OverlayClip uri={uri} /> : uri ? <Image source={{ uri }} resizeMode="cover" style={styles.fill} /> : <View style={[styles.fill, styles.placeholder]} />}
+            <View collapsable={false} style={{ width: pic.w, height: pic.h }}>
+              {/* The picture never takes a touch (a playing recording's native view would swallow the drag): every finger goes to the frame. */}
+              <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+                {uri && clip ? <OverlayClip uri={uri} /> : uri ? <Image source={{ uri }} resizeMode="cover" style={styles.fill} /> : <View style={[styles.fill, styles.placeholder]} />}
+              </View>
               <Animated.View pointerEvents="none" style={[styles.shade, styles.shadeAcross, { top: 0 }, shadeTop]} />
               <Animated.View pointerEvents="none" style={[styles.shade, styles.shadeAcross, { bottom: 0 }, shadeBottom]} />
               <Animated.View pointerEvents="none" style={[styles.shade, { left: 0 }, shadeLeft]} />
