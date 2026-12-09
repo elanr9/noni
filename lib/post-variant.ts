@@ -173,6 +173,33 @@ function rewordings(list: string[] | undefined, original: string): string[] {
 
 type VariantBrief = Pick<Brief, 'id' | 'type' | 'clips' | 'clipVariants'>;
 
+/** The rewordings on offer for each teleprompter line after the hook, by key; empty when none can be used. */
+function sayOptions(brief: VariantBrief): Map<string, string[]> {
+  const options = new Map<string, string[]>();
+  const clips = brief.clips ?? [];
+  if (clips.length < 2 || brief.type === 'Long Text') return options;
+  const raw = brief.clipVariants;
+  const byLine = !!raw?.sayFrom;
+  const pool = byLine ? raw : livePool(brief);
+  if (!pool || (!byLine && !sayLive(brief, pool))) return options;
+  clips.forEach((c, i) => {
+    if (i === 0 || !/\S/.test(c.text ?? '')) return;
+    const m = markerOf(c.text);
+    const body = (m ? c.text.slice(m.raw.length) : c.text).trim();
+    if (byLine && pool.sayFrom?.[sayKey(c)] !== body) return;
+    const alts = rewordings(pool.texts[sayKey(c)], body);
+    if (alts.length) options.set(sayKey(c), alts);
+  });
+  return options;
+}
+
+/** How many different scripts the brief can give out now: once more creators than this open it, the pool needs to grow. */
+export function versionCount(brief: VariantBrief): number {
+  let n = 1;
+  for (const alts of sayOptions(brief).values()) n *= alts.length + 1;
+  return n;
+}
+
 /**
  * The clips this creator records from: the manager's clips exactly, in the
  * manager's order, with what is said on the teleprompter reworded (owner
@@ -184,23 +211,7 @@ type VariantBrief = Pick<Brief, 'id' | 'type' | 'clips' | 'clipVariants'>;
 export function variantClips(brief: VariantBrief, slot: number): BriefClip[] {
   const clips = brief.clips ?? [];
   if (clips.length < 2 || brief.type === 'Long Text') return clips.slice();
-  // A pool that says which words each line's rewordings came from is good line by line, even while the server
-  // rewrites the lines an edit changed: lines left alone keep their rewording at once. An older pool is all or nothing.
-  const raw = brief.clipVariants;
-  const byLine = !!raw?.sayFrom;
-  const pool = byLine ? raw : livePool(brief);
-  if (!pool || (!byLine && !sayLive(brief, pool))) return clips.slice();
-
-  // The wordings on offer per script line after the hook, the number it opens on left as it is.
-  const options = new Map<string, string[]>();
-  clips.forEach((c, i) => {
-    if (i === 0 || !/\S/.test(c.text ?? '')) return;
-    const m = markerOf(c.text);
-    const body = (m ? c.text.slice(m.raw.length) : c.text).trim();
-    if (byLine && pool.sayFrom?.[sayKey(c)] !== body) return;
-    const alts = rewordings(pool.texts[sayKey(c)], body);
-    if (alts.length) options.set(sayKey(c), alts);
-  });
+  const options = sayOptions(brief);
   const keys = [...options.keys()].sort();
   if (!keys.length) return clips.slice();
 

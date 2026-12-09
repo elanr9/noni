@@ -14,7 +14,7 @@ import { useAuth } from './auth';
 import type { Brief, BriefClip } from './brief-library';
 import { ensureClipVariants, libFind, refreshBrief, useLibStore } from './brief-library-api';
 import { liveVariants, longTextMaster } from './long-text';
-import { currentPool, hasScripts, livePool, nudgeClips, offlineSlot, variantClips, variantLongText } from './post-variant';
+import { currentPool, hasScripts, livePool, nudgeClips, offlineSlot, variantClips, variantLongText, versionCount } from './post-variant';
 import { supabase } from './supabase';
 import type { Database, Json } from './types';
 
@@ -287,6 +287,9 @@ export function loadCreatorVersion(brief: Brief, creatorId: string): Promise<Cre
   return run;
 }
 
+/** Pools already asked to grow, by brief and the number of scripts they held: asked once each. */
+const growing = new Set<string>();
+
 /** Each creator's slot on a clip brief: from the server (no two creators share one), kept on this phone. */
 const slots = new Map<string, number>();
 const SLOT_KEY = (creatorId: string, briefId: string) => `noni.variant.slot.${creatorId}.${briefId}`;
@@ -343,6 +346,17 @@ export function useCreatorBrief(briefId: string | null | undefined): { brief: Br
     if (stale && briefId) void withClipPool(libFind(briefId) ?? (brief as Brief));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stale, briefId, brief?.ts]);
+  // More creators than scripts on offer: the pool is asked for more rewordings, so no creator gets one already given.
+  const short = !!sk && !!brief && !stale && mySlot != null && hasScripts(brief) && mySlot >= versionCount(brief);
+  useEffect(() => {
+    if (!short || !briefId) return;
+    const b = libFind(briefId);
+    if (!b) return;
+    const k = `${briefId}:${versionCount(b)}`;
+    if (growing.has(k)) return;
+    growing.add(k);
+    void grown(b).catch(() => undefined);
+  }, [short, briefId]);
   const clipBrief = useMemo(() => (brief && sk && mySlot != null ? { ...brief, clips: variantClips(brief, mySlot) } : undefined), [brief, sk, mySlot]);
 
   // Long Text: its own copy, kept on the server.
