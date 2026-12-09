@@ -38,8 +38,6 @@ export interface AnalyticsScreenProps {
   onSettings?: () => void;
   onCreator: (id: string) => void;
   onPost: (id: string) => void;
-  /** Starts a post: what Top posts offers before there is one. */
-  onCreate?: () => void;
   /** Opens Review, on a lane when one was tapped. Without it the Dashboard has no Review card. */
   onReview?: (lane?: ReviewLane) => void;
   /** The company whose Review queue the Dashboard shows. */
@@ -57,7 +55,7 @@ export interface AnalyticsScreenProps {
   onRetry?: () => void;
 }
 
-export function AnalyticsScreen({ onSettings, onCreator, onPost, onCreate, onReview, companyId, onMessage, onNudge, openTab, refreshing = false, onRefresh, onRetry }: AnalyticsScreenProps) {
+export function AnalyticsScreen({ onSettings, onCreator, onPost, onReview, companyId, onMessage, onNudge, openTab, refreshing = false, onRefresh, onRetry }: AnalyticsScreenProps) {
   const insets = useSafeAreaInsets();
   const bottomInset = useTabBarInset();
   const [tab, setTab] = useState<Tab>(() => tabFor(openTab) ?? 'home');
@@ -92,7 +90,7 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, onCreate, onRev
   const empty = useV2Data((s) => s.loading && s.posts.length === 0 && s.creators.length === 0);
   const live = useMemo(() => scopedPosts(posts), [posts]);
   const failed = useV2Failed();
-  // Before the first live post: the Dashboard and Analytics show the real numbers (owner 2026-12-08: no mock earnings or posts), with Top posts asking for the first post; the Creators tab shows what it will look like, blurred.
+  // Before the first live post: the Dashboard and Analytics show the real numbers (owner 2026-12-08: no mock earnings or posts), with Top posts saying there are none yet; the Creators tab shows what it will look like, blurred.
   const fresh = live.length === 0;
   const sample = useMemo(() => {
     if (!fresh) return null;
@@ -161,11 +159,11 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, onCreate, onRev
         </TabPane>
       ) : tab === 'home' ? (
         <TabPane k="h">
-          <AnalyticsPane posts={live} creators={creators} days={days} onPost={onPost} onSeeAll={seeAll} view={view} bottomInset={bottomInset} refreshControl={refresh} snapshot onOpen={() => pickTab('analytics')} header={review} first={fresh} onCreate={onCreate} />
+          <AnalyticsPane posts={live} creators={creators} days={days} onPost={onPost} onSeeAll={seeAll} view={view} bottomInset={bottomInset} refreshControl={refresh} snapshot onOpen={() => pickTab('analytics')} header={review} first={fresh} />
         </TabPane>
       ) : tab === 'analytics' ? (
         <TabPane k="a">
-          <AnalyticsPane posts={live} creators={creators} days={days} onPost={onPost} onSeeAll={seeAll} view={view} bottomInset={bottomInset} refreshControl={refresh} first={fresh} onCreate={onCreate} />
+          <AnalyticsPane posts={live} creators={creators} days={days} onPost={onPost} onSeeAll={seeAll} view={view} bottomInset={bottomInset} refreshControl={refresh} first={fresh} />
         </TabPane>
       ) : (
         <TabPane k="p">

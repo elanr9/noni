@@ -705,8 +705,9 @@ async function pollCompany(
       const where = claim.platform ? ` on ${claim.platform}` : '';
       try {
         await sendPush(admin, recipients, {
-          title: 'Milestone',
-          body: `${name}'s post crossed ${milestoneLabel(claim.threshold)} views${where}.`,
+          // A post that is taking off is the one to copy: the push says so, and the tap opens that post (owner, 2026-12-08).
+          title: `${name}'s post is going viral, ${milestoneLabel(claim.threshold)} views${where}!`,
+          body: 'Click here to see it and make another brief like it',
           data: {
             post_id: claim.postId,
             assignment_id: claim.assignmentId,

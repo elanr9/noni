@@ -43,9 +43,8 @@ export interface AnalyticsPaneProps {
   onOpen?: () => void;
   /** Above everything: the Dashboard's Review card. */
   header?: ReactNode;
-  /** Nothing is live yet: the numbers are the real ones (zeros), and Top posts asks for the first post. */
+  /** Nothing is live yet: the numbers are the real ones (zeros), and Top posts says so. */
   first?: boolean;
-  onCreate?: () => void;
 }
 
 const NO_SALES: SalesView = { sales: false };
@@ -97,7 +96,7 @@ function MetricTab({ m, on, value, change, onPress }: { m: Metric; on: boolean; 
   );
 }
 
-export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = NO_SALES, bottomInset, refreshControl, snapshot = false, onOpen, header, first = false, onCreate }: AnalyticsPaneProps) {
+export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = NO_SALES, bottomInset, refreshControl, snapshot = false, onOpen, header, first = false }: AnalyticsPaneProps) {
   const [span, setSpan] = useState<Span>('30d');
   const [picked, setPicked] = useState<MetricKey[]>(['views']);
   const [sel, setSel] = useState<number | null>(null);
@@ -253,12 +252,10 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
         </View>
         <View style={{ height: posterH }}>
           {first ? (
-            <Press accessibilityRole="button" accessibilityLabel="Make your first post" disabled={!onCreate} onPress={onCreate} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 }}>
-              <View style={{ width: 44, height: 44, borderRadius: radius.pill, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="add" size={26} weight={700} color={color.blueDeep} />
-              </View>
-              <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.ink }}>Make your first post</Text>
-            </Press>
+            // Managers do not post: the line about a first post is the creator side's (owner 2026-12-08).
+            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.grey4 }}>No posts yet</Text>
+            </View>
           ) : top.length === 0 ? (
             <View
               style={{

@@ -20,7 +20,6 @@ export default function AnalyticsTab() {
       onSettings={() => router.push('/(admin)/settings')}
       onCreator={(id) => router.push({ pathname: '/(admin)/creator/[id]', params: { id } })}
       openTab={tab}
-      onCreate={() => router.push({ pathname: '/(admin)/new-brief', params: { slot: 'new' } })}
       companyId={profile?.active_company_id}
       onReview={(lane) => router.navigate({ pathname: '/(admin)/(tabs)', params: lane ? { lane } : {} })}
       onMessage={(creatorId) => router.push({ pathname: '/(admin)/chat/[creatorId]', params: { creatorId } })}

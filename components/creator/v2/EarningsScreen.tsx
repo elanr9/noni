@@ -2,16 +2,16 @@
 // that is theirs, with Cash out (or Connect bank while there is none). Under
 // it the creator's own views as a tool to learn from: range pills, views as
 // bars with a dot for each post that went live, what works best for them, and
-// the top posts of the span picked. Before a first live post the views run on
-// sample numbers under a Mock data label; the wallet is always real.
+// the top posts of the span picked. Every number is real: before a first live
+// post the views are zeros (owner 2026-12-08: no mock numbers) and Top posts
+// says to make the first post.
 import { useMemo, useState } from 'react';
-import { Modal, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
 import type { AnalyticsDay } from '../../../lib/analytics-api';
 import { CashOutError, payoutSetupLabel, type PayoutSummary } from '../../../lib/payouts-api';
 import { addDays, dayKey, fmt, money, shortDate, sunday, today } from '../../../lib/v2-format';
-import { sampleAnalytics } from '../../../lib/v2-preview-data';
 import type { V2Post } from '../../../lib/v2-posts';
 import { color, radius, shadow, space, tone as tones } from '../../../theme/v2';
 import { chartPoints, firstDate, gainedBetween, periodFor, postsBetween, scopedPosts, viewsBetween, viewsByDay, type ChartPoint, type Range } from '../../admin/v2/analytics/periods';
@@ -55,6 +55,8 @@ export interface EarningsScreenProps {
   onBank?: () => void;
   /** Sends the balance to the bank; resolves with the cents sent, rejects with a CashOutError. */
   onCashOut?: () => Promise<number>;
+  /** Starts a post: what Top posts offers before the first one. */
+  onCreate?: () => void;
 }
 
 /**
@@ -127,7 +129,9 @@ function Step({ dir, on, onPress }: { dir: 'left' | 'right'; on: boolean; onPres
   );
 }
 
-export function EarningsScreen({ posts, loaded, summary, refreshing = false, onRefresh, failed = false, onRetry, onPost, onPayouts, onBank, onCashOut }: EarningsScreenProps) {
+export function EarningsScreen({ posts, loaded, summary, refreshing = false, onRefresh, failed = false, onRetry, onPost, onPayouts, onBank, onCashOut, onCreate }: EarningsScreenProps) {
+  // A short phone has no room for the tall card: the balance and its button share one row there.
+  const short = useWindowDimensions().height < 700;
   const [range, setRange] = useState<Range>('all');
   const [off, setOff] = useState(0);
   const [sel, setSel] = useState<number | null>(null);
@@ -138,9 +142,9 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
   const [page, setPage] = useState(0);
 
   const mine = useMemo(() => scopedPosts(posts), [posts]);
-  // Nothing live yet: the views run on sample numbers, labeled, so the tab shows what it does.
-  const mock = loaded && !failed && mine.length === 0;
-  const live = useMemo(() => (mock ? scopedPosts(sampleAnalytics().posts.filter((p) => p.creatorId === 'fab')) : mine), [mock, mine]);
+  // Nothing live yet: the numbers stay real, and Top posts asks for the first post.
+  const first = loaded && !failed && mine.length === 0;
+  const live = mine;
   const days = useMemo(() => daysFromPosts(live), [live]);
   const byDay = useMemo(() => viewsByDay(days), [days]);
   const since = useMemo(() => firstDate(days, live), [days, live]);
@@ -149,7 +153,7 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
   const points = useMemo(() => (range === 'all' ? allPoints(since, byDay) : null) ?? chartPoints(range, period, byDay), [range, off, since, byDay]);
   const labels = points.map((pt) => (range === 'all' ? pt.bottom : pt.top));
   const posted = useMemo(() => points.map((pt) => postsBetween(live, pt.from, pt.to).length), [points, live]);
-  const best = useMemo(() => (mock ? [] : worksBest(live)), [mock, live]);
+  const best = useMemo(() => worksBest(live), [live]);
   const selPt = sel != null ? (points[sel] ?? null) : null;
   const periodKey = `${range}:${off}`;
   const from = selPt?.from ?? period.from;
@@ -191,6 +195,10 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
   const ready = !!wallet?.payout_ready;
   const available = wallet?.available_cents ?? 0;
   const canCash = ready && available >= MIN_CASH_OUT && !!onCashOut;
+  const dollars = Math.floor(Math.max(0, available) / 100).toLocaleString('en-US');
+  const cents = String(Math.max(0, Math.round(available)) % 100).padStart(2, '0');
+  // Everything they have made: what is here, what is on its way and what was already paid out.
+  const total = available + (wallet?.pending_cents ?? 0) + (summary?.paidCents ?? 0);
   const confirm = async () => {
     if (!onCashOut || sending) return;
     setSending(true);
@@ -219,7 +227,7 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
       >
         {!loaded ? (
           <>
-            <Skeleton h={118} />
+            <Skeleton h={196} />
             <Skeleton h={44} />
             <Skeleton h={240} />
           </>
@@ -227,25 +235,31 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
           <LoadError title="Could not load your earnings" onRetry={() => (onRetry ?? onRefresh)?.()} retrying={refreshing} />
         ) : (
           <Animated.View entering={FadeIn.duration(220)} style={{ flex: 1, gap: space.cardGap }}>
-            <View style={styles.wallet}>
-              <Press accessibilityRole="button" accessibilityLabel={`Balance ${money(available)}. Open payouts`} onPress={onPayouts} scaleTo={0.99} style={{ flex: 1, minWidth: 0 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+            {/* The wallet: the balance big on a clean white card, what they have earned in total under it, and one wide button to take it. */}
+            <View style={[styles.wallet, short ? styles.walletShort : null]}>
+              <Press accessibilityRole="button" accessibilityLabel={`Balance ${money(available)}, ${money(total)} earned in total. Open payouts`} onPress={onPayouts} scaleTo={0.99} style={short ? { flex: 1, minWidth: 0 } : null}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', display: short ? 'none' : 'flex' }}>
                   <Text style={styles.walletLabel}>Balance</Text>
-                  <Icon name="chevron_right" size={16} color={color.white} />
+                  <View style={{ flex: 1 }} />
+                  <Text style={styles.walletLink}>Payouts</Text>
+                  <Icon name="chevron_right" size={18} color={color.blueDeep} />
                 </View>
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={styles.balance}>{money(available)}</Text>
-                {wallet && wallet.pending_cents > 0 ? (
-                  <Text numberOfLines={1} style={styles.walletLine}>{`${money(wallet.pending_cents)} on the way`}</Text>
-                ) : summary && summary.paidCents > 0 ? (
-                  <Text numberOfLines={1} style={styles.walletLine}>{`${money(summary.paidCents)} paid out`}</Text>
-                ) : null}
+                <View style={{ flexDirection: 'row', alignItems: 'flex-start', marginTop: 2 }}>
+                  <Text style={styles.balanceSign}>$</Text>
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[styles.balance, short ? { fontSize: 40, lineHeight: 44, letterSpacing: -1.4 } : null]}>{dollars}</Text>
+                  <Text style={styles.balanceCents}>{`.${cents}`}</Text>
+                </View>
+                <View style={styles.totalRow}>
+                  <Text style={styles.totalLabel}>Total earned</Text>
+                  <Text numberOfLines={1} style={styles.totalValue}>{money(total)}</Text>
+                </View>
               </Press>
               {!summary ? null : ready ? (
-                <Press accessibilityRole="button" accessibilityLabel="Cash out" accessibilityState={{ disabled: !canCash }} disabled={!canCash} onPress={() => setAsking(true)} style={[styles.walletButton, { opacity: canCash ? 1 : 0.45 }]}>
+                <Press accessibilityRole="button" accessibilityLabel="Cash out" accessibilityState={{ disabled: !canCash }} disabled={!canCash} onPress={() => setAsking(true)} style={[styles.walletButton, short ? styles.walletButtonShort : null, { opacity: canCash ? 1 : 0.45 }]}>
                   <Text style={styles.walletButtonText}>Cash out</Text>
                 </Press>
               ) : (
-                <Press accessibilityRole="button" accessibilityLabel={payoutSetupLabel(summary.wallet) === 'Setting up' ? 'Finish bank setup' : 'Connect bank'} onPress={onBank} style={styles.walletButton}>
+                <Press accessibilityRole="button" accessibilityLabel={payoutSetupLabel(summary.wallet) === 'Setting up' ? 'Finish bank setup' : 'Connect bank'} onPress={onBank} style={[styles.walletButton, short ? styles.walletButtonShort : null]}>
                   <Text style={styles.walletButtonText}>{payoutSetupLabel(summary.wallet) === 'Setting up' ? 'Finish setup' : 'Connect bank'}</Text>
                 </Press>
               )}
@@ -271,11 +285,7 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
               <TabPane k={periodKey} style={{ marginTop: 4 }}>
                 <ViewsBars points={points} labels={labels} posted={posted} sel={sel} onSel={setSel} />
               </TabPane>
-              {mock ? (
-                <View accessibilityRole="text" style={styles.mock}>
-                  <Text style={{ fontSize: 13, lineHeight: 18, fontWeight: '700', color: color.amber }}>Mock data until your first post</Text>
-                </View>
-              ) : best.length ? (
+              {best.length ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 }}>
                   <Text style={styles.bestLabel}>Works best</Text>
                   {best.map((b) => (
@@ -307,12 +317,20 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
                 {top.length ? (
                   <>
                     {top.map((t, i) => (
-                      <PostTile key={t.post.id} t={t} rank={i + 1} height={POSTS_H} caption={false} onPress={() => (mock ? undefined : onPost(t.post))} />
+                      <PostTile key={t.post.id} t={t} rank={i + 1} height={POSTS_H} caption={false} onPress={() => onPost(t.post)} />
                     ))}
                     {Array.from({ length: 3 - top.length }, (_, i) => (
                       <View key={`pad${i}`} style={{ flex: 1 }} />
                     ))}
                   </>
+                ) : first ? (
+                  // Nothing posted yet: one plus, and it starts the post.
+                  <Press accessibilityRole="button" accessibilityLabel="Make your first post" disabled={!onCreate} onPress={onCreate} style={styles.firstPost}>
+                    <View style={styles.firstPlus}>
+                      <Icon name="add" size={26} weight={700} color={color.white} style={{ width: 30, height: 30, lineHeight: 30 }} />
+                    </View>
+                    <Text style={styles.firstTitle}>Make your first post</Text>
+                  </Press>
                 ) : (
                   <View style={{ flex: 1, borderRadius: 14, backgroundColor: tones.blue.tint, alignItems: 'center', justifyContent: 'center' }}>
                     <Text style={{ fontSize: 14, lineHeight: 18, fontWeight: '700', color: color.blueDeep }}>{selPt ? 'No posts in this span' : period.emptyTop}</Text>
@@ -348,7 +366,6 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
                     height={ALL_H}
                     caption={false}
                     onPress={() => {
-                      if (mock) return;
                       setAll(false);
                       onPost(t.post);
                     }}
@@ -384,12 +401,22 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
 }
 
 const styles = StyleSheet.create({
-  wallet: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 22, backgroundColor: color.blue, paddingVertical: 16, paddingLeft: 20, paddingRight: 14 },
-  walletLabel: { fontSize: 14, lineHeight: 18, fontWeight: '600', color: color.white, opacity: 0.9 },
-  balance: { fontSize: 40, lineHeight: 46, fontWeight: '800', letterSpacing: -1.4, color: color.white, fontVariant: ['tabular-nums'] },
-  walletLine: { marginTop: 2, fontSize: 14, lineHeight: 18, fontWeight: '600', color: color.white, opacity: 0.9, fontVariant: ['tabular-nums'] },
-  walletButton: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 46, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: color.white },
-  walletButtonText: { fontSize: 16, lineHeight: 20, fontWeight: '800', letterSpacing: -0.2, color: color.blueDeep },
+  wallet: { borderRadius: 24, backgroundColor: color.card, paddingTop: 16, paddingHorizontal: 18, paddingBottom: 16, ...shadow.card },
+  walletShort: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 10, paddingBottom: 10, paddingRight: 12 },
+  walletButtonShort: { marginTop: 0, height: 44, paddingHorizontal: 16 },
+  walletLabel: { fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.grey4 },
+  walletLink: { fontSize: 14, lineHeight: 18, fontWeight: '700', color: color.blueDeep },
+  balanceSign: { marginTop: 7, marginRight: 2, fontSize: 28, lineHeight: 32, fontWeight: '800', color: color.grey3 },
+  balance: { flexShrink: 1, fontSize: 60, lineHeight: 64, fontWeight: '800', letterSpacing: -2.4, color: color.ink, fontVariant: ['tabular-nums'] },
+  balanceCents: { marginTop: 7, marginLeft: 2, fontSize: 28, lineHeight: 32, fontWeight: '800', letterSpacing: -0.6, color: color.grey3, fontVariant: ['tabular-nums'] },
+  totalRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 },
+  totalLabel: { fontSize: 15, lineHeight: 20, fontWeight: '600', color: color.grey4 },
+  totalValue: { fontSize: 15, lineHeight: 20, fontWeight: '800', color: color.ink, fontVariant: ['tabular-nums'] },
+  walletButton: { marginTop: 14, height: 50, borderRadius: radius.pill, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center' },
+  walletButtonText: { fontSize: 17, lineHeight: 22, fontWeight: '800', letterSpacing: -0.2, color: color.white },
+  firstPost: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, borderRadius: 16, backgroundColor: color.blueTint },
+  firstPlus: { width: 44, height: 44, borderRadius: radius.pill, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center' },
+  firstTitle: { fontSize: 16, lineHeight: 21, fontWeight: '800', letterSpacing: -0.2, color: color.ink },
   card: { padding: 14, borderRadius: radius.card, backgroundColor: color.card, ...shadow.card },
   title: { fontSize: 17, lineHeight: 22, fontWeight: '700', letterSpacing: -0.2, color: color.ink },
   views: { fontSize: 34, lineHeight: 38, fontWeight: '800', letterSpacing: -1, color: color.ink, fontVariant: ['tabular-nums'], paddingHorizontal: 2 },
@@ -398,5 +425,4 @@ const styles = StyleSheet.create({
   dates: { fontSize: 13, lineHeight: 18, fontWeight: '700', color: color.grey4 },
   step: { width: 28, height: 28, borderRadius: radius.pill, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' },
   bestLabel: { fontSize: 13, lineHeight: 18, fontWeight: '700', color: color.grey4, paddingHorizontal: 2 },
-  mock: { alignSelf: 'center', height: 28, marginTop: 10, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: color.amberTint, justifyContent: 'center' },
 });

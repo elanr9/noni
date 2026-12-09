@@ -77,6 +77,7 @@ export default function CreatorEarnings() {
       }}
       onPayouts={() => router.push('/(creator)/payouts')}
       onBank={() => router.push('/(creator)/bank')}
+      onCreate={() => router.push('/(creator)/create')}
       onCashOut={() => cashOut(ids.split(',').filter(Boolean))}
     />
   );

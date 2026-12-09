@@ -33,6 +33,7 @@ import { money } from '../../lib/v2-format';
 import { color, radius, space, text, type Tone } from '../../theme/v2';
 import { Button, Card, Chip, Icon, Press, type IconName, Seg, Sheet, Skeleton, SwipeTabs, UnderlineTabs, useTabBarInset } from '../v2';
 import { CampaignRow, RowList, RowListSkeleton } from './creator/CampaignRow';
+import { NoCampaigns } from './creator/NoCampaigns';
 import { LogoTile } from './creator/LogoTile';
 import { Pills } from './parts';
 import { markOpened, useOpenedCampaigns } from './creator/opened';
@@ -228,8 +229,12 @@ export function CreatorMarketScreen({
 
                 {list.length > 0 ? (
                   <RowList key={`${query.sort}-${query.niches.join()}`}>{list.map(exploreRow)}</RowList>
+                ) : query.niches.length === 0 ? (
+                  <View style={{ paddingTop: 40 }}>
+                    <NoCampaigns />
+                  </View>
                 ) : (
-                  <Nothing title={query.niches.length === 0 ? 'No open campaigns' : 'Nothing here yet'} action={query.niches.length === 0 ? undefined : { label: 'Show all', onPress: () => setPicked(NO_EXPLORE_QUERY) }} />
+                  <Nothing title="Nothing here yet" action={{ label: 'Show all', onPress: () => setPicked(NO_EXPLORE_QUERY) }} />
                 )}
               </>
             )}

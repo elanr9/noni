@@ -11,6 +11,7 @@ import { loadFeed, loadMyResume } from '../../../../lib/marketplace-api';
 import { color, radius, shadow, space, text } from '../../../../theme/v2';
 import { Button, RootTitle, Screen, Skeleton, TextButton, useTabBarInset } from '../../../v2';
 import { LogoTile } from '../../../marketplace/creator/LogoTile';
+import { NoCampaigns } from '../../../marketplace/creator/NoCampaigns';
 import { CreatorBar } from '../HomeHeader';
 
 const MAX = 5;
@@ -92,9 +93,7 @@ export function PicksHome({ preview }: { preview?: FeedListing[] } = {}) {
             <Skeleton h={340} r={28} />
           </View>
         ) : picks.length === 0 ? (
-          <View style={{ alignItems: 'center' }}>
-            <Text style={[text.row, { color: color.grey4 }]}>No open campaigns</Text>
-          </View>
+          <NoCampaigns />
         ) : (
           <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false} onMomentumScrollEnd={onScroll} style={{ flexGrow: 0 }}>
             {picks.map((l) => (

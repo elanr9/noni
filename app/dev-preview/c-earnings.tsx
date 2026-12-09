@@ -22,5 +22,5 @@ export default function Preview() {
   const posts = useMemo(() => (fresh === '1' ? [] : all.filter((p) => p.creatorId === 'fab')), [all, fresh]);
   const loaded = useV2Data((s) => s.loaded);
   const summary: PayoutSummary = fresh === '1' ? { wallet: { available_cents: 0, pending_cents: 0, payout_ready: false } as PayoutSummary['wallet'], payouts: [], paidCents: 0 } : bank === '0' ? { ...SUMMARY, wallet: { ...SUMMARY.wallet, payout_ready: false } } : SUMMARY;
-  return <EarningsScreen posts={posts} loaded={loaded} summary={summary} onPost={() => undefined} onPayouts={() => router.back()} onBank={() => undefined} onCashOut={() => new Promise((r) => setTimeout(() => r(summary.wallet.available_cents), 900))} />;
+  return <EarningsScreen posts={posts} loaded={loaded} summary={summary} onPost={() => undefined} onPayouts={() => router.back()} onBank={() => undefined} onCreate={() => undefined} onCashOut={() => new Promise((r) => setTimeout(() => r(summary.wallet.available_cents), 900))} />;
 }
