@@ -16,6 +16,7 @@ import {
   useSharedValue,
   withTiming,
   type AnimatedStyle,
+  type SharedValue,
 } from 'react-native-reanimated';
 import type { ViewStyle } from 'react-native';
 
@@ -48,6 +49,9 @@ export type StageGestureParams = {
   /** The selected item: a pinch anywhere on the stage sizes it. `id` names it. */
   selected?: boolean;
   id?: string;
+  /** Half the item's height as a fraction of the stage, measured: with `safeTop`, its top edge stays below that line. */
+  halfHeight?: SharedValue<number>;
+  safeTop?: number;
 };
 
 export type StageGesture = {
@@ -56,7 +60,7 @@ export type StageGesture = {
 };
 
 export function useStageGesture(params: StageGestureParams): StageGesture {
-  const { x, y, size, stageWidth, stageHeight, minRatio, maxRatio } = params;
+  const { x, y, size, stageWidth, stageHeight, minRatio, maxRatio, halfHeight, safeTop } = params;
   const latest = useRef(params);
   useLayoutEffect(() => {
     latest.current = params;
@@ -151,6 +155,8 @@ export function useStageGesture(params: StageGestureParams): StageGesture {
         startX.value + e.translationX / stageWidth,
         startY.value + e.translationY / stageHeight,
       );
+      // Text never rides up under the platform's top bar.
+      if (safeTop != null && halfHeight) c.y = Math.max(c.y, Math.min(0.5, safeTop + halfHeight.value));
       const nx = snapCenterX(c.x);
       const ny = snapCenterY(c.y);
       liveX.value = nx;

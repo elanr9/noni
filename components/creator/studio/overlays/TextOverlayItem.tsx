@@ -23,6 +23,7 @@ import { tick } from '../haptics';
 import { applyGesture, beginGesture, dropOverlay, endGesture, selectOverlay } from './overlay-actions';
 import { useOverlayUi } from './overlay-ui-store';
 import { useStageGesture } from './useStageGesture';
+import { TEXT_SAFE_TOP } from '../../slides/frame';
 import { color, editor } from '../../../../theme/v2';
 
 const HIT_SLOP = 22;
@@ -59,6 +60,8 @@ export const TextOverlayItem = memo(function TextOverlayItem(props: TextOverlayI
   const minW = Math.max(MIN_BOX_WIDTH * stageWidth, overlayMinWrapWidth(overlay.text, overlay.bg, fontSize));
   const maxW = Math.max(minW, Math.min(MAX_BOX_WIDTH * stageWidth, oneLineWidth(overlay.text, overlay.bg, fontSize)));
   const contentW = useSharedValue(0);
+  /** Half the text's height as a fraction of the stage: keeps its top below the platform's top bar. */
+  const halfH = useSharedValue(0);
   const startW = useSharedValue(0);
   const dragW = useSharedValue(0);
   const held = useSharedValue(false);
@@ -126,6 +129,8 @@ export const TextOverlayItem = memo(function TextOverlayItem(props: TextOverlayI
       applyGesture((doc) => updateOverlay(doc, overlay.id, { size: overlay.size * ratio, width: Math.max(MIN_BOX_WIDTH, Math.min(MAX_BOX_WIDTH, wrap * ratio)), x, y })),
     selected,
     id: overlay.id,
+    halfHeight: halfH,
+    safeTop: TEXT_SAFE_TOP,
     onTap: () => {
       if (selected) useOverlayUi.getState().openEditor(overlay.id);
       else selectOverlay(overlay.id);
@@ -147,6 +152,7 @@ export const TextOverlayItem = memo(function TextOverlayItem(props: TextOverlayI
             onLayout={(e) => {
               const w = e.nativeEvent.layout.width;
               contentW.value = w;
+              if (stageHeight > 0) halfH.value = e.nativeEvent.layout.height / stageHeight / 2;
               // Let go, the outline eases back onto the text; the first time it is simply there.
               if (!held.value) outlineW.value = outlineW.value === 0 ? w + 2 * OUT_X : withTiming(w + 2 * OUT_X, { duration: 140 });
             }}

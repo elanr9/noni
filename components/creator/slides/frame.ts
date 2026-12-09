@@ -10,6 +10,12 @@ export const PLACE_EDGE = 0.06;
 /** Snap to the horizontal centre within this fraction. */
 export const CENTER_SNAP = 0.025;
 
+/**
+ * Where text may start: below TikTok's status bar and its Following | For You tabs (their underline ends about 15% down
+ * a 9:16 post on an iPhone; Instagram Reels' top bar ends higher). A text's top edge never goes above it.
+ */
+export const TEXT_SAFE_TOP = 0.15;
+
 /** Rough TikTok chrome, as fractions of the frame. Guides only. */
 export const TIKTOK_CHROME = {
   /** Action column (avatar, like, comment, save, share). */

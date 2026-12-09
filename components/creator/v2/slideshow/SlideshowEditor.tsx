@@ -5,6 +5,7 @@
 // drag anything to move it (cyan lines mark the centre, the feed's buttons
 // show through so nothing lands under them), pinch to resize, drop on the bin
 // to delete. Nothing here scrolls and nothing opens a second editor.
+import { TEXT_SAFE_TOP } from '../../slides/frame';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -322,7 +323,7 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
                 {cur.doc.texts
                   .filter((x) => x.id !== editId)
                   .map((x) => (
-                    <StageItem key={x.id} x={x.x} y={x.y} size={size} disabled={busy} opacity={cropping ? 0.5 : 1} onTap={() => setEditId(x.id)} onMove={(p) => setText(x.id, p)} onDrag={setDrag} onGuides={onGuides} onOver={onOver} onDrop={() => remove(x.id)} onPinchStart={() => pinchStart(x.id)} onPinch={pinchMove}>
+                    <StageItem key={x.id} x={x.x} y={x.y} size={size} disabled={busy} opacity={cropping ? 0.5 : 1} safeTop={TEXT_SAFE_TOP * 100} onTap={() => setEditId(x.id)} onMove={(p) => setText(x.id, p)} onDrag={setDrag} onGuides={onGuides} onOver={onOver} onDrop={() => remove(x.id)} onPinchStart={() => pinchStart(x.id)} onPinch={pinchMove}>
                       <View style={{ paddingVertical: 6 }}>
                         <StTextBlock x={x} scale={scale} width={((x.w || 70) / 100) * fw} />
                       </View>

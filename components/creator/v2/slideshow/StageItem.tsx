@@ -32,11 +32,15 @@ export type StageItemProps = {
   onDrop: () => void;
   onPinchStart: () => void;
   onPinch: (k: number) => void;
+  /** Percent of the frame the item's top edge never goes above: text stays below the platform's top bar. */
+  safeTop?: number;
   children: ReactNode;
 };
 
 export function StageItem(props: StageItemProps) {
-  const { x, y, size, disabled, bin = true, opacity = 1, children } = props;
+  const { x, y, size, disabled, bin = true, opacity = 1, safeTop, children } = props;
+  /** The item's measured height in points. */
+  const itemH = useSharedValue(0);
   const cb = useRef(props);
   useLayoutEffect(() => {
     cb.current = props;
@@ -88,6 +92,7 @@ export function StageItem(props: StageItemProps) {
         if (gh) ny = 50;
         nx = Math.max(4, Math.min(96, nx));
         ny = Math.max(3, Math.min(99, ny));
+        if (safeTop != null) ny = Math.max(ny, Math.min(50, safeTop + ((itemH.get() / 2) / H) * 100));
         px.set((nx / 100) * W);
         py.set((ny / 100) * H);
         const g = (gv ? 1 : 0) | (gh ? 2 : 0);
@@ -114,7 +119,7 @@ export function StageItem(props: StageItemProps) {
         if (!flags.get().over) shrink.set(1);
         scheduleOnRN(finish);
       });
-  }, [size.w, size.h, bin, px, py, origin, live, flags, shrink]);
+  }, [size.w, size.h, bin, safeTop, px, py, origin, live, flags, shrink, itemH]);
   const tapped = useMemo(
     () =>
       Gesture.Tap()
@@ -139,7 +144,7 @@ export function StageItem(props: StageItemProps) {
     <Animated.View pointerEvents={disabled ? 'none' : 'box-none'} style={[{ position: 'absolute', opacity, transform: [{ translateX: '-50%' as never }, { translateY: '-50%' as never }] }, pos]}>
       <Animated.View style={fx}>
         <GestureDetector gesture={gesture}>
-          <View>{children}</View>
+          <View onLayout={(e) => itemH.set(e.nativeEvent.layout.height)}>{children}</View>
         </GestureDetector>
       </Animated.View>
     </Animated.View>
