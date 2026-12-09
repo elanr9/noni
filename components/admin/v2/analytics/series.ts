@@ -131,7 +131,7 @@ export function bucketsFor(from: Date, to: Date, days: AnalyticsDay[], posts: V2
   return out.reverse();
 }
 
-export type MetricKey = 'views' | 'revenue' | 'signups' | 'spent';
+export type MetricKey = 'views' | 'revenue' | 'signups' | 'spent' | 'posts' | 'perPost' | 'cpm';
 
 export type Metric = {
   key: MetricKey;
@@ -141,7 +141,18 @@ export type Metric = {
   tint: string;
   of: (b: Bucket) => number;
   format: (n: number) => string;
+  /** A rate (pay a post, pay per 1k views) is worked out from the span's totals, never added up bucket by bucket. */
+  total?: (buckets: Bucket[]) => number;
 };
+
+/** Dollars, with cents under $100 when there are any: a post at $7.50 reads $7.50, not $8. */
+export function money(cents: number): string {
+  const c = Math.max(0, Math.round(cents));
+  if (c < 10000 && c % 100 !== 0) return `$${(c / 100).toFixed(2)}`;
+  return sales(c);
+}
+
+const add = (buckets: Bucket[], of: (b: Bucket) => number) => buckets.reduce((n, b) => n + of(b), 0);
 
 const METRICS: Record<MetricKey, Metric> = {
   views: {
@@ -170,13 +181,48 @@ const METRICS: Record<MetricKey, Metric> = {
   },
   spent: {
     key: 'spent',
-    label: 'Spent',
+    label: 'Paid out',
     color: color.pink,
     tint: color.pinkTint,
     of: (b) => b.spentCents,
-    format: sales,
+    format: money,
+  },
+  posts: {
+    key: 'posts',
+    label: 'Posts',
+    color: color.blue,
+    tint: color.blueTint,
+    of: (b) => b.posts,
+    format: fmt,
+  },
+  perPost: {
+    key: 'perPost',
+    label: 'Per post',
+    color: color.amber,
+    tint: color.amberTint,
+    of: (b) => (b.posts > 0 ? b.spentCents / b.posts : 0),
+    format: money,
+    total: (bs) => {
+      const n = add(bs, (b) => b.posts);
+      return n > 0 ? add(bs, (b) => b.spentCents) / n : 0;
+    },
+  },
+  cpm: {
+    key: 'cpm',
+    label: 'Per 1k views',
+    color: color.purple,
+    tint: color.purpleTint,
+    of: (b) => (b.views > 0 ? (b.spentCents * 1000) / b.views : 0),
+    format: money,
+    total: (bs) => {
+      const v = add(bs, (b) => b.views);
+      return v > 0 ? (add(bs, (b) => b.spentCents) * 1000) / v : 0;
+    },
   },
 };
+
+/** Analytics > Budget: what the creator program costs, and what each post and view costs. */
+export const BUDGET_METRICS: Metric[] = [METRICS.spent, METRICS.posts, METRICS.perPost, METRICS.cpm];
 
 /** Views on one platform: the same tab, wearing that platform's color. */
 const PLATFORM_VIEWS: Record<'tt' | 'ig', Metric> = {
@@ -195,16 +241,18 @@ const PLATFORM_VIEWS: Record<'tt' | 'ig', Metric> = {
 };
 
 /** The numbers on top, in order: views (all, or one platform), revenue and sign ups for those who may see them; creator pay fills in when one is hidden. */
-export function metricsFor(view: SalesView & { spend?: boolean }, platform: 'all' | 'tt' | 'ig' = 'all'): Metric[] {
+export function metricsFor(view: SalesView & { spend?: boolean }, platform: 'all' | 'tt' | 'ig' = 'all', max = 3): Metric[] {
   const keys: MetricKey[] = ['views'];
   if (view.sales) keys.push('revenue');
   if (view.signups) keys.push('signups');
   if (view.spend) keys.push('spent');
-  return keys.slice(0, 3).map((k) => (k === 'views' && platform !== 'all' ? PLATFORM_VIEWS[platform] : METRICS[k]));
+  // The full Analytics tab has room for a fourth: how many posts went live.
+  if (max > 3) keys.push('posts');
+  return keys.slice(0, max).map((k) => (k === 'views' && platform !== 'all' ? PLATFORM_VIEWS[platform] : METRICS[k]));
 }
 
 export function sumOf(buckets: Bucket[], m: Metric): number {
-  return buckets.reduce((n, b) => n + m.of(b), 0);
+  return m.total ? m.total(buckets) : add(buckets, m.of);
 }
 
 /** Percent change against the span before, or null with no base to compare. */

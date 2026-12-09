@@ -14,6 +14,7 @@ import { ScrollView, StyleSheet, Text, View, type RefreshControlProps, type Scro
 import Animated, { FadeIn } from 'react-native-reanimated';
 
 import type { AnalyticsDay } from '../../../../lib/analytics-api';
+import type { BudgetSummary } from '../../../../lib/budget-api';
 import { fmt, type SalesView } from '../../../../lib/v2-format';
 import { creatorFor, type V2Creator, type V2Post } from '../../../../lib/v2-posts';
 import { color, radius, shadow } from '../../../../theme/v2';
@@ -23,7 +24,7 @@ import { PostFrame } from '../posts/PostFrame';
 import { MetricChart } from './MetricChart';
 import { firstDate, gainedBetween } from './periods';
 import { PlatformSplit, type Platform } from './PlatformSplit';
-import { bucketsFor, changeOf, metricsFor, SPANS, sumOf, windowFor, type Metric, type MetricKey, type Span } from './series';
+import { BUDGET_METRICS, bucketsFor, changeOf, metricsFor, money, SPANS, sumOf, windowFor, type Bucket, type Metric, type MetricKey, type Span } from './series';
 
 export interface AnalyticsPaneProps {
   /** Live posts in scope (scopedPosts). */
@@ -45,7 +46,15 @@ export interface AnalyticsPaneProps {
   header?: ReactNode;
   /** Nothing is live yet: the numbers are the real ones (zeros), and Top posts says so. */
   first?: boolean;
+  /** The company's creator budget, for the Budget side (full pane, with creator pay in view). */
+  budget?: BudgetSummary | null;
 }
+
+type Mode = 'results' | 'budget';
+const MODES: readonly { key: Mode; label: string }[] = [
+  { key: 'results', label: 'Results' },
+  { key: 'budget', label: 'Budget' },
+];
 
 const NO_SALES: SalesView = { sales: false };
 const CHART_MIN_H = 150;
@@ -56,6 +65,8 @@ const TOP_PAD = 12;
 const TOP_MAX = 12;
 /** Posters in sight: the quarter of a fourth says the strip swipes. */
 const TOP_IN_VIEW = 3.25;
+/** The full Analytics tab gives the chart the room: its top posts run smaller. */
+const TOP_IN_VIEW_FULL = 4.5;
 const TOP_GAP = 8;
 
 function MetricTab({ m, on, value, change, onPress }: { m: Metric; on: boolean; value: string; change: number | null; onPress: () => void }) {
@@ -96,24 +107,30 @@ function MetricTab({ m, on, value, change, onPress }: { m: Metric; on: boolean; 
   );
 }
 
-export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = NO_SALES, bottomInset, refreshControl, snapshot = false, onOpen, header, first = false }: AnalyticsPaneProps) {
+export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = NO_SALES, bottomInset, refreshControl, snapshot = false, onOpen, header, first = false, budget = null }: AnalyticsPaneProps) {
   const [span, setSpan] = useState<Span>('30d');
+  const [mode, setMode] = useState<Mode>('results');
+  const canBudget = !snapshot && !!view.spend;
+  const onBudget = canBudget && mode === 'budget';
   const [picked, setPicked] = useState<MetricKey[]>(['views']);
+  const [pickedBudget, setPickedBudget] = useState<MetricKey[]>(['spent']);
   const [sel, setSel] = useState<number | null>(null);
   const [platform, setPlatform] = useState<Platform>('all');
   const [paneW, setPaneW] = useState(0);
   const [chartH, setChartH] = useState(0);
 
-  const metrics = useMemo(() => metricsFor(view, platform), [view, platform]);
+  const metrics = useMemo(() => (onBudget ? BUDGET_METRICS : metricsFor(view, platform, snapshot ? 3 : 4)), [view, platform, snapshot, onBudget]);
+  const chosen = onBudget ? pickedBudget : picked;
+  const setChosen = onBudget ? setPickedBudget : setPicked;
   // The lines on the chart: every picked metric this viewer has, never none.
   const shown = useMemo(() => {
-    const on = metrics.filter((m) => picked.includes(m.key));
+    const on = metrics.filter((m) => chosen.includes(m.key));
     return on.length ? on : metrics.slice(0, 1);
-  }, [metrics, picked]);
+  }, [metrics, chosen]);
   const toggle = (key: MetricKey) => {
     const on = shown.map((m) => m.key);
-    if (!on.includes(key)) setPicked([...on, key]);
-    else if (on.length > 1) setPicked(on.filter((k) => k !== key));
+    if (!on.includes(key)) setChosen([...on, key]);
+    else if (on.length > 1) setChosen(on.filter((k) => k !== key));
   };
 
   const since = useMemo(() => firstDate(days, posts), [days, posts]);
@@ -155,7 +172,8 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
 
   // Posters sized so three and a bit fit across the card.
   const cardW = paneW - 40;
-  const posterW = Math.max(64, Math.floor((cardW - 14 - TOP_GAP * Math.floor(TOP_IN_VIEW)) / TOP_IN_VIEW));
+  const inView = snapshot ? TOP_IN_VIEW : TOP_IN_VIEW_FULL;
+  const posterW = Math.max(56, Math.floor((cardW - 14 - TOP_GAP * Math.floor(inView)) / inView));
   const posterH = Math.round(posterW * 1.3);
 
   return (
@@ -172,6 +190,17 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
       }}
     >
       {header}
+      {canBudget ? (
+        <PillTabs
+          items={MODES}
+          value={mode}
+          onChange={(m) => {
+            setMode(m);
+            setSel(null);
+          }}
+          style={{ marginBottom: 8 }}
+        />
+      ) : null}
       {snapshot ? null : (
         <PillTabs
           items={SPANS}
@@ -202,11 +231,11 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
           {/* Laid over its slot, so the chart never props the card taller than the screen allows. */}
           {chartH > 0 ? (
             <View style={{ position: 'absolute', top: 0, left: 6, right: 6 }}>
-              <MetricChart series={series} labels={labels} sel={sel} onSel={setSel} pickable={span !== 'all'} endsToday k={`${span}:${shown.map((m) => m.key).join('+')}:${shown.some((m) => m.key === 'views') ? platform : ''}`} height={chartH} />
+              <MetricChart series={series} labels={labels} sel={sel} onSel={setSel} pickable={span !== 'all'} endsToday k={`${mode}:${span}:${shown.map((m) => m.key).join('+')}:${shown.some((m) => m.key === 'views') ? platform : ''}`} height={chartH} />
             </View>
           ) : null}
         </View>
-        {snapshot ? null : (
+        {snapshot || onBudget ? null : (
         <View style={{ paddingHorizontal: 2, paddingTop: 6 }}>
           <PlatformSplit
             tiktok={allViews - igViews}
@@ -222,6 +251,9 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
         )}
       </View>
 
+      {onBudget ? (
+        <BudgetCard budget={budget} buckets={buckets} at={at} revenue={!!view.sales} />
+      ) : (
       <View style={[styles.card, styles.top]}>
         <View style={styles.topHead}>
           <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -308,7 +340,65 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
           ) : null}
         </View>
       </View>
+      )}
     </ScrollView>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <Text numberOfLines={1} style={styles.statLabel}>
+        {label}
+      </Text>
+      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={styles.statValue}>
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+const refillDay = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+/**
+ * Where Top posts sits on the Results side: the budget left this month on one bar, when it refills, and
+ * what the span (or the picked day) bought: views a post, and the return on each dollar when sales are in view.
+ */
+function BudgetCard({ budget, buckets, at, revenue }: { budget: BudgetSummary | null; buckets: Bucket[]; at: Bucket | null; revenue: boolean }) {
+  const of = at ? [at] : buckets;
+  const spent = of.reduce((n, b) => n + b.spentCents, 0);
+  const posts = of.reduce((n, b) => n + b.posts, 0);
+  const views = of.reduce((n, b) => n + b.views, 0);
+  const made = of.reduce((n, b) => n + b.revenueCents, 0);
+  const monthly = budget?.monthlyCents ?? 0;
+  const left = Math.min(budget?.leftCents ?? 0, monthly > 0 ? monthly : Infinity);
+  const share = monthly > 0 ? Math.max(0, Math.min(1, left / monthly)) : 0;
+  const low = monthly > 0 && share < 0.2;
+  return (
+    <View style={[styles.card, styles.top, { paddingBottom: 14 }]}>
+      <View style={styles.topHead}>
+        <Text style={styles.topTitle}>Budget</Text>
+        {budget?.nextInvoiceAt ? <Text style={styles.snapSpan}>Refills {refillDay(budget.nextInvoiceAt)}</Text> : null}
+      </View>
+      {monthly > 0 ? (
+        <>
+          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
+            <Text style={[styles.budgetLeft, low ? { color: color.amber } : null]}>{money(left)} left</Text>
+            <Text style={styles.snapSpan}>of {money(monthly)}</Text>
+          </View>
+          <View style={styles.bar}>
+            <View style={[styles.barFill, { width: `${share * 100}%`, backgroundColor: low ? color.amber : color.blue }]} />
+          </View>
+        </>
+      ) : (
+        <Text style={[styles.budgetLeft, { color: color.grey4 }]}>Not set</Text>
+      )}
+      <View style={{ flexDirection: 'row', gap: 12, marginTop: 12 }}>
+        <Stat label="Paid out" value={money(spent)} />
+        <Stat label="Views a post" value={posts > 0 ? fmt(views / posts) : '0'} />
+        {revenue ? <Stat label="Return" value={spent > 0 ? `${(made / spent).toFixed(1)}x` : '0x'} /> : <Stat label="Posts" value={fmt(posts)} />}
+      </View>
+    </View>
   );
 }
 
@@ -419,6 +509,32 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 1,
+  },
+  budgetLeft: {
+    fontSize: 26,
+    lineHeight: 31,
+    fontWeight: '800',
+    letterSpacing: -0.6,
+    color: color.ink,
+    fontVariant: ['tabular-nums'],
+  },
+  bar: {
+    height: 8,
+    borderRadius: radius.pill,
+    backgroundColor: color.grey1,
+    overflow: 'hidden',
+    marginTop: 8,
+  },
+  barFill: { height: 8, borderRadius: radius.pill },
+  statLabel: { fontSize: 12, lineHeight: 16, fontWeight: '600', color: color.grey4 },
+  statValue: {
+    marginTop: 1,
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+    color: color.ink,
+    fontVariant: ['tabular-nums'],
   },
   cardViewsText: {
     fontSize: 12,
