@@ -11,6 +11,7 @@ import {
   fnv1a32Hex,
   lengthBounds,
   readClips,
+  sayFingerprint,
   splitMarker,
   writeClipVariants,
 } from './clipVariants.ts';
@@ -261,5 +262,66 @@ describe('writeClipVariants grow', () => {
     expect(new Set(out.texts['a/_']).size).toBe(out.texts['a/_'].length);
     expect(out.texts['b/_'].length).toBeGreaterThanOrEqual(5);
     expect(inputs[0]).toContain('These copies already exist');
+  });
+});
+
+describe('a Talking Head', () => {
+  const TALK = [
+    { id: 'h', text: 'Here are two tips for your highlight video.', onScreen: '2 tips', cta: false, doc: null },
+    { id: 'a', text: '1. Put your best clips first, coaches decide fast.', onScreen: '1. Best clips first', cta: false, doc: null },
+    { id: 'b', text: 'Keep the whole thing under a minute.', onScreen: '', cta: false, doc: null },
+  ];
+  const A = ['Lead with your best clips, coaches decide fast.', 'Put your best clips up front, coaches decide fast.', 'Start with your best clips, coaches decide fast.', 'Your best clips go first, coaches decide fast.'];
+  const B = ['Keep the whole video under a minute.', 'Hold the whole thing under a minute.', 'Keep all of it under a minute.', 'Keep the whole thing below a minute.'];
+
+  it('prints the scripts the way the app does', () => {
+    expect(sayFingerprint(TALK)).toBe(fnv1a32Hex(JSON.stringify(TALK.map((c) => [c.id, c.text]))));
+    expect(sayFingerprint([TALK[0], { ...TALK[1], text: 'Lead with your best clip.' }, TALK[2]])).not.toBe(sayFingerprint(TALK));
+    // What is on screen is the other fingerprint's business.
+    expect(sayFingerprint([TALK[0], { ...TALK[1], onScreen: 'x' }, TALK[2]])).toBe(sayFingerprint(TALK));
+  });
+
+  it('keys what is said after the hook, without its number, and only when asked', () => {
+    const { clips, texts } = readClips(TALK, { say: true });
+    expect(texts.map((t) => t.key)).toEqual(['a/_', 'a/say', 'b/say']);
+    expect(texts[1].body).toBe('Put your best clips first, coaches decide fast.');
+    expect(clips[0].sayKey).toBeUndefined();
+    expect(readClips(TALK).texts.map((t) => t.key)).toEqual(['a/_']);
+    const input = clipVariantsInput({ title: 'T', productName: '', clips, lockOrder: true });
+    expect(input).toContain('<says>Here are two tips for your highlight video.</says>');
+    expect(input).toContain('<says key="a/say">Put your best clips first, coaches decide fast.</says>');
+    expect(input).toContain('The clips of this post keep their order.');
+  });
+
+  it('rewords the scripts and never lets a clip move', async () => {
+    // deno-lint-ignore no-explicit-any
+    const generate = (() => Promise.resolve({ data: { movable: ['a', 'b'], texts: [
+      { key: 'a/say', copies: [...A, 'Put your best clips first, coaches decide fast.', 'Buy our amazing app today and win.'] },
+      { key: 'b/say', copies: [...B, 'Keep the whole thing under 2 minutes.'] },
+      { key: 'a/_', copies: ['Best clips go first', 'Lead with best clips', 'Top clips come first', 'Best clips up first'] },
+      { key: 'h/say', copies: ['Two tips for your highlight video here.'] },
+    ] } })) as any;
+    const out = await writeClipVariants({ title: 'Highlights', productName: '', clips: TALK, companyId: null, talkingHead: true }, { generate });
+    expect(out.movable).toEqual([]);
+    expect(out.texts['a/say']).toEqual(A);
+    expect(out.texts['b/say']).toEqual(B);
+    expect(out.texts['h/say']).toBeUndefined();
+    expect(out.texts['a/_']).toEqual(['Best clips go first', 'Best clips up first']);
+  });
+
+  it('writes script copies for a post with nothing on screen', async () => {
+    const bare = TALK.map((c) => ({ ...c, onScreen: '' }));
+    // deno-lint-ignore no-explicit-any
+    const generate = (() => Promise.resolve({ data: { movable: [], texts: [{ key: 'a/say', copies: A }, { key: 'b/say', copies: B }] } })) as any;
+    const out = await writeClipVariants({ title: '', productName: '', clips: bare, companyId: null, talkingHead: true }, { generate });
+    expect(Object.keys(out.texts).sort()).toEqual(['a/say', 'b/say']);
+  });
+
+  it('drops a grown pool\'s old order', async () => {
+    // deno-lint-ignore no-explicit-any
+    const generate = (() => Promise.resolve({ data: { movable: [], texts: [] } })) as any;
+    const out = await writeClipVariants({ title: '', productName: '', clips: TALK, companyId: null, talkingHead: true, grow: { movable: ['a', 'b'], texts: { 'a/say': A } } }, { generate });
+    expect(out.movable).toEqual([]);
+    expect(out.texts['a/say']).toEqual(A);
   });
 });

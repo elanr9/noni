@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { stText, type Brief, type BriefClip, type ClipPool } from './brief-library';
-import { NUMBER_MARKER, clipsFingerprint, markerNumber, livePool, nudgeClips, offlineSlot, parseClipPool, scrambleSlot, unrankPermutation, variantClips, variantLongText, longTextVersions } from './post-variant';
+import { NUMBER_MARKER, clipsFingerprint, currentPool, markerNumber, livePool, sayFingerprint, nudgeClips, offlineSlot, parseClipPool, scrambleSlot, unrankPermutation, variantClips, variantLongText, longTextVersions } from './post-variant';
 import { typedVersions } from './long-text';
 
 const clip = (id: string, onScreen: string, o: Partial<BriefClip> = {}): BriefClip => ({ id, text: '', onScreen, cta: false, green: false, gs: null, doc: null, ...o });
@@ -11,9 +11,10 @@ const docClip = (id: string, words: string, o: Partial<BriefClip> = {}): BriefCl
   clip(id, words, { doc: { texts: [stText(words, { id: `${id}t` })], overlays: [] }, ...o });
 
 type B = Pick<Brief, 'id' | 'type' | 'clips' | 'clipVariants'>;
+// A Greenscreen: its points trade places. A Talking Head never does; see the end of this file.
 const brief = (clips: BriefClip[], pool?: Partial<ClipPool> | null, id = 'brief-1'): B => ({
   id,
-  type: 'Talking Head',
+  type: 'Greenscreen',
   clips,
   clipVariants: pool ? { for: clipsFingerprint(clips), movable: [], texts: {}, ...pool } : null,
 });
@@ -421,5 +422,83 @@ describe('nudgeClips', () => {
     expect(nudgeClips(clips, 'brief-1', 3)).toEqual(nudgeClips(clips, 'brief-1', 3));
     const places = new Set(Array.from({ length: 30 }, (_, slot) => JSON.stringify(nudgeClips(clips, 'brief-1', slot)[2].doc)));
     expect(places.size).toBeGreaterThan(27);
+  });
+});
+
+describe('a Talking Head', () => {
+  const SAY = ['Put your best clips first, coaches decide fast.', 'Keep the whole thing under a minute.', 'Add your stats at the end.'];
+  const clips = [
+    docClip('h', '3 tips for your highlight video', { text: 'Here are three tips for your highlight video.' }),
+    ...SAY.map((say, i) => docClip(`p${i + 1}`, `${i + 1}. ${POINTS[i]}`, { text: say })),
+  ];
+  const texts: Record<string, string[]> = {};
+  SAY.forEach((say, i) => {
+    texts[`p${i + 1}/say`] = [`${say.slice(0, -1)} every time.`, `Honestly, ${say.charAt(0).toLowerCase()}${say.slice(1)}`, `So ${say.charAt(0).toLowerCase()}${say.slice(1)}`];
+  });
+  const head = (pool: Partial<ClipPool> | null, c = clips): B => ({
+    id: 'head-1',
+    type: 'Talking Head',
+    clips: c,
+    clipVariants: pool ? { for: clipsFingerprint(c), movable: [], texts: {}, ...pool } : null,
+  });
+  const ids = (list: BriefClip[]) => list.map((c) => c.id);
+  const live = { movable: ['p1', 'p2', 'p3'], texts, sayFor: sayFingerprint(clips) };
+
+  it('prints the scripts the way the server does', () => {
+    expect(JSON.stringify(clips.slice(0, 2).map((c) => [c.id, c.text]))).toBe('[["h","Here are three tips for your highlight video."],["p1","Put your best clips first, coaches decide fast."]]');
+    expect(sayFingerprint(clips)).not.toBe(sayFingerprint([clips[0], { ...clips[1], text: 'Lead with your best clip.' }, clips[2], clips[3]]));
+  });
+
+  it('keeps every clip where the manager put it, whatever the pool says can move', () => {
+    for (let slot = 0; slot < 60; slot += 1) expect(ids(variantClips(head(live), slot))).toEqual(['h', 'p1', 'p2', 'p3']);
+  });
+
+  it('keeps a numbered list in order with no pool at all', () => {
+    for (let slot = 0; slot < 60; slot += 1) expect(variantClips(head(null), slot)).toEqual(clips);
+  });
+
+  it('gives creators the same lines in different words, and never touches the hook', () => {
+    const seen = new Set<string>();
+    for (let slot = 0; slot < 40; slot += 1) {
+      const out = variantClips(head(live), slot);
+      expect(out[0]).toBe(clips[0]);
+      out.slice(1).forEach((c, i) => expect([SAY[i], ...texts[`p${i + 1}/say`]]).toContain(c.text));
+      // What is on screen is as the manager wrote it: this pool rewords the scripts only.
+      expect(onScreens(out)).toEqual(onScreens(clips));
+      seen.add(out.map((c) => c.text).join('|'));
+    }
+    expect(seen.size).toBe(40);
+  });
+
+  it('leaves a number said out loud in front of the reworded line', () => {
+    const counted = clips.map((c, i) => (i === 0 ? c : { ...c, text: `${i}. ${c.text}` }));
+    const pool = { texts, sayFor: sayFingerprint(counted) };
+    const said = new Set<string>();
+    for (let slot = 0; slot < 30; slot += 1) {
+      variantClips(head(pool, counted), slot).slice(1).forEach((c, i) => {
+        expect(c.text.startsWith(`${i + 1}. `)).toBe(true);
+        said.add(c.text);
+      });
+    }
+    expect(said.size).toBeGreaterThan(3);
+  });
+
+  it('says the scripts as written when the rewordings are for older scripts', () => {
+    const edited = clips.map((c, i) => (i === 2 ? { ...c, text: 'Sixty seconds, no more.' } : c));
+    const stale = head({ texts, sayFor: sayFingerprint(clips) }, edited);
+    for (let slot = 0; slot < 20; slot += 1) expect(variantClips(stale, slot).map((c) => c.text)).toEqual(edited.map((c) => c.text));
+  });
+
+  it('does not reword the script of any other type', () => {
+    const green: B = { ...head(live), type: 'Greenscreen' };
+    for (let slot = 0; slot < 20; slot += 1) expect(variantClips(green, slot).map((c) => c.text).sort()).toEqual(clips.map((c) => c.text).sort());
+  });
+
+  it('asks for a new pool until one holds rewordings of the scripts as they are', () => {
+    expect(currentPool(head({ texts }))).toBeNull();
+    expect(currentPool(head({ texts, sayFor: 'older' }))).toBeNull();
+    expect(currentPool(head(live))).not.toBeNull();
+    expect(livePool(head({ texts }))).not.toBeNull();
+    expect(currentPool({ ...head({ texts }), type: 'Greenscreen' })).not.toBeNull();
   });
 });

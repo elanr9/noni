@@ -7,6 +7,11 @@
 // a brief has no pool for its current clips. The clips are always read from
 // the saved brief, never from the request.
 //
+// A Talking Head keeps its clips in the manager's order for everyone: its pool
+// lists no clip as movable, and holds rewordings of what the creator says on
+// each clip after the hook, so the scripts differ instead. That pool is only
+// good for the scripts it was written from (sayFor).
+//
 // Body: { brief_id, company_id?, grow? }   company_id only from cron
 //   grow   add copies to a pool that is already written: more creators opened
 //          the brief than it has versions
@@ -17,7 +22,7 @@
 import { adminClient, authenticate, handleCors, jsonResponse } from '../_shared/wp8.ts';
 import { aiCompany } from '../_shared/ai/spend.ts';
 import { isMemberOf } from '../_shared/membership.ts';
-import { clipsFingerprint, writeClipVariants, type ClipVariantPool } from '../_shared/ai/clipVariants.ts';
+import { clipsFingerprint, sayFingerprint, writeClipVariants, type ClipVariantPool } from '../_shared/ai/clipVariants.ts';
 
 /** A run this recent is still writing; a second caller waits for it. */
 const PENDING_MS = 150_000;
@@ -25,16 +30,16 @@ const PENDING_MS = 150_000;
 const COLUMNS = 'id, company_id, type, kind, title, clips, clip_variants';
 type Row = { id: string; company_id: string; type: string; kind: string; title: string | null; clips: unknown; clip_variants: unknown };
 
-type Have = { for: string; at: string; pending: boolean; movable: string[]; texts: Record<string, string[]> };
+type Have = { for: string; at: string; pending: boolean; movable: string[]; texts: Record<string, string[]>; sayFor: string | null };
 
 function poolOf(value: unknown): Have | null {
-  const p = value && typeof value === 'object' ? (value as { for?: unknown; at?: unknown; pending?: unknown; movable?: unknown; texts?: unknown }) : null;
+  const p = value && typeof value === 'object' ? (value as { for?: unknown; at?: unknown; pending?: unknown; movable?: unknown; texts?: unknown; sayFor?: unknown }) : null;
   if (!p || typeof p.for !== 'string') return null;
   const texts: Record<string, string[]> = {};
   if (p.texts && typeof p.texts === 'object' && !Array.isArray(p.texts)) {
     for (const [key, copies] of Object.entries(p.texts as Record<string, unknown>)) if (Array.isArray(copies)) texts[key] = copies.filter((t): t is string => typeof t === 'string');
   }
-  return { for: p.for, at: typeof p.at === 'string' ? p.at : '', pending: p.pending === true, movable: Array.isArray(p.movable) ? p.movable.filter((id): id is string => typeof id === 'string') : [], texts };
+  return { for: p.for, at: typeof p.at === 'string' ? p.at : '', pending: p.pending === true, movable: Array.isArray(p.movable) ? p.movable.filter((id): id is string => typeof id === 'string') : [], texts, sayFor: typeof p.sayFor === 'string' ? p.sayFor : null };
 }
 
 /** The clips to vary, or null when this brief has none: only Guided video and slideshow posts of two clips or more. */
@@ -63,29 +68,35 @@ Deno.serve(async (req) => {
   const clips = clipsOf(row);
   if (!clips) return jsonResponse({ ok: true, ready: false });
   const print = clipsFingerprint(clips);
-  const have = poolOf(row.clip_variants);
-  if (have && have.for === print) {
+  const talking = row.type === 'Talking Head';
+  // A Talking Head's pool also has to be for the scripts as they stand, and one written before scripts were reworded is not.
+  const sayPrint = talking ? sayFingerprint(clips) : null;
+  const said = sayPrint ? { sayFor: sayPrint } : {};
+  const found = poolOf(row.clip_variants);
+  const have = found && found.for === print && found.sayFor === sayPrint ? found : null;
+  if (have) {
     if (!have.pending && body.grow !== true) return jsonResponse({ ok: true, ready: true });
     if (Date.now() - new Date(have.at).getTime() < PENDING_MS) return jsonResponse({ ok: true, pending: true });
   }
 
   // A pool being grown stays usable while the new copies are written.
-  const grow = have && have.for === print && !have.pending && body.grow === true ? { movable: have.movable, texts: have.texts } : null;
-  const mark: ClipVariantPool = { for: print, at: new Date().toISOString(), pending: true, movable: grow?.movable ?? [], texts: grow?.texts ?? {} };
+  const grow = have && !have.pending && body.grow === true ? { movable: have.movable, texts: have.texts } : null;
+  const mark: ClipVariantPool = { for: print, at: new Date().toISOString(), pending: true, movable: grow?.movable ?? [], texts: grow?.texts ?? {}, ...said };
   await admin.from('library_briefs').update({ clip_variants: mark }).eq('id', row.id);
   const { data: company } = await admin.from('companies').select('name, settings').eq('id', row.company_id).maybeSingle<{ name: string | null; settings: unknown }>();
   const settings = company?.settings && typeof company.settings === 'object' ? (company.settings as { product_name?: unknown }) : null;
   const productName = (typeof settings?.product_name === 'string' && settings.product_name.trim()) || company?.name || '';
-  const made = await writeClipVariants({ title: row.title ?? '', productName, clips, companyId: row.company_id, ...(grow ? { grow } : {}) });
+  const made = await writeClipVariants({ title: row.title ?? '', productName, clips, companyId: row.company_id, talkingHead: talking, ...(grow ? { grow } : {}) });
   // The model never answered. The marker stays and runs out, so the next ask after that tries again.
   if (!made.answered) return jsonResponse({ ok: true, pending: true });
 
   // The manager may have saved new clips while this ran: only a pool for the clips still saved is kept.
   const { data: now } = await admin.from('library_briefs').select(COLUMNS).eq('id', row.id).maybeSingle<Row>();
   const current = now ? clipsOf(now) : null;
-  if (!current || clipsFingerprint(current) !== print) return jsonResponse(current ? { ok: true, pending: true } : { ok: true, ready: false });
+  const moved = !current || clipsFingerprint(current) !== print || now?.type !== row.type || (talking && sayFingerprint(current) !== sayPrint);
+  if (moved) return jsonResponse(current ? { ok: true, pending: true } : { ok: true, ready: false });
   // Saved even when nothing passed the checks, so the app stops asking for these clips.
-  const pool: ClipVariantPool = { for: print, at: new Date().toISOString(), movable: made.movable, texts: made.texts };
+  const pool: ClipVariantPool = { for: print, at: new Date().toISOString(), movable: made.movable, texts: made.texts, ...said };
   await admin.from('library_briefs').update({ clip_variants: pool }).eq('id', row.id);
   return jsonResponse({ ok: true, ready: true });
 });

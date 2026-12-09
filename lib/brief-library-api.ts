@@ -5,11 +5,12 @@
  * saves its Outline twin (`<id>-o`) unless `noTwin`.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
 import { create } from 'zustand';
 
 import { outlineLine, outlineNotesWithCta, outlineTwinId, type Brief, type BriefKind } from './brief-library';
 import { liveVariants, longTextMaster } from './long-text';
-import { clipsFingerprint, livePool, parseClipPool } from './post-variant';
+import { clipsFingerprint, currentPool, livePool, parseClipPool, sayFingerprint } from './post-variant';
 import { supabase } from './supabase';
 import type { Database, Json } from './types';
 
@@ -164,6 +165,63 @@ export const useLibStore = create<LibState>((set, get) => {
     return null;
   };
 
+  // Live: a brief a manager saves, makes or deletes reaches every open phone on the campaign at once, so a creator
+  // opening it sees the change with nothing to pull. The row is read again by id (a realtime message can drop big
+  // columns); coming back to the app reads the whole list again, which also covers a phone that was offline.
+  let live: { companyId: string; stop: () => void } | null = null;
+  const pulls = new Map<string, ReturnType<typeof setTimeout>>();
+  const pull = (id: string, companyId: string) => {
+    const waiting = pulls.get(id);
+    if (waiting) clearTimeout(waiting);
+    pulls.set(
+      id,
+      setTimeout(() => {
+        pulls.delete(id);
+        void (async () => {
+          const { data } = await supabase.from('library_briefs').select('*').eq('id', id).maybeSingle();
+          const st = get();
+          // What this phone has just saved or deleted itself is newer than the server's copy.
+          if (!data || st.companyId !== companyId || data.company_id !== companyId || st.pending.includes(id) || st.deleted.includes(id)) return;
+          const fresh = rowToBrief(data);
+          const had = st.briefs.find((b) => b.id === id);
+          if (had && had.ts >= fresh.ts && JSON.stringify(had.clipVariants ?? null) === JSON.stringify(fresh.clipVariants ?? null) && JSON.stringify(had.variants ?? null) === JSON.stringify(fresh.variants ?? null)) return;
+          set({ briefs: (had ? st.briefs.map((b) => (b.id === id ? { ...fresh, by: b.by } : b)) : [fresh, ...st.briefs]).sort((a, b) => b.ts - a.ts) });
+          save();
+        })().catch(() => undefined);
+      }, 150),
+    );
+  };
+  const watch = (companyId: string) => {
+    if (live?.companyId === companyId) return;
+    live?.stop();
+    const changed = (payload: { new?: unknown }) => {
+      const id = (payload.new as { id?: unknown } | undefined)?.id;
+      if (typeof id === 'string') pull(id, companyId);
+    };
+    const channel = supabase
+      .channel(`library-briefs-${companyId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'library_briefs', filter: `company_id=eq.${companyId}` }, changed)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'library_briefs', filter: `company_id=eq.${companyId}` }, changed)
+      // A delete carries only the id, so it cannot be filtered by company: one for a brief this phone does not hold is nothing.
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'library_briefs' }, (payload: { old?: unknown }) => {
+        const id = (payload.old as { id?: unknown } | undefined)?.id;
+        if (typeof id !== 'string' || get().companyId !== companyId || !get().briefs.some((b) => b.id === id)) return;
+        set({ briefs: get().briefs.filter((b) => b.id !== id), pending: get().pending.filter((x) => x !== id) });
+        save();
+      })
+      .subscribe();
+    const app = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && get().companyId === companyId) void get().load(companyId);
+    });
+    live = {
+      companyId,
+      stop: () => {
+        app.remove();
+        void supabase.removeChannel(channel);
+      },
+    };
+  };
+
   return {
   companyId: null,
   briefs: [],
@@ -175,6 +233,7 @@ export const useLibStore = create<LibState>((set, get) => {
 
   async load(companyId) {
     if (get().companyId !== companyId) set({ companyId, briefs: [], loaded: false, pending: [], deleted: [] });
+    watch(companyId);
     const cached = readCache(await AsyncStorage.getItem(CACHE_KEY(companyId)).catch(() => null));
     if (cached && get().companyId === companyId && !get().loaded) set({ briefs: cached.briefs, pending: cached.pending, deleted: cached.deleted });
     try {
@@ -356,8 +415,8 @@ const clipRuns = new Map<string, Promise<ClipPoolState>>();
 export function ensureClipVariants(briefId: string): Promise<ClipPoolState> {
   const brief = libFind(briefId);
   if (!brief || brief.kind !== 'Guided' || brief.type === 'Long Text' || (brief.clips?.length ?? 0) < 2) return Promise.resolve<ClipPoolState>('none');
-  if (livePool(brief)) return Promise.resolve<ClipPoolState>('ready');
-  const key = `${briefId}|${clipsFingerprint(brief.clips ?? [])}`;
+  if (currentPool(brief)) return Promise.resolve<ClipPoolState>('ready');
+  const key = `${briefId}|${clipsFingerprint(brief.clips ?? [])}|${brief.type === 'Talking Head' ? sayFingerprint(brief.clips ?? []) : ''}`;
   const hit = clipRuns.get(key);
   if (hit) return hit;
   const run = supabase.functions
@@ -367,6 +426,7 @@ export function ensureClipVariants(briefId: string): Promise<ClipPoolState> {
       if (data.pending) return 'pending';
       if (!data.ready) return 'none';
       const fresh = await refreshBrief(briefId);
+      // The server calls a pool ready when it has nothing more to write for these clips, so a live one is taken as it is.
       return fresh && livePool(fresh) ? 'ready' : 'pending';
     })
     .catch((): ClipPoolState => 'none')

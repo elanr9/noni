@@ -6,6 +6,11 @@
  * rewordings, and the numbers are put back by position so a list still reads
  * 1, 2, 3 from the top.
  *
+ * A Talking Head is the exception on order: its clips stay exactly where the
+ * manager put them for every creator. What differs there is the script: each
+ * line after the hook takes one of a few light rewordings, so two creators
+ * say the same thing in slightly different words.
+ *
  * Pure: the slot (0, 1, 2, ... in the order creators opened the brief) picks
  * the version, and two different slots never pick the same one until every
  * combination has been used. The pool of rewordings is written by the
@@ -45,10 +50,19 @@ export function clipsFingerprint(clips: BriefClip[]): string {
   return hash(JSON.stringify(clips.map((c) => [c.id, c.cta === true, c.doc?.texts?.length ? c.doc.texts.map((t) => [t.id, t.text]) : [['_', c.onScreen ?? '']]]))).toString(16);
 }
 
+/**
+ * What a Talking Head's script rewordings were written from: every clip's id
+ * and what the creator says on it. The clip-variants function prints the same
+ * value for the same clips.
+ */
+export function sayFingerprint(clips: BriefClip[]): string {
+  return hash(JSON.stringify(clips.map((c) => [c.id, typeof c.text === 'string' ? c.text : '']))).toString(16);
+}
+
 /** The pool as the row carries it; null for anything that is not one. */
 export function parseClipPool(v: unknown): ClipPool | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
-  const p = v as { for?: unknown; at?: unknown; pending?: unknown; movable?: unknown; texts?: unknown };
+  const p = v as { for?: unknown; at?: unknown; pending?: unknown; movable?: unknown; texts?: unknown; sayFor?: unknown };
   if (typeof p.for !== 'string') return null;
   const texts: Record<string, string[]> = {};
   if (p.texts && typeof p.texts === 'object' && !Array.isArray(p.texts)) {
@@ -62,6 +76,7 @@ export function parseClipPool(v: unknown): ClipPool | null {
     ...(p.pending === true ? { pending: true } : {}),
     movable: Array.isArray(p.movable) ? p.movable.filter((id): id is string => typeof id === 'string') : [],
     texts,
+    ...(typeof p.sayFor === 'string' ? { sayFor: p.sayFor } : {}),
   };
 }
 
@@ -70,6 +85,26 @@ export function livePool(b: Pick<Brief, 'clips' | 'clipVariants'>): ClipPool | n
   const p = b.clipVariants;
   if (!p || p.pending || !b.clips?.length) return null;
   return p.for === clipsFingerprint(b.clips) ? p : null;
+}
+
+/** The key a clip's script rewordings sit under in the pool. */
+const sayKey = (c: BriefClip): string => `${c.id}/say`;
+
+/** True when a Talking Head's pool holds rewordings of the scripts as they stand now. */
+function sayLive(b: Pick<Brief, 'type' | 'clips'>, pool: ClipPool | null): pool is ClipPool {
+  return b.type === 'Talking Head' && !!pool && !!b.clips?.length && pool.sayFor === sayFingerprint(b.clips);
+}
+
+/**
+ * The pool, when it is everything this brief's versions are drawn from. For a
+ * Talking Head that takes script rewordings for the scripts as they are now:
+ * a pool from before scripts were reworded, or from before a script was
+ * edited, is asked for again.
+ */
+export function currentPool(b: Pick<Brief, 'type' | 'clips' | 'clipVariants'>): ClipPool | null {
+  const pool = livePool(b);
+  if (!pool) return null;
+  return b.type !== 'Talking Head' || sayLive(b, pool) ? pool : null;
 }
 
 /** One on-screen text of a clip: an entry of its text document, or its single line. */
@@ -172,16 +207,21 @@ type VariantBrief = Pick<Brief, 'id' | 'type' | 'clips' | 'clipVariants'>;
 /**
  * The clips this creator records from. The hook is clip 0 and comes back
  * untouched; movable clips trade places among their own positions; texts with
- * rewordings take one of them; numbers follow position. The input is never
- * changed and every clip keeps its id.
+ * rewordings take one of them; numbers follow position. A Talking Head keeps
+ * every clip in its place and takes a rewording of each script line instead.
+ * The input is never changed and every clip keeps its id.
  */
 export function variantClips(brief: VariantBrief, slot: number): BriefClip[] {
   const clips = brief.clips ?? [];
   if (clips.length < 2 || brief.type === 'Long Text') return clips.slice();
   const pool = livePool(brief);
+  const talking = brief.type === 'Talking Head';
 
   let pos: number[];
-  if (pool) {
+  if (talking) {
+    // Someone talking to the camera says it in the manager's order.
+    pos = [];
+  } else if (pool) {
     const ids = new Set(pool.movable);
     pos = clips.map((c, i) => (i > 0 && ids.has(c.id) ? i : -1)).filter((i) => i > 0);
   } else {
@@ -199,6 +239,15 @@ export function variantClips(brief: VariantBrief, slot: number): BriefClip[] {
         const alts = rewordings(pool.texts[e.key], m ? e.text.slice(m.raw.length) : e.text);
         if (alts.length) options.set(e.key, alts);
       }
+    });
+  }
+  // What the creator says, on every clip after the hook, with the number it opens on left as it is.
+  if (sayLive(brief, pool)) {
+    clips.forEach((c, i) => {
+      if (i === 0 || !/\S/.test(c.text ?? '')) return;
+      const m = markerOf(c.text);
+      const alts = rewordings(pool.texts[sayKey(c)], (m ? c.text.slice(m.raw.length) : c.text).trim());
+      if (alts.length) options.set(sayKey(c), alts);
     });
   }
   const keys = [...options.keys()].sort();
@@ -255,8 +304,16 @@ export function variantClips(brief: VariantBrief, slot: number): BriefClip[] {
       }
     }
 
-    // A number said out loud follows the one on screen.
     let script = c.text;
+    const said = pick.get(sayKey(c)) ?? 0;
+    if (said > 0) {
+      const alt = options.get(sayKey(c))?.[said - 1];
+      if (alt) {
+        script = (markerOf(c.text)?.raw ?? '') + alt;
+        changed = true;
+      }
+    }
+    // A number said out loud follows the one on screen.
     if (own && placed && placed.num !== own.marker.num) {
       const sm = markerOf(c.text);
       if (sm && Number(sm.num) === Number(own.marker.num)) {

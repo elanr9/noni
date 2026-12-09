@@ -14,7 +14,7 @@ import { useAuth } from './auth';
 import type { Brief, BriefClip } from './brief-library';
 import { ensureClipVariants, libFind, refreshBrief, useLibStore } from './brief-library-api';
 import { liveVariants, longTextMaster } from './long-text';
-import { livePool, nudgeClips, offlineSlot, variantClips, variantLongText } from './post-variant';
+import { currentPool, livePool, nudgeClips, offlineSlot, variantClips, variantLongText } from './post-variant';
 import { supabase } from './supabase';
 import type { Database, Json } from './types';
 
@@ -24,7 +24,11 @@ type Row = Database['public']['Tables']['post_variants']['Row'];
 export type CreatorVersion = { clips: BriefClip[]; longText: string | null };
 
 /** `frozen`: the server holds this version. Not frozen: this device picked it while the server was out of reach. */
-type Stored = CreatorVersion & { frozen: boolean };
+/** `at`: the brief's saved time this version was made from. A brief edited since makes it stale (migration 250 clears the server's copy too). */
+type Stored = CreatorVersion & { frozen: boolean; at: number };
+
+/** True while a kept version still matches the brief as it is saved now. */
+const fresh = (v: Stored | undefined | null, b: Pick<Brief, 'ts'>): v is Stored => !!v && v.at >= b.ts;
 
 /** How long opening a post waits for the server to write a pool before going on without it. */
 const POOL_WAIT_MS = 25_000;
@@ -74,7 +78,7 @@ async function readStored(creatorId: string, briefId: string): Promise<Stored | 
     const v = raw ? (JSON.parse(raw) as Partial<Stored>) : null;
     const clips = validClips(v?.clips);
     if (!v || !clips) return null;
-    return { clips, longText: typeof v.longText === 'string' ? v.longText : null, frozen: v.frozen === true };
+    return { clips, longText: typeof v.longText === 'string' ? v.longText : null, frozen: v.frozen === true, at: typeof v.at === 'number' ? v.at : 0 };
   } catch {
     return null;
   }
@@ -167,7 +171,8 @@ async function freezeOwn(b: Brief, slot: number, first: CreatorVersion): Promise
 /** A brief whose words the server can vary: a Long Text long enough to reword, or clips with text after the hook. */
 function wantsPool(b: Brief): boolean {
   if (isLongText(b)) return /\S/.test(longTextMaster(b));
-  return (b.clips ?? []).slice(1).some((c) => (c.doc?.texts?.some((t) => /\S/.test(t.text ?? '')) ?? false) || /\S/.test(c.onScreen ?? ''));
+  // A Talking Head's script is varied as well as what is on screen.
+  return (b.clips ?? []).slice(1).some((c) => (c.doc?.texts?.some((t) => /\S/.test(t.text ?? '')) ?? false) || /\S/.test(c.onScreen ?? '') || (b.type === 'Talking Head' && /\S/.test(c.text ?? '')));
 }
 
 function compute(b: Brief, slot: number): CreatorVersion {
@@ -181,14 +186,14 @@ function compute(b: Brief, slot: number): CreatorVersion {
 
 /** The brief with a live pool of orders and rewordings, waiting a while for the server to write one. */
 async function withClipPool(b: Brief): Promise<Brief> {
-  if (livePool(b)) return b;
+  if (currentPool(b)) return b;
   const until = Date.now() + POOL_WAIT_MS;
   let state = await within(ensureClipVariants(b.id), POOL_WAIT_MS);
   // Another run is writing it: look again until it lands or the wait is over.
   while (state === 'pending' && Date.now() + POLL_MS < until) {
     await sleep(POLL_MS);
     const fresh = await within(refreshBrief(b.id), until - Date.now());
-    if (fresh && livePool(fresh)) state = 'ready';
+    if (fresh && currentPool(fresh)) state = 'ready';
   }
   return libFind(b.id) ?? b;
 }
@@ -216,7 +221,9 @@ async function withLongTextPool(b: Brief, slot: number): Promise<Brief> {
 }
 
 async function load(brief: Brief, creatorId: string): Promise<CreatorVersion> {
-  const cached = await readStored(creatorId, brief.id);
+  const stored = await readStored(creatorId, brief.id);
+  // A version from before the manager's last edit is not the brief anymore: built again from the brief as it is.
+  const cached = fresh(stored, brief) ? stored : null;
   if (cached?.frozen) {
     mem.set(memKey(creatorId, brief.id), cached);
     return cached;
@@ -231,13 +238,13 @@ async function load(brief: Brief, creatorId: string): Promise<CreatorVersion> {
     const now = libFind(brief.id) ?? brief;
     const local = compute(now, offlineSlot(creatorId, brief.id));
     // A Long Text with no copies is the master: not a version worth keeping.
-    if (!isLongText(now) || liveVariants(now).length > 0) store(creatorId, brief.id, { ...local, frozen: false });
+    if (!isLongText(now) || liveVariants(now).length > 0) store(creatorId, brief.id, { ...local, frozen: false, at: now.ts });
     return local;
   }
 
   const kept = frozenOf(row, brief);
   if (kept) {
-    store(creatorId, brief.id, { ...kept, frozen: true });
+    store(creatorId, brief.id, { ...kept, frozen: true, at: brief.ts });
     return kept;
   }
 
@@ -252,7 +259,7 @@ async function load(brief: Brief, creatorId: string): Promise<CreatorVersion> {
     mine = compute(fresh, row.slot);
   }
   const { version: out, saved } = await freezeOwn(libFind(brief.id) ?? brief, row.slot, mine);
-  store(creatorId, brief.id, { clips: out.clips, longText: out.longText, frozen: saved });
+  store(creatorId, brief.id, { clips: out.clips, longText: out.longText, frozen: saved, at: brief.ts });
   return out;
 }
 
@@ -267,7 +274,7 @@ async function load(brief: Brief, creatorId: string): Promise<CreatorVersion> {
 export function loadCreatorVersion(brief: Brief, creatorId: string): Promise<CreatorVersion> {
   const k = memKey(creatorId, brief.id);
   const hit = mem.get(k);
-  if (hit?.frozen) return Promise.resolve(hit);
+  if (hit?.frozen && fresh(hit, brief)) return Promise.resolve(hit);
   const running = runs.get(k);
   if (running) return running;
   const run = load(brief, creatorId)
@@ -292,7 +299,8 @@ export function useCreatorBrief(briefId: string | null | undefined): { brief: Br
   const brief = useLibStore((s) => (briefId ? s.briefs.find((b) => b.id === briefId) : undefined));
   const creatorId = profile && profileCanCreate(profile) ? profile.id : null;
   const needs = !!brief && !!creatorId && brief.kind === 'Guided' && !!brief.clips?.length;
-  const key = needs && creatorId && brief ? memKey(creatorId, brief.id) : null;
+  // The brief's saved time is in the key, so an edit that lands while it is open loads their version again.
+  const key = needs && creatorId && brief ? `${memKey(creatorId, brief.id)}@${brief.ts}` : null;
   const [got, setGot] = useState<{ key: string; version: CreatorVersion } | null>(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -318,8 +326,8 @@ export function useCreatorBrief(briefId: string | null | undefined): { brief: Br
   }, [key, creatorId, briefId, attempt]);
 
   // A version already frozen this session is there on the first render.
-  const frozen = key ? mem.get(key) : undefined;
-  const version: CreatorVersion | null = key ? (got && got.key === key ? got.version : frozen?.frozen ? frozen : null) : null;
+  const frozen = key && creatorId && brief ? mem.get(memKey(creatorId, brief.id)) : undefined;
+  const version: CreatorVersion | null = key ? (got && got.key === key ? got.version : frozen?.frozen && brief && fresh(frozen, brief) ? frozen : null) : null;
   const clips = version?.clips ?? null;
   const mine = useMemo(() => (brief && clips ? { ...brief, clips } : brief), [brief, clips]);
   return { brief: mine, ready: !needs || !!version, longText: version?.longText ?? null };

@@ -5,6 +5,11 @@
 // places. The app gives each creator one wording and one order from the pool.
 // The hook (clip 0) is never reworded and never moves.
 //
+// A Talking Head is one person talking to the camera: its clips keep the
+// manager's order for every creator, and what varies is the script. Each
+// line after the hook gets its own light rewordings, kept in the same pool
+// under `${clip.id}/say`, and `sayFor` says which scripts they were made from.
+//
 // The model proposes; everything it returns is checked here, and what fails
 // is thrown away, never repaired.
 
@@ -20,7 +25,7 @@ export const COPIES_MAX = 24;
 /** On-screen texts one brief sends to the model. More than this is not a post. */
 const MAX_TEXTS = 40;
 
-export type ClipVariantPool = { for: string; at: string; pending?: true; movable: string[]; texts: Record<string, string[]> };
+export type ClipVariantPool = { for: string; at: string; pending?: true; movable: string[]; texts: Record<string, string[]>; /** Talking Head: the fingerprint of the scripts the `/say` copies were written from. */ sayFor?: string };
 
 /** The parts of a saved clip this file reads. Everything is unknown until checked: the row is jsonb. */
 type RawText = { id?: unknown; text?: unknown };
@@ -52,6 +57,16 @@ export function clipsFingerprint(clips: unknown): string {
   );
 }
 
+/**
+ * What a Talking Head's script copies were made from: every clip's id and
+ * what the creator says on it. The app computes the same string from the same
+ * clips (sayFingerprint in lib/post-variant.ts).
+ */
+export function sayFingerprint(clips: unknown): string {
+  const list = (Array.isArray(clips) ? clips : []) as RawClip[];
+  return fnv1a32Hex(JSON.stringify(list.map((c) => [c.id, typeof c.text === 'string' ? c.text : ''])));
+}
+
 // ---------------------------------------------------------------- number marker
 
 /** The number typed at the start of a numbered post's text. The app uses the same expression. */
@@ -70,7 +85,7 @@ export function splitMarker(text: string): { marker: string; number: number | nu
 // ---------------------------------------------------------------- the brief's texts
 
 export type ClipText = { key: string; clipId: string; body: string };
-export type ClipForPrompt = { id: string; hook: boolean; cta: boolean; say: string; texts: { key: string | null; body: string }[] };
+export type ClipForPrompt = { id: string; hook: boolean; cta: boolean; say: string; /** Set when the script is reworded too (Talking Head, never the hook): its key and the line without its number. */ sayKey?: string; sayBody?: string; texts: { key: string | null; body: string }[] };
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : '');
 
@@ -78,8 +93,10 @@ const text = (v: unknown): string => (typeof v === 'string' ? v : '');
  * The clips as the model reads them, and the texts it may reword. A text's
  * key is `${clip.id}/${text.id}`, or `${clip.id}/_` for a clip with no doc
  * texts. The hook's texts carry no key: they are shown for context only.
+ * With `say`, what the creator says on each clip after the hook is reworded
+ * as well, under `${clip.id}/say`.
  */
-export function readClips(clips: unknown): { clips: ClipForPrompt[]; texts: ClipText[] } {
+export function readClips(clips: unknown, opts: { say?: boolean } = {}): { clips: ClipForPrompt[]; texts: ClipText[] } {
   const out: ClipForPrompt[] = [];
   const texts: ClipText[] = [];
   const seen = new Set<string>();
@@ -96,6 +113,12 @@ export function readClips(clips: unknown): { clips: ClipForPrompt[]; texts: Clip
       const key = i > 0 && t.id && texts.length < MAX_TEXTS ? `${id}/${t.id}` : null;
       clip.texts.push({ key, body });
       if (key) texts.push({ key, clipId: id, body });
+    }
+    const said = opts.say && i > 0 ? splitMarker(clip.say).body : '';
+    if (said && texts.length < MAX_TEXTS) {
+      clip.sayKey = `${id}/say`;
+      clip.sayBody = said;
+      texts.push({ key: clip.sayKey, clipId: id, body: said });
     }
     out.push(clip);
   });
@@ -205,7 +228,7 @@ export function acceptMovable(movable: unknown, clips: ClipForPrompt[]): string[
 
 export const CLIP_VARIANTS_SYSTEM = `You prepare one short video or slideshow brief so that many creators can post it from their own accounts without posting the same thing. Platforms ban accounts that post identical on-screen text in identical order. So each creator gets the on-screen texts with a few words changed, and the points in a different order. You do two jobs: write the rewordings, and say which clips can trade places.
 
-You are given the title, the product name when there is one, and the clips in order. Each clip has an id, whether it is the hook, whether it is the call to action, what the creator says (context only, never reworded), and its on-screen texts. A text with a key is one you reword. A text with no key is context.
+You are given the title, the product name when there is one, and the clips in order. Each clip has an id, whether it is the hook, whether it is the call to action, what the creator says, and its on-screen texts. A text with a key is one you reword. A text with no key is context. What the creator says is context too, unless it has a key: then it is a spoken line and you reword it the same way, as another person would say the same point out loud. The rules below hold for it as they do for a text, the length as well: it is read from a teleprompter in the same few seconds.
 
 Job 1: rewordings.
 For each text with a key, write ${COPIES_TARGET} copies. A copy says the same thing as the original with a few words changed, the way another person would type the same point ("Put your best clips first" and "Lead with your best clips", "Keep it under 30 seconds" and "Stay under 30 seconds").
@@ -264,14 +287,14 @@ export const CLIP_VARIANTS_SCHEMA: JsonSchema = {
  * `taken` are the copies already kept per key, so new ones differ.
  */
 export function clipVariantsInput(
-  brief: { title: string; productName: string; clips: ClipForPrompt[] },
+  brief: { title: string; productName: string; clips: ClipForPrompt[]; /** The clips stay in this order for every creator. */ lockOrder?: boolean },
   only: Set<string> | null = null,
   taken: Record<string, string[]> = {},
 ): string {
   const clips = brief.clips.map((c) =>
     [
       `<clip id="${c.id}"${c.hook ? ' hook="true"' : ''}${c.cta ? ' cta="true"' : ''}>`,
-      c.say ? `<says>${c.say}</says>` : '',
+      c.sayKey && (!only || only.has(c.sayKey)) ? `<says key="${c.sayKey}">${c.sayBody}</says>` : c.say ? `<says>${c.say}</says>` : '',
       ...c.texts.map((t) => (t.key && (!only || only.has(t.key)) ? `<text key="${t.key}">${t.body}</text>` : `<text>${t.body}</text>`)),
       '</clip>',
     ]
@@ -283,7 +306,7 @@ export function clipVariantsInput(
     brief.title.trim() ? `Title: ${brief.title.trim()}` : '',
     brief.productName.trim() ? `The product is called ${brief.productName.trim()}.` : '',
     clips.join('\n'),
-    only ? `Write copies only for these keys: ${[...only].join(', ')}. Return "movable" as an empty list.` : '',
+    only ? `Write copies only for these keys: ${[...only].join(', ')}. Return "movable" as an empty list.` : brief.lockOrder ? 'The clips of this post keep their order. Return "movable" as an empty list.' : '',
     have.length
       ? `These copies already exist. Yours differ from each of them:\n${have.map(([key, copies]) => `<taken key="${key}">\n${copies.join('\n')}\n</taken>`).join('\n')}`
       : '',
@@ -303,23 +326,33 @@ type ModelOut = { movable: unknown; texts: unknown };
  * asking) from "the model was down" (ask again later).
  */
 export async function writeClipVariants(
-  input: { title: string; productName: string; clips: unknown; companyId: string | null; /** A pool to add to: more creators opened the brief than it has versions. The order it settled stays. */ grow?: { movable: string[]; texts: Record<string, string[]> } },
+  input: {
+    title: string;
+    productName: string;
+    clips: unknown;
+    companyId: string | null;
+    /** A Talking Head: no clip ever trades places, and what the creator says after the hook is reworded too. */
+    talkingHead?: boolean;
+    /** A pool to add to: more creators opened the brief than it has versions. The order it settled stays. */
+    grow?: { movable: string[]; texts: Record<string, string[]> };
+  },
   deps: { generate?: Generate; now?: () => number } = {},
 ): Promise<{ movable: string[]; texts: Record<string, string[]>; answered: boolean }> {
   const gen = deps.generate ?? generate;
   const now = deps.now ?? (() => Date.now());
-  const { clips, texts } = readClips(input.clips);
+  const talking = input.talkingHead === true;
+  const { clips, texts } = readClips(input.clips, { say: talking });
   const grow = input.grow ?? null;
   const pool: Record<string, string[]> = {};
   if (grow) for (const t of texts) if (grow.texts[t.key]?.length) pool[t.key] = grow.texts[t.key].slice(0, COPIES_MAX);
-  let movable: string[] = grow ? grow.movable : [];
+  let movable: string[] = grow && !talking ? grow.movable : [];
   const cap = grow ? COPIES_MAX : COPIES_TARGET;
   // Growing asks for a few more of every text than it holds; a first pool only tops up the short ones.
   const wanted = new Map(texts.map((t) => [t.key, grow ? Math.min(cap, (pool[t.key]?.length ?? 0) + COPIES_MIN) : COPIES_MIN]));
   // Nothing on screen to reword and nothing to judge the order by.
   if (clips.length < 2 || texts.length === 0) return { movable, texts: pool, answered: true };
 
-  const brief = { title: input.title, productName: input.productName, clips };
+  const brief = { title: input.title, productName: input.productName, clips, lockOrder: talking };
   const deadline = now() + 110_000;
   let answered = !!grow;
   for (let round = 0; round < 2; round += 1) {
@@ -343,7 +376,7 @@ export async function writeClipVariants(
         timeoutMs: Math.min(70_000, left),
         safety: true,
       });
-      if (!answered && !grow) movable = acceptMovable(data.movable, clips);
+      if (!answered && !grow && !talking) movable = acceptMovable(data.movable, clips);
       answered = true;
       for (const entry of Array.isArray(data.texts) ? (data.texts as { key?: unknown; copies?: unknown }[]) : []) {
         const t = asked.find((x) => x.key === entry?.key);

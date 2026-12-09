@@ -120,7 +120,7 @@ export type LongTextState = { title: string; onScreen: string; notes: string; do
  * `<clip id>/<text id>` (`<clip id>/_` for a clip with no text document).
  * `for` is the fingerprint of the clips it was written from.
  */
-export type ClipPool = { for: string; at?: string; pending?: boolean; movable: string[]; texts: Record<string, string[]> };
+export type ClipPool = { for: string; at?: string; pending?: boolean; movable: string[]; texts: Record<string, string[]>; /** Talking Head: the fingerprint of the scripts its `/say` rewordings were written from. */ sayFor?: string };
 
 export type Brief = {
   id: string;
@@ -175,6 +175,14 @@ export function outlineNotesWithCta(notes: string, cta?: string | null): string 
   const base = notes.replace(/\n?CTA: .*$/m, '').trimEnd();
   const c = (cta ?? '').trim();
   return c ? `${base}${base ? '\n' : ''}CTA: ${c}` : base;
+}
+
+/** An outline's notes and its call to action, which is kept as the `CTA: ` line of the notes. */
+export function outlineParts(notes: string): { notes: string; cta: string } {
+  const lines = (notes || '').split('\n');
+  const at = lines.findIndex((l) => l.startsWith('CTA: '));
+  if (at < 0) return { notes: (notes || '').trim(), cta: '' };
+  return { notes: lines.filter((_, i) => i !== at).join('\n').trim(), cta: lines[at].slice(5).trim() };
 }
 
 export function newClip(text = '', o: Partial<BriefClip> = {}): BriefClip {
