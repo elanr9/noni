@@ -28,6 +28,7 @@ import { CampaignSetupHome, FirstCampaignHome } from '../../../components/creato
 import { ReadyScreen } from '../../../components/creator/v2/campaign/ReadyScreen';
 import { CreatorIntro } from '../../../components/creator/v2/setup/CreatorIntro';
 import { CreatorSetupChecklist, StarterChecklist } from '../../../components/creator/v2/setup/CreatorSetup';
+import { PushAsk } from '../../../components/shared/PushAsk';
 import { useMyAvatar } from '../../../lib/my-avatar';
 import { starterUnlocked, useStarter } from '../../../lib/starter';
 
@@ -101,6 +102,8 @@ export default function CreatorHome() {
   const [introClosed, setIntroClosed] = useState(false);
   // In a development build an account whose flag was cleared sees it again whatever its setup, so the pages can be looked over on a phone.
   const introOpen = !introClosed && profile !== null && !creatorIntroSeen(profile.onboarding_answers) && (__DEV__ || noCampaign || (!setupFlagged && !setup.state?.complete));
+  // The walkthrough waits until the notifications sheet has closed, or is known not to be coming.
+  const [pushBusy, setPushBusy] = useState(true);
   const closeIntro = () => {
     setIntroClosed(true);
     if (meId) void markCreatorIntroSeen(meId).then(refreshProfile).catch(() => undefined);
@@ -241,11 +244,14 @@ export default function CreatorHome() {
       {introOpen ? <CreatorIntro onDone={closeIntro} /> : null}
     </Modal>
   );
+  // The account is made and Home is up: ask for push notifications, behind the welcome pages.
+  const pushAsk = <PushAsk userId={profile.id} hold={introOpen || finale} onBusy={setPushBusy} />;
   if (noCampaign || !companyId) {
     return (
       <>
         {applying ? <FirstCampaignHome /> : <StarterChecklist />}
         {intro}
+        {pushAsk}
       </>
     );
   }
@@ -254,6 +260,7 @@ export default function CreatorHome() {
       <>
         <CreatorSetupChecklist />
         {intro}
+        {pushAsk}
       </>
     );
   }
@@ -264,6 +271,7 @@ export default function CreatorHome() {
       <>
         <CampaignSetupHome />
         {intro}
+        {pushAsk}
       </>
     );
   }
@@ -275,7 +283,8 @@ export default function CreatorHome() {
   return (
     <>
       {intro}
-      <FirstPostTour meId={profile.id} hold={introOpen || finale} />
+      {pushAsk}
+      <FirstPostTour meId={profile.id} hold={introOpen || finale || pushBusy} />
       {/* A campaign's last step landed while Home was open. */}
       <Modal visible={finale} animationType="fade" statusBarTranslucent onRequestClose={closeFinale}>
         <View style={{ flex: 1 }}>{finale ? <ReadyScreen onStart={closeFinale} /> : null}</View>

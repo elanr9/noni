@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { AnalyticsScreen } from '../../../components/admin/v2/analytics/AnalyticsScreen';
+import { PushAsk } from '../../../components/shared/PushAsk';
 import { useV2Refresh } from '../../../components/admin/v2/posts/useV2Refresh';
 import { useAuth } from '../../../lib/auth';
 import { sendMessage } from '../../../lib/messages-api';
@@ -13,6 +14,8 @@ export default function AnalyticsTab() {
   const { refreshing, onRefresh, retry } = useV2Refresh(profile?.active_company_id);
 
   return (
+    <>
+    {profile ? <PushAsk userId={profile.id} /> : null}
     <AnalyticsScreen
       refreshing={refreshing}
       onRefresh={onRefresh}
@@ -29,5 +32,6 @@ export default function AnalyticsTab() {
       }}
       onPost={(id) => router.push({ pathname: '/(admin)/brief-post/[id]', params: { id } })}
     />
+    </>
   );
 }

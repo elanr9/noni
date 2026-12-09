@@ -22,8 +22,6 @@ import {
 import {
   defaultMode,
   modesForProfile,
-  profileIsCampaignManager,
-  profileIsPlatformAdmin,
   resolveMode,
   setStoredMode,
   type AppMode,
@@ -395,14 +393,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [refreshAccounts, applyProfileMode]);
 
+  const profileId = profile?.id;
   useEffect(() => {
     const userId = session?.user?.id;
-    if (!userId || !profile) return;
-    const ask =
-      profile.onboarded === true &&
-      (profileIsCampaignManager(profile) || profileIsPlatformAdmin(profile));
-    void registerPushToken(userId, { ask });
-  }, [session?.user?.id, profile?.id, profile?.onboarded, profile?.role]);
+    if (!userId || !profileId) return;
+    // Never asks here: Home asks, with its own sheet first (components/shared/PushAsk). This saves the token of a phone that already said yes.
+    void registerPushToken(userId, { ask: false });
+  }, [session?.user?.id, profileId]);
 
   const setActiveMode = useCallback(
     async (mode: AppMode) => {
