@@ -4,6 +4,7 @@ import { useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { logBriefEdit } from '../../../../lib/brief-ai';
+import { writeBriefCaption } from '../../../../lib/brief-caption';
 import { clearDraft, loadDraft, saveDraft, WIZ_V, type WizardState } from '../../../../lib/brief-drafts';
 import { useLibStore } from '../../../../lib/brief-library-api';
 import { briefWord, emptyGuided, outlineLine, emptyLongText, newClip, outlineTwinId, uid, type Brief, type BriefKind, type BriefType, type GuidedState, type LongTextState } from '../../../../lib/brief-library';
@@ -105,7 +106,8 @@ function fromBrief(b: Brief): Pick<WizardState, 'g' | 'lt'> {
   }
   if (b.kind !== 'Guided') return {};
   return {
-    g: b.g || {
+    // The caption is written onto the post after it is saved, so the post's own is the one to keep.
+    g: (b.g ? { ...b.g, caption: b.g.caption || b.caption || '' } : null) || {
       ...emptyGuided(),
       title: b.title,
       notes: b.notes || '',
@@ -315,12 +317,7 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
     const by = { userId, name: 'You' };
     const id = existing ? existing.id : slot === 'new' ? uid() : slot;
     if (guided) {
-      // The outline made beside it is little more than its call to action, so that is never left empty.
-      if (!/\S/.test(g.outlineCta ?? '')) {
-        setAskCta((n) => n + 1);
-        toast.error('Add the CTA for the outline');
-        return;
-      }
+      // Nothing is asked for the outline saved beside it: it is the post's notes, and it keeps a CTA it already has.
       const phrase = (g.phrase || g.title).trim();
       const notes = (g.notes || '').trim() || [`Search: ${phrase}`].concat(g.clips.map((c, i) => `${type === 'Long Text' ? 'Clip' : i === 0 ? 'Hook' : `Clip ${i}`}: ${c.text}`)).filter(Boolean).join('\n');
       const { synced } = saveBrief(
@@ -331,7 +328,7 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
           title: g.title.trim(),
           notes,
           outlineNotes: outlineLine(g.title, g.outlineNote),
-          outlineCta: (g.outlineCta ?? '').trim(),
+          outlineCta: (g.outlineCta ?? '').trim() || undefined,
           link: g.link || '',
           g,
           audio: g.audio,
@@ -341,6 +338,8 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
         },
         by,
       );
+      // No caption yet: it is written from the post once the post is with the team. Nobody types one.
+      if (!/\S/.test(g.caption || '')) void synced.then((err) => (err ? undefined : writeBriefCaption(id)));
       await afterSave(synced, id, true);
       return;
     }
@@ -452,7 +451,7 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
       ) : compose ? (
         <TabPane k="compose">
           {guided ? (
-            <GuidedForm g={g} type={type} update={updateG} ai={gai} setAi={setGai} editingExisting={!!st.editingExisting} onOpenClip={openEditor} askCta={askCta} />
+            <GuidedForm g={g} type={type} update={updateG} ai={gai} setAi={setGai} editingExisting={!!st.editingExisting} onOpenClip={openEditor} />
           ) : isLong ? (
             <LongTextForm lt={lt} set={setLt} ai={gai} setAi={setGai} editingExisting={!!st.editingExisting} />
           ) : (

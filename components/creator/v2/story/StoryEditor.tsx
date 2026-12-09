@@ -12,7 +12,7 @@
 // Highlight words while editing to colour just those words. The Script pill
 // opens the teleprompter text when the caller passes one.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Image, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { FadeIn, FadeOut, LinearTransition, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -122,6 +122,11 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
     docRef.current = doc;
   }, [doc]);
 
+  // The keyboard never outlives the field it was typed in: text finished or thrown away, the script saved or closed.
+  useEffect(() => {
+    if (!editing && !scr) Keyboard.dismiss();
+  }, [editing, scr]);
+
   const selT = doc.texts.find((x) => x.id === sel);
   const selO = doc.overlays.find((o) => o.id === sel);
   const set = (patch: Partial<ClipDoc>) => {
@@ -193,7 +198,8 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
         changed = true;
       }
     } else if (o) {
-      const w = Math.round(Math.max(20, Math.min(100, o.w * k)));
+      // To a tenth of a percent, so the picture stays the size the fingers left it at.
+      const w = Math.round(Math.max(20, Math.min(100, o.w * k)) * 10) / 10;
       if (w !== o.w) {
         upd(id, { w });
         changed = true;
@@ -237,20 +243,14 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
   /** The slider's top: the safe width, or wherever a pinch has taken the text past it. Held still while the slider is. */
   const sliderHi = useRef(SAFE.r - SAFE.l);
   const textHi = Math.max(SAFE.r - SAFE.l, selW);
-  const sliderVal = selO ? (selO.w - 20) / 80 : selT ? Math.max(0, Math.min(1, (selW - 24) / (textHi - 24))) : 0;
+  const sliderVal = selT ? Math.max(0, Math.min(1, (selW - 24) / (textHi - 24))) : 0;
 
   /** True while the width slider is held: the editing box follows the finger with no layout animation. */
   const [sliding, setSliding] = useState(false);
   /** Slider position 0 to 1 becomes a width in half percent steps, fine enough that the box glides. */
   const sliderTo = (p: number) => {
-    const lo = selO ? 20 : 24;
-    const hi = selO ? 100 : sliderHi.current;
-    const w = Math.round((lo + p * (hi - lo)) * 2) / 2;
-    if (selO) {
-      if (w !== selO.w) upd(selO.id, { w });
-    } else if (selT) {
-      if (w !== selT.w) upd(selT.id, { w });
-    }
+    const w = Math.round((24 + p * (sliderHi.current - 24)) * 2) / 2;
+    if (selT && w !== selT.w) upd(selT.id, { w });
   };
   const sliderHeld = (on: boolean) => {
     if (on) sliderHi.current = textHi;
@@ -363,6 +363,7 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
                   y={o.y}
                   size={size}
                   isText={false}
+                  free={!!plain}
                   safe={SAFE}
                   w={o.w}
                   selected={sel === o.id}
@@ -459,23 +460,23 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
                 <Text pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: '44%', textAlign: 'center', fontSize: 16, lineHeight: 22, fontWeight: '600', color: editor.w60 }}>Tap to add text</Text>
               ) : null}
 
+              {/* The bin while something is held: only the bin, over the frame. Nothing is drawn behind it and the frame keeps its size. */}
               {drag ? (
-                <Animated.View entering={FadeIn.duration(140)} exiting={FadeOut.duration(140)} pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 130, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 18, gap: 8 }}>
-                  <GradientFill colors={[editor.clear, editor.k75]} deg={180} />
-                  <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '600', color: editor.white }}>Drag here to delete</Text>
-                  <View style={{ width: 52, height: 52, borderRadius: 999, borderWidth: 2, borderColor: editor.white, backgroundColor: overBin ? editor.white : 'transparent', alignItems: 'center', justifyContent: 'center', transform: [{ scale: overBin ? 1.18 : 1 }] }}>
-                    <Icon name="delete" size={24} color={overBin ? editor.black : editor.white} />
+                <Animated.View entering={FadeIn.duration(140)} exiting={FadeOut.duration(140)} pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 18, alignItems: 'center' }}>
+                  <View style={{ width: 48, height: 48, borderRadius: 999, borderWidth: 1.5, borderColor: editor.white, backgroundColor: overBin ? editor.white : editor.k45, alignItems: 'center', justifyContent: 'center', transform: [{ scale: overBin ? 1.18 : 1 }] }}>
+                    <Icon name="delete" size={22} color={overBin ? editor.black : editor.white} />
                   </View>
                 </Animated.View>
               ) : null}
 
-              {(selT || selO) && !drag ? (() => {
+              {/* Text only: its wrap width is the one thing a pinch cannot set. A picture is sized by pinching, so nothing sits over it. */}
+              {selT && !drag ? (() => {
                 // With the keyboard up the slider lives in what is left above the style bar, so its whole range stays reachable.
                 const room = editing && keyboard > 0 ? Math.min(size.h, win.height - keyboard - EDIT_PANEL - insets.top - HEADER) : size.h;
                 const sh = Math.max(120, Math.min(232, room - 24));
                 return (
                 <View style={{ position: 'absolute', left: 10, top: Math.max(8, (room - sh) / 2), width: 40, height: sh, alignItems: 'center' }}>
-                  <Icon name={selO ? 'photo_size_select_large' : 'format_line_spacing'} size={18} color={editor.white} style={{ marginBottom: 8, transform: [{ rotate: selO ? '0deg' : '90deg' }] }} />
+                  <Icon name="format_line_spacing" size={18} color={editor.white} style={{ marginBottom: 8, transform: [{ rotate: '90deg' }] }} />
                   <WidthSlider value={sliderVal} onChange={sliderTo} onHeld={sliderHeld} />
                 </View>
                 );
@@ -706,6 +707,8 @@ type CanvasItemProps = {
   y: number;
   size: { w: number; h: number };
   isText: boolean;
+  /** A picture on a frame with no feed buttons: it moves as freely as text does. */
+  free?: boolean;
   /** Width in percent, for a picture's clamp. */
   w: number;
   /** Text: where its words sit in the block (px). The outline and the touch area are that, not the whole block. */
@@ -735,7 +738,7 @@ type CanvasItemProps = {
  * The drag and the pinch move shared values on the UI thread and commit once on release.
  */
 function CanvasItem(props: CanvasItemProps) {
-  const { id, safe, x, y, size, isText, w, hug, selected, editing, opacity = 1, zoom, limits, children, extras } = props;
+  const { id, safe, x, y, size, isText, free, w, hug, selected, editing, opacity = 1, zoom, limits, children, extras } = props;
   const cb = useRef(props);
   useLayoutEffect(() => {
     cb.current = props;
@@ -756,13 +759,18 @@ function CanvasItem(props: CanvasItemProps) {
     py.set((y / 100) * size.h);
   }, [x, y, size.w, size.h, live, px, py]);
 
+  // Text moves freely, part of it past the frame if wanted, the way TikTok lets it, and so does a picture on a
+  // plain frame. Under the feed buttons a picture stays clear of them; one too wide for that keeps to the middle.
+  const half = w / 2;
+  const lo = isText || free ? TEXT_X.lo : Math.min(half, 42);
+  const hi = isText || free ? TEXT_X.hi : Math.max(84 - half, 42);
+  // The frame and the limits are read by the drag as it runs, so resizing an item never rebuilds the gesture under a finger.
+  const box = useSharedValue({ W: size.w, H: size.h, lo, hi, top: safe.t });
+  useLayoutEffect(() => {
+    box.set({ W: size.w, H: size.h, lo, hi, top: safe.t });
+  }, [size.w, size.h, lo, hi, safe.t, box]);
+
   const pan = useMemo(() => {
-    const W = size.w;
-    const H = size.h;
-    const half = w / 2;
-    // Text moves freely, part of it past the frame if wanted, the way TikTok lets it.
-    const lo = isText ? TEXT_X.lo : half;
-    const hi = isText ? TEXT_X.hi : 84 - half;
     const begin = () => {
       cb.current.onDrag(true);
       if (!cb.current.selected) cb.current.onSelect();
@@ -790,6 +798,7 @@ function CanvasItem(props: CanvasItemProps) {
       })
       .onUpdate((e) => {
         'worklet';
+        const { W, H, lo, hi, top } = box.get();
         let nx = ((origin.get().x + e.translationX) / W) * 100;
         let ny = ((origin.get().y + e.translationY) / H) * 100;
         const gv = Math.abs(nx - 50) < 2.5;
@@ -797,7 +806,7 @@ function CanvasItem(props: CanvasItemProps) {
         if (gv) nx = 50;
         if (gh) ny = 50;
         nx = Math.max(lo, Math.min(hi, nx));
-        ny = Math.max(safe.t, Math.min(99, ny));
+        ny = Math.max(top, Math.min(99, ny));
         px.set((nx / 100) * W);
         py.set((ny / 100) * H);
         const g = (gv ? 1 : 0) | (gh ? 2 : 0);
@@ -814,6 +823,7 @@ function CanvasItem(props: CanvasItemProps) {
       })
       .onEnd(() => {
         'worklet';
+        const { W, H } = box.get();
         scheduleOnRN(end, (px.get() / W) * 100, (py.get() / H) * 100, flags.get().over);
       })
       .onFinalize(() => {
@@ -824,7 +834,7 @@ function CanvasItem(props: CanvasItemProps) {
         if (!flags.get().over) shrink.set(1);
         scheduleOnRN(finish);
       });
-  }, [size.w, size.h, w, isText, safe, px, py, origin, live, flags, shrink]);
+  }, [box, px, py, origin, live, flags, shrink]);
   const tapped = useMemo(
     () =>
       Gesture.Tap()

@@ -535,6 +535,10 @@ verify_jwt = false
 [functions.post-caption]
 verify_jwt = false
 
+# Checks the caller itself (authenticate): a manager of the post's company.
+[functions.brief-caption]
+verify_jwt = false
+
 [functions.vary-copy]
 verify_jwt = false
 
