@@ -61,6 +61,9 @@ export type V2Creator = {
   id: string;
   name: string;
   handle: string | null;
+  /** The accounts they post on for this company, without the @. */
+  tiktok?: string | null;
+  instagram?: string | null;
   photo: string | null;
   tone: Tone;
   posts: number;
@@ -309,11 +312,15 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
     for (const e of data ?? []) if (e.path && e.signedUrl) signed.set(e.path, e.signedUrl);
   }
   const handles = new Map<string, string>();
+  const bare = (h: string | null | undefined) => (h ? h.trim().replace(/^@+/, '') || null : null);
+  const accountsOf = new Map<string, { tiktok: string | null; instagram: string | null }>();
   const approved = new Set<string>();
   for (const acc of (accountsRes.data ?? []) as AccountRow[]) {
     if (acc.status === 'approved') approved.add(acc.creator_id);
     const h = acc.tiktok_handle ?? acc.instagram_handle;
     if (h) handles.set(acc.creator_id, h.startsWith('@') ? h : `@${h}`);
+    const had = accountsOf.get(acc.creator_id);
+    accountsOf.set(acc.creator_id, { tiktok: had?.tiktok ?? bare(acc.tiktok_handle), instagram: had?.instagram ?? bare(acc.instagram_handle) });
   }
   const earned = new Map<string, number>();
   for (const e of ledgerRes.data ?? []) earned.set(e.creator_id, (earned.get(e.creator_id) ?? 0) + e.amount_cents);
@@ -338,6 +345,8 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
         id: r.id,
         name: r.full_name?.trim() || 'Creator',
         handle: handles.get(r.id) ?? null,
+        tiktok: accountsOf.get(r.id)?.tiktok ?? null,
+        instagram: accountsOf.get(r.id)?.instagram ?? null,
         photo: r.avatar_path ? (signed.get(r.avatar_path) ?? null) : null,
         tone: TONES[i % TONES.length],
         posts: mine.length,
@@ -382,7 +391,7 @@ function mergeCompanyData(parts: CompanyData[]): CompanyData {
     byId.set(
       c.id,
       had
-        ? { ...had, posting: had.posting || c.posting, photo: had.photo ?? c.photo, handle: had.handle ?? c.handle, posts: had.posts + c.posts, views: had.views + c.views, earnedCents: had.earnedCents + c.earnedCents, signups: had.signups + c.signups, salesCents: had.salesCents + c.salesCents }
+        ? { ...had, posting: had.posting || c.posting, photo: had.photo ?? c.photo, handle: had.handle ?? c.handle, tiktok: had.tiktok ?? c.tiktok, instagram: had.instagram ?? c.instagram, posts: had.posts + c.posts, views: had.views + c.views, earnedCents: had.earnedCents + c.earnedCents, signups: had.signups + c.signups, salesCents: had.salesCents + c.salesCents }
         : c,
     );
   }

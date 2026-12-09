@@ -13,6 +13,7 @@ import { fmt } from '../../../../lib/v2-format';
 import { isVideoLink } from '../../../../lib/video-thumb';
 import { color, radius, shadow, space } from '../../../../theme/v2';
 import { VideoTile } from '../../../creator/v2/profile/VideoTile';
+import { money } from '../analytics/series';
 import { CompanyMark } from '../../../shared/CompanyMark';
 import { SocialMark } from '../../../shared/SocialMark';
 import { Avatar, Press, Skeleton, SwipeBlock, tap } from '../../../v2';
@@ -29,6 +30,10 @@ export interface CreatorProfileProps {
   views: number;
   onPosts?: () => void;
   bottomInset: number;
+  /** The accounts they post on for this company: shown, and linked, even when their profile leaves one out. */
+  campaign?: { tiktok?: string | null; instagram?: string | null } | null;
+  /** What this company has paid them; null hides it (the creator's own page). */
+  paidCents?: number | null;
 }
 
 const AVATAR = 96;
@@ -56,7 +61,7 @@ function Figure({ v, label, onPress }: { v: string | number; label: string; onPr
   );
 }
 
-export function CreatorProfile({ name, photo, resume: c, extras, posts, views, onPosts, bottomInset }: CreatorProfileProps) {
+export function CreatorProfile({ name, photo, resume: c, extras, posts, views, onPosts, bottomInset, campaign = null, paidCents = null }: CreatorProfileProps) {
   // The videos are as tall as the room the page has left for them.
   const [room, setRoom] = useState<{ w: number; h: number } | null>(null);
   const onRoom = (e: LayoutChangeEvent) => {
@@ -64,7 +69,17 @@ export function CreatorProfile({ name, photo, resume: c, extras, posts, views, o
     setRoom((cur) => (cur && Math.abs(cur.w - w) < 1 && Math.abs(cur.h - h) < 1 ? cur : { w, h }));
   };
 
-  const accounts = socialAccounts(c ? { ...c, linkedin: extras?.linkedin, x: extras?.x } : null);
+  const own = socialAccounts(c ? { ...c, linkedin: extras?.linkedin, x: extras?.x } : null);
+  // The campaign's own TikTok and Instagram come first and always link, whatever the profile says.
+  const posting = (['tiktok', 'instagram'] as const)
+    .map((key) => {
+      const handle = campaign?.[key];
+      if (!handle) return null;
+      const had = own.find((a) => a.key === key && a.handle.replace(/^@/, '').toLowerCase() === handle.toLowerCase());
+      return { key, name: key === 'tiktok' ? 'TikTok' : 'Instagram', handle, followers: had?.followers ?? null, url: key === 'tiktok' ? `https://www.tiktok.com/@${handle}` : `https://www.instagram.com/${handle}` };
+    })
+    .filter((a): a is NonNullable<typeof a> => !!a);
+  const accounts = [...posting, ...own.filter((a) => !posting.some((p) => p.key === a.key && p.handle.toLowerCase() === a.handle.replace(/^@/, '').toLowerCase()))];
   const followers = totalFollowers(accounts) ?? (c?.followers && c.followers > 0 ? c.followers : null);
   const place = [c?.location, c?.country && c.country !== 'US' ? countryLabel(c.country) : null].filter(Boolean).join(', ');
   const facts = [place, c && c.age !== null ? String(c.age) : null, (c?.languages ?? []).slice(0, 3).map(languageLabel).join(', ')].filter(Boolean).join(' · ');
@@ -127,11 +142,12 @@ export function CreatorProfile({ name, photo, resume: c, extras, posts, views, o
           ) : null}
 
           {/* A creator with nothing made yet gets no row of zeros. */}
-          {posts > 0 ? (
+          {posts > 0 || (paidCents ?? 0) > 0 ? (
             <View style={styles.figures}>
               {followers !== null ? <Figure v={fmt(followers)} label="Followers" /> : null}
               <Figure v={fmt(views)} label="Views" />
               <Figure v={fmt(posts)} label={posts === 1 ? 'Post' : 'Posts'} onPress={onPosts} />
+              {paidCents != null ? <Figure v={money(paidCents)} label="Paid out" /> : null}
             </View>
           ) : null}
 

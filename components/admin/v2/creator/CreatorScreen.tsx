@@ -6,7 +6,7 @@
 // Activity is week by week, a ring a day against the posts a day the campaign
 // asks for.
 import { useMemo, useState, type ReactElement } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, View, type RefreshControlProps } from 'react-native';
+import { Linking, RefreshControl, ScrollView, StyleSheet, Text, View, type RefreshControlProps } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { dayLabel } from '../../../../lib/agreement-updates';
@@ -18,7 +18,9 @@ import { dayKey, fmt, today } from '../../../../lib/v2-format';
 import { creatorById, platformStats, useV2Data, type V2Post } from '../../../../lib/v2-posts';
 import { color } from '../../../../theme/v2';
 import { Avatar, Button, FilterButton, Icon, Press, Screen, Seg, Sheet, Skeleton, SwipeTabs, UnderlineTabs } from '../../../v2';
+import { SocialMark } from '../../../shared/SocialMark';
 import { AnalyticsPane } from '../analytics/AnalyticsPane';
+import { money as dollars } from '../analytics/series';
 import { LoadError, StateCard } from '../posts/LoadError';
 import { useV2Failed } from '../posts/useV2Refresh';
 import { useSalesView } from '../useSalesView';
@@ -69,6 +71,14 @@ export interface CreatorScreenProps {
   leaving?: { endsOn: string; reason: string } | null;
   /** Let them go today instead. Rejects with a message to show. */
   onRelease?: () => Promise<void>;
+}
+
+/** The accounts a creator posts on for this company, each opening the profile itself. */
+export function campaignLinks(c: { tiktok?: string | null; instagram?: string | null } | null | undefined): { key: 'tiktok' | 'instagram'; handle: string; url: string }[] {
+  const out: { key: 'tiktok' | 'instagram'; handle: string; url: string }[] = [];
+  if (c?.tiktok) out.push({ key: 'tiktok', handle: c.tiktok, url: `https://www.tiktok.com/@${c.tiktok}` });
+  if (c?.instagram) out.push({ key: 'instagram', handle: c.instagram, url: `https://www.instagram.com/${c.instagram}` });
+  return out;
 }
 
 function Figure({ v, label }: { v: string | number; label: string }) {
@@ -147,6 +157,9 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
   const days = useMemo(() => creatorDays(live), [live]);
   const views = live.reduce((n, p) => n + p.views, 0);
   const likes = live.reduce((n, p) => n + platformStats(p, 'all').likes, 0);
+  const links = campaignLinks(c);
+  // What they have been paid for this company's posts: managers only, never on the creator's own page.
+  const paid = !tabRoot && spend ? (c?.earnedCents ?? 0) : null;
   const bottom = tabRoot ? 12 : insets.bottom + 16;
 
   const right = onSettings ? (
@@ -241,13 +254,23 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
                 <Figure v={live.length} label="posts" />
                 <Figure v={fmt(views)} label="views" />
                 <Figure v={fmt(likes)} label="likes" />
+                {paid != null ? <Figure v={dollars(paid)} label="paid out" /> : null}
               </View>
             </View>
             <View style={styles.names}>
               <Text numberOfLines={1} style={styles.name}>
                 {who ?? 'Creator'}
               </Text>
-              {c?.handle ? (
+              {links.length ? (
+                links.map((a) => (
+                  <Press key={a.key} accessibilityRole="link" accessibilityLabel={`${a.key === 'tiktok' ? 'TikTok' : 'Instagram'}, @${a.handle}`} onPress={() => void Linking.openURL(a.url).catch(() => undefined)} hitSlop={6} style={styles.link}>
+                    <SocialMark k={a.key} size={18} round />
+                    <Text numberOfLines={1} style={styles.linkText}>
+                      @{a.handle}
+                    </Text>
+                  </Press>
+                ))
+              ) : c?.handle ? (
                 <Text numberOfLines={1} style={styles.handle}>
                   {c.handle}
                 </Text>
@@ -270,7 +293,7 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
               refreshControl={refresh}
             />
           ) : page === 'profile' ? (
-            <CreatorProfile name={resume?.full_name?.trim() || who || 'Creator'} photo={c?.photo ?? photo} resume={resume} extras={extras} posts={mine.length} views={views} onPosts={() => setPage('posts')} bottomInset={bottom} />
+            <CreatorProfile name={resume?.full_name?.trim() || who || 'Creator'} photo={c?.photo ?? photo} resume={resume} extras={extras} posts={mine.length} views={views} onPosts={() => setPage('posts')} bottomInset={bottom} campaign={c ?? null} paidCents={paid} />
           ) : page === 'activity' ? (
             <CreatorActivity posts={sent} perDay={Math.max(1, c?.perDay ?? postsPerDay)} postDays={c?.postDays ?? campaignDays} now={now} onPost={onPost} bottomInset={bottom} refreshControl={refresh} />
           ) : (
@@ -352,10 +375,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   figures: { flex: 1, flexDirection: 'row' },
+  link: { flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1, minWidth: 0 },
+  linkText: { flexShrink: 1, fontSize: 14, lineHeight: 18, fontWeight: '600', color: color.blueDeep },
   names: {
     flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 8,
+    alignItems: 'center',
+    gap: 10,
     paddingHorizontal: 2,
     paddingTop: 10,
     paddingBottom: 12,
