@@ -1,9 +1,10 @@
 // Dashboard, top card: the manager's to do list. What is waiting on them, lane
 // by lane (posts, applicants, accounts, music: that order everywhere), each a
-// big tile: its count in the lane's color while something waits, a green check
-// once it is clear. The card opens Review; a tile opens Review on that lane.
+// low tile, so the chart below keeps the screen: its count in the lane's color
+// while something waits, with the lane's mark (a green check once it is clear)
+// beside the count and the name under it. The card opens Review; a tile opens Review on that lane.
 // It reads the one Review store the tab bar keeps fresh.
-import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { pendingAccounts, useReviewQueue } from '../../../../lib/admin-review-queue';
 import { color, radius, shadow, tone, type Tone } from '../../../../theme/v2';
@@ -19,8 +20,6 @@ const LANES: readonly { key: ReviewLane; label: string; icon: IconName; tone: To
 ];
 
 export function ReviewCard({ companyId, onOpen }: { companyId: string | null | undefined; onOpen: (lane?: ReviewLane) => void }) {
-  // A short phone keeps the counts and drops the icons, so the rest of the Dashboard still fits.
-  const short = useWindowDimensions().height < 700;
   const mine = useReviewQueue((s) => s.companyId === companyId);
   const ready = useReviewQueue((s) => s.companyId === companyId && s.status !== 'idle');
   const posts = useReviewQueue((s) => s.posts.length);
@@ -44,13 +43,13 @@ export function ReviewCard({ companyId, onOpen }: { companyId: string | null | u
           const t = tone[l.tone];
           const waiting = n > 0;
           return (
-            <Press key={l.key} accessibilityRole="button" accessibilityLabel={`${l.label}, ${n} waiting`} onPress={() => onOpen(l.key)} style={[styles.lane, short ? styles.laneShort : null, waiting ? { backgroundColor: t.tint } : null]}>
-              {short ? null : (
+            <Press key={l.key} accessibilityRole="button" accessibilityLabel={`${l.label}, ${n} waiting`} onPress={() => onOpen(l.key)} style={[styles.lane, waiting ? { backgroundColor: t.tint } : null]}>
+              <View style={styles.row}>
+                <Text style={[styles.count, { color: waiting ? t.text : color.grey3 }]}>{n > 99 ? '99+' : n}</Text>
                 <View style={[styles.disc, { backgroundColor: waiting ? t.fg : color.card }]}>
-                  <Icon name={waiting || !ready ? l.icon : 'check'} size={18} weight={waiting ? 500 : 700} color={waiting ? color.white : !ready ? color.grey3 : color.green} />
+                  <Icon name={waiting || !ready ? l.icon : 'check'} size={13} weight={waiting ? 500 : 700} color={waiting ? color.white : !ready ? color.grey3 : color.green} />
                 </View>
-              )}
-              <Text style={[styles.count, { color: waiting ? t.text : color.grey3 }]}>{n > 99 ? '99+' : n}</Text>
+              </View>
               <Text numberOfLines={1} allowFontScaling={false} style={[styles.label, waiting ? { color: color.ink } : null]}>
                 {l.label}
               </Text>
@@ -64,12 +63,12 @@ export function ReviewCard({ companyId, onOpen }: { companyId: string | null | u
 
 const styles = StyleSheet.create({
   card: { backgroundColor: color.card, borderRadius: radius.card, marginBottom: 10, paddingHorizontal: 10, paddingBottom: 10, ...shadow.card },
-  head: { height: 48, paddingLeft: 6, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  head: { height: 42, paddingLeft: 6, flexDirection: 'row', alignItems: 'center', gap: 10 },
   title: { fontSize: 20, lineHeight: 24, fontWeight: '800', letterSpacing: -0.3, color: color.ink },
   chip: { alignSelf: 'center' },
-  lane: { flex: 1, minWidth: 0, height: 112, borderRadius: 14, paddingHorizontal: 7, paddingTop: 10, backgroundColor: color.grey1 },
-  laneShort: { height: 58, paddingTop: 0, justifyContent: 'center' },
-  disc: { width: 32, height: 32, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
-  count: { fontSize: 28, lineHeight: 32, fontWeight: '800', letterSpacing: -0.8, fontVariant: ['tabular-nums'] },
+  lane: { flex: 1, minWidth: 0, borderRadius: 12, paddingLeft: 9, paddingRight: 7, paddingVertical: 7, backgroundColor: color.grey1 },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  disc: { width: 20, height: 20, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  count: { fontSize: 22, lineHeight: 26, fontWeight: '800', letterSpacing: -0.6, fontVariant: ['tabular-nums'] },
   label: { fontSize: 12, lineHeight: 16, fontWeight: '700', letterSpacing: -0.3, color: color.grey4 },
 });

@@ -55,7 +55,9 @@ const TOP_HEAD_H = 36;
 const TOP_PAD = 12;
 const TOP_MAX = 12;
 /** Posters in sight: the quarter of a fourth says the strip swipes. */
-const TOP_IN_VIEW = 3.25;
+const TOP_IN_VIEW = 3.75;
+/** The Dashboard with no posts to show: one line, and the chart takes the room. */
+const SNAP_EMPTY_H = 44;
 /** The full Analytics tab gives the chart the room: its top posts run smaller. */
 const TOP_IN_VIEW_FULL = 4.5;
 const TOP_GAP = 8;
@@ -76,9 +78,9 @@ function MetricTab({ m, on, value, change, onPress }: { m: Metric; on: boolean; 
       <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={styles.metricValue}>
         {value}
       </Text>
-      <View style={{ height: 14 }}>
-        {change != null ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 1 }}>
+      {/* No empty line under the number: the row is only there when there is a change to show. */}
+      {change != null ? (
+          <View style={{ height: 14, flexDirection: 'row', alignItems: 'center', gap: 1 }}>
             <Icon name="arrow_upward" size={10} weight={700} color={up ? color.green : color.grey4} style={up ? undefined : { transform: [{ rotate: '180deg' }] }} />
             <Text
               style={{
@@ -92,8 +94,7 @@ function MetricTab({ m, on, value, change, onPress }: { m: Metric; on: boolean; 
               {Math.abs(change) > 999 ? '999+' : Math.abs(change)}%
             </Text>
           </View>
-        ) : null}
-      </View>
+      ) : null}
     </Press>
   );
 }
@@ -255,7 +256,7 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
           </Press>
           )}
         </View>
-        <View style={{ height: posterH }}>
+        <View style={{ height: snapshot && (first || top.length === 0) ? SNAP_EMPTY_H : posterH }}>
           {first ? (
             // Managers do not post: the line about a first post is the creator side's (owner 2026-12-08).
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
