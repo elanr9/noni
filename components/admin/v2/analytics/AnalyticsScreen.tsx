@@ -8,8 +8,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { sampleAnalytics } from '../../../../lib/v2-preview-data';
-import { isSent } from '../../../../lib/post-progress';
 import { useV2Data } from '../../../../lib/v2-posts';
 import { color, shadow } from '../../../../theme/v2';
 import { ContextRow } from '../../../shared/ContextRow';
@@ -18,7 +16,6 @@ import { LoadError } from '../posts/LoadError';
 import { useV2Failed } from '../posts/useV2Refresh';
 import { useSalesView } from '../useSalesView';
 import { AnalyticsPane } from './AnalyticsPane';
-import { FirstPostVeil } from './FirstPostVeil';
 import { scopedPosts } from './periods';
 import { PostsPane } from './PostsPane';
 import { ReviewCard, type ReviewLane } from './ReviewCard';
@@ -82,21 +79,14 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, onReview, compa
   const days = useV2Data((s) => s.days);
   const perDay = useV2Data((s) => s.perDay);
   const postDays = useV2Data((s) => s.postDays);
-  // Progress has something to say as soon as one creator can post, live posts or not.
-  const posting = useMemo(() => creators.some((c) => c.posting || c.warmupEndsAt) || posts.some(isSent), [creators, posts]);
   const view = useSalesView();
   const loaded = useV2Data((s) => s.loaded);
   // A retry after a failure has nothing to show yet: skeleton, never zeros.
   const empty = useV2Data((s) => s.loading && s.posts.length === 0 && s.creators.length === 0);
   const live = useMemo(() => scopedPosts(posts), [posts]);
   const failed = useV2Failed();
-  // Before the first live post: the Dashboard and Analytics show the real numbers (owner 2026-12-08: no mock earnings or posts), with Top posts saying there are none yet; the Creators tab shows what it will look like, blurred.
+  // Before the first live post: the Dashboard and Analytics show the real numbers (owner 2026-12-08: no mock earnings or posts), with Top posts saying there are none yet. No tab shows sample posts.
   const fresh = live.length === 0;
-  const sample = useMemo(() => {
-    if (!fresh) return null;
-    const s = sampleAnalytics();
-    return { ...s, live: scopedPosts(s.posts) };
-  }, [fresh]);
   const refresh = onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.grey4} colors={[color.blue]} /> : undefined;
 
   const review = onReview ? <ReviewCard companyId={companyId} onOpen={onReview} /> : undefined;
@@ -151,12 +141,6 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, onReview, compa
           <Skeleton h={290} />
           <Skeleton h={190} />
         </View>
-      ) : sample && tab === 'posts' && !posting ? (
-        <TabPane k="p0">
-          <FirstPostVeil icon="play_circle" title="Your posts land here" bottomInset={bottomInset}>
-            <PostsPane posts={sample.live} creators={sample.creators} onPost={() => undefined} bottomInset={bottomInset} />
-          </FirstPostVeil>
-        </TabPane>
       ) : tab === 'home' ? (
         <TabPane k="h">
           <AnalyticsPane posts={live} creators={creators} days={days} onPost={onPost} onSeeAll={seeAll} view={view} bottomInset={bottomInset} refreshControl={refresh} snapshot onOpen={() => pickTab('analytics')} header={review} first={fresh} />

@@ -37,7 +37,7 @@ import { starterUnlocked, useStarter } from '../../../lib/starter';
  * tapped to see what they ask for. The frames wear a few of TikTok's most viewed videos (lib/dev-viral.ts)
  * in place of the campaign's own top performers. Set to false to see the campaign's real week.
  */
-const FAKE_DUE = __DEV__;
+const FAKE_DUE = false;
 
 /**
  * Starts the first post walkthrough the first time the real Home is up for this person, on this phone. It waits
