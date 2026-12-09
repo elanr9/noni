@@ -141,7 +141,8 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
   const now = today();
   const c = creatorById(creators, id);
   // Everything they made, newest first, never a day still to come.
-  const mine = useMemo(() => posts.filter((p) => p.creatorId === id && p.state !== 'Open' && p.date <= now).sort((a, b) => b.date.getTime() - a.date.getTime()), [posts, id, now]);
+  // Only posts that are live and tracked on a platform: a post still being recorded or in review is not a post here (owner 2026-12-08).
+  const mine = useMemo(() => posts.filter((p) => p.creatorId === id && p.state === 'Posted' && p.date <= now).sort((a, b) => b.date.getTime() - a.date.getTime()), [posts, id, now]);
   const grid = useMemo(() => {
     if (sort === 'views') return mine.slice().sort((a, b) => b.views - a.views);
     return sort === 'old' ? mine.slice().reverse() : mine;

@@ -124,10 +124,10 @@ export function CreatorProfile({ name, photo, resume: c, extras, posts, views, o
       ) : (
         <Animated.View entering={FadeIn.duration(200)} style={{ flex: 1 }}>
           {accounts.length > 0 ? (
-            <SwipeBlock>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.rail} contentContainerStyle={styles.railIn}>
+            // Every account in sight at once, no sliding: two to a row, or all on one row when they fit.
+            <View style={styles.rail}>
                 {accounts.map((a) => (
-                  <Press key={a.key} accessibilityRole="link" accessibilityLabel={`${a.name}, ${a.handle}`} onPress={() => open(a.url)} style={styles.account}>
+                  <Press key={a.key} accessibilityRole="link" accessibilityLabel={`${a.name}, ${a.handle}`} onPress={() => open(a.url)} style={[styles.account, accounts.length > 2 ? { flexBasis: '45%' } : null]}>
                     <SocialMark k={a.key} size={32} />
                     <View style={{ flexShrink: 1, minWidth: 0 }}>
                       <Text numberOfLines={1} style={styles.accountHandle}>
@@ -137,8 +137,7 @@ export function CreatorProfile({ name, photo, resume: c, extras, posts, views, o
                     </View>
                   </Press>
                 ))}
-              </ScrollView>
-            </SwipeBlock>
+            </View>
           ) : null}
 
           {/* A creator with nothing made yet gets no row of zeros. */}
@@ -220,9 +219,8 @@ const styles = StyleSheet.create({
   figure: { fontSize: 22, lineHeight: 27, fontWeight: '800', letterSpacing: -0.4, color: color.ink, fontVariant: ['tabular-nums'] },
   figureLabel: { fontSize: 13, lineHeight: 16, fontWeight: '500', color: color.grey4 },
   // A rail runs to the screen edges, keeps room for its tiles' shadows, and sits centred while everything fits.
-  rail: { flexGrow: 0, marginHorizontal: -space.screen, marginTop: 4, marginBottom: -20 },
-  railIn: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: space.screen, gap: 8, paddingTop: 8, paddingBottom: 20 },
-  account: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 52, maxWidth: 230, paddingLeft: 10, paddingRight: 16, backgroundColor: color.card, borderRadius: 18, ...shadow.card },
+  rail: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
+  account: { flexGrow: 1, flexBasis: 0, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10, height: 52, paddingLeft: 10, paddingRight: 12, backgroundColor: color.card, borderRadius: 18, ...shadow.card },
   accountHandle: { fontSize: 15, lineHeight: 19, fontWeight: '700', letterSpacing: -0.2, color: color.ink },
   accountSub: { fontSize: 12, lineHeight: 15, fontWeight: '500', color: color.grey4 },
   videos: { flex: 1, minHeight: 96, marginTop: 16, justifyContent: 'flex-start' },

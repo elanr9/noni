@@ -17,17 +17,19 @@ import { useV2Failed } from '../posts/useV2Refresh';
 import { useSalesView } from '../useSalesView';
 import { AnalyticsPane } from './AnalyticsPane';
 import { scopedPosts } from './periods';
+import { PaidPane } from './PaidPane';
 import { PostsPane } from './PostsPane';
 import { ReviewCard, type ReviewLane } from './ReviewCard';
 
-type Tab = 'home' | 'posts' | 'analytics';
+type Tab = 'home' | 'posts' | 'paid' | 'analytics';
 const TABS: readonly { key: Tab; label: string }[] = [
   { key: 'home', label: 'Dashboard' },
   { key: 'posts', label: 'Creators' },
+  { key: 'paid', label: 'Posts' },
   { key: 'analytics', label: 'Analytics' },
 ];
 const TAB_KEYS = TABS.map((t) => t.key);
-/** A link or push names a tab; Creators and Posts are one tab now. */
+/** A link or push names a tab: "creators" and "posts" open Creators (where posts used to live), "paid" opens Posts. */
 const tabFor = (name?: string): Tab | undefined => (name === 'creators' ? 'posts' : TAB_KEYS.find((k) => k === name));
 const SKELETON_MS = 450;
 
@@ -122,7 +124,7 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, onReview, compa
             ) : undefined
           }
         />
-        <UnderlineTabs items={TABS} value={tab} onChange={pickTab} size={17} fill style={{ marginBottom: 14 }} />
+        <UnderlineTabs items={TABS} value={tab} onChange={pickTab} size={15} fill style={{ marginBottom: 14 }} />
       </View>
       <SwipeTabs keys={TAB_KEYS} value={tab} onChange={pickTab} style={{ flex: 1 }}>
       {failed ? (
@@ -145,13 +147,17 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, onReview, compa
         <TabPane k="h">
           <AnalyticsPane posts={live} creators={creators} days={days} onPost={onPost} onSeeAll={seeAll} view={view} bottomInset={bottomInset} refreshControl={refresh} snapshot onOpen={() => pickTab('analytics')} header={review} first={fresh} />
         </TabPane>
+      ) : tab === 'paid' ? (
+        <TabPane k="m">
+          <PaidPane posts={live} creators={creators} onPost={onPost} bottomInset={bottomInset} refreshControl={refresh} />
+        </TabPane>
       ) : tab === 'analytics' ? (
         <TabPane k="a">
           <AnalyticsPane posts={live} creators={creators} days={days} onPost={onPost} onSeeAll={seeAll} view={view} bottomInset={bottomInset} refreshControl={refresh} first={fresh} />
         </TabPane>
       ) : (
         <TabPane k="p">
-          <PostsPane posts={live} all={posts} creators={creators} perDay={perDay} postDays={postDays} onPost={onPost} onCreator={onCreator} onMessage={onMessage} onNudge={onNudge} initialMode={postsMode} bottomInset={bottomInset} refreshControl={refresh} />
+          <PostsPane posts={live} all={live} creators={creators} perDay={perDay} postDays={postDays} onPost={onPost} onCreator={onCreator} onMessage={onMessage} onNudge={onNudge} initialMode={postsMode} bottomInset={bottomInset} refreshControl={refresh} />
         </TabPane>
       )}
       </SwipeTabs>
