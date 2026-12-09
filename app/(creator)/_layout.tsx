@@ -7,13 +7,14 @@ import {
   profileIsCampaignManager,
   profileIsPlatformAdmin,
 } from '../../lib/active-mode';
+import { PhotoGate } from '../../components/shared/PhotoGate';
 import { useAuth } from '../../lib/auth';
 import { useCompany } from '../../lib/company-context';
 import { destinationForProfile } from '../../lib/profile';
 import { CreatorQueueProvider } from '../../lib/creator-queue';
 import { usePendingAgreement } from '../../lib/pending-agreement';
 import { trackPresence } from '../../lib/presence';
-import { callBooked, isSetupCompleteFlag, profileConfirmed, useSetupState } from '../../lib/setup';
+import { isSetupCompleteFlag, profileConfirmed, useSetupState } from '../../lib/setup';
 import { starterUnlocked, useStarter } from '../../lib/starter';
 import { color, motion, screenTransition } from '../../theme/v2';
 
@@ -102,13 +103,12 @@ export default function CreatorLayout() {
   // A creator with no campaign yet: what they still owe before the app opens up.
   const starterId = inCreatorMode && noCampaign ? profile.id : null;
   const confirmed = inCreatorMode ? profileConfirmed(profile.onboarding_answers) : false;
-  const booked = inCreatorMode ? callBooked(profile.onboarding_answers) : false;
   const starterKnown = useStarter((s) => s.meId === starterId && s.starter !== null);
   const starterOpen = useStarter((s) => s.meId === starterId && starterUnlocked(s.starter));
   const loadStarter = useStarter((s) => s.load);
   useEffect(() => {
-    if (starterId !== null) void loadStarter(starterId, confirmed, booked);
-  }, [starterId, confirmed, booked, loadStarter]);
+    if (starterId !== null) void loadStarter(starterId, confirmed);
+  }, [starterId, confirmed, loadStarter]);
 
   // A company said yes: the agreement to sign opens first.
   // A first campaign celebrates on Home and leads to signing from there.
@@ -148,6 +148,9 @@ export default function CreatorLayout() {
     if (!setup.state.complete) return <Redirect href="/(creator)/(tabs)" />;
   }
 
+  // Everyone has a profile photo: nothing opens until one is saved (owner 2026-12-08).
+  if (!profile.avatar_path) return <PhotoGate />;
+
   return (
     <CreatorQueueProvider>
         <Stack
@@ -181,7 +184,6 @@ export default function CreatorLayout() {
           <Stack.Screen name="setup/index" />
           <Stack.Screen name="setup/connect" options={{ headerShown: false }} />
           <Stack.Screen name="setup/warmup" options={{ headerShown: false }} />
-          <Stack.Screen name="setup/call" options={{ headerShown: false }} />
           <Stack.Screen name="setup/accounts" options={{ headerShown: false }} />
           <Stack.Screen name="setup/submit" options={{ headerShown: false }} />
           <Stack.Screen name="posts/[id]" />

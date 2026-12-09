@@ -1,6 +1,7 @@
 import { Redirect, Stack } from 'expo-router';
 
 import { LoadingScreen } from '../../components/Screen';
+import { PhotoGate } from '../../components/shared/PhotoGate';
 import { useAuth } from '../../lib/auth';
 import {
   profileHasCreatorSide,
@@ -44,6 +45,9 @@ export default function AdminLayout() {
       return <Redirect href="/(creator)/(tabs)" />;
     }
   }
+
+  // Everyone has a profile photo: nothing opens until one is saved (owner 2026-12-08).
+  if (!profile.avatar_path) return <PhotoGate />;
 
   return (
     <Stack
