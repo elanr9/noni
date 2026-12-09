@@ -14,10 +14,8 @@ import { isVideoLink } from '../../../../lib/video-thumb';
 import { color, radius, shadow, space } from '../../../../theme/v2';
 import { VideoTile } from '../../../creator/v2/profile/VideoTile';
 import { money } from '../analytics/series';
-import { PostTile, RATIO } from './PostGrid';
-import type { V2Post } from '../../../../lib/v2-posts';
 import { SocialMark } from '../../../shared/SocialMark';
-import { Avatar, Icon, Press, Skeleton, tap } from '../../../v2';
+import { Avatar, Press, Skeleton, tap } from '../../../v2';
 
 export interface CreatorProfileProps {
   name: string;
@@ -35,11 +33,8 @@ export interface CreatorProfileProps {
   campaign?: { tiktok?: string | null; instagram?: string | null } | null;
   /** What this company has paid them; null hides it (the creator's own page). */
   paidCents?: number | null;
-  /** Under the account links: their week of posts against what the campaign asks for. */
+  /** The bottom of the page in place of their profile videos: their week, and the posts under it. */
   activity?: ReactNode;
-  /** Their live posts for this company, newest first: they take the bottom of the page, paged. Without any, their profile videos do. */
-  postList?: V2Post[];
-  onPost?: (p: V2Post) => void;
 }
 
 const AVATAR = 96;
@@ -66,8 +61,7 @@ function Figure({ v, label, onPress }: { v: string | number; label: string; onPr
   );
 }
 
-export function CreatorProfile({ name, photo, resume: c, extras, posts, views, onPosts, bottomInset, campaign = null, paidCents = null, activity, postList = [], onPost }: CreatorProfileProps) {
-  const [page, setPage] = useState(0);
+export function CreatorProfile({ name, photo, resume: c, extras, posts, views, onPosts, bottomInset, campaign = null, paidCents = null, activity }: CreatorProfileProps) {
   // The videos are as tall as the room the page has left for them.
   const [room, setRoom] = useState<{ w: number; h: number } | null>(null);
   const onRoom = (e: LayoutChangeEvent) => {
@@ -145,8 +139,6 @@ export function CreatorProfile({ name, photo, resume: c, extras, posts, views, o
             </View>
           ) : null}
 
-          {activity}
-
           {/* A creator with nothing made yet gets no row of zeros. */}
           {posts > 0 || (paidCents ?? 0) > 0 ? (
             <View style={styles.figures}>
@@ -157,45 +149,12 @@ export function CreatorProfile({ name, photo, resume: c, extras, posts, views, o
             </View>
           ) : null}
 
-          <View onLayout={onRoom} style={[styles.videos, videos.length === 0 && postList.length === 0 ? { minHeight: 0 } : null]}>
-            {room && postList.length > 0
-              ? (() => {
-                  // As many rows of three as the room holds, a page at a time: the page never scrolls.
-                  const head = 32;
-                  const colW = (room.w - 16) / 3;
-                  const fitW = Math.min(colW, (room.h - head) / RATIO);
-                  const rows = Math.max(1, Math.floor((room.h - head + 8) / (fitW * RATIO + 8)));
-                  const per = rows * 3;
-                  const pages = Math.max(1, Math.ceil(postList.length / per));
-                  const at = Math.min(page, pages - 1);
-                  const shown = postList.slice(at * per, at * per + per);
-                  return (
-                    <View>
-                      <View style={styles.postsHead}>
-                        <Text style={styles.postsTitle}>Posts</Text>
-                        {pages > 1 ? (
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                            <Press accessibilityRole="button" accessibilityLabel="Previous posts" disabled={at === 0} onPress={() => setPage(at - 1)} hitSlop={8} style={at === 0 ? { opacity: 0.3 } : null}>
-                              <Icon name="chevron_left" size={22} color={color.ink} />
-                            </Press>
-                            <Text style={styles.pageText}>
-                              {at + 1} of {pages}
-                            </Text>
-                            <Press accessibilityRole="button" accessibilityLabel="More posts" disabled={at >= pages - 1} onPress={() => setPage(at + 1)} hitSlop={8} style={at >= pages - 1 ? { opacity: 0.3 } : null}>
-                              <Icon name="chevron_right" size={22} color={color.ink} />
-                            </Press>
-                          </View>
-                        ) : null}
-                      </View>
-                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                        {shown.map((p) => (
-                          <PostTile key={p.id} p={p} width={fitW} corner={12} onPress={() => onPost?.(p)} />
-                        ))}
-                      </View>
-                    </View>
-                  );
-                })()
-              : room && videos.length > 0
+          {activity ? (
+            // Their week, then the posts of the week or of the day picked on it: the rest of the page.
+            <View style={{ flex: 1 }}>{activity}</View>
+          ) : (
+          <View onLayout={onRoom} style={[styles.videos, videos.length === 0 ? { minHeight: 0 } : null]}>
+            {room && videos.length > 0
               ? (() => {
                   const w = (room.w - 16) / 3;
                   const h = Math.min(room.h, (w * 16) / 9);
@@ -211,6 +170,7 @@ export function CreatorProfile({ name, photo, resume: c, extras, posts, views, o
                 })()
               : null}
           </View>
+          )}
 
         </Animated.View>
       )}
@@ -236,7 +196,4 @@ const styles = StyleSheet.create({
   accountHandle: { fontSize: 15, lineHeight: 19, fontWeight: '700', letterSpacing: -0.2, color: color.ink },
   accountSub: { fontSize: 12, lineHeight: 15, fontWeight: '500', color: color.grey4 },
   videos: { flex: 1, minHeight: 96, marginTop: 16, justifyContent: 'flex-start' },
-  postsHead: { height: 32, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  postsTitle: { fontSize: 17, lineHeight: 22, fontWeight: '800', letterSpacing: -0.2, color: color.ink },
-  pageText: { fontSize: 13, fontWeight: '600', color: color.grey4, fontVariant: ['tabular-nums'] },
 });

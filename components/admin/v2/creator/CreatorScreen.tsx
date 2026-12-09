@@ -296,11 +296,9 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
             />
           ) : page === 'profile' ? (
             <CreatorProfile name={resume?.full_name?.trim() || who || 'Creator'} photo={c?.photo ?? photo} resume={resume} extras={extras} posts={mine.length} views={views} bottomInset={bottom}
-              postList={mine}
-              onPost={onPost}
               campaign={c ?? null}
               paidCents={paid}
-              activity={<CreatorActivity posts={sent} perDay={Math.max(1, c?.perDay ?? postsPerDay)} postDays={c?.postDays ?? campaignDays} now={now} onPost={onPost} bottomInset={0} cardOnly />}
+              activity={<CreatorActivity posts={sent} perDay={Math.max(1, c?.perDay ?? postsPerDay)} postDays={c?.postDays ?? campaignDays} now={now} onPost={onPost} bottomInset={0} embedded />}
             />
           ) : page === 'activity' ? (
             <CreatorActivity posts={sent} perDay={Math.max(1, c?.perDay ?? postsPerDay)} postDays={c?.postDays ?? campaignDays} now={now} onPost={onPost} bottomInset={bottom} refreshControl={refresh} />
