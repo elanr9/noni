@@ -16,6 +16,7 @@ import type { CreatorExtras } from '../../../../lib/marketplace-api';
 import { isSent } from '../../../../lib/post-progress';
 import { dayKey, fmt, today } from '../../../../lib/v2-format';
 import { creatorById, platformStats, useV2Data, type V2Post } from '../../../../lib/v2-posts';
+import { sampleAnalytics } from '../../../../lib/v2-preview-data';
 import { color } from '../../../../theme/v2';
 import { Avatar, Button, FilterButton, Icon, Press, Screen, Seg, Sheet, Skeleton, SwipeTabs, UnderlineTabs } from '../../../v2';
 import { SocialMark } from '../../../shared/SocialMark';
@@ -81,6 +82,21 @@ export function campaignLinks(c: { tiktok?: string | null; instagram?: string | 
   return out;
 }
 
+/**
+ * Development builds only: Elan Romo's page shows one sample live post when he has none, so the owner can see how a
+ * live post looks on a creator's Profile (owner 2026-12-08). Never in a release build, never saved, opens nothing.
+ */
+const DEV_SAMPLE_NAME = /^elan romo$/i;
+const DEV_SAMPLE_ID = 'dev-sample-live';
+
+function devSample(id: string, name: string | null | undefined, real: V2Post[]): V2Post[] {
+  if (!__DEV__ || !name || !DEV_SAMPLE_NAME.test(name.trim()) || real.length > 0) return [];
+  const base = sampleAnalytics().posts.find((p) => p.state === 'Posted');
+  if (!base) return [];
+  const day = today();
+  return [{ ...base, id: DEV_SAMPLE_ID, assignmentId: null, creatorId: id, creatorName: name, state: 'Posted', date: day, sentDay: day }];
+}
+
 function Figure({ v, label }: { v: string | number; label: string }) {
   return (
     <View style={{ flex: 1, alignItems: 'center' }}>
@@ -142,7 +158,13 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
   const c = creatorById(creators, id);
   // Everything they made, newest first, never a day still to come.
   // Only posts that are live and tracked on a platform: a post still being recorded or in review is not a post here (owner 2026-12-08).
-  const mine = useMemo(() => posts.filter((p) => p.creatorId === id && p.state === 'Posted' && p.date <= now).sort((a, b) => b.date.getTime() - a.date.getTime()), [posts, id, now]);
+  const real = useMemo(() => posts.filter((p) => p.creatorId === id && p.state === 'Posted' && p.date <= now).sort((a, b) => b.date.getTime() - a.date.getTime()), [posts, id, now]);
+  const sampleName = c?.name ?? resume?.full_name ?? null;
+  const mine = real.length === 0 && __DEV__ ? devSample(id, sampleName, real) : real;
+  // The development sample opens nothing.
+  const openPost = (p: V2Post) => {
+    if (p.id !== DEV_SAMPLE_ID) onPost(p);
+  };
   const grid = useMemo(() => {
     if (sort === 'views') return mine.slice().sort((a, b) => b.views - a.views);
     return sort === 'old' ? mine.slice().reverse() : mine;
@@ -298,7 +320,7 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
             <CreatorProfile name={resume?.full_name?.trim() || who || 'Creator'} photo={c?.photo ?? photo} resume={resume} extras={extras} posts={mine.length} views={views} bottomInset={bottom}
               campaign={c ?? null}
               paidCents={paid}
-              activity={<CreatorActivity posts={sent} perDay={Math.max(1, c?.perDay ?? postsPerDay)} postDays={c?.postDays ?? campaignDays} now={now} onPost={onPost} bottomInset={0} embedded />}
+              activity={<CreatorActivity posts={sent} perDay={Math.max(1, c?.perDay ?? postsPerDay)} postDays={c?.postDays ?? campaignDays} now={now} onPost={openPost} bottomInset={0} embedded />}
             />
           ) : page === 'activity' ? (
             <CreatorActivity posts={sent} perDay={Math.max(1, c?.perDay ?? postsPerDay)} postDays={c?.postDays ?? campaignDays} now={now} onPost={onPost} bottomInset={bottom} refreshControl={refresh} />
