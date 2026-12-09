@@ -8,7 +8,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useBudget } from '../../../../lib/budget-api';
 import { useV2Data } from '../../../../lib/v2-posts';
 import { color, shadow } from '../../../../theme/v2';
 import { ContextRow } from '../../../shared/ContextRow';
@@ -86,8 +85,6 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, onReview, compa
   const empty = useV2Data((s) => s.loading && s.posts.length === 0 && s.creators.length === 0);
   const live = useMemo(() => scopedPosts(posts), [posts]);
   const failed = useV2Failed();
-  // Read again on every pull to refresh.
-  const budget = useBudget(view.spend ? companyId : null, refreshing);
   // Before the first live post: the Dashboard and Analytics show the real numbers (owner 2026-12-08: no mock earnings or posts), with Top posts saying there are none yet. No tab shows sample posts.
   const fresh = live.length === 0;
   const refresh = onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.grey4} colors={[color.blue]} /> : undefined;
@@ -150,7 +147,7 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, onReview, compa
         </TabPane>
       ) : tab === 'analytics' ? (
         <TabPane k="a">
-          <AnalyticsPane posts={live} creators={creators} days={days} onPost={onPost} onSeeAll={seeAll} view={view} bottomInset={bottomInset} refreshControl={refresh} first={fresh} budget={budget} />
+          <AnalyticsPane posts={live} creators={creators} days={days} onPost={onPost} onSeeAll={seeAll} view={view} bottomInset={bottomInset} refreshControl={refresh} first={fresh} />
         </TabPane>
       ) : (
         <TabPane k="p">
