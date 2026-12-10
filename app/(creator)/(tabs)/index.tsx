@@ -33,13 +33,6 @@ import { useMyAvatar } from '../../../lib/my-avatar';
 import { starterUnlocked, useStarter } from '../../../lib/starter';
 
 /**
- * Dev builds only: every day is a posting day at three posts, with one sample post already sent today (saved nowhere; it is live on four platforms), and Monday and the days after can be
- * tapped to see what they ask for. The frames wear a few of TikTok's most viewed videos (lib/dev-viral.ts)
- * in place of the campaign's own top performers. Set to false to see the campaign's real week.
- */
-const FAKE_DUE = __DEV__;
-
-/**
  * Starts the first post walkthrough the first time the real Home is up for this person, on this phone. It waits
  * for anything already covering Home, and a beat for Home's own frames to land, so the spotlight has its target.
  */
@@ -303,12 +296,11 @@ export default function CreatorHome() {
         firstName={profile.full_name?.trim().split(/\s+/)[0] || 'there'}
         earnedCents={earnedCents}
         onEarnings={() => router.navigate('/(creator)/(tabs)/earnings')}
-        perDay={FAKE_DUE ? 3 : myPace?.perDay}
-        perDayMax={FAKE_DUE ? 3 : myPace?.perDayMax}
+        perDay={myPace?.perDay}
+        perDayMax={myPace?.perDayMax}
         formats={myFormats}
-        peekAhead={FAKE_DUE}
-        postDays={FAKE_DUE ? null : myPace?.postDays}
-        startDate={FAKE_DUE ? null : myPace?.start}
+        postDays={myPace?.postDays}
+        startDate={myPace?.start}
         onCreate={() => router.push('/(creator)/create')}
         onWatch={async (p) => {
           if (!p.assignmentId) return;
