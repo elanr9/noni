@@ -75,6 +75,21 @@ export function resolveVideoLink(raw: string): Promise<string | null> {
   return run;
 }
 
+const PAGE_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
+
+/** The cover a TikTok video's page names for it, or null. */
+async function tiktokPageCover(url: string): Promise<string | null> {
+  try {
+    const res = await fetch(url, { headers: { 'User-Agent': PAGE_UA, Accept: 'text/html' } });
+    if (!res.ok) return null;
+    const html = await res.text();
+    const found = /"(?:originCover|cover)":"(https:[^"]+)"/.exec(html)?.[1];
+    return found ? found.replace(/\\u002F/gi, '/').replace(/\\u0026/gi, '&') : null;
+  } catch {
+    return null;
+  }
+}
+
 const cache = new Map<string, Promise<string | null>>();
 
 export function videoThumb(link: string): Promise<string | null> {
@@ -95,12 +110,13 @@ export function videoThumb(link: string): Promise<string | null> {
     if (p !== 'tiktok') return null;
     try {
       const res = await fetch(`https://www.tiktok.com/oembed?url=${encodeURIComponent(url)}`);
-      if (!res.ok) return null;
-      const j = (await res.json()) as { thumbnail_url?: string };
-      return j.thumbnail_url ?? null;
+      const j = res.ok ? ((await res.json()) as { thumbnail_url?: string }) : null;
+      if (j?.thumbnail_url) return j.thumbnail_url;
     } catch {
-      return null;
+      // Falls through to the video's own page.
     }
+    // TikTok's oEmbed stopped carrying a cover (2026-12): the video's page still names it.
+    return await tiktokPageCover(url);
   })();
   cache.set(link, run);
   return run;

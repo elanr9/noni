@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Linking } from 'react-native';
+import { Linking, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
 import { ReferenceVideos } from '../../components/admin/v2/setup/ReferenceVideos';
+import { Button, Sheet } from '../../components/v2';
 import { toast } from '../../components/v2/Toast';
 import { useAuth } from '../../lib/auth';
 import { FORMAT_PICKS, REFERENCE_VIDEOS, isFormatLink } from '../../lib/inspiration';
 import { loadOrMakeListing, saveListingFormats } from '../../lib/marketplace-api';
-import { useReferencePosts } from '../../lib/reference-auto';
+import { setReferenceNote, useReferencePosts } from '../../lib/reference-auto';
 import { markReferencesSaved } from '../../lib/setup';
 import { resolveVideoLink } from '../../lib/video-thumb';
+import { color, radius } from '../../theme/v2';
 
 const VIDEO = /^https:\/\/((www|vm|vt|m)\.)?(tiktok|instagram)\.com\//i;
 
@@ -22,6 +24,9 @@ export default function ReferenceVideosRoute() {
   // The campaign's pinned formats: the links are the reference videos, the rest are posts of its own and stay as they are.
   const [listing, setListing] = useState<{ id: string; formats: string[] } | null>(null);
   const [working, setWorking] = useState<number | null>(null);
+  // A pasted link waits here while the manager says what to change, if anything.
+  const [adding, setAdding] = useState<string | null>(null);
+  const [note, setNote] = useState('');
   // Each video becomes a guided post on its own; a new link starts its run at once.
   useReferencePosts(companyId, meId, listing?.formats.length ?? 0);
 
@@ -71,11 +76,24 @@ export default function ReferenceVideosRoute() {
       setWorking(null);
       return toast.error('That video is already here');
     }
+    setWorking(null);
+    setNote('');
+    setAdding(link);
+  };
+
+  const add = async () => {
+    if (!links || !adding || !companyId) return;
+    const link = adding;
+    setAdding(null);
+    setWorking(links.length);
+    // The note is kept first: the post is started the moment the link is saved.
+    await setReferenceNote(companyId, link, note);
     await save([...links, link]);
     setWorking(null);
   };
 
   return (
+    <>
     <ReferenceVideos
       links={links}
       working={working}
@@ -85,5 +103,26 @@ export default function ReferenceVideosRoute() {
       onDone={() => router.back()}
       onBack={() => router.back()}
     />
+    <Sheet open={adding !== null} onClose={() => setAdding(null)} title="Add video" footer={<Button label="Add" onPress={() => void add()} />}>
+      <View style={{ gap: 10 }}>
+        <Text numberOfLines={1} style={{ fontSize: 14, lineHeight: 19, fontWeight: '600', color: color.grey4 }}>
+          {(adding ?? '').replace(/^https?:\/\/(www\.)?/, '')}
+        </Text>
+        <View style={{ height: 96, paddingVertical: 12, paddingHorizontal: 14, backgroundColor: color.grey1, borderRadius: radius.card }}>
+          <TextInput
+            value={note}
+            onChangeText={setNote}
+            placeholder="What to change (optional)"
+            placeholderTextColor={color.grey3}
+            accessibilityLabel="What to change"
+            multiline
+            maxLength={600}
+            textAlignVertical="top"
+            style={{ flex: 1, padding: 0, fontSize: 16, lineHeight: 22, color: color.ink }}
+          />
+        </View>
+      </View>
+    </Sheet>
+    </>
   );
 }

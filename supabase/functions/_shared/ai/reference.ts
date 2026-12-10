@@ -1330,7 +1330,9 @@ export async function analyzeReference(admin: SupabaseClient, args: AnalyzeArgs)
     return analysis;
   } catch (e) {
     const reason = reasonFor(e);
-    console.error('reference analysis failed:', key, e instanceof Error ? e.message : e);
+    // The cause is what the scraper or the model actually said; the reason is only the line the manager reads.
+    const cause = e instanceof Error && e.cause instanceof Error ? e.cause.message.replace(/token=[^&\s]+/g, 'token=…').slice(0, 600) : '';
+    console.error('reference analysis failed:', key, e instanceof Error ? e.message : e, cause ? `| cause: ${cause}` : '');
     await updateRow(admin, companyId, key, { analysis_status: 'failed', analysis_phase: null, analysis_error: reason });
     throw e instanceof ReferenceAnalysisError ? e : new ReferenceAnalysisError(reason, { cause: e });
   }

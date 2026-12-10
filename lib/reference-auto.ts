@@ -4,9 +4,10 @@
  *
  * For every reference link with no post in the library yet: a quiet run is
  * started on the server (reference-post, `auto`: no push), and when it is
- * ready the post is saved the same way a reviewed one is. A link is only ever
- * started once from a phone, so a post the manager deleted, or a video that
- * could not be read, is not paid for again.
+ * ready the post is saved the same way a reviewed one is. What the manager
+ * said to change when adding the link goes with the run. A link whose run
+ * failed is tried again, three times in all and minutes apart; after that, or
+ * once its post was made (even if the manager deleted it), it is left alone.
  */
 import { useCallback, useRef } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -21,17 +22,43 @@ import { loadMyListings, pickListing } from './marketplace-api';
 import { dismissPost, followPost, linkPosts, startPost } from './reference-brief';
 
 const STARTED = (companyId: string) => `noni.reference-auto.${companyId}`;
+const NOTES = (companyId: string) => `noni.reference-notes.${companyId}`;
 const LOOK_MS = 8000;
+const TRIES = 3;
+const RETRY_MS = 5 * 60_000;
 let busy = false;
 
-async function startedFor(companyId: string): Promise<Set<string>> {
+/** How often each link was started, and when last. */
+type Started = Record<string, { n: number; at: number }>;
+
+async function startedFor(companyId: string): Promise<Started> {
   try {
     const raw = await AsyncStorage.getItem(STARTED(companyId));
-    const list: unknown = raw ? JSON.parse(raw) : [];
-    return new Set(Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []);
+    const saved: unknown = raw ? JSON.parse(raw) : {};
+    // The first version kept a plain list of links.
+    if (Array.isArray(saved)) return Object.fromEntries(saved.filter((x): x is string => typeof x === 'string').map((k) => [k, { n: 1, at: 0 }]));
+    return saved && typeof saved === 'object' ? (saved as Started) : {};
   } catch {
-    return new Set();
+    return {};
   }
+}
+
+async function notesFor(companyId: string): Promise<Record<string, string>> {
+  try {
+    const raw = await AsyncStorage.getItem(NOTES(companyId));
+    const saved: unknown = raw ? JSON.parse(raw) : {};
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? (saved as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** What the manager wants changed when this reference video is made into a post. Set before the link is saved. */
+export async function setReferenceNote(companyId: string, link: string, note: string): Promise<void> {
+  const notes = await notesFor(companyId);
+  if (note.trim()) notes[videoKey(link)] = note.trim().slice(0, 600);
+  else delete notes[videoKey(link)];
+  await AsyncStorage.setItem(NOTES(companyId), JSON.stringify(notes)).catch(() => undefined);
 }
 
 /** One pass. True while a post is still being made, so the caller looks again. */
@@ -49,7 +76,15 @@ export async function syncReferencePosts(companyId: string, userId: string | nul
 
     const runs = await linkPosts();
     const started = await startedFor(companyId);
+    const notes = await notesFor(companyId);
     let pending = false;
+    const begin = async (link: string) => {
+      const key = videoKey(link);
+      await startPost(link, notes[key] ?? '', true);
+      started[key] = { n: (started[key]?.n ?? 0) + 1, at: Date.now() };
+      await AsyncStorage.setItem(STARTED(companyId), JSON.stringify(started)).catch(() => undefined);
+      pending = true;
+    };
     for (const link of need) {
       const run = runs.find((r) => sameVideo(r.url, link));
       if (run?.status === 'ready') {
@@ -65,12 +100,14 @@ export async function syncReferencePosts(companyId: string, userId: string | nul
         }
       } else if (run && run.status !== 'failed') {
         pending = true;
-      } else if (!run && !started.has(videoKey(link))) {
+      } else {
+        const tried = started[videoKey(link)];
+        // Never started, or its run failed and it has tries left. A link whose run is gone was made before: left alone.
+        const again = run ? (tried?.n ?? 1) < TRIES && Date.now() - (tried?.at ?? 0) > RETRY_MS : !tried;
+        if (!again) continue;
         try {
-          await startPost(link, '', true);
-          started.add(videoKey(link));
-          await AsyncStorage.setItem(STARTED(companyId), JSON.stringify([...started])).catch(() => undefined);
-          pending = true;
+          if (run) await dismissPost(run.id);
+          await begin(link);
         } catch {
           // Not a manager here, or the post could not be opened: nothing to wait on.
         }
