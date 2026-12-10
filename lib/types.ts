@@ -673,6 +673,31 @@ export type Database = {
           },
         ]
       }
+      auto_edit_replies: {
+        Row: {
+          assignment_id: string
+          created_at: string
+          reply: NonNullable<Json>
+          request_id: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          assignment_id: string
+          created_at?: string
+          reply: NonNullable<Json>
+          request_id: string
+          user_id: string
+        }
+        Update: {
+          assignment_id?: string
+          created_at?: string
+          reply?: NonNullable<Json>
+          request_id?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       brain_chunks: {
         Row: {
           company_id: string
@@ -2170,6 +2195,7 @@ export type Database = {
           admin_role: string | null
           created_at: string | null
           creator_count: number
+          creator_link_code: string | null
           does_ugc: boolean
           id: string
           intake: NonNullable<Json>
@@ -2192,6 +2218,7 @@ export type Database = {
           admin_role?: string | null
           created_at?: string | null
           creator_count?: number
+          creator_link_code?: string | null
           does_ugc?: boolean
           id?: string
           intake?: NonNullable<Json>
@@ -2213,6 +2240,7 @@ export type Database = {
           admin_role?: string | null
           created_at?: string | null
           creator_count?: number
+          creator_link_code?: string | null
           does_ugc?: boolean
           id?: string
           intake?: NonNullable<Json>
@@ -2527,6 +2555,7 @@ export type Database = {
           permissions: NonNullable<Json>
           role: string
           token: string
+          via_link: boolean
         }
         ComputedFields: never
         Insert: {
@@ -2541,6 +2570,7 @@ export type Database = {
           permissions?: NonNullable<Json>
           role?: string
           token?: string
+          via_link?: boolean
         }
         Update: {
           accepted_at?: string | null
@@ -2554,6 +2584,7 @@ export type Database = {
           permissions?: NonNullable<Json>
           role?: string
           token?: string
+          via_link?: boolean
         }
         Relationships: [
           {
@@ -5803,6 +5834,69 @@ export type Database = {
           },
         ]
       }
+      post_captions: {
+        Row: {
+          assignment_id: string | null
+          brief_key: string
+          caption: string
+          company_id: string
+          created_at: string
+          creator_id: string | null
+          id: string
+          norm: string
+        }
+        ComputedFields: never
+        Insert: {
+          assignment_id?: string | null
+          brief_key: string
+          caption: string
+          company_id: string
+          created_at?: string
+          creator_id?: string | null
+          id?: string
+          norm: string
+        }
+        Update: {
+          assignment_id?: string | null
+          brief_key?: string
+          caption?: string
+          company_id?: string
+          created_at?: string
+          creator_id?: string | null
+          id?: string
+          norm?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "post_captions_assignment_id_fkey"
+            columns: ["assignment_id"]
+            isOneToOne: false
+            referencedRelation: "assignments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "post_captions_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "post_captions_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "post_captions_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       post_metrics: {
         Row: {
           comments: number | null
@@ -8369,6 +8463,7 @@ export type Database = {
       }
       cents_label: { Args: { p_cents: number }; Returns: string }
       chat_media_chat_id: { Args: { object_name: string }; Returns: string }
+      claim_link_invite: { Args: { p_token: string }; Returns: string }
       claim_pending_invite: {
         Args: Record<PropertyKey, never>
         Returns: {
@@ -8444,6 +8539,10 @@ export type Database = {
       }
       company_attention: { Args: { p_company_id: string }; Returns: Json }
       company_can_post: { Args: { p_company: string }; Returns: boolean }
+      company_creator_link: {
+        Args: { p_company_id: string; p_reset?: boolean }
+        Returns: string
+      }
       company_creator_timezones: {
         Args: { p_company_id: string }
         Returns: {
@@ -8541,6 +8640,10 @@ export type Database = {
       }
       creator_identity_ready: { Args: { p_user: string }; Returns: boolean }
       creator_legal_ready: { Args: { p_user: string }; Returns: boolean }
+      creator_link_new_code: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
       creator_pay_rates: { Args: Record<PropertyKey, never>; Returns: Json }
       creator_place_segment: {
         Args: {
@@ -9631,6 +9734,7 @@ export type Database = {
           admin_role: string | null
           created_at: string | null
           creator_count: number
+          creator_link_code: string | null
           does_ugc: boolean
           id: string
           intake: NonNullable<Json>

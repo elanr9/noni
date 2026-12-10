@@ -5,9 +5,12 @@ internal struct SpeechBounds {
   let startMs: Double
   let endMs: Double
   let durationMs: Double
+  /// Every sustained stretch of speech, [startMs, endMs], unpadded. Auto edit
+  /// cuts the silences between them.
+  var runs: [[Double]] = []
 
   var dictionary: [String: Any] {
-    ["startMs": startMs, "endMs": endMs, "durationMs": durationMs]
+    ["startMs": startMs, "endMs": endMs, "durationMs": durationMs, "runs": runs]
   }
 }
 
@@ -51,6 +54,7 @@ internal enum SpeechAnalyzer {
     var firstIndex: Int? = nil
     var lastIndex: Int? = nil
     var runStart: Int? = nil
+    var runs: [[Double]] = []
     for index in 0...levels.count {
       let above = index < levels.count && levels[index] > threshold
       if above {
@@ -60,6 +64,7 @@ internal enum SpeechAnalyzer {
       if let start = runStart, index - start > sustain {
         if firstIndex == nil { firstIndex = start }
         lastIndex = index - 1
+        runs.append([Double(start) * windowMs, Double(index) * windowMs])
       }
       runStart = nil
     }
@@ -68,7 +73,7 @@ internal enum SpeechAnalyzer {
     let startMs = max(0, Double(first) * windowMs - leadPadMs)
     let endMs = min(durationMs, Double(last + 1) * windowMs + tailPadMs)
     guard endMs - startMs >= minResultMs else { return whole }
-    return SpeechBounds(startMs: startMs, endMs: endMs, durationMs: durationMs)
+    return SpeechBounds(startMs: startMs, endMs: endMs, durationMs: durationMs, runs: runs)
   }
 
   /// RMS level in dBFS of every 20 ms window of the track, decoded as mono

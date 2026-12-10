@@ -52,7 +52,13 @@ export type ExportResult = { uri: string; durationMs: number };
 
 /** Where speech starts and ends in a clip, in source milliseconds. Equals
  * the whole clip when there is no audio track or nothing clear to trim. */
-export type SpeechBounds = { startMs: number; endMs: number; durationMs: number };
+export type SpeechBounds = {
+  startMs: number;
+  endMs: number;
+  durationMs: number;
+  /** Every stretch of sound loud enough to be speech, [startMs, endMs]. Builds before Auto edit's silence cut leave it out. */
+  runs?: [number, number][];
+};
 
 export type PreviewTimeEvent = { nativeEvent: { positionMs: number } };
 export type PreviewReadyEvent = { nativeEvent: { durationMs: number } };

@@ -36,6 +36,10 @@ import {
 } from './edit-document';
 import type { LibraryFeature } from './library-api';
 import { CLASSIC_TEXT_COLOR } from './overlay-boxes';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import * as Crypto from 'expo-crypto';
+
+import { isVideoEditorAvailable, speechBounds } from '../modules/video-editor';
 import { supabase } from './supabase';
 import type { Json } from './types';
 
@@ -519,6 +523,81 @@ function isPlan(v: unknown): v is EditPlan {
  * skip transcription. Throws when the call fails or no plan comes back; a
  * plan built without the model arrives with fallbackReason set.
  */
+/** After a lost request, how long the phone keeps looking for the edit the server kept. */
+const RECOVER_MS = 75_000;
+const RECOVER_EVERY_MS = 3000;
+
+/**
+ * Calls auto-edit. When the request dies without an answer (the app was
+ * suspended, the network dropped, or the phone's wait ran out) the server may
+ * still finish it and keep the reply under requestId (migration 253): the
+ * phone reads it back for a while instead of failing a paid edit.
+ */
+async function callWithRecovery(body: Record<string, unknown>, requestId: string): Promise<Record<string, unknown>> {
+  const call = supabase.functions.invoke('auto-edit', { body });
+  const timeout = new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), CALL_TIMEOUT_MS));
+  let lost: unknown = null;
+  try {
+    const res = await Promise.race([call, timeout]);
+    if (res !== 'timeout') {
+      const { data, error } = res;
+      // The server said no (a 4xx or 5xx with its reason): that is the answer.
+      const answered = error && (error as { name?: string }).name === 'FunctionsHttpError';
+      if (error && answered) throw new Error(await errorMessage(error));
+      if (!error) {
+        const raw = (data ?? {}) as Record<string, unknown>;
+        if (typeof raw.error === 'string') throw new Error(raw.error);
+        return raw;
+      }
+      lost = error;
+    }
+  } catch (e) {
+    if (e instanceof Error && !/fetch|network|abort/i.test(e.message)) throw e;
+    lost = e;
+  }
+  const until = Date.now() + RECOVER_MS;
+  while (Date.now() < until) {
+    const { data } = await (supabase as unknown as SupabaseClient)
+      .from('auto_edit_replies')
+      .select('reply')
+      .eq('request_id', requestId)
+      .maybeSingle();
+    if (data && isRec(data.reply)) return data.reply;
+    await new Promise((r) => setTimeout(r, RECOVER_EVERY_MS));
+  }
+  if (lost) console.warn('auto edit request lost', lost);
+  throw new Error('Auto edit took too long. Try again.');
+}
+
+/** How long the phone may spend listening to one take's audio before the edit goes without it. */
+const SPEECH_WAIT_MS = 4000;
+
+/**
+ * Where each take's speech starts and ends, measured from its audio on the
+ * phone. The server trusts this over the transcriber's word times, which are
+ * wrong on short takes, so silence before, after and (on builds that report
+ * runs) inside the speech is cut. Takes with no file here are left out.
+ */
+async function takeSpeech(takes: MediaAsset[]): Promise<Record<string, { start_ms: number; end_ms: number; runs?: [number, number][] }>> {
+  const out: Record<string, { start_ms: number; end_ms: number; runs?: [number, number][] }> = {};
+  if (!isVideoEditorAvailable()) return out;
+  await Promise.all(
+    takes.map(async (t) => {
+      if (!t.localUri) return;
+      try {
+        const b = await Promise.race([speechBounds(t.localUri), new Promise<null>((r) => setTimeout(() => r(null), SPEECH_WAIT_MS))]);
+        if (!b || !(b.endMs > b.startMs)) return;
+        // The whole take back means nothing was found: no help.
+        if (b.startMs <= 0 && b.endMs >= b.durationMs - 1 && !b.runs?.length) return;
+        out[t.id] = { start_ms: Math.round(b.startMs), end_ms: Math.round(b.endMs), ...(b.runs?.length ? { runs: b.runs.slice(0, 400) } : {}) };
+      } catch {
+        /* The edit goes on with the word times alone. */
+      }
+    }),
+  );
+  return out;
+}
+
 export async function requestEditPlan(params: {
   assignmentId: string;
   doc: VideoDocument;
@@ -526,6 +605,7 @@ export async function requestEditPlan(params: {
   features: AutoFeatureInput[];
 }): Promise<EditPlanReply> {
   const known = readAutoEdit(params.doc)?.words ?? {};
+  const speech = await takeSpeech(params.takes);
   const slots = takeSlots(params.doc);
   const stale = untouchedPlanOverlays(params.doc);
   const body = {
@@ -536,16 +616,13 @@ export async function requestEditPlan(params: {
       duration_ms: t.durationMs ?? 0,
       ...(t.id in slots ? { slot: slots[t.id] } : {}),
       ...(known[t.id] ? { words: known[t.id].map(([w, s, e]) => ({ w, s, e })) } : {}),
+      ...(speech[t.id] ? { speech: speech[t.id] } : {}),
     })),
     features: params.features.map(({ id, title, description, kind }) => ({ id, title, description, kind })),
     overlays: params.doc.overlays.flatMap((o) => (o.kind === 'text' && o.text.trim() && !stale.has(o.id) ? [{ id: o.id, text: o.text, start_ms: o.startMs, end_ms: o.endMs, y: o.y }] : [])),
   };
-  const call = supabase.functions.invoke('auto-edit', { body });
-  const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Auto edit took too long. Try again.')), CALL_TIMEOUT_MS));
-  const { data, error } = await Promise.race([call, timeout]);
-  if (error) throw new Error(await errorMessage(error));
-  const raw = (data ?? {}) as Record<string, unknown>;
-  if (typeof raw.error === 'string') throw new Error(raw.error);
+  const requestId = Crypto.randomUUID();
+  const raw = await callWithRecovery({ ...body, request_id: requestId }, requestId);
   if (!isPlan(raw.plan)) throw new Error('Auto edit is not set up on the server yet. Deploy the auto-edit function.');
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
   const track = isRec(raw.sound_track) && typeof raw.sound_track.id === 'string' && typeof raw.sound_track.title === 'string' ? (raw.sound_track as unknown as AudioTrack) : null;
@@ -757,7 +834,6 @@ export function applyEditPlan(doc: VideoDocument, plan: EditPlan, takes: MediaAs
       y: TEXT_ZONE_Y[t.position] ?? TEXT_ZONE_Y.upper,
       width: TEXT_WIDTH,
       ...w,
-      enter: 'pop',
     });
   }
 

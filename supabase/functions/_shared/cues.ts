@@ -97,9 +97,12 @@ export async function transcribeClip(params: {
   url: string;
   apiKey: string;
   keyterms?: string[];
+  /** Keep "um" and "uh" in the words (Deepgram drops them by default). Auto edit cuts them; captions elsewhere leave them out. */
+  fillers?: boolean;
 }): Promise<TranscriptWord[]> {
   const endpoint = new URL('https://api.deepgram.com/v1/listen');
   endpoint.searchParams.set('model', 'nova-3');
+  if (params.fillers) endpoint.searchParams.set('filler_words', 'true');
   endpoint.searchParams.set('smart_format', 'true');
   endpoint.searchParams.set('punctuate', 'true');
   endpoint.searchParams.set('utterances', 'false');

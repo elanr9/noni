@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('./supabase', () => ({ supabase: {} }));
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
+vi.mock('../modules/video-editor', () => ({ isVideoEditorAvailable: () => false, speechBounds: vi.fn() }));
+vi.mock('expo-crypto', () => ({ randomUUID: () => '00000000-0000-4000-8000-000000000000' }));
 
 import {
   addTake,

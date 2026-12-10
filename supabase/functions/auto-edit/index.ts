@@ -33,13 +33,26 @@ import { transcribeClip, type TranscriptWord } from '../_shared/cues.ts';
 import type { LlmImage } from '../_shared/ai/llm.ts';
 import { assembleBrainContext } from '../_shared/ai/brain.ts';
 import { getReferenceAnalysis, renderReferenceForPrompt } from '../_shared/ai/reference.ts';
-import { planEdit, type PlannerBrief, type PlannerInput, type PlannerMedia, type PlannerOverlay, type PlannerTake } from '../_shared/ai/editPlanner.ts';
+import { cleanSpeech, fitTakeWords, planEdit, type TakeSpeech, type PlannerBrief, type PlannerInput, type PlannerMedia, type PlannerOverlay, type PlannerTake } from '../_shared/ai/editPlanner.ts';
 
-type BodyTake = { asset_id?: unknown; storage_path?: unknown; duration_ms?: unknown; words?: unknown; slot?: unknown };
+type BodyTake = { asset_id?: unknown; storage_path?: unknown; duration_ms?: unknown; words?: unknown; slot?: unknown; speech?: unknown };
+
+/** The phone's speech measure for one take: { start_ms, end_ms, runs?: [[s, e], ...] }. */
+function parseSpeech(raw: unknown, durationMs: number): TakeSpeech | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const r = raw as { start_ms?: unknown; end_ms?: unknown; runs?: unknown };
+  if (typeof r.start_ms !== 'number' || typeof r.end_ms !== 'number' || !Number.isFinite(r.start_ms) || !Number.isFinite(r.end_ms)) return null;
+  const runs = Array.isArray(r.runs)
+    ? r.runs
+        .slice(0, 400)
+        .filter((x): x is [number, number] => Array.isArray(x) && typeof x[0] === 'number' && typeof x[1] === 'number' && Number.isFinite(x[0]) && Number.isFinite(x[1]))
+    : [];
+  return cleanSpeech({ startMs: r.start_ms, endMs: r.end_ms, runs }, durationMs);
+}
 type BodyFeature = { id?: unknown; title?: unknown; description?: unknown; kind?: unknown; duration_ms?: unknown };
 type BodyOverlay = { id?: unknown; text?: unknown; start_ms?: unknown; end_ms?: unknown; y?: unknown };
 type BodyFrame = { asset_id?: unknown; base64?: unknown; media_type?: unknown };
-type Body = { assignment_id?: unknown; takes?: unknown; features?: unknown; overlays?: unknown; frames?: unknown; mode?: unknown };
+type Body = { assignment_id?: unknown; takes?: unknown; features?: unknown; overlays?: unknown; frames?: unknown; mode?: unknown; request_id?: unknown };
 
 const SIGNED_URL_TTL_SECONDS = 600;
 const MAX_TAKES = 20;
@@ -166,7 +179,7 @@ Deno.serve(async (req) => {
       if (!allowed) return jsonResponse({ error: 'forbidden' }, 403);
     }
 
-    const takesIn: { assetId: string; path: string; durationMs: number; words: TranscriptWord[] | null; slot: number | null }[] = [];
+    const takesIn: { assetId: string; path: string; durationMs: number; words: TranscriptWord[] | null; slot: number | null; speech: TakeSpeech | null }[] = [];
     for (const t of rawTakes) {
       const assetId = str(t.asset_id);
       const path = str(t.storage_path);
@@ -176,7 +189,7 @@ Deno.serve(async (req) => {
       if (!assetId || (!path && !words)) return jsonResponse({ error: 'every take needs asset_id and storage_path' }, 400);
       if (path && !path.startsWith(`${companyId}/`)) return jsonResponse({ error: 'forbidden' }, 403);
       const slot = num(t.slot);
-      takesIn.push({ assetId, path: path ?? '', durationMs, words, slot: slot !== null && Number.isInteger(slot) && slot >= 0 ? slot : null });
+      takesIn.push({ assetId, path: path ?? '', durationMs, words, slot: slot !== null && Number.isInteger(slot) && slot >= 0 ? slot : null, speech: parseSpeech(t.speech, durationMs) });
     }
     const wordsOnly = body?.mode === 'words';
 
@@ -221,14 +234,16 @@ Deno.serve(async (req) => {
           try {
             const { data: signed } = await admin.storage.from('videos').createSignedUrl(t.path, SIGNED_URL_TTL_SECONDS);
             if (!signed?.signedUrl) throw new Error('no signed url');
-            words = await transcribeClip({ url: signed.signedUrl, apiKey: deepgramKey!, keyterms });
+            words = await transcribeClip({ url: signed.signedUrl, apiKey: deepgramKey!, keyterms, fillers: true });
           } catch (e) {
             unheard.push(t.assetId);
             console.warn(`auto-edit: transcription failed for ${t.path}`, e);
           }
         }
+        // Word times kept inside the file and the speech the phone heard: the cuts, the captions and the app all read these.
+        words = fitTakeWords(words, t.durationMs, t.speech);
         const last = words[words.length - 1];
-        return { assetId: t.assetId, durationMs: t.durationMs || (last ? last.e + 500 : 0), words, scriptClip: t.slot };
+        return { assetId: t.assetId, durationMs: t.durationMs || (last ? last.e + 500 : 0), words, scriptClip: t.slot, speech: t.speech };
       }),
     );
     const takesOut = takes.map((t) => ({ asset_id: t.assetId, duration_ms: t.durationMs, words: t.words }));
@@ -279,7 +294,8 @@ Deno.serve(async (req) => {
     let reference: string | null = null;
     if (link) {
       try {
-        const analysis = await getReferenceAnalysis(admin, companyId, link);
+        // A slow lookup never eats the planner's time.
+        const analysis = await Promise.race([getReferenceAnalysis(admin, companyId, link), new Promise<null>((r) => setTimeout(() => r(null), 3000))]);
         if (analysis && analysis.media === 'video') reference = renderReferenceForPrompt(analysis);
       } catch (e) {
         console.warn('auto-edit: reference analysis not loaded', e);
@@ -290,7 +306,7 @@ Deno.serve(async (req) => {
     const result = await planEdit(input);
     const { plan } = result;
 
-    return jsonResponse({
+    const reply = {
       takes: takesOut,
       plan,
       unheard,
@@ -306,7 +322,19 @@ Deno.serve(async (req) => {
       media: plan.inserts.map((m) => ({ feature_id: m.media_id, start_ms: m.start_ms, end_ms: m.end_ms })),
       cut_ms: plan.cut_ms,
       ai: plan.ai,
-    });
+    };
+    // Kept for the phone: if it was suspended while waiting, it reads the edit back by its request id.
+    const requestId = str(body?.request_id);
+    if (requestId && /^[0-9a-f-]{36}$/i.test(requestId)) {
+      try {
+        await admin.from('auto_edit_replies').delete().lt('created_at', new Date(Date.now() - 24 * 3600_000).toISOString());
+        const { error } = await admin.from('auto_edit_replies').upsert({ request_id: requestId, user_id: userId, assignment_id: assignmentId, reply });
+        if (error) console.warn('auto-edit: reply not kept', error.message);
+      } catch (e) {
+        console.warn('auto-edit: reply not kept', e);
+      }
+    }
+    return jsonResponse(reply);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return jsonResponse({ error: message }, 500);

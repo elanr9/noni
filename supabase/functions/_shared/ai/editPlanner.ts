@@ -8,7 +8,7 @@
 // says so (ai: false plus a reason).
 
 import type { EditInsert, EditKeep, EditPlan, EditText, TimedWord } from './contracts.ts';
-import { generate, type Effort, type JsonSchema, type LlmDeps, type LlmImage, type LlmUsage } from './llm.ts';
+import { generate, LlmSpendCapError, type Effort, type JsonSchema, type LlmDeps, type LlmImage, type LlmUsage } from './llm.ts';
 
 // ---------------------------------------------------------------- input
 
@@ -19,7 +19,13 @@ export type PlannerTake = {
   words: TimedWord[];
   /** Index of the brief clip this take was recorded for, when the camera knew. */
   scriptClip?: number | null;
+  /** What the phone heard in the audio itself (fitTakeWords): where speech
+      starts and ends, and the silences inside it. Absent from older builds. */
+  speech?: TakeSpeech | null;
 };
+
+/** Speech found from the audio levels on the phone, in the take's own clock. */
+export type TakeSpeech = { startMs: number; endMs: number; silences: [number, number][] };
 
 export type PlannerMedia = {
   id: string;
@@ -79,11 +85,17 @@ export const MIN_PIECE_MS = 300;
 export const MAX_PIECES = 60;
 const MAX_TEXTS = 12;
 const MAX_INSERTS = 4;
-/** A pause longer than this inside a kept range is tightened. */
-const PAUSE_CUT_MS = 400;
+/** A pause longer than this inside a kept range is tightened: UGC is jump cut, a quarter second of nothing already reads as slow. */
+const PAUSE_CUT_MS = 250;
 /** Air left before a word after a cut, and after the last word before one. */
-const PAD_IN_MS = 80;
-const PAD_OUT_MS = 120;
+const PAD_IN_MS = 60;
+const PAD_OUT_MS = 100;
+/** A silence the audio shows inside kept speech is cut once it is this long, whatever the word times say. */
+const SILENCE_CUT_MS = 300;
+/** Air kept on each side of a silence cut from the audio. */
+const SILENCE_PAD_MS = 80;
+/** One word longer than this was mistimed by the transcriber (short takes get "So" from 0 to 5.6 s). */
+const MAX_WORD_MS = 1200;
 const LEAD_MS = 120;
 const TAIL_MS = 200;
 const PUNCH_ZOOM = 1.2;
@@ -253,6 +265,78 @@ function similar(a: Phrase, b: Phrase): boolean {
   let both = 0;
   for (const w of sa) if (sb.has(w)) both += 1;
   return both / (sa.size + sb.size - both) >= 0.6;
+}
+
+/**
+ * Word times the cuts can trust. The transcriber times words on short takes
+ * badly: past the end of the file, or one word stretched over the whole take,
+ * which hides the silence before and after it. Words are kept inside the
+ * file and inside the speech the phone heard, and their edges move out of
+ * the silences it measured. With no audio measure, no word is longer than
+ * MAX_WORD_MS.
+ */
+export function fitTakeWords(words: TimedWord[], durationMs: number, speech?: TakeSpeech | null): TimedWord[] {
+  const lo = speech ? Math.max(0, speech.startMs) : 0;
+  const end = durationMs > 0 ? durationMs : Infinity;
+  const hi = speech ? Math.min(end, speech.endMs) : end;
+  const out: TimedWord[] = [];
+  for (const w of words) {
+    if (w.s >= end) continue;
+    let s = Math.max(lo, Math.min(w.s, hi));
+    let e = Math.max(s, Math.min(w.e, hi));
+    if (speech) {
+      // A word edge that falls in a silence the audio measured moves to the speech beside it.
+      for (const [a, b] of speech.silences) {
+        if (s >= a && s < b) s = b;
+        if (e > a && e <= b) e = a;
+      }
+      if (e < s) e = s;
+    } else if (e - s > MAX_WORD_MS) {
+      // No audio measure: a stretched word keeps its end, the likelier true edge on a short take.
+      s = e - MAX_WORD_MS;
+    }
+    const prev = out[out.length - 1];
+    if (prev && s < prev.e) s = prev.e;
+    if (e - s < 60) e = Math.min(hi, s + 60);
+    if (e <= s) continue;
+    out.push({ ...w, s: Math.round(s), e: Math.round(e) });
+  }
+  return out;
+}
+
+/** Speech the phone found, made safe: inside the file, silences sorted, inside the speech and long enough to cut. */
+export function cleanSpeech(raw: { startMs: number; endMs: number; runs?: [number, number][] } | null, durationMs: number): TakeSpeech | null {
+  if (!raw) return null;
+  const end = durationMs > 0 ? durationMs : raw.endMs;
+  const startMs = Math.max(0, Math.min(raw.startMs, end));
+  const endMs = Math.max(startMs, Math.min(raw.endMs, end));
+  // Under half a second of speech is a guess the audio cannot back up: no cuts from it.
+  if (endMs - startMs < 400) return null;
+  const runs = (raw.runs ?? []).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
+  const silences: [number, number][] = [];
+  for (let i = 0; i < runs.length - 1; i++) {
+    const a = Math.max(startMs, runs[i][1]);
+    const b = Math.min(endMs, runs[i + 1][0]);
+    if (b - a >= SILENCE_CUT_MS) silences.push([a, b]);
+  }
+  return { startMs, endMs, silences };
+}
+
+/** A kept piece with the audio's silences taken out, air left on each side. */
+function cutSilences(p: Piece, speech: TakeSpeech | null | undefined): Piece[] {
+  if (!speech?.silences.length) return [p];
+  const out: Piece[] = [];
+  let inMs = p.inMs;
+  for (const [a, b] of speech.silences) {
+    const cutFrom = a + SILENCE_PAD_MS;
+    const cutTo = b - SILENCE_PAD_MS;
+    if (cutTo <= cutFrom || cutTo <= inMs || cutFrom >= p.outMs) continue;
+    if (cutFrom > inMs) out.push({ ...p, inMs, outMs: cutFrom, speechStart: Math.max(inMs, p.speechStart), speechEnd: Math.min(cutFrom, p.speechEnd) });
+    inMs = Math.max(inMs, cutTo);
+  }
+  if (p.outMs > inMs) out.push({ ...p, inMs, outMs: p.outMs, speechStart: Math.max(inMs, Math.min(p.speechStart, p.outMs)), speechEnd: p.speechEnd });
+  // Never lose the whole piece to the audio: a soft voice can read as silence.
+  return out.filter((q) => q.outMs - q.inMs >= 120).length ? out.filter((q) => q.outMs - q.inMs >= 120) : [p];
 }
 
 function takeDuration(take: PlannerTake): number {
@@ -478,11 +562,14 @@ function buildPieces(input: PlannerInput, segments: RawSegment[], repairs: strin
     }
     const base = { zoom, speed, reason: cleanText(s.reason ?? '', 120) };
     if (take.words.length === 0) {
+      // No words heard: the audio's own speech, else the whole take.
       const duration = takeDuration(take);
-      if (duration >= MIN_PIECE_MS) pieces.push({ take: s.take, inMs: 0, outMs: duration, speechStart: 0, speechEnd: duration, ...base });
+      const inMs = take.speech ? Math.max(0, take.speech.startMs - LEAD_MS) : 0;
+      const outMs = take.speech ? Math.min(duration, take.speech.endMs + TAIL_MS) : duration;
+      if (outMs - inMs >= MIN_PIECE_MS) pieces.push(...cutSilences({ take: s.take, inMs, outMs, speechStart: inMs, speechEnd: outMs, ...base }, take.speech));
       continue;
     }
-    pieces.push(...rangePieces(take, s.take, s.first_word, s.last_word, base));
+    for (const p of rangePieces(take, s.take, s.first_word, s.last_word, base)) pieces.push(...cutSilences(p, take.speech));
   }
   thin = false;
 
@@ -927,6 +1014,7 @@ export async function planEdit(input: PlannerInput, deps: LlmDeps = {}): Promise
     const compiled = compilePlan(input, data, true);
     return { ...compiled, fallbackReason: null, runId, model, usage };
   } catch (e) {
+    if (e instanceof LlmSpendCapError) return fallback('Monthly AI limit reached');
     const reason = e instanceof PlanError ? `the plan was not usable: ${e.message}` : `the planner call failed: ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`;
     console.warn(`edit planner: ${reason}`);
     return fallback(reason.slice(0, 300));

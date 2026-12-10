@@ -3,7 +3,9 @@
 import { assert, assertEquals, assertThrows } from 'jsr:@std/assert@1';
 import type { LlmClient } from './llm.ts';
 import {
+  cleanSpeech,
   compilePlan,
+  fitTakeWords,
   EDIT_PLAN_SCHEMA,
   fallbackRawPlan,
   PlanError,
@@ -74,8 +76,8 @@ Deno.test('cut points come from the word timings, padded but never into a neighb
   const { plan } = compilePlan(inp, raw(), true);
   const w = inp.takes[0].words;
   assertEquals(plan.keeps.length, 2);
-  // Starts 80 ms before "So" (word 4), well after word 3 ended.
-  assertEquals(plan.keeps[0].in_ms, w[4].s - 80);
+  // Starts 60 ms before "So" (word 4), well after word 3 ended.
+  assertEquals(plan.keeps[0].in_ms, w[4].s - 60);
   assert(plan.keeps[0].in_ms >= w[3].e);
   assertEquals(plan.keeps[0].out_ms, w[11].e + 200);
   // "Um" is out and the cut does not include it.
@@ -91,7 +93,35 @@ Deno.test('a pause inside a kept range is tightened', () => {
   const { plan } = compilePlan(inp, raw({ segments: [{ take: 0, first_word: 0, last_word: 5, framing: 'full', pace: 'normal', reason: '' }] }), true);
   assertEquals(plan.keeps.length, 2);
   const gap = plan.keeps[1].in_ms - plan.keeps[0].out_ms;
-  assertEquals(gap, 1500 - 200);
+  assertEquals(gap, 1500 - 160);
+});
+
+Deno.test('a pause just over a quarter second is cut too', () => {
+  const inp = input({ takes: [{ assetId: 't0', durationMs: 8000, words: words('One two three four', 0, { 2: 300 }) }] });
+  const { plan } = compilePlan(inp, raw({ segments: [{ take: 0, first_word: 0, last_word: 3, framing: 'full', pace: 'normal', reason: '' }] }), true);
+  assertEquals(plan.keeps.length, 2);
+});
+
+Deno.test('word times stay inside the file and the speech the phone heard', () => {
+  // A 1.6 s take where the transcriber says "So" runs 0 to 5.6 s; the audio has speech from 0.7 to 1.3 s.
+  const speech = cleanSpeech({ startMs: 700, endMs: 1300 }, 1600);
+  const fitted = fitTakeWords([{ w: 'So', s: 0, e: 5600 }], 1600, speech);
+  assertEquals(fitted, [{ w: 'So', s: 700, e: 1300 }]);
+  // No speech measure: still never past the end of the file, and never one word longer than 1.2 s.
+  const bare = fitTakeWords([{ w: 'So', s: 0, e: 5600 }, { w: 'late', s: 1700, e: 1900 }], 1600, null);
+  assertEquals(bare, [{ w: 'So', s: 400, e: 1600 }]);
+});
+
+Deno.test('silences the audio shows inside kept speech are cut, with air left', () => {
+  const speech = cleanSpeech({ startMs: 0, endMs: 4000, runs: [[0, 1000], [2500, 4000]] }, 4000);
+  assertEquals(speech?.silences, [[1000, 2500]]);
+  // One word the transcriber stretched over the gap: the audio wins.
+  const inp = input({ takes: [{ assetId: 't0', durationMs: 4000, words: [{ w: 'Hello', s: 100, e: 900 }, { w: 'there', s: 950, e: 3900 }], speech }] });
+  inp.takes[0].words = fitTakeWords(inp.takes[0].words, 4000, speech);
+  const { plan } = compilePlan(inp, raw({ segments: [{ take: 0, first_word: 0, last_word: 1, framing: 'full', pace: 'normal', reason: '' }] }), true);
+  assertEquals(plan.keeps.length, 2);
+  assertEquals(plan.keeps[0].out_ms, 1080);
+  assertEquals(plan.keeps[1].in_ms, 2420);
 });
 
 Deno.test('overlapping and out of range indexes are repaired, not trusted', () => {
