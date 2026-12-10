@@ -83,7 +83,8 @@ export const OverlayLayer = memo(function OverlayLayer(props: OverlayLayerProps)
           />
         ) : null,
       )}
-      {captions ? <CaptionPreview doc={doc} width={stageWidth} height={stageHeight} /> : null}
+      {/* On as soon as captions are: before the words are in, the preview says they are on their way. */}
+      {captions || doc.subtitles.enabled ? <CaptionPreview doc={doc} width={stageWidth} height={stageHeight} /> : null}
       {live.map((overlay) =>
         overlay.kind === 'text' && overlay.id !== editingId ? (
           <TextOverlayItem key={overlay.id} overlay={overlay} stageWidth={stageWidth} stageHeight={stageHeight} selected={overlay.id === selectedId} />
