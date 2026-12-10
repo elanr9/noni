@@ -132,6 +132,9 @@ function StatusCard({ state, detail }: { state: PostState; detail: CreatorPostDe
   const copy = STATE_COPY[state];
   const t: Tone = stateTone[state];
   const failed = detail.submission?.renderStatus === 'failed';
+  // Live on one platform and refused by another: the creator is told which one is missing.
+  const refusedBy = state === 'Posted' ? /^(tiktok|instagram):/.exec(detail.assignment.publish_error ?? '')?.[1] : undefined;
+  const refusedName = refusedBy === 'tiktok' ? 'TikTok' : refusedBy === 'instagram' ? 'Instagram' : null;
   return (
     <Card style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
       <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: tone[t].tint, alignItems: 'center', justifyContent: 'center' }}>
@@ -141,6 +144,7 @@ function StatusCard({ state, detail }: { state: PostState; detail: CreatorPostDe
         <Text style={text.row}>{copy.head}</Text>
         <Text style={[text.body, { color: color.grey4 }]}>{copy.body}</Text>
         {failed && state === 'Waiting' ? <Text style={[text.meta, { color: color.amber, marginTop: 4 }]}>Your edit hit a snag on our side. Your team can still review it, and we will retry it.</Text> : null}
+        {refusedName ? <Text style={[text.meta, { color: color.amber, marginTop: 4 }]}>{`Not on ${refusedName}. ${refusedName} refused this post.`}</Text> : null}
       </View>
     </Card>
   );
