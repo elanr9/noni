@@ -9475,6 +9475,7 @@ export type Database = {
         Args: { p_change_id: string }
         Returns: number
       }
+      remove_creator: { Args: { p_creator_id: string }; Returns: undefined }
       rename_creator_post: {
         Args: { p_assignment_id: string; p_title: string }
         Returns: undefined
@@ -9729,6 +9730,14 @@ export type Database = {
         }
       }
       scout_restore_kept: { Args: { p_run: string }; Returns: number }
+      scout_save_sender: {
+        Args: { p_phone: string; p_title?: string }
+        Returns: undefined
+      }
+      scout_update_creator: {
+        Args: { p_dm?: string; p_id: string; p_status?: string }
+        Returns: undefined
+      }
       seed_company_post_types: {
         Args: { p_company_id: string }
         Returns: undefined
