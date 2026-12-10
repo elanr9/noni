@@ -1021,9 +1021,9 @@ async function shortHash(text: string): Promise<string> {
  * signed storage URL is what the renderer already hands Upload-Post and
  * Deepgram. Null when the video cannot be fetched from here.
  */
-async function rehostVideo(admin: SupabaseClient, mediaUrl: string, path: string): Promise<string | null> {
+async function rehostVideo(admin: SupabaseClient, mediaUrl: string, path: string, headers?: Record<string, string>): Promise<string | null> {
   try {
-    const res = await fetch(withApifyToken(mediaUrl), { signal: AbortSignal.timeout(60000) });
+    const res = await fetch(withApifyToken(mediaUrl), { ...(headers ? { headers } : {}), signal: AbortSignal.timeout(60000) });
     if (!res.ok || !res.body) {
       console.warn(`reference rehost: source answered ${res.status}`);
       return null;
@@ -1152,14 +1152,14 @@ async function readVideo(
   const meta = scrubbed(post.meta);
   await setPhase('transcribing');
   const sourcePath = `${folder}/source.mp4`;
-  const hosted = post.media_url ? await rehostVideo(admin, post.media_url, sourcePath) : null;
+  const hosted = post.media_url ? await rehostVideo(admin, post.media_url, sourcePath, post.media_headers) : null;
   const fetchable = hosted ?? post.media_url;
 
   try {
     // Speech first: the frame plan puts frames at the pauses it finds.
-    let heard = fetchable ? await transcribeMedia(fetchable) : null;
+    let heard = fetchable ? await transcribeMedia(fetchable, hosted ? undefined : post.media_headers) : null;
     // The copy in storage failed to transcribe: the platform's own link is a second source.
-    if (heard?.failed && hosted && post.media_url) heard = await transcribeMedia(withApifyToken(post.media_url));
+    if (heard?.failed && hosted && post.media_url) heard = await transcribeMedia(withApifyToken(post.media_url), post.media_headers);
     const timed = heard?.heard ?? null;
     let transcript = timed?.transcript ?? '';
     let words: TimedWord[] = timed?.words ?? [];

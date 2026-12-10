@@ -1,5 +1,7 @@
-// Reads one TikTok or Instagram post: caption, transcript (Apify actor,
-// then Deepgram) or slide text (Claude vision OCR). Shared by ingest-brief
+// Reads one TikTok or Instagram post: caption, transcript (the platform's own
+// subtitles, then Deepgram) or slide text (Claude vision OCR). A TikTok is read
+// straight from its own page (owner 2026-12-09: Apify is for Scout); the Apify
+// actor is only what is tried when the page cannot be read. Shared by ingest-brief
 // and study-reference so a reference is scraped once and studied once.
 
 import { askClaudeVision, parseClaudeJson } from './wp8.ts';
@@ -8,6 +10,8 @@ export type SourcePost = {
   platform: 'tiktok' | 'instagram';
   caption: string;
   media_url: string | null;
+  /** What a fetch of media_url has to send: TikTok's own video links only answer the visit that was given them. */
+  media_headers?: Record<string, string>;
   transcript_url: string | null;
   image_urls: string[];
   format: 'video' | 'photo_carousel';
@@ -110,7 +114,110 @@ function pickSubtitle(links: SubtitleLink[] | undefined): string | null {
   return scored[0]?.link ?? null;
 }
 
+const BROWSER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
+
+type TikTokPageItem = {
+  desc?: string;
+  createTime?: string | number;
+  video?: {
+    duration?: number;
+    playAddr?: string;
+    downloadAddr?: string;
+    cover?: string;
+    originCover?: string;
+    subtitleInfos?: { LanguageCodeName?: string; Format?: string; Source?: string; Url?: string }[];
+  };
+  author?: { uniqueId?: string };
+  authorStats?: { followerCount?: number };
+  music?: { title?: string; original?: boolean };
+  stats?: { playCount?: unknown; diggCount?: unknown; commentCount?: unknown; shareCount?: unknown; collectCount?: unknown };
+  challenges?: { title?: string }[];
+  imagePost?: { images?: { imageURL?: { urlList?: string[] } }[] };
+};
+
+/** The post as TikTok's own page describes it to a browser. Pure, so it is tested on a saved page. */
+export function parseTikTokPage(html: string): TikTokPageItem | null {
+  const raw = /<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1];
+  if (!raw) return null;
+  try {
+    const data = JSON.parse(raw) as { __DEFAULT_SCOPE__?: Record<string, { itemInfo?: { itemStruct?: TikTokPageItem } }> };
+    const item = data.__DEFAULT_SCOPE__?.['webapp.video-detail']?.itemInfo?.itemStruct;
+    return item && (item.video || item.imagePost) ? item : null;
+  } catch {
+    return null;
+  }
+}
+
+const num = (n: unknown): number | null => count(typeof n === 'string' ? Number(n) : n);
+
+/** A SourcePost from the page's own data. `cookie` is what the page set, which its video links ask for. */
+export function tiktokPagePost(i: TikTokPageItem, cookie: string): SourcePost {
+  const imageUrls = (i.imagePost?.images ?? []).map((img) => img.imageURL?.urlList?.[0]).filter((u): u is string => Boolean(u));
+  const isCarousel = imageUrls.length > 0;
+  const media = isCarousel ? null : i.video?.playAddr || i.video?.downloadAddr || null;
+  const subs = (i.video?.subtitleInfos ?? []).filter((s) => s.Url && /vtt/i.test(s.Format ?? 'webvtt'));
+  // Speech as it was said first (ASR), in English when there is a choice; a machine translation last.
+  const sub = subs.sort((a, b) => {
+    const score = (s: (typeof subs)[number]) => (/^en/i.test(s.LanguageCodeName ?? '') ? 4 : 0) + (/asr/i.test(s.Source ?? '') ? 2 : 0) - (/^mt$/i.test(s.Source ?? '') ? 1 : 0);
+    return score(b) - score(a);
+  })[0];
+  const created = Number(i.createTime);
+  const headers = { 'User-Agent': BROWSER_UA, Referer: 'https://www.tiktok.com/', ...(cookie ? { Cookie: cookie } : {}) };
+  return {
+    platform: 'tiktok',
+    caption: i.desc ?? '',
+    media_url: media,
+    ...(media ? { media_headers: headers } : {}),
+    transcript_url: isCarousel ? null : sub?.Url ?? null,
+    image_urls: imageUrls,
+    format: isCarousel ? 'photo_carousel' : 'video',
+    meta: {
+      author: i.author?.uniqueId || null,
+      author_followers: num(i.authorStats?.followerCount),
+      duration_ms: !isCarousel && typeof i.video?.duration === 'number' && i.video.duration > 0 ? Math.round(i.video.duration * 1000) : null,
+      posted_at: Number.isFinite(created) && created > 0 ? new Date(created * 1000).toISOString() : null,
+      hashtags: (i.challenges ?? []).map((c) => c.title ?? '').filter(Boolean),
+      cover_url: i.video?.originCover || i.video?.cover || imageUrls[0] || null,
+      sound_title: i.music?.title || null,
+      sound_original: typeof i.music?.original === 'boolean' ? i.music.original : null,
+      views: num(i.stats?.playCount),
+      likes: num(i.stats?.diggCount),
+      comments: num(i.stats?.commentCount),
+      shares: num(i.stats?.shareCount),
+      saves: num(i.stats?.collectCount),
+    },
+  };
+}
+
+/** A TikTok read from its own page, the way a browser opens it. Null when the page does not carry the post. */
+async function scrapeTikTokPage(url: string): Promise<SourcePost | null> {
+  const res = await fetch(url, {
+    headers: { 'User-Agent': BROWSER_UA, Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'en-US,en;q=0.9' },
+    redirect: 'follow',
+    signal: AbortSignal.timeout(25000),
+  });
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => undefined);
+    console.warn(`tiktok page: answered ${res.status}`);
+    return null;
+  }
+  const cookie = (res.headers.getSetCookie?.() ?? []).map((c) => c.split(';')[0]).filter(Boolean).join('; ');
+  const item = parseTikTokPage(await res.text());
+  if (!item) {
+    console.warn('tiktok page: no post in the page (blocked, private or deleted)');
+    return null;
+  }
+  return tiktokPagePost(item, cookie);
+}
+
 async function scrapeTikTok(url: string, options: ScrapeOptions = {}): Promise<SourcePost | null> {
+  // The page itself first. The actor is only for a page that would not give the post up.
+  try {
+    const direct = await scrapeTikTokPage(url);
+    if (direct) return direct;
+  } catch (e) {
+    console.warn('tiktok page failed:', e instanceof Error ? e.message : e);
+  }
   const items = (await apifyRun('clockworks~tiktok-scraper', {
     postURLs: [url],
     // Always transcribe. A video that already has a foreign machine
@@ -353,16 +460,32 @@ export type TranscribeOutcome = {
   duration_ms: number | null;
 };
 
-async function deepgramOnce(mediaUrl: string, key: string): Promise<TranscribeOutcome> {
+/** Media too large to pass through this function to the transcriber. */
+const MAX_INLINE_MEDIA_BYTES = 45 * 1024 * 1024;
+
+async function deepgramOnce(mediaUrl: string, key: string, mediaHeaders?: Record<string, string>): Promise<TranscribeOutcome> {
+  // A link only this visit can open is fetched here and its bytes sent on; any other is fetched by the transcriber.
+  let body: BodyInit = JSON.stringify({ url: mediaUrl });
+  let type = 'application/json';
+  if (mediaHeaders) {
+    const media = await fetch(mediaUrl, { headers: mediaHeaders, signal: AbortSignal.timeout(60000) });
+    if (!media.ok) throw new Error(`media answered ${media.status}`);
+    if (Number(media.headers.get('content-length') ?? 0) > MAX_INLINE_MEDIA_BYTES) {
+      await media.body?.cancel().catch(() => undefined);
+      throw new Error('media too large to pass on');
+    }
+    body = await media.arrayBuffer();
+    type = media.headers.get('content-type') || 'video/mp4';
+  }
   const res = await fetch(
     'https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true',
     {
       method: 'POST',
       headers: {
         Authorization: `Token ${key}`,
-        'Content-Type': 'application/json',
+        'Content-Type': type,
       },
-      body: JSON.stringify({ url: mediaUrl }),
+      body,
       signal: AbortSignal.timeout(90000),
     },
   );
@@ -396,7 +519,7 @@ async function deepgramOnce(mediaUrl: string, key: string): Promise<TranscribeOu
  * Tells a transcriber that heard nothing apart from one that failed: only the
  * first is evidence that nobody speaks.
  */
-export async function transcribeMedia(mediaUrl: string): Promise<TranscribeOutcome> {
+export async function transcribeMedia(mediaUrl: string, mediaHeaders?: Record<string, string>): Promise<TranscribeOutcome> {
   const key = Deno.env.get('DEEPGRAM_API_KEY');
   if (!key) {
     console.warn('transcribe: DEEPGRAM_API_KEY not set');
@@ -404,7 +527,7 @@ export async function transcribeMedia(mediaUrl: string): Promise<TranscribeOutco
   }
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      return await deepgramOnce(mediaUrl, key);
+      return await deepgramOnce(mediaUrl, key, mediaHeaders);
     } catch (e) {
       console.warn(`transcribe attempt ${attempt} failed:`, e instanceof Error ? e.message : e);
     }
@@ -417,8 +540,8 @@ export async function transcribeTimed(mediaUrl: string): Promise<TimedTranscript
   return (await transcribeMedia(mediaUrl)).heard;
 }
 
-async function transcribe(mediaUrl: string): Promise<string | null> {
-  return (await transcribeTimed(mediaUrl))?.transcript ?? null;
+async function transcribe(mediaUrl: string, mediaHeaders?: Record<string, string>): Promise<string | null> {
+  return (await transcribeMedia(mediaUrl, mediaHeaders)).heard?.transcript ?? null;
 }
 
 export async function ocrSlides(imageUrls: string[]): Promise<string[] | null> {
@@ -476,7 +599,7 @@ export async function readSocialPost(
   let slideTexts: string[] | null = null;
   if (post.format === 'video') {
     if (post.transcript_url) transcript = await fetchApifyTranscript(post.transcript_url);
-    if (!transcript && post.media_url) transcript = await transcribe(post.media_url);
+    if (!transcript && post.media_url) transcript = await transcribe(post.media_url, post.media_headers);
   } else {
     slideTexts = await ocrSlides(post.image_urls);
   }
