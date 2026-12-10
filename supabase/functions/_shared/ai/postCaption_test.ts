@@ -155,3 +155,30 @@ describe('the five hashtags of a post', () => {
     expect(fillHashtags(['#ad', '#plants', '#fern'], ['houseplants', 'plantcare'], 'Fern')).toEqual(['#ad', '#plants', '#fern', '#houseplants', '#plantcare']);
   });
 });
+
+describe('the read-back that picks a caption', () => {
+  const two = ['been using Fern for my fern, how to keep a fern alive finally clicked', 'how to keep a fern alive, the three rules I follow. Fern reminds me when to water'];
+
+  it('takes the candidate that scores best, not the first that is allowed', async () => {
+    const gen = (async (req: { task: string }) =>
+      req.task === 'post.caption' ? { data: { captions: two } } : { data: { scores: [{ score: 60, why: 'bent' }, { score: 95, why: 'reads right' }] } }) as never;
+    const out = await writeCaption({ ...M, taken: [] }, { companyId: null, rounds: 1 }, { generate: gen });
+    expect(out.body).toBe(two[1]);
+    expect(out.score).toBe(95);
+  });
+
+  it('writes again when nothing passes, and still hands back the best it has', async () => {
+    let calls = 0;
+    const gen = (async (req: { task: string }) => {
+      if (req.task === 'post.caption') {
+        calls += 1;
+        return { data: { captions: [two[calls - 1]] } };
+      }
+      return { data: { scores: [{ score: calls === 1 ? 70 : 80, why: 'stiff' }] } };
+    }) as never;
+    const out = await writeCaption({ ...M, taken: [] }, { companyId: null, rounds: 2 }, { generate: gen });
+    expect(calls).toBe(2);
+    expect(out.body).toBe(two[1]);
+    expect(out.score).toBe(80);
+  });
+});
