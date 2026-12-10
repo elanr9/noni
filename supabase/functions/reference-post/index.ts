@@ -237,6 +237,9 @@ async function saveToLibrary(admin: Admin, row: Row, result: Record<string, unkn
     title, link: row.url, linkNotes: row.note ?? '', phrase, notes: '', fullGreen: true, gs: null, caption: '', tags: [], clips, audio,
     angle: typeof result.angle === 'string' ? result.angle : '', outlineNote,
     ...(views && views > 0 ? { refViews: views } : {}),
+    // How Noni's review scored the script, and what it left open: the manager's to see.
+    ...(typeof result.quality === 'number' ? { quality: result.quality } : {}),
+    ...(Array.isArray(result.warnings) && result.warnings.length ? { reviewNotes: result.warnings } : {}),
   };
   const notes = [`Search: ${phrase || title}`, ...clips.map((c, i) => `${i === 0 ? 'Hook' : `Clip ${i}`}: ${c.text}`)].join('\n');
   const green = type === 'Greenscreen';
@@ -256,7 +259,7 @@ async function write(admin: Admin, row: Row): Promise<void> {
   // A write that drops is tried once more.
   for (let attempt = 0; attempt < 2 && !result; attempt += 1) {
     try {
-      const out = await writeBrief(admin, { companyId: row.company_id, mode: 'guided', type: 'auto', copy: true, link: row.url, linkNotes: row.note.slice(0, 1000), userId: row.created_by });
+      const out = await writeBrief(admin, { companyId: row.company_id, mode: 'guided', type: 'auto', copy: true, copyBudgetMs: 270_000, link: row.url, linkNotes: row.note.slice(0, 1000), userId: row.created_by });
       if ('titles' in out) throw new Error('no post written');
       result = {
         title: out.title,
@@ -271,6 +274,7 @@ async function write(admin: Admin, row: Row): Promise<void> {
         questions: [],
         reference_note: out.reference_note ?? null,
         warnings: out.warnings ?? [],
+        quality: out.quality ?? null,
         type: out.type ?? 'Talking Head',
       };
     } catch (e) {

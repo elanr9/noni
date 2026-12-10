@@ -279,6 +279,8 @@ export type BriefPlan = {
   reference_note?: string | null;
   // The kind of brief that was written. Says what the reference turned out to be when the request left it open.
   type?: BriefType;
+  // A post adapted from a pasted video: how the strict review scored the script, out of 100.
+  quality?: number;
   // Checks code is certain about that still fail after the one revision. Shown
   // to the manager as suggestions; they never block.
   warnings?: string[];

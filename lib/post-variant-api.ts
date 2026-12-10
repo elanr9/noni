@@ -14,7 +14,7 @@ import { useAuth } from './auth';
 import type { Brief, BriefClip } from './brief-library';
 import { ensureClipVariants, libFind, refreshBrief, useLibStore } from './brief-library-api';
 import { liveVariants, longTextMaster } from './long-text';
-import { currentPool, hasScripts, livePool, nudgeClips, offlineSlot, variantClips, variantLongText, versionCount } from './post-variant';
+import { currentPool, hasScripts, livePool, nudgeClips, offlineSlot, personalClips, variantClips, variantLongText, versionCount, withName } from './post-variant';
 import { supabase } from './supabase';
 import type { Database, Json } from './types';
 
@@ -357,7 +357,9 @@ export function useCreatorBrief(briefId: string | null | undefined): { brief: Br
     growing.add(k);
     void grown(b).catch(() => undefined);
   }, [short, briefId]);
-  const clipBrief = useMemo(() => (brief && sk && mySlot != null ? { ...brief, clips: variantClips(brief, mySlot) } : undefined), [brief, sk, mySlot]);
+  // Their own name wherever the script says [your name].
+  const myName = profile?.full_name ?? null;
+  const clipBrief = useMemo(() => (brief && sk && mySlot != null ? { ...brief, clips: personalClips(variantClips(brief, mySlot), myName) } : undefined), [brief, sk, mySlot, myName]);
 
   // Long Text: its own copy, kept on the server.
   const key = longText && creatorId && brief ? `${memKey(creatorId, brief.id)}@${brief.ts}` : null;
@@ -386,9 +388,9 @@ export function useCreatorBrief(briefId: string | null | undefined): { brief: Br
   const frozen = key && creatorId && brief ? mem.get(memKey(creatorId, brief.id)) : undefined;
   const version: CreatorVersion | null = key ? (got && got.key === key ? got.version : frozen?.frozen && brief && fresh(frozen, brief) ? frozen : null) : null;
   const ltClips = version?.clips ?? null;
-  const ltBrief = useMemo(() => (brief && ltClips ? { ...brief, clips: ltClips } : brief), [brief, ltClips]);
+  const ltBrief = useMemo(() => (brief && ltClips ? { ...brief, clips: personalClips(ltClips, myName) } : brief), [brief, ltClips, myName]);
 
   if (!needs) return { brief, ready: true, longText: null };
-  if (longText) return { brief: ltBrief, ready: !!version, longText: version?.longText ?? null };
+  if (longText) return { brief: ltBrief, ready: !!version, longText: version?.longText != null ? withName(version.longText, myName) : null };
   return { brief: clipBrief ?? brief, ready: mySlot != null, longText: null };
 }

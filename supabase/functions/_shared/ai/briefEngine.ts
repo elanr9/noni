@@ -41,7 +41,7 @@ import {
   playbookForType,
 } from './playbook.ts';
 import { generate } from './llm.ts';
-import { type Adapted, ADAPT_CHECK_SCHEMA, ADAPT_CHECK_SYSTEM, ADAPT_SCHEMA, ADAPT_SYSTEM, adaptCheckInput, adaptFixInput, type AdaptIssues, adaptInput, copyUnits, creatorLeft, creatorMarks, finishAdapt } from './referenceCopy.ts';
+import { type Adapted, ADAPT_CHECK_SCHEMA, ADAPT_CHECK_SYSTEM, ADAPT_PASS, ADAPT_SCHEMA, ADAPT_SYSTEM, adaptCheckInput, adaptFixInput, type AdaptIssues, adaptInput, copyUnits, creatorLeft, creatorMarks, finishAdapt } from './referenceCopy.ts';
 import { awaitReferenceAnalysis, briefTypeOf, getReferenceAnalysis, renderReferenceForPrompt } from './reference.ts';
 
 // ---------------------------------------------------------------- types
@@ -54,8 +54,10 @@ export type WriteBriefRequest = {
   title?: string;
   link?: string;
   linkNotes?: string;
-  /** Add link: the reference is filmed as it is, word for word, and only the plug for this company is written. */
+  /** Add link: the pasted video is adapted for this company (referenceCopy.ts), not rebuilt on another subject. */
   copy?: boolean;
+  /** How long the adapt path may take in all, when the caller has more than the usual budget (a run in the background). */
+  copyBudgetMs?: number;
   notes?: string;
   typed?: string;
   userId?: string | null;
@@ -1681,6 +1683,9 @@ export async function writeBrief(
     const { units } = copyUnits(analysis);
     if (!units.length) throw new Error('That post could not be read. Check the link opens without logging in, then try again.');
     const notes = req.linkNotes ?? '';
+    // This path has its own clock: a script is reviewed and rewritten until it passes, while there is time.
+    const copyDeadline = deps.now() + Math.max(TOTAL_BUDGET_MS, req.copyBudgetMs ?? 0);
+    const leftHere = () => copyDeadline - deps.now();
     const write = async (input: string): Promise<Adapted> =>
       (await deps.generate<Adapted>({
         task: 'brief.copy',
@@ -1692,43 +1697,60 @@ export async function writeBrief(
         effort: WRITER_EFFORT,
         maxTokens: 8000,
         companyId: req.companyId,
-        timeoutMs: Math.max(MIN_STEP_MS, Math.min(STEP_MS.draft, left())),
+        timeoutMs: Math.max(MIN_STEP_MS, Math.min(STEP_MS.draft, leftHere())),
       })).data;
-    let adapted = await write(adaptInput(analysis, type, units, notes));
-    let clips = finishAdapt(adapted, type, sanitizeCopy);
-    // A second read, on the fast model: is the original creator gone, does the script hold together with the product in it.
     const marks = creatorMarks(analysis);
-    let issues: AdaptIssues['issues'] = creatorLeft(clips, marks).map((n) => ({ clip: n, problem: "The original creator's name or handle is still here.", fix: 'Take it out.' }));
-    if (left() > STEP_MS.check + MIN_STEP_MS) {
+    /** The strict review: a score out of 100 and what is wrong. Null when it could not be run. */
+    const review = async (clips: PlanClip[]): Promise<AdaptIssues | null> => {
+      const certain = creatorLeft(clips, marks).map((n) => ({ clip: n, problem: "The original creator's name or handle is still here.", fix: 'Take it out.' }));
+      if (leftHere() < STEP_MS.check + MIN_STEP_MS) return certain.length ? { score: 50, issues: certain } : null;
       try {
         const { data } = await deps.generate<AdaptIssues>({
           task: 'brief.copy.check',
-          tier: 'fast',
+          tier: 'writer',
           system: ADAPT_CHECK_SYSTEM,
           context: [context[2]],
           input: adaptCheckInput(analysis, type, units, clips),
           schema: ADAPT_CHECK_SCHEMA,
           effort: 'low',
-          maxTokens: 2000,
+          maxTokens: 2500,
           companyId: req.companyId,
-          timeoutMs: Math.max(MIN_STEP_MS, Math.min(STEP_MS.check, left() - 5_000)),
+          timeoutMs: Math.max(MIN_STEP_MS, Math.min(STEP_MS.check + 10_000, leftHere() - 5_000)),
         });
-        issues = [...issues, ...(Array.isArray(data?.issues) ? data.issues : []).map((i) => ({ clip: Number(i?.clip) || 0, problem: clean(i?.problem, 300), fix: clean(i?.fix, 300) })).filter((i) => i.problem)].slice(0, 12);
+        const found = (Array.isArray(data?.issues) ? data.issues : []).map((i) => ({ clip: Number(i?.clip) || 0, problem: clean(i?.problem, 300), fix: clean(i?.fix, 300) })).filter((i) => i.problem);
+        const issues = [...certain, ...found].slice(0, 12);
+        const score = Math.max(0, Math.min(100, Math.round(Number(data?.score)) || 0));
+        return { score: certain.length ? Math.min(score, 50) : issues.length ? Math.min(score, 99) : score, issues };
       } catch (e) {
         console.error('brief engine: copy check not run', e instanceof Error ? e.message : e);
+        return certain.length ? { score: 50, issues: certain } : null;
       }
-    }
-    if (issues.length && left() > MIN_STEP_MS * 2) {
+    };
+    let adapted = await write(adaptInput(analysis, type, units, notes));
+    let clips = finishAdapt(adapted, type, sanitizeCopy);
+    let verdict = await review(clips);
+    // Rewritten, up to twice, until the review passes it. The best scoring script is the one kept.
+    for (let round = 0; round < 2 && verdict && (verdict.score < ADAPT_PASS || verdict.issues.length) && leftHere() > STEP_MS.revision + STEP_MS.check; round += 1) {
       try {
-        const fixed = await write(adaptFixInput(analysis, type, units, notes, clips, issues));
-        clips = finishAdapt(fixed, type, sanitizeCopy);
-        adapted = fixed;
+        const fixed = await write(adaptFixInput(analysis, type, units, notes, clips, verdict.issues));
+        const fixedClips = finishAdapt(fixed, type, sanitizeCopy);
+        const next = await review(fixedClips);
+        if (!next || next.score >= verdict.score) {
+          adapted = fixed;
+          clips = fixedClips;
+          verdict = next ?? verdict;
+          if (!next) break;
+        }
       } catch (e) {
-        console.error('brief engine: copy revision failed, keeping the first script', e instanceof Error ? e.message : e);
+        console.error('brief engine: copy revision failed, keeping the script', e instanceof Error ? e.message : e);
+        break;
       }
     }
-    // What is still there after the one revision is said on the post, never passed over.
-    const still = creatorLeft(clips, marks).length ? ["The original creator's name may still be in this script. Read it before creators film it."] : [];
+    console.log(`brief engine: copy scored ${verdict ? verdict.score : 'unreviewed'}${verdict?.issues.length ? `, ${verdict.issues.length} open` : ''}`);
+    // What is still open after the rewrites is said on the post, never passed over.
+    const still = verdict && (verdict.score < ADAPT_PASS || verdict.issues.length)
+      ? [`Noni's review scored this script ${verdict.score} out of 100. Read it before creators film it.`, ...verdict.issues.slice(0, 4).map((i) => i.problem)]
+      : [];
     return {
       title: clean(adapted.title, 100) || 'Post from link',
       phrase: clean(adapted.phrase, 80).toLowerCase(),
@@ -1744,6 +1766,7 @@ export async function writeBrief(
       questions: [],
       reference_note: referenceNote(g.reference),
       warnings: still,
+      ...(verdict ? { quality: verdict.score } : {}),
       type,
     };
   }

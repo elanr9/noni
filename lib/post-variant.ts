@@ -302,6 +302,26 @@ export function longTextVersions(brief: Pick<Brief, 'clips' | 'lt' | 'title' | '
 }
 
 /** The slot a device falls back to when it cannot reach the server: steady per creator and brief. */
+/** Where a script names whoever films it: Noni puts each creator's own name there. Other bracketed facts ([your school]) are theirs to say. */
+const NAME_TOKEN = /\[your name\]/gi;
+
+/** A text with the creator's own name where the script asks for it. Left as it is when the name is not known. */
+export function withName(text: string, name: string | null | undefined): string {
+  const n = (name ?? '').trim();
+  return n && text ? text.replace(NAME_TOKEN, n) : text;
+}
+
+/** The clips as this creator films them: their own name wherever the script says [your name], spoken or on screen. */
+export function personalClips(clips: BriefClip[], name: string | null | undefined): BriefClip[] {
+  if (!(name ?? '').trim() || !clips.some((c) => /\[your name\]/i.test(`${c.text} ${c.onScreen} ${(c.doc?.texts ?? []).map((t) => t.text).join(' ')}`))) return clips;
+  return clips.map((c) => ({
+    ...c,
+    text: withName(c.text, name),
+    onScreen: withName(c.onScreen, name),
+    doc: c.doc ? { ...c.doc, texts: c.doc.texts.map((t) => ({ ...t, text: withName(t.text, name) })) } : c.doc,
+  }));
+}
+
 export function offlineSlot(creatorId: string, briefId: string): number {
   return hash(`${creatorId}:${briefId}`);
 }

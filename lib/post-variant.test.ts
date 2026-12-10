@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { stText, type Brief, type BriefClip, type ClipPool } from './brief-library';
-import { clipsFingerprint, currentPool, livePool, sayFingerprint, nudgeClips, offlineSlot, parseClipPool, scrambleSlot, unrankPermutation, variantClips, variantLongText, longTextVersions } from './post-variant';
+import { clipsFingerprint, currentPool, livePool, sayFingerprint, nudgeClips, offlineSlot, parseClipPool, personalClips, withName, scrambleSlot, unrankPermutation, variantClips, variantLongText, longTextVersions } from './post-variant';
 import { typedVersions } from './long-text';
 
 const clip = (id: string, onScreen: string, o: Partial<BriefClip> = {}): BriefClip => ({ id, text: '', onScreen, cta: false, green: false, gs: null, doc: null, ...o });
@@ -309,5 +309,16 @@ describe('a Talking Head', () => {
     expect(currentPool(head(live))).not.toBeNull();
     expect(livePool(head({ texts }))).not.toBeNull();
     expect(currentPool({ ...head({ texts }), type: 'Greenscreen' })).toBeNull();
+  });
+});
+
+describe('a script that names whoever films it', () => {
+  it("puts the creator's own name where the script says [your name] and leaves their other facts for them to say", () => {
+    const clips = [{ id: 'a', text: "I'm [your name]. I play at [your school].", cta: false, green: true, gs: null, onScreen: '[Your Name]', doc: null }] as never;
+    const out = personalClips(clips, 'Sebastian Delacruz');
+    expect(out[0].text).toBe("I'm Sebastian Delacruz. I play at [your school].");
+    expect(out[0].onScreen).toBe('Sebastian Delacruz');
+    expect(personalClips(clips, null)).toBe(clips);
+    expect(withName('no token', 'Seb')).toBe('no token');
   });
 });

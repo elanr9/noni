@@ -42,9 +42,9 @@ const lines = (t: string): string[] => t.split('\n').filter((l) => l.trim());
 const paragraphs = (t: string): number => t.split(/\n\s*\n/).filter((p) => p.trim()).length;
 const squash = (t: string): string => t.toLowerCase().replace(/\s+/g, ' ').trim();
 
-/** Links, domains and handles: copied letter for letter or the copy is dropped. */
+/** Links, domains, handles and the bracketed places a creator's own name or facts go ([your name], [your school]): copied letter for letter or the copy is dropped. */
 export function fixedTokens(text: string): string[] {
-  return [...new Set(text.match(/@[\w.]+|\b[\w-]+\.(?:ai|com|app|io|co|org|net|so|dev|xyz|gg|tv|me)\b(?:\/\S*)?/gi) ?? [])];
+  return [...new Set(text.match(/\[your [^\]\n]{1,40}\]|@[\w.]+|\b[\w-]+\.(?:ai|com|app|io|co|org|net|so|dev|xyz|gg|tv|me)\b(?:\/\S*)?/gi) ?? [])];
 }
 
 /** A list post: a heading and marked lines. */
