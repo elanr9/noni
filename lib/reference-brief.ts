@@ -1,6 +1,7 @@
 /**
  * Add link: the manager pastes a TikTok or Instagram post and gets that post
- * rebuilt for their company, saved as a template. Two server steps:
+ * as it is, word for word and clip by clip, with one part made the company's
+ * plug, saved as a template. Two server steps:
  *
  *   readReference   reference-analyze watches, listens to and reads the post
  *                   (polled; one to three minutes) and says what kind of

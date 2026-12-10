@@ -60,6 +60,8 @@ Deno.serve(async (req) => {
       title: text(body.title, 300),
       link: text(body.link, 600),
       linkNotes: text(body.linkNotes, 1000),
+      // A pasted link with nothing else asked: that post, as it is, with this company's plug.
+      copy: body.type === 'auto' && !!text(body.link, 600)?.trim() && !text(body.title, 300)?.trim(),
       notes: text(body.notes, 2000),
       typed: text(body.typed, 300),
       answers: tidyAnswers(body.answers),

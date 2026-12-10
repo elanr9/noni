@@ -41,6 +41,7 @@ import {
   playbookForType,
 } from './playbook.ts';
 import { generate } from './llm.ts';
+import { applyPlug, copyUnits, type Plug, PLUG_SCHEMA, PLUG_SYSTEM, plugInput } from './referenceCopy.ts';
 import { awaitReferenceAnalysis, briefTypeOf, getReferenceAnalysis, renderReferenceForPrompt } from './reference.ts';
 
 // ---------------------------------------------------------------- types
@@ -53,6 +54,8 @@ export type WriteBriefRequest = {
   title?: string;
   link?: string;
   linkNotes?: string;
+  /** Add link: the reference is filmed as it is, word for word, and only the plug for this company is written. */
+  copy?: boolean;
   notes?: string;
   typed?: string;
   userId?: string | null;
@@ -1671,6 +1674,42 @@ export async function writeBrief(
       companyId: req.companyId,
       timeoutMs: Math.max(MIN_STEP_MS, Math.min(capMs, left())),
     });
+
+  // "Make this video": the post as it was, clip by clip, with one part made this company's.
+  if (req.copy && mode === 'guided' && g.reference.state === 'ready') {
+    const analysis = g.reference.analysis;
+    const { units } = copyUnits(analysis);
+    if (!units.length) throw new Error('That post could not be read. Check the link opens without logging in, then try again.');
+    const { data: plug } = await deps.generate<Plug>({
+      task: 'brief.copy',
+      tier: 'writer',
+      system: PLUG_SYSTEM,
+      context: [context[2]],
+      input: plugInput(analysis, type, units, req.linkNotes ?? ''),
+      schema: PLUG_SCHEMA,
+      effort: WRITER_EFFORT,
+      maxTokens: 3000,
+      companyId: req.companyId,
+      timeoutMs: Math.max(MIN_STEP_MS, Math.min(STEP_MS.draft, left())),
+    });
+    return {
+      title: clean(plug.title, 100) || 'Post from link',
+      phrase: clean(plug.phrase, 80).toLowerCase(),
+      angle: '',
+      clips: applyPlug(units, plug, type, sanitizeCopy),
+      hooks: [],
+      // Written from the saved post (brief-caption): the reference's own caption is not this company's.
+      caption: '',
+      tags: [],
+      outline_note: clean(plug.outline_note, 200),
+      notes: '',
+      kill_reason: null,
+      questions: [],
+      reference_note: referenceNote(g.reference),
+      warnings: [],
+      type,
+    };
+  }
 
   if (mode === 'outline') {
     const { data } = await call<OutlineOut>('brief.outline', outlineInput(req, type, g.reference), OUTLINE_SCHEMA, 6000, STEP_MS.outline);

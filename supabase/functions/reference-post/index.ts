@@ -148,7 +148,7 @@ async function write(admin: Admin, row: Row): Promise<void> {
   // A write that drops is tried once more.
   for (let attempt = 0; attempt < 2 && !result; attempt += 1) {
     try {
-      const out = await writeBrief(admin, { companyId: row.company_id, mode: 'guided', type: 'auto', link: row.url, linkNotes: row.note.slice(0, 1000), userId: row.created_by });
+      const out = await writeBrief(admin, { companyId: row.company_id, mode: 'guided', type: 'auto', copy: true, link: row.url, linkNotes: row.note.slice(0, 1000), userId: row.created_by });
       if ('titles' in out) throw new Error('no post written');
       result = {
         title: out.title,
