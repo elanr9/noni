@@ -7,13 +7,15 @@ import { JUST_MADE_MS, freshJustMade, useLibStore } from '../../../../lib/brief-
 import { BRIEF_TYPES, TYPE_META, briefHay, type Brief, type BriefKind, type BriefType } from '../../../../lib/brief-library';
 import { color, motion, radius, shadow, space, text } from '../../../../theme/v2';
 import { tourRef } from '../../../../lib/tour';
-import { Button, Chip, Empty, FilterButton, Icon, Label, Press, RootTitle, Seg, Sheet, Skeleton, useTabBarInset } from '../../../v2';
+import { Button, Chip, Empty, FilterButton, Icon, Press, RootTitle, Seg, Sheet, Skeleton, useTabBarInset } from '../../../v2';
 import { BriefCard, markWords } from './BriefCard';
 import { TypeTile } from './TypeTile';
 
 type SortKey = 'new' | 'used' | 'old' | 'az';
 const SORTS: [SortKey, string][] = [['new', 'Newest'], ['used', 'Most used'], ['old', 'Oldest'], ['az', 'A to Z']];
 type Lane = 'All' | BriefKind;
+/** The post types in the order the bar under the tabs shows them. */
+const TYPE_NAV: readonly [BriefType, string][] = [['Talking Head', 'Talking Head'], ['Greenscreen', 'Green Screen'], ['Long Text', 'Long Text'], ['Slideshow', 'Slideshow']];
 
 /** Query words that act as filters: kind words and the first word of each type. */
 const KEYWORDS: Record<string, ['kind', BriefKind] | ['type', BriefType]> = {
@@ -44,7 +46,7 @@ export interface BriefListProps {
   tour?: boolean;
 }
 
-/** Pinned title, search, Outlines / Guided Seg and filter; only the cards scroll. */
+/** Pinned title, search, Outlines / Guided Seg with sort, and the post type bar; only the cards scroll. */
 export function BriefList({ title, right, onOpen, uses, views, back = false, empty, loading = false, emptyAction, tour = false }: BriefListProps) {
   const briefs = useLibStore((s) => s.briefs);
   const justMadeRaw = useLibStore((s) => s.justMade);
@@ -85,7 +87,7 @@ export function BriefList({ title, right, onOpen, uses, views, back = false, emp
   }, [briefs, effKind, effType, sort, q, jm]);
 
   const count = (k: BriefKind) => briefs.filter((b) => b.kind === k && (effType === 'All' || b.type === effType) && matchFree(b)).length;
-  const active = (type !== 'All' ? 1 : 0) + (sort !== 'new' ? 1 : 0);
+  const active = sort !== 'new' ? 1 : 0;
   const showPop = focus && pop && words.length > 0;
 
   const popGroup = (k: BriefKind, label: string) => {
@@ -197,6 +199,18 @@ export function BriefList({ title, right, onOpen, uses, views, back = false, emp
           </View>
           <FilterButton size={48} radiusOverride={16} active={active} onPress={() => setFilt(true)} />
         </View>
+        {/* The four post types, one line: a tap shows only that type, a second tap shows them all again. */}
+        <View accessibilityRole="tablist" style={{ flexDirection: 'row', marginTop: 10, opacity: qType ? 0.5 : 1 }} pointerEvents={qType ? 'none' : 'auto'}>
+          {TYPE_NAV.map(([t, label]) => {
+            const on = effType === t;
+            return (
+              <Press key={t} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected: on }} onPress={() => setType(on ? 'All' : t)} style={{ flex: 1, height: 34, alignItems: 'center', justifyContent: 'center' }}>
+                <Text allowFontScaling={false} numberOfLines={1} style={{ fontSize: 13.5, lineHeight: 18, fontWeight: on ? '700' : '600', color: on ? color.blueDeep : color.grey4 }}>{label}</Text>
+                <View style={{ position: 'absolute', left: 10, right: 10, bottom: 0, height: 2, borderRadius: 1, backgroundColor: on ? color.blue : 'transparent' }} />
+              </Press>
+            );
+          })}
+        </View>
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 6, paddingHorizontal: space.screen, paddingBottom: 12 }}>
         {list.length === 0 && loading && !q ? (
@@ -237,24 +251,18 @@ export function BriefList({ title, right, onOpen, uses, views, back = false, emp
       <Sheet
         open={filt}
         onClose={() => setFilt(false)}
-        title="Filter and sort"
+        title="Sort"
         footer={
           <>
             <Button
               variant="secondary"
               label="Reset"
-              onPress={() => {
-                setType('All');
-                setSort('new');
-              }}
+              onPress={() => setSort('new')}
             />
             <Button label={`Show ${list.length}`} onPress={() => setFilt(false)} />
           </>
         }
       >
-        <Label style={{ marginTop: 4, marginBottom: 10 }}>Post type</Label>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 20 }}>{(['All', ...BRIEF_TYPES] as const).map((t) => opt(effType === t, t, () => setType(t)))}</View>
-        <Label style={{ marginTop: 4, marginBottom: 10 }}>Sort</Label>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{SORTS.map(([k, l]) => opt(sort === k, l, () => setSort(k)))}</View>
       </Sheet>
     </View>
