@@ -21,6 +21,11 @@ export type CompanyNiche = {
   searchPhrases: string[];
   /** Single word topics for handle ideas and sound search chips. May be empty. */
   keywords: string[];
+  /**
+   * The one line under Add image on every empty slide of a slideshow: what pictures to use, the same on all of
+   * them (owner 2026-12-10). The company's own words (settings.slide_photos), else built from the niche, else null.
+   */
+  photoLine: string | null;
 };
 
 export type NicheSources = {
@@ -31,6 +36,8 @@ export type NicheSources = {
   researchNiche?: string | null;
   researchSearches?: string[] | null;
   hashtags?: string[] | null;
+  /** companies.settings.slide_photos: the company's own line on what pictures to use. */
+  slidePhotos?: string | null;
 };
 
 const STOPWORDS = new Set([
@@ -104,6 +111,7 @@ export function resolveCompanyNiche(src: NicheSources): CompanyNiche {
     niche: niche ? inSentence(niche) : null,
     searchPhrases,
     keywords: keywords.slice(0, 8),
+    photoLine: (src.slidePhotos ?? '').replace(/\s+/g, ' ').trim().slice(0, 120) || (niche ? `Pictures of you or general ${inSentence(niche)} pictures` : null),
   };
 }
 

@@ -13,6 +13,7 @@ import { CreatorSlides } from '../../../components/creator/v2/slides/CreatorSlid
 import { Button, Icon, Press } from '../../../components/v2';
 import { useAuth } from '../../../lib/auth';
 import { useLibStore } from '../../../lib/brief-library-api';
+import { useCompanyNiche } from '../../../lib/company-copy-api';
 import { useCreatorBrief } from '../../../lib/post-variant-api';
 import { ensureCreatorPost, findOpenCreatorPost, getOpenCreatorPost, startCreatorPost } from '../../../lib/creator-posts-api';
 import { writePostCaption } from '../../../lib/post-caption';
@@ -32,6 +33,7 @@ export default function SlidesRoute() {
   // The slides open with this creator's own order and wording.
   const { brief, ready } = useCreatorBrief(id);
   const creators = useV2Data((s) => s.creators);
+  const { photoLine } = useCompanyNiche();
 
   useEffect(() => {
     if (companyId) void load(companyId);
@@ -111,6 +113,7 @@ export default function SlidesRoute() {
       draftKey={draftKey}
       handle={me?.handle ?? undefined}
       companyId={companyId}
+      photoLine={photoLine}
       onClose={() => router.back()}
       ensurePost={() => ensure(brief?.title ?? 'Slideshow')}
       onSubmit={async (slides, onProgress) => {

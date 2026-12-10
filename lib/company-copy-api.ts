@@ -44,6 +44,7 @@ export function loadCompanyNiche(companyId: string): Promise<CompanyNiche> {
         .map((a) => obj(a as Json).search_phrase)
         .filter((x): x is string => typeof x === 'string'),
       hashtags: strings(brandRes.data?.hashtag_bank),
+      slidePhotos: typeof obj(company?.settings).slide_photos === 'string' ? (obj(company?.settings).slide_photos as string) : null,
     });
   })().catch(() => emptyNiche());
   cache.set(companyId, p);

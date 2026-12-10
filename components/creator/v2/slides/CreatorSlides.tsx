@@ -1,7 +1,7 @@
 // A creator's slideshow, start to send, on one editor. A guided brief opens
 // straight on its slides: the words are already in place and each empty slide
-// says what photo it wants; one trip to the camera roll fills them all, in
-// order. With no template (an outline or a post from scratch) the photos
+// has Add image with the company's one line on what pictures to use; one trip
+// to the camera roll fills them all, in order. With no template (an outline or a post from scratch) the photos
 // picked become the slides and more can be added. Next opens the caption and
 // Send.
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -37,6 +37,8 @@ export interface CreatorSlidesProps {
   onSent: () => void;
   /** Where this post's slides are kept on the phone; the brief's own place when absent. */
   draftKey?: string;
+  /** What pictures to use, said under Add image on every empty slide: the company's one line. */
+  photoLine?: string | null;
 }
 
 /** A row the brief writes by itself from the script: the slides already say it. */
@@ -46,12 +48,9 @@ function teamNotes(brief: Brief, guided: boolean): string {
   const lines = brief.notes.split('\n').map((l) => l.trim());
   return (guided ? lines.filter((l) => !AUTO_ROW.test(l)) : lines).join('\n').trim();
 }
-/** What photo a slide wants: the picture only, never the words that were on the original. */
-const photoHint = (shot?: string | null) => (shot ?? '').replace(/;[^;]*\btext\b.*$/i, '').trim();
-
 const toEd = (s: Slide, hint?: string): EdSlide => ({ id: s.id, doc: slideDoc(s), photo: s.photo?.uri ?? null, crop: s.crop, hint });
 
-export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, onSubmit, onSent, draftKey: ownKey }: CreatorSlidesProps) {
+export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, onSubmit, onSent, draftKey: ownKey, photoLine }: CreatorSlidesProps) {
   const guided = !!brief && brief.kind === 'Guided' && (brief.clips ?? []).length > 0;
   const draftKey = ownKey ?? brief?.id ?? 'free';
   const [slides, setSlides] = useState<Slide[] | null>(null);
@@ -141,9 +140,9 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
 
   if (!slides) return <View style={{ flex: 1, backgroundColor: editor.black }} />;
 
-  const hints = guided ? (brief?.clips ?? []).map((c) => photoHint(c.shot)) : [];
   const notes = brief ? teamNotes(brief, guided) : '';
-  const eds = slides.map((s, k) => toEd(s, hints[k]));
+  // The same line on every slide: a slide's own shot note read as a subtitle and was often wrong for the creator.
+  const eds = slides.map((s) => toEd(s, photoLine ?? undefined));
   const n = slides.length;
   const filled = slides.filter((s) => s.photo).length;
   const ready = n > 0 && filled === n;
