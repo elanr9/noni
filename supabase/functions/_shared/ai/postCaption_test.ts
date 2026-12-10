@@ -112,7 +112,7 @@ describe('writeCaption', () => {
     expect(out.body).toBe('my plants stopped dying once Fern started reminding me');
     expect(out.rejected.length).toBe(1);
   });
-  it('asks once more with what was wrong, then gives up', async () => {
+  it('asks again with what was wrong, three writes in all, then gives up', async () => {
     const inputs: string[] = [];
     const generate = ((req: { input: string }) => {
       inputs.push(req.input);
@@ -120,7 +120,7 @@ describe('writeCaption', () => {
     }) as never;
     const out = await writeCaption(free, { companyId: null }, { generate });
     expect(out.body).toBeNull();
-    expect(inputs.length).toBe(2);
+    expect(inputs.length).toBe(3);
     expect(inputs[1]).toContain('These were thrown away');
   });
   it('takes one that is only close to a used caption, never one word for word', async () => {
