@@ -41,8 +41,16 @@ Deno.serve(async (req) => {
     .eq('company_id', brief.company_id)
     .is('removed_at', null);
   if (memErr) return jsonResponse({ error: memErr.message }, 500);
+  // Only creators whose accounts are approved are posting; anyone still warming up hears nothing about posts.
+  const { data: approved, error: accErr } = await admin
+    .from('creator_accounts')
+    .select('creator_id')
+    .eq('company_id', brief.company_id)
+    .eq('status', 'approved');
+  if (accErr) return jsonResponse({ error: accErr.message }, 500);
+  const posting = new Set((approved ?? []).map((a) => a.creator_id as string));
   const ids = ((members ?? []) as MemberRow[])
-    .filter((m) => (m.role === 'creator' || m.can_create) && m.profile_id !== brief.created_by)
+    .filter((m) => (m.role === 'creator' || m.can_create) && m.profile_id !== brief.created_by && posting.has(m.profile_id))
     .map((m) => m.profile_id);
   if (ids.length === 0) return jsonResponse({ sent: 0 });
 
