@@ -195,6 +195,7 @@ export default function SettingsScreen() {
               value={summary ? String(summary.creatorCount) : undefined}
               onPress={() => router.push('/(admin)/creators')}
             />
+            <SettingsRow icon="movie" label="Reference videos" onPress={() => router.push('/(admin)/reference-videos')} />
             <SettingsRow icon="list_alt" label="Account template" last onPress={() => router.push('/(admin)/account-template')} />
           </SettingsCard>
 
