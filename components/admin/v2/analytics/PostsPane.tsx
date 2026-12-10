@@ -20,6 +20,7 @@ import { color, radius, text } from '../../../../theme/v2';
 import { Avatar, Button, FilterButton, Icon, IconToggle, Label, Press, Seg, Sheet } from '../../../v2';
 import { GridTile } from '../creator/PostGrid';
 import { HOT_VIEWS, WeekCard, weekDays } from '../posts/WeekCard';
+import { ScoutEntry } from '../scout/ScoutEntry';
 import { ProgressPane } from './ProgressPane';
 
 const weekArrow = { width: 26, height: 26, borderRadius: 999, backgroundColor: color.card, alignItems: 'center', justifyContent: 'center' } as const;
@@ -59,6 +60,8 @@ export interface PostsPaneProps {
   initialMode?: 'progress' | 'list';
   bottomInset: number;
   refreshControl?: ReactElement<RefreshControlProps>;
+  /** With a company, the header carries the way into Scout: finding creators outside Noni. */
+  companyId?: string | null;
 }
 
 /** A creator in the filter sheet: one tap picks them; the picked one carries a blue check. */
@@ -82,7 +85,7 @@ const FormatPill = memo(function FormatPill({ format, on, onPick }: { format: Fo
   );
 });
 
-export function PostsPane({ posts, all, creators, perDay = DEFAULT_PER_DAY, postDays, onPost, onCreator, onMessage, onNudge, initialMode = 'progress', bottomInset, refreshControl }: PostsPaneProps) {
+export function PostsPane({ posts, all, creators, perDay = DEFAULT_PER_DAY, postDays, onPost, onCreator, onMessage, onNudge, initialMode = 'progress', bottomInset, refreshControl, companyId }: PostsPaneProps) {
   const listRef = useRef<FlatList<V2Post>>(null);
   useScrollToTop(listRef);
   const { width: screen } = useWindowDimensions();
@@ -196,6 +199,7 @@ export function PostsPane({ posts, all, creators, perDay = DEFAULT_PER_DAY, post
             onChange={setMode}
           />
           {mode === 'progress' ? null : <FilterButton active={active} onPress={() => setFilt(true)} />}
+          {companyId ? <ScoutEntry companyId={companyId} /> : null}
         </View>
         {mode === 'cal' ? (
           <View style={{ marginBottom: 12 }}>

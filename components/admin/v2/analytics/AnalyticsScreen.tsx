@@ -177,7 +177,7 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, onReview, compa
         </TabPane>
       ) : (
         <TabPane k="p">
-          <PostsPane posts={live} all={live} creators={creators} perDay={perDay} postDays={postDays} onPost={onPost} onCreator={onCreator} onMessage={onMessage} onNudge={onNudge} initialMode={postsMode} bottomInset={bottomInset} refreshControl={refresh} />
+          <PostsPane posts={live} all={live} creators={creators} perDay={perDay} postDays={postDays} onPost={onPost} onCreator={onCreator} onMessage={onMessage} onNudge={onNudge} initialMode={postsMode} bottomInset={bottomInset} refreshControl={refresh} companyId={companyId} />
         </TabPane>
       )}
       </SwipeTabs>
