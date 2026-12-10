@@ -200,20 +200,28 @@ export function recordToDoc(
       const path = video ? libraryPath(o.src) : null;
       const src = video ? null : fileUri(o.src);
       if (!path && !src) continue;
-      const media: MediaAsset = { id: `tpl-${o.id}-${clip.slot}`, kind: video ? 'video' : 'image', localUri: src, storagePath: path, durationMs: video && o.dur ? Math.round(o.dur * 1000) : null, width: null, height: null };
-      assets.push(media);
       // A crop narrows the shape that is placed: the render shows that part of the file and nothing else.
       const crop = parseOverlayCrop(o.crop);
       const fileAspect = aspectOf(video ? o.poster : o.src, video ? PHONE_ASPECT : 0.8);
+      // A recording carries its own shape (measured from its still), so the editor draws a wide or tablet recording as the render will.
+      const media: MediaAsset = { id: `tpl-${o.id}-${clip.slot}`, kind: video ? 'video' : 'image', localUri: src, storagePath: path, durationMs: video && o.dur ? Math.round(o.dur * 1000) : null, width: video ? Math.round(fileAspect * 1000) : null, height: video ? 1000 : null };
+      assets.push(media);
       const place = fitPlacement({ x: o.x / 100, y: o.y / 100, width: o.w / 100 }, crop ? (fileAspect * crop.width) / crop.height : fileAspect, underText);
       overlays.push({ kind: 'image', id: `o-${media.id}`, assetId: media.id, ...place, startMs: at, endMs: at + ms, ...(crop ? { crop } : {}) });
     }
     const gs = clip.gs;
     const uri = gs && gs.kind === 'image' ? fileUri(gs.src) : null;
+    // A green screen that is a screen recording plays in the same slot, from the company's library.
+    const gsPath = gs && gs.kind === 'video' ? libraryPath(gs.src) : null;
     if (gs && uri) {
       const pic: MediaAsset = { id: `gs-${blockId}`, kind: 'image', localUri: uri, storagePath: null, durationMs: null, width: null, height: null };
       assets.push(pic);
       overlays.push({ kind: 'image', id: `o-${pic.id}`, assetId: pic.id, ...gsPlacement(aspectOf(uri, 0.8)), startMs: at, endMs: at + ms });
+    } else if (gs && gsPath) {
+      const shape = aspectOf(gs.poster, PHONE_ASPECT);
+      const rec: MediaAsset = { id: `gs-${blockId}`, kind: 'video', localUri: null, storagePath: gsPath, durationMs: gs.dur ? Math.round(gs.dur * 1000) : null, width: Math.round(shape * 1000), height: 1000 };
+      assets.push(rec);
+      overlays.push({ kind: 'image', id: `o-${rec.id}`, assetId: rec.id, ...gsPlacement(shape), startMs: at, endMs: at + ms });
     }
     at += ms;
   }

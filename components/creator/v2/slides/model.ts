@@ -5,7 +5,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { clipOverlays, clipTexts, labelBox, shortLabel, stText, type Brief, type ClipDoc } from '../../../../lib/brief-library';
 import { toTextOverlay } from '../../../../lib/brief-template-doc';
-import type { SlideImage } from '../../../../lib/edit-document';
+import { parseOverlayCrop, type SlideImage } from '../../../../lib/edit-document';
 import type { OverlayBox } from '../../../../lib/overlay-boxes';
 import type { PickedPhoto, SlideshowSlideInput } from '../../../../lib/submissions';
 import { centeredCrop, refitCrop, type PhotoCrop } from '../../slides/photo-crop';
@@ -93,11 +93,18 @@ export function slideBoxes(s: Slide): OverlayBox[] {
     });
 }
 
-/** Pictures placed on the slide; brand gradients have no file and stay off. */
+/**
+ * Pictures placed on the slide, as the slide shows them: a crop goes with its picture, and a screen recording is its
+ * still (a slide is a photo; the recording's own file would be left off the post). Brand gradients have no file and stay off.
+ */
 export function slidePics(s: Slide): SlideImage[] {
   return slideDoc(s)
-    .overlays.filter((o) => !!o.src && !/^grad:/.test(o.src))
-    .map((o) => ({ path: o.src, x: o.x / 100, y: o.y / 100, width: o.w / 100 }));
+    .overlays.map((o) => ({ o, path: o.kind === 'video' ? (o.poster ?? '') : o.src }))
+    .filter(({ path }) => !!path && !/^grad:/.test(path))
+    .map(({ o, path }) => {
+      const crop = parseOverlayCrop(o.crop);
+      return { path, x: o.x / 100, y: o.y / 100, width: o.w / 100, ...(crop ? { crop } : {}) };
+    });
 }
 
 /** Every filled slide ready for submitSlideshow: the cropped photo, its words and pictures. */

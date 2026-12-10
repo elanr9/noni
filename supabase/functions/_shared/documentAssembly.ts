@@ -620,7 +620,7 @@ export function slideCropFilter(crop: SlideCrop | null): string | null {
 /** Same anchor renderSlideWithFfmpeg puts first so a still bills one second. */
 const QUOTA_ANCHOR_FILE = 'quota-anchor.mp4';
 
-type PlacedImage = SlidePlacement & { path: string };
+type PlacedImage = SlidePlacement & { path: string; crop?: SlideImage['crop'] };
 
 /** Clip files the slide bake cannot lay on a still (the legacy path skips them with isVideoFile). */
 const VIDEO_PATH = /\.(mp4|mov|m4v|webm|m3u8)(\?|#|$)/i;
@@ -688,6 +688,7 @@ async function compositeSlideImages(params: {
       x: img.x,
       y: img.y,
       width: img.width,
+      ...(img.crop ? { crop: img.crop } : {}),
     })),
   };
   const conform = [...(params.preFilters ?? []), conformFilter(frame.width, frame.height)].join(',');
@@ -771,7 +772,7 @@ async function slidePictures(
       if (VIDEO_PATH.test(img.path)) throw new Error('a video, not a still image');
       const path = await bakeablePath(admin, img.path, folder, key, cache);
       await signBriefAssets(admin, [path]);
-      out.push({ path, ...place });
+      out.push({ path, ...place, ...(img.crop ? { crop: img.crop } : {}) });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.warn(`slide ${slide.id}: skipping picture ${key} (${img.path}): ${message}`);

@@ -131,7 +131,7 @@ export type SlidePlacement = { x: number; y: number; width: number };
 /** A picture baked onto a slide: a storage path (brief-assets, or a videos
  * asset path) or an https URL, placed on the 9:16 frame and, when the
  * Instagram copy differs, on the 4:5 frame. */
-export type SlideImage = SlidePlacement & { path: string; ig?: SlidePlacement };
+export type SlideImage = SlidePlacement & { path: string; ig?: SlidePlacement; /** The part of the file that shows; `width` is the width of that part. */ crop?: OverlayCrop };
 
 export type Slide = {
   id: string;
@@ -447,7 +447,8 @@ function parseSlideImage(raw: unknown): SlideImage | null {
   const place = parsePlacement(raw);
   if (!path || !place) return null;
   const ig = parsePlacement(raw.ig);
-  return { path, ...place, ...(ig ? { ig } : {}) };
+  const crop = parseOverlayCrop(raw.crop);
+  return { path, ...place, ...(ig ? { ig } : {}), ...(crop ? { crop } : {}) };
 }
 
 function parseSlideAspect(raw: unknown): SlideAspect {

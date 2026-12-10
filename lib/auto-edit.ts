@@ -182,9 +182,12 @@ export function isFeatureAsset(asset: Pick<MediaAsset, 'id'>): boolean {
 export function takesOf(doc: VideoDocument): MediaAsset[] {
   const state = readAutoEdit(doc);
   const live = new Map(doc.assets.map((a) => [a.id, a]));
-  const known = (state?.takes ?? []).map((t) => live.get(t.id) ?? t);
+  // A screen recording placed over the video is not a take: it is a video asset only an overlay uses.
+  const inBlock = new Set(doc.blocks.flatMap((b) => b.cells.map((c) => c.assetId)));
+  const placed = new Set(doc.overlays.flatMap((o) => (o.kind === 'image' && !inBlock.has(o.assetId) ? [o.assetId] : [])));
+  const known = (state?.takes ?? []).filter((t) => !placed.has(t.id)).map((t) => live.get(t.id) ?? t);
   const knownIds = new Set(known.map((t) => t.id));
-  const fresh = doc.assets.filter((a) => a.kind === 'video' && !isFeatureAsset(a) && !knownIds.has(a.id));
+  const fresh = doc.assets.filter((a) => a.kind === 'video' && !isFeatureAsset(a) && !knownIds.has(a.id) && !placed.has(a.id));
   return [...known, ...fresh];
 }
 

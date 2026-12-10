@@ -210,6 +210,7 @@ async function createCompositeJob(params: {
     inputCount: files.length - 1,
     hasImages: imageUrls.length > 0,
     durationMs: timelineDurationMs(timeline),
+    loopInputs: timeline.images.flatMap((img, i) => (isVideoSource(img.screenshot_path) ? [i + 1] : [])),
   }).replace('{graph}', inputPlaceholder(files.length - 1, files.length));
   return createFfmpegJob({ apiKey, files, fullCommand, outputExtension: 'mp4', label: 'composite' });
 }
@@ -504,7 +505,7 @@ export async function renderSlideWithFfmpeg(params: {
   photoPath: string;
   /** Text boxes; a box with spans bakes its words in their own colors. */
   boxes: SlideTextBox[];
-  inset?: { path: string; x: number; y: number; width: number };
+  inset?: { path: string; x: number; y: number; width: number; crop?: { x: number; y: number; width: number; height: number } };
   outputPath: string;
   label: string;
   frame: SlideFrame;
@@ -544,6 +545,7 @@ export async function renderSlideWithFfmpeg(params: {
             x: inset.x,
             y: inset.y,
             width: inset.width,
+            ...(inset.crop ? { crop: inset.crop } : {}),
           },
         ]
       : [],

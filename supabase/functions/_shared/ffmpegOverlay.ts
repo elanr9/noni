@@ -918,9 +918,14 @@ export function videoQuality(durationMs: number | null | undefined, pass: 'inter
   return `-rc vbr -cq ${cq} -b:v 0 -maxrate ${rate}M -bufsize ${Math.round(rate * 20) / 10}M`;
 }
 
-/** full_command for runFfmpegJob; {graph} is replaced with the script input. */
-export function overlayCommand(params: { inputCount: number; hasImages: boolean; durationMs?: number | null }): string {
-  const inputs = Array.from({ length: params.inputCount }, (_v, i) => `-i {input${i}}`).join(' ');
+/**
+ * full_command for runFfmpegJob; {graph} is replaced with the script input. `loopInputs` are the inputs read round
+ * and round: a screen recording shorter than the clip it sits on starts again, as it does in the editor, instead of
+ * leaving the frame part way through. The graph's own trim ends it with its clip.
+ */
+export function overlayCommand(params: { inputCount: number; hasImages: boolean; durationMs?: number | null; loopInputs?: number[] }): string {
+  const loops = new Set(params.loopInputs ?? []);
+  const inputs = Array.from({ length: params.inputCount }, (_v, i) => `${loops.has(i) ? '-stream_loop -1 ' : ''}-i {input${i}}`).join(' ');
   return (
     `ffmpeg -y -hide_banner ${inputs} -filter_complex_script {graph} ` +
     `-map "[outv]" -map 0:a? -c:v h264_nvenc -preset p6 ${videoQuality(params.durationMs, 'intermediate')} -profile:v high -pix_fmt yuv420p -r ${OUTPUT_FPS} ` +

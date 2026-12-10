@@ -54,19 +54,30 @@ function DragGuides({ stageWidth }: { stageWidth: number }): JSX.Element {
   );
 }
 
+/** How long before its clip a screen recording is mounted. */
+const EARLY_MS = 1200;
+
 export const OverlayLayer = memo(function OverlayLayer(props: OverlayLayerProps): JSX.Element {
   const { doc, stageWidth, stageHeight, captions = false } = props;
   // Which overlays are up, not the playhead itself: while the video plays this layer only draws again when one comes or goes.
   const liveKey = useStudioStore((s) => overlaysAt(doc, s.playheadMs).map((o) => o.id).join('|'));
+  // A screen recording about to come up is mounted a second early, unseen, so it is loaded when its clip starts.
+  const earlyKey = useStudioStore((s) =>
+    doc.overlays
+      .filter((o) => o.kind === 'image' && s.playheadMs < o.startMs && s.playheadMs >= o.startMs - EARLY_MS && assetById(doc, o.assetId)?.kind === 'video')
+      .map((o) => o.id)
+      .join('|'),
+  );
   const selection = useStudioStore((s) => s.selection);
   const editingId = useOverlayUi((s) => s.editingOverlayId);
   const selectedId = selection?.kind === 'overlay' ? selection.overlayId : null;
   const editing = doc.overlays.find((o) => o.id === editingId);
   // The render composites every picture first, then the captions, then the text, whatever order they were added in.
   const live = useMemo(() => {
-    const ids = new Set(liveKey.split('|'));
+    const ids = new Set([...liveKey.split('|'), ...earlyKey.split('|')]);
     return doc.overlays.filter((o) => ids.has(o.id));
-  }, [doc, liveKey]);
+  }, [doc, liveKey, earlyKey]);
+  const early = useMemo(() => new Set(earlyKey.split('|')), [earlyKey]);
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
@@ -80,13 +91,14 @@ export const OverlayLayer = memo(function OverlayLayer(props: OverlayLayerProps)
             stageWidth={stageWidth}
             stageHeight={stageHeight}
             selected={overlay.id === selectedId}
+            early={early.has(overlay.id)}
           />
         ) : null,
       )}
       {/* On as soon as captions are: before the words are in, the preview says they are on their way. */}
       {captions || doc.subtitles.enabled ? <CaptionPreview doc={doc} width={stageWidth} height={stageHeight} /> : null}
       {live.map((overlay) =>
-        overlay.kind === 'text' && overlay.id !== editingId ? (
+        overlay.kind === 'text' && overlay.id !== editingId && !early.has(overlay.id) ? (
           <TextOverlayItem key={overlay.id} overlay={overlay} stageWidth={stageWidth} stageHeight={stageHeight} selected={overlay.id === selectedId} />
         ) : null,
       )}

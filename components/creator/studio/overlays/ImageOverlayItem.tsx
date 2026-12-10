@@ -4,10 +4,11 @@ import { memo, useEffect, type JSX } from 'react';
 import { Image, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
-import { useVideoPlayer, VideoView } from 'expo-video';
+import { useVideoPlayer, VideoView, type VideoPlayer } from 'expo-video';
 
 import { updateOverlay, type ImageOverlay, type MediaAsset } from '../../../../lib/edit-document';
 import { useStudioStore } from '../../../../lib/studio-store';
+import { usePlaybackRate } from '../timeline/playback-rate';
 import { IMAGE_CORNER_RADIUS, IMAGE_SHADOW_ALPHA, IMAGE_SHADOW_BLUR, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH } from './geometry';
 import { applyGesture, dropOverlay, selectOverlay } from './overlay-actions';
 import { useOverlayImage } from './useOverlayImage';
@@ -15,6 +16,13 @@ import { useStageGesture } from './useStageGesture';
 import { color, editor } from '../../../../theme/v2';
 
 const HIT_SLOP = 14;
+/** The video's speed, on the recording's player. */
+function setRate(p: VideoPlayer, rate: number): void {
+  p.playbackRate = rate;
+}
+
+/** A recording this far from the video's own time is put back on it. */
+const DRIFT_S = 0.35;
 /** A phone screen recording is about this wide for its height. */
 export const CLIP_ASPECT = 0.46;
 
@@ -42,8 +50,10 @@ export function OverlayClip({ uri, style, startMs }: { uri: string; style?: Styl
     };
     const follow = (playing: boolean, ms: number) => {
       try {
-        if (playing) {
+        // Mounted a moment before its clip so it is loaded by then: it waits on its first frame.
+        if (playing && ms >= startMs) {
           place(ms);
+          setRate(player, usePlaybackRate.getState().rate);
           player.play();
         } else {
           player.pause();
@@ -53,12 +63,30 @@ export function OverlayClip({ uri, style, startMs }: { uri: string; style?: Styl
         // The player was let go with the overlay.
       }
     };
+    /** While the video plays: started on time, at the video's speed, and put back when the playhead jumps. */
+    const keep = (ms: number) => {
+      try {
+        if (ms < startMs) return;
+        if (!player.playing) return follow(true, ms);
+        const rate = usePlaybackRate.getState().rate;
+        if (player.playbackRate !== rate) setRate(player, rate);
+        const length = player.duration;
+        const want = (ms - startMs) / 1000;
+        const off = Math.abs(player.currentTime - (length > 0 ? want % length : want));
+        // Off by more than a blink, and not just the loop wrapping round.
+        if (off > DRIFT_S && !(length > 0 && length - off < DRIFT_S)) place(ms);
+      } catch {
+        // The player was let go with the overlay.
+      }
+    };
     const now = useStudioStore.getState();
     follow(now.playing, now.playheadMs);
     return useStudioStore.subscribe((state, prev) => {
       if (state.playing !== prev.playing) follow(state.playing, state.playheadMs);
+      else if (state.playheadMs === prev.playheadMs) return;
       // Paused and scrubbed: the recording shows the frame under the playhead.
-      else if (!state.playing && state.playheadMs !== prev.playheadMs) place(state.playheadMs);
+      else if (!state.playing) place(state.playheadMs);
+      else keep(state.playheadMs);
     });
   }, [player, startMs]);
   return <VideoView player={player} nativeControls={false} contentFit="cover" style={[styles.image, style]} pointerEvents="none" />;
@@ -70,10 +98,12 @@ export type ImageOverlayItemProps = {
   stageWidth: number;
   stageHeight: number;
   selected: boolean;
+  /** Loading ahead of its clip: mounted, not seen and not touched. */
+  early?: boolean;
 };
 
 export const ImageOverlayItem = memo(function ImageOverlayItem(props: ImageOverlayItemProps): JSX.Element {
-  const { overlay, asset, stageWidth, stageHeight, selected } = props;
+  const { overlay, asset, stageWidth, stageHeight, selected, early = false } = props;
   const { uri, aspect: measured } = useOverlayImage(asset);
   const clip = asset?.kind === 'video';
   const whole = clip && !(asset?.width && asset?.height) ? CLIP_ASPECT : measured;
@@ -105,7 +135,7 @@ export const ImageOverlayItem = memo(function ImageOverlayItem(props: ImageOverl
   });
 
   return (
-    <View style={[StyleSheet.absoluteFill, styles.layer]} pointerEvents="box-none">
+    <View style={[StyleSheet.absoluteFill, styles.layer, early ? { opacity: 0 } : null]} pointerEvents={early ? 'none' : 'box-none'}>
       <GestureDetector gesture={gesture}>
         <Animated.View
           hitSlop={HIT_SLOP}
