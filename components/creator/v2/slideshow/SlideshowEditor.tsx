@@ -25,7 +25,7 @@ import { Icon, Press, tap, type IconName } from '../../../v2';
 import { StTextBlock } from '../../../v2/StTextView';
 import { clampCrop, type SlideCrop } from '../slides/model';
 import { TikTokChrome } from '../story/TikTokChrome';
-import { SlideView, cropTransform, type EdSlide } from './SlideView';
+import { SlideView, cropTransform, photoBox, type EdSlide } from './SlideView';
 import { StageItem } from './StageItem';
 import { MAX_SIZE, MIN_SIZE, TextMode } from './TextMode';
 
@@ -372,7 +372,7 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
             {cur ? (
               <View style={{ width: fw, height: fh, borderRadius: 14, overflow: 'hidden', backgroundColor: editor.panel }}>
                 <SlideView slide={cur} width={fw} height={fh} texts={false} />
-                {cropping && cur.photo ? <Animated.Image source={{ uri: cur.photo }} resizeMode="cover" style={[StyleSheet.absoluteFill, cropStyle]} /> : null}
+                {cropping && cur.photo ? <Animated.Image source={{ uri: cur.photo }} resizeMode="cover" style={[photoBox(cur.aspect, fw, fh), cropStyle]} /> : null}
                 <GestureDetector gesture={cropping ? cropGesture : stageGesture}>
                   <View style={StyleSheet.absoluteFill} />
                 </GestureDetector>

@@ -3,7 +3,7 @@
 // the editor stage draws at: the slide is laid out at that size and scaled
 // down, so every line breaks on the same word it does on the stage.
 import type { ReactNode } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import { Image, View } from 'react-native';
 
 import type { ClipDoc, StOverlay } from '../../../../lib/brief-library';
 import { editor } from '../../../../theme/v2';
@@ -31,9 +31,20 @@ export function cropTransform(c: SlideCrop, width: number, height: number) {
   return [{ scale: c.z }, { translateX: (c.x / 100) * width }, { translateY: (c.y / 100) * height }];
 }
 
-export function SlidePhoto({ uri, crop, width, height }: { uri: string; crop?: SlideCrop | null; width: number; height: number }) {
+/**
+ * Where the whole photo lies when it covers a frame: as large as the frame one way and larger the other, centred, so
+ * the parts outside the frame are there to be moved into view. With no shape known it is the frame itself.
+ */
+export function photoBox(aspect: number | null | undefined, width: number, height: number) {
+  const a = aspect && aspect > 0 ? aspect : width / height;
+  const w = Math.max(width, height * a);
+  const h = Math.max(height, width / a);
+  return { position: 'absolute' as const, left: (width - w) / 2, top: (height - h) / 2, width: w, height: h };
+}
+
+export function SlidePhoto({ uri, crop, aspect, width, height }: { uri: string; crop?: SlideCrop | null; aspect?: number | null; width: number; height: number }) {
   const c = crop ?? { z: 1, x: 0, y: 0 };
-  return <Image source={{ uri }} resizeMode="cover" style={[StyleSheet.absoluteFill, { transform: cropTransform(c, width, height) }]} />;
+  return <Image source={{ uri }} resizeMode="cover" style={[photoBox(aspect, width, height), { transform: cropTransform(c, width, height) }]} />;
 }
 
 /** A placed picture or recording on a slide, at the file's own shape or its crop, as the editor shows it. */
@@ -54,7 +65,7 @@ export function SlideView({ slide, width, height, base, radius = 0, texts = true
   const h = (w * height) / width;
   const body = (
     <>
-      {slide.photo ? <SlidePhoto uri={slide.photo} crop={slide.crop} width={w} height={h} /> : <GradientFill colors={FRAME} />}
+      {slide.photo ? <SlidePhoto uri={slide.photo} crop={slide.crop} aspect={slide.aspect} width={w} height={h} /> : <GradientFill colors={FRAME} />}
       {texts
         ? slide.doc.overlays.map((o) => <SlidePic key={o.id} o={o} w={w} h={h} />)
         : null}
