@@ -44,7 +44,7 @@ export interface BriefListProps {
   tour?: boolean;
 }
 
-/** Pinned title, search, Guided / Outlines Seg and filter; only the cards scroll. */
+/** Pinned title, search, Outlines / Guided Seg and filter; only the cards scroll. */
 export function BriefList({ title, right, onOpen, uses, views, back = false, empty, loading = false, emptyAction, tour = false }: BriefListProps) {
   const briefs = useLibStore((s) => s.briefs);
   const justMadeRaw = useLibStore((s) => s.justMade);
@@ -52,7 +52,7 @@ export function BriefList({ title, right, onOpen, uses, views, back = false, emp
   const jm = freshJustMade(justMadeRaw);
   const barInset = useTabBarInset();
 
-  const [kind, setKind] = useState<Lane>(jm && jm.ids.length > 1 ? 'All' : 'Guided');
+  const [kind, setKind] = useState<Lane>(jm && jm.ids.length > 1 ? 'All' : 'Outline');
   const [q, setQ] = useState('');
   const [type, setType] = useState<'All' | BriefType>('All');
   const [sort, setSort] = useState<SortKey>('new');
@@ -113,7 +113,7 @@ export function BriefList({ title, right, onOpen, uses, views, back = false, emp
       </View>
     );
   };
-  const groups = [popGroup('Guided', 'Guided'), popGroup('Outline', 'Outlines')].filter(Boolean);
+  const groups = [popGroup('Outline', 'Outlines'), popGroup('Guided', 'Guided')].filter(Boolean);
 
   const opt = (on: boolean, label: string, onPress: () => void) => (
     <Press key={label} onPress={onPress} style={{ height: 40, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: on ? color.blue : color.grey1, justifyContent: 'center' }}>
@@ -123,8 +123,8 @@ export function BriefList({ title, right, onOpen, uses, views, back = false, emp
 
   const segOptions = [
     ...(effKind === 'All' ? [{ key: 'All' as Lane, label: 'All', count: count('Guided') + count('Outline') }] : []),
-    { key: 'Guided' as Lane, label: 'Guided', count: count('Guided'), tone: 'blue' as const },
     { key: 'Outline' as Lane, label: 'Outlines', count: count('Outline'), tone: 'purple' as const },
+    { key: 'Guided' as Lane, label: 'Guided', count: count('Guided'), tone: 'blue' as const },
   ];
 
   return (
