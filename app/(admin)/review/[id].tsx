@@ -3,6 +3,8 @@
 // Approve, or Send changes once notes exist). Opens any assignment by id, so
 // links from chat, profiles and pushes land on the right post in the right
 // state; live posts hand off to the post screen.
+import { outlineParts, type Brief as LibBrief } from '../../../lib/brief-library';
+import { refreshBrief, useLibStore } from '../../../lib/brief-library-api';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
@@ -237,6 +239,30 @@ function scriptSectionsFor(brief: Brief, isReel: boolean, slideTexts: string[]):
   return out;
 }
 
+/**
+ * The script of a post made from a library brief: what the creator read on each clip of a guided post (the hook, then
+ * the clips in order), or an outline's note and call to action. Empty when the brief has no words to read (a
+ * slideshow), so the slides' own words are shown.
+ */
+function libraryScript(b: LibBrief): ScriptSection[] {
+  if (b.kind === 'Outline') {
+    const { notes, cta } = outlineParts(b.notes);
+    const out: ScriptSection[] = [];
+    if (notes.trim()) out.push({ kind: 'label', label: 'Outline', text: notes.trim() });
+    if (cta.trim()) out.push({ kind: 'label', label: 'CTA', text: cta.trim() });
+    return out;
+  }
+  const out: ScriptSection[] = [];
+  let n = 0;
+  (b.clips ?? []).forEach((c, i) => {
+    const said = (c.text ?? '').trim();
+    if (!said) return;
+    if (i === 0) out.push({ kind: 'label', label: 'Hook', text: said });
+    else out.push({ kind: 'point', n: (n += 1), text: said });
+  });
+  return out;
+}
+
 type Decision = { kind: 'approved' | 'sent'; left: number };
 
 export default function ReviewScreen() {
@@ -246,6 +272,12 @@ export default function ReviewScreen() {
   const { profile } = useAuth();
 
   const [item, setItem] = useState<ReviewItem | null>(null);
+  // A post made from a library brief keeps its script there, not on the post's own row.
+  const libId = item?.assignment.library_brief_id ?? null;
+  const libBrief = useLibStore((s) => (libId ? s.briefs.find((b) => b.id === libId) : undefined));
+  useEffect(() => {
+    if (libId) void refreshBrief(libId);
+  }, [libId]);
   const [creatorPhoto, setCreatorPhoto] = useState<string | null>(null);
   /** Other submitted posts from this creator (and brief, when opened from one). */
   const [siblings, setSiblings] = useState<AssignmentQueueItem[]>([]);
@@ -620,7 +652,8 @@ export default function ReviewScreen() {
   const fullEditor = isReel && FULL_EDITOR && managerClips.length > 0;
   const canEdit = reviewable && submission !== null && submission.edit_document === null && (fullEditor || editTargets.length > 0);
 
-  const scriptSections = scriptSectionsFor(briefRow, isReel, surfaceSlides.map((s) => s.text));
+  const fromLibrary = libBrief ? libraryScript(libBrief) : [];
+  const scriptSections = fromLibrary.length ? fromLibrary : scriptSectionsFor(briefRow, isReel, surfaceSlides.map((s) => s.text));
   const pointIdx = scriptSections.map((s, i) => (s.kind === 'point' ? i : -1)).filter((i) => i >= 0);
   let live = -1;
   if (!isReel) {

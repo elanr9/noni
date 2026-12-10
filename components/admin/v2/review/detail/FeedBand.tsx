@@ -80,6 +80,7 @@ export interface FeedBandProps {
 export function FeedBand({ player, hasVideo, playing, fast, scrubbing, onToggle, onFast, creatorName, creatorPhoto, handle, caption, children }: FeedBandProps) {
   const [width, setWidth] = useState(0);
   const [holding, setHolding] = useState(false);
+  const [captionOpen, setCaptionOpen] = useState(false);
   const chrome = useSharedValue(1);
   useEffect(() => {
     chrome.set(withTiming(scrubbing ? 0 : 1, { duration: 150, easing: motion.ease }));
@@ -170,14 +171,15 @@ export function FeedBand({ player, hasVideo, playing, fast, scrubbing, onToggle,
         ))}
         <Vinyl spinning={playing} name={creatorName} photo={creatorPhoto} />
       </Animated.View>
-      <Animated.View pointerEvents="none" style={[styles.caption, chromeStyle]}>
+      {/* The caption as the feed shows it: two lines, and a tap on it opens the whole of it, as it does on TikTok. */}
+      <Animated.View pointerEvents={caption.length > 70 ? 'box-none' : 'none'} style={[styles.caption, chromeStyle]}>
         <Text style={styles.handle} numberOfLines={1}>
           {shownHandle}
         </Text>
         {short ? (
-          <Text style={styles.captionText} numberOfLines={2}>
-            {short}
-            {caption.length > 70 ? <Text style={{ fontWeight: '600' }}>more</Text> : null}
+          <Text style={styles.captionText} numberOfLines={captionOpen ? undefined : 2} onPress={caption.length > 70 ? () => setCaptionOpen((o) => !o) : undefined} suppressHighlighting>
+            {captionOpen ? `${caption.trim()} ` : short}
+            {caption.length > 70 ? <Text style={{ fontWeight: '600' }}>{captionOpen ? 'less' : 'more'}</Text> : null}
           </Text>
         ) : null}
       </Animated.View>

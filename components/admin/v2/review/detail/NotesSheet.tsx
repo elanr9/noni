@@ -30,10 +30,9 @@ export interface NotesSheetProps {
  * Notes for the creator: a pinned or whole post toggle, the composer with its
  * send disc, the list with time pills that seek, and the Save button.
  */
-export function NotesSheet({ open, onClose, creatorName, isReel, notes, pinAt, onAdd, onDelete, onSeek, readOnly }: NotesSheetProps) {
+export function NotesSheet({ open, onClose, creatorName, isReel, notes, onAdd, onDelete, onSeek, readOnly }: NotesSheetProps) {
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardHeight();
-  const [pinned, setPinned] = useState(true);
   const [draft, setDraft] = useState('');
   const p = useSharedValue(0);
   useEffect(() => {
@@ -41,12 +40,11 @@ export function NotesSheet({ open, onClose, creatorName, isReel, notes, pinAt, o
   }, [open, p]);
   const panel = useAnimatedStyle(() => ({ transform: [{ translateY: (1 - p.get()) * (SHEET_H + 60) }] }));
 
-  const pinText = noteLabel(pinAt, isReel);
-  const whole = isReel ? 'Whole video' : 'Whole post';
   const add = () => {
     const t = draft.trim();
     if (!t) return;
-    onAdd({ at: pinned ? pinAt : null, text: t });
+    // Changes are asked for the whole post: one note, no time on it (owner 2026-12-09).
+    onAdd({ at: null, text: t });
     setDraft('');
   };
   const count = notes.length + (draft.trim() ? 1 : 0);
@@ -62,23 +60,8 @@ export function NotesSheet({ open, onClose, creatorName, isReel, notes, pinAt, o
           <Icon name="close" size={18} color={color.ink} />
         </Press>
         <Text style={[text.row, { flex: 1 }]} numberOfLines={1}>
-          {readOnly ? 'Changes sent' : `Notes for ${creatorName}`}
+          {readOnly ? 'Changes sent' : `Changes for ${creatorName}`}
         </Text>
-        {readOnly ? null : (
-          <View style={styles.toggle}>
-            {([
-              [true, isReel ? `At ${pinText}` : pinText],
-              [false, whole],
-            ] as const).map(([v, l]) => {
-              const on = pinned === v;
-              return (
-                <Press key={String(v)} accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => setPinned(v)} style={[styles.toggleItem, on && styles.toggleOn, v && { minWidth: 64 }]}>
-                  <Text style={[styles.toggleText, { color: on ? color.ink : color.grey4 }]}>{l}</Text>
-                </Press>
-              );
-            })}
-          </View>
-        )}
       </View>
 
       <View style={{ flex: 1, minHeight: 0, gap: 8, marginBottom: readOnly ? 0 : 10 }}>
@@ -87,7 +70,7 @@ export function NotesSheet({ open, onClose, creatorName, isReel, notes, pinAt, o
             <TextInput
               value={draft}
               onChangeText={setDraft}
-              placeholder={pinned ? `Note ${isReel ? 'at ' : 'on '}${isReel ? pinText : pinText.toLowerCase()}` : 'Note'}
+              placeholder="What should change?"
               placeholderTextColor={color.grey3}
               multiline
               submitBehavior="blurAndSubmit"
@@ -95,15 +78,6 @@ export function NotesSheet({ open, onClose, creatorName, isReel, notes, pinAt, o
               onSubmitEditing={add}
               style={[styles.input, notes.length ? { height: 64 } : { flex: 1, minHeight: 64 }]}
             />
-            <Press
-              accessibilityRole="button"
-              accessibilityLabel="Add note"
-              disabled={!draft.trim()}
-              onPress={add}
-              style={[styles.send, { backgroundColor: draft.trim() ? (pinned ? color.amber : color.blue) : color.grey2 }]}
-            >
-              <Icon name={pinned ? 'push_pin' : 'add_comment'} size={18} color={color.white} />
-            </Press>
           </View>
         )}
         {notes.length ? (
@@ -112,15 +86,11 @@ export function NotesSheet({ open, onClose, creatorName, isReel, notes, pinAt, o
               const pin = n.at !== null;
               return (
                 <View key={n.id} style={styles.noteRow}>
-                  <Press
-                    accessibilityRole="button"
-                    accessibilityLabel={pin ? `Jump to ${noteLabel(n.at, isReel)}` : 'Whole post note'}
-                    disabled={!pin}
-                    onPress={() => n.at !== null && onSeek(n.at)}
-                    style={[styles.pill, { backgroundColor: pin ? color.amberTint : color.blueTint }]}
-                  >
-                    <Text style={[styles.pillText, { color: pin ? color.amber : color.blueDeep }]}>{noteLabel(n.at, isReel)}</Text>
-                  </Press>
+                  {pin ? (
+                    <Press accessibilityRole="button" accessibilityLabel={`Jump to ${noteLabel(n.at, isReel)}`} onPress={() => n.at !== null && onSeek(n.at)} style={[styles.pill, { backgroundColor: color.amberTint }]}>
+                      <Text style={[styles.pillText, { color: color.amber }]}>{noteLabel(n.at, isReel)}</Text>
+                    </Press>
+                  ) : null}
                   <Text style={[text.body, { flex: 1 }]}>{n.text}</Text>
                   {readOnly ? null : (
                     <Press accessibilityRole="button" accessibilityLabel="Delete note" onPress={() => onDelete(n.id)} style={styles.del}>
@@ -160,7 +130,7 @@ const styles = StyleSheet.create({
   toggleItem: { height: 26, paddingHorizontal: 10, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   toggleOn: { backgroundColor: color.card, ...shadow.card },
   toggleText: { fontSize: 12, fontWeight: '600' },
-  input: { borderRadius: radius.option, backgroundColor: color.grey1, paddingTop: 12, paddingBottom: 12, paddingLeft: 14, paddingRight: 56, fontSize: 15, lineHeight: 20, color: color.ink, textAlignVertical: 'top' },
+  input: { borderRadius: radius.option, backgroundColor: color.grey1, paddingTop: 12, paddingBottom: 12, paddingLeft: 14, paddingRight: 14, fontSize: 15, lineHeight: 20, color: color.ink, textAlignVertical: 'top' },
   send: { position: 'absolute', right: 8, bottom: 8, width: 36, height: 36, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   noteRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 },
   pill: { height: 24, paddingHorizontal: 8, borderRadius: radius.pill, justifyContent: 'center' },

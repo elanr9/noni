@@ -892,12 +892,38 @@ export function slideCommand(params: { inputCount: number; extension?: 'png' | '
   );
 }
 
+/**
+ * The most a rendered video may weigh. The project's storage refuses any file over 50 MB (upload 400, which the
+ * creator's manager saw as "Render failed" on a one minute post, 2026-12-09), so every pass is held under it with
+ * room to spare for the sound and the container.
+ */
+const RENDER_BUDGET_BYTES = 42 * 1024 * 1024;
+const AUDIO_BITS_PER_SECOND = 192_000;
+
+/**
+ * The quality flags for one encode of a video `durationMs` long. Short videos keep the full quality ceiling
+ * (close to lossless between passes, delivery quality on the last); a longer one has its peak bitrate lowered just
+ * far enough that the whole file fits the storage limit, so a render can never be too big to store. With no length
+ * known the ceiling is used as before.
+ */
+export function videoQuality(durationMs: number | null | undefined, pass: 'intermediate' | 'final'): string {
+  const ceiling = pass === 'final' ? 20 : 24;
+  const cq = pass === 'final' ? 17 : 14;
+  let rate = ceiling;
+  if (durationMs && durationMs > 0) {
+    const seconds = Math.max(1, durationMs / 1000);
+    const fit = ((RENDER_BUDGET_BYTES * 8) / seconds - AUDIO_BITS_PER_SECOND) / 1_000_000;
+    rate = Math.max(1, Math.min(ceiling, Math.floor(fit * 10) / 10));
+  }
+  return `-rc vbr -cq ${cq} -b:v 0 -maxrate ${rate}M -bufsize ${Math.round(rate * 20) / 10}M`;
+}
+
 /** full_command for runFfmpegJob; {graph} is replaced with the script input. */
-export function overlayCommand(params: { inputCount: number; hasImages: boolean }): string {
+export function overlayCommand(params: { inputCount: number; hasImages: boolean; durationMs?: number | null }): string {
   const inputs = Array.from({ length: params.inputCount }, (_v, i) => `-i {input${i}}`).join(' ');
   return (
     `ffmpeg -y -hide_banner ${inputs} -filter_complex_script {graph} ` +
-    `-map "[outv]" -map 0:a? -c:v h264_nvenc -preset p6 -rc vbr -cq 14 -b:v 0 -maxrate 24M -bufsize 48M -profile:v high -pix_fmt yuv420p -r ${OUTPUT_FPS} ` +
+    `-map "[outv]" -map 0:a? -c:v h264_nvenc -preset p6 ${videoQuality(params.durationMs, 'intermediate')} -profile:v high -pix_fmt yuv420p -r ${OUTPUT_FPS} ` +
     `-c:a copy -movflags +faststart${params.hasImages ? ' -shortest' : ''} {output}`
   );
 }

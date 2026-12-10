@@ -33,6 +33,7 @@ import {
   stageJobId,
   uploadPostKey,
   VIDEO_CODEC,
+  VIDEO_QUALITY_INTERMEDIATE,
   type AdminClient,
   type AssembleResult,
   type OverlayHandoff,
@@ -67,7 +68,7 @@ import {
   type TimelineImage,
   type TimelineText,
 } from './renderTimeline.ts';
-import { buildOverlayGraph, slideCommand } from './ffmpegOverlay.ts';
+import { buildOverlayGraph, slideCommand, videoQuality } from './ffmpegOverlay.ts';
 import { boxesForFrame, instagramCropFor } from './slideInstagram.ts';
 import { fontUrl } from './renderAdapter.ts';
 import { subtitleLines, transcribeClip, type SubtitleLine, type TranscriptWord } from './cues.ts';
@@ -256,10 +257,10 @@ export function buildDocumentGraph(doc: VideoDocument): DocumentGraph {
 }
 
 /** full_command for the document stitch; {graph} is filled by runFfmpegJob. */
-export function documentStitchCommand(inputFlags: string): string {
+export function documentStitchCommand(inputFlags: string, durationMs?: number | null): string {
   return (
     `ffmpeg -y -hide_banner ${inputFlags} -filter_complex_script {graph} ` +
-    `-map "[outv]" -map "[outa]" ${VIDEO_CODEC} ${AUDIO_CODEC} -shortest {output}`
+    `-map "[outv]" -map "[outa]" ${VIDEO_CODEC.replace(VIDEO_QUALITY_INTERMEDIATE, videoQuality(durationMs, 'intermediate'))} ${AUDIO_CODEC} -shortest {output}`
   );
 }
 
@@ -510,7 +511,7 @@ export async function assembleDocumentVideo(
       admin,
       apiKey,
       files,
-      fullCommand: documentStitchCommand(graph.inputFlags),
+      fullCommand: documentStitchCommand(graph.inputFlags, documentDurationMs(doc)),
       outputPath: editedPath,
       label: 'stitch-document',
       filterGraph: graph.filterGraph,

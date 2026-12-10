@@ -16,7 +16,7 @@ import {
   SUBTITLE_Y,
 } from './renderAdapter.ts';
 import { wrapCaptionLines, wrapOverlayLines, type OverlayFont } from './overlayTextMetrics.ts';
-import { readFontMetrics, stillEncodeFlags, type FontMetrics } from './ffmpegOverlay.ts';
+import { readFontMetrics, stillEncodeFlags, videoQuality, type FontMetrics } from './ffmpegOverlay.ts';
 
 /** Characters Upload-Post rejects anywhere in full_command. */
 const FORBIDDEN_IN_COMMAND = /[;|&$`]/;
@@ -256,10 +256,10 @@ export function needsCompositePass(timeline: RenderTimeline): boolean {
 }
 
 /** full_command burning the drawtext chain onto the video (input 0), audio copied. */
-export function textVideoCommand(params: { vf: string; fps: number }): string {
+export function textVideoCommand(params: { vf: string; fps: number; durationMs?: number | null }): string {
   return (
     `ffmpeg -y -hide_banner -i {input0} -vf "${params.vf}" ` +
-    `-map 0:v -map 0:a? -c:v h264_nvenc -preset p6 -rc vbr -cq 17 -b:v 0 -maxrate 20M -bufsize 40M -profile:v high -pix_fmt yuv420p -r ${params.fps} ` +
+    `-map 0:v -map 0:a? -c:v h264_nvenc -preset p6 ${videoQuality(params.durationMs, 'final')} -profile:v high -pix_fmt yuv420p -r ${params.fps} ` +
     `-c:a copy -movflags +faststart {output}`
   );
 }

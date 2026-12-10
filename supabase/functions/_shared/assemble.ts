@@ -176,6 +176,12 @@ export async function signBriefAssets(admin: AdminClient, paths: string[]): Prom
   return urls;
 }
 
+/** How long the rendered video runs: its clips end to end. Null when the timeline does not say. */
+function timelineDurationMs(timeline: RenderTimeline): number | null {
+  const total = (timeline.clips ?? []).reduce((sum, c) => sum + (Number.isFinite(c.duration_ms) ? c.duration_ms : 0), 0);
+  return total > 0 ? total : null;
+}
+
 /**
  * Composite stage: pictures, recordings and bubble shapes onto the video
  * through a filter graph file. Returns the created job id.
@@ -203,6 +209,7 @@ async function createCompositeJob(params: {
   const fullCommand = overlayCommand({
     inputCount: files.length - 1,
     hasImages: imageUrls.length > 0,
+    durationMs: timelineDurationMs(timeline),
   }).replace('{graph}', inputPlaceholder(files.length - 1, files.length));
   return createFfmpegJob({ apiKey, files, fullCommand, outputExtension: 'mp4', label: 'composite' });
 }
@@ -239,7 +246,7 @@ async function createTextJob(params: {
   return createFfmpegJob({
     apiKey,
     files,
-    fullCommand: textVideoCommand({ vf: plan.vf, fps: 30 }),
+    fullCommand: textVideoCommand({ vf: plan.vf, fps: 30, durationMs: timelineDurationMs(timeline) }),
     outputExtension: 'mp4',
     label: 'text',
   });
