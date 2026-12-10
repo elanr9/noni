@@ -44,17 +44,15 @@ const WEBHOOK_API_VERSION = '2026-07-29.dahlia';
 const PRODUCTS = [
   { id: 'noni_starter', name: 'Noni Starter' },
   { id: 'noni_premium', name: 'Noni Premium' },
-  { id: 'noni_managed', name: 'Noni Done for You' },
 ] as const;
 
-/** Lookup key = the plan name in noni-web/src/lib/plans.ts. Cents per period. */
+/** Lookup key = the plan name in noni-web/src/lib/plans.ts. Cents per period. Done for you has no
+ *  price here: it is billed by invoice for whatever was agreed (owner, 2026-12-09). */
 const PRICES = [
   { key: 'starter_monthly', product: 'noni_starter', cents: 22500, interval: 'month' },
   { key: 'starter_annual', product: 'noni_starter', cents: 210000, interval: 'year' },
   { key: 'premium_monthly', product: 'noni_premium', cents: 35000, interval: 'month' },
   { key: 'premium_annual', product: 'noni_premium', cents: 300000, interval: 'year' },
-  { key: 'managed_monthly', product: 'noni_managed', cents: 100000, interval: 'month' },
-  { key: 'managed_annual', product: 'noni_managed', cents: 500000, interval: 'year' },
 ] as const;
 
 /** 100% off Premium for the one company Noni's owners run themselves. */
