@@ -377,7 +377,8 @@ export async function writeClipVariants(
         system: CLIP_VARIANTS_SYSTEM,
         input: clipVariantsInput(brief, only, pool),
         schema: CLIP_VARIANTS_SCHEMA,
-        effort: 'medium',
+        // Changing a few words is light work, and a creator may be waiting on it to open the brief: answer fast.
+        effort: 'low',
         maxTokens: Math.min(16_000, 4_000 + asked.length * 600),
         companyId: input.companyId,
         timeoutMs: Math.min(70_000, left),

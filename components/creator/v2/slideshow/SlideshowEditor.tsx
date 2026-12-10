@@ -42,8 +42,8 @@ export interface SlideshowEditorProps {
   onDoc: (id: string, doc: ClipDoc) => void;
   onBack: () => void;
   backIcon?: 'close' | 'chevron_left';
-  /** The one button under the strip. */
-  primary: { label: string; onPress: () => void; disabled?: boolean };
+  /** The one button under the strip. Absent: its room stays, with nothing in it. */
+  primary?: { label: string; onPress: () => void; disabled?: boolean } | null;
   /** The + tile at the end of the strip. */
   onAdd?: () => void;
   /** Removes the slide in view. */
@@ -307,12 +307,13 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
                 </GestureDetector>
 
                 {onPhoto && !cur.photo ? (
-                  <View pointerEvents="none" style={{ position: 'absolute', left: 28, right: 28, top: '50%', alignItems: 'center', gap: 10 }}>
-                    <View style={ADD_MARK}>
-                      <Icon name="add_photo_alternate" size={28} color={editor.white} />
+                  // The one thing to do on an empty slide, in its middle. The whole slide takes the tap (tapStage).
+                  <View pointerEvents="none" style={{ position: 'absolute', left: 28, right: 28, top: '50%', alignItems: 'center', gap: 12 }}>
+                    <View style={{ height: 50, paddingLeft: 18, paddingRight: 22, borderRadius: 999, backgroundColor: color.blue, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <Icon name="add_photo_alternate" size={22} color={editor.white} />
+                      <Text allowFontScaling={false} style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: editor.white }}>Add image</Text>
                     </View>
-                    <Text style={{ fontSize: 13, lineHeight: 17, fontWeight: '700', color: editor.w55 }}>{`Photo ${i + 1} of ${n}`}</Text>
-                    {cur.hint ? <Text numberOfLines={3} style={{ textAlign: 'center', fontSize: 16, lineHeight: 22, fontWeight: '600', color: editor.white }}>{cur.hint}</Text> : null}
+                    {cur.hint ? <Text numberOfLines={3} style={{ textAlign: 'center', fontSize: 15, lineHeight: 21, fontWeight: '600', color: editor.w70 }}>{cur.hint}</Text> : null}
                   </View>
                 ) : null}
 
@@ -421,9 +422,11 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
         </ScrollView>
         )}
         <View style={{ height: ACTION_H, paddingHorizontal: 16, justifyContent: 'center' }}>
-          <Press accessibilityRole="button" disabled={primary.disabled} onPress={primary.onPress} style={{ height: 52, borderRadius: 999, backgroundColor: primary.disabled ? editor.w14 : color.blue, alignItems: 'center', justifyContent: 'center' }}>
-            <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: primary.disabled ? editor.w40 : editor.white }}>{primary.label}</Text>
-          </Press>
+          {primary ? (
+            <Press accessibilityRole="button" disabled={primary.disabled} onPress={primary.onPress} style={{ height: 52, borderRadius: 999, backgroundColor: primary.disabled ? editor.w14 : color.blue, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: primary.disabled ? editor.w40 : editor.white }}>{primary.label}</Text>
+            </Press>
+          ) : null}
         </View>
       </Animated.View>
 

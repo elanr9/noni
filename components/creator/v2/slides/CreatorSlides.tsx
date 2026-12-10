@@ -190,7 +190,8 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
         onBack={onClose}
         backIcon="close"
         handle={handle}
-        primary={{ label: ready ? 'Next' : n === 0 ? 'Add photos' : n - filled === 1 ? (filled ? 'Add 1 more' : 'Add photo') : filled ? `Add ${n - filled} more` : `Add ${n} photos`, onPress: next, disabled: picking }}
+        // Photos are added on the slides themselves (Add image in the middle of each); the button is only ever Next.
+        primary={ready ? { label: 'Next', onPress: next, disabled: picking } : null}
         onPhoto={(id) => void pick(id || null)}
         onCrop={(id, crop) => patch(id, { crop })}
         onAdd={guided || n === 0 || n >= MAX_SLIDES ? undefined : () => void pick(null, true)}
