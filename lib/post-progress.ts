@@ -73,13 +73,14 @@ export type ProgressOptions = {
 
 /** The first day posts count against the creator. */
 export function startDay(posts: V2Post[], start: Date | null | undefined, now = today()): Date {
-  if (start) return start;
   let first: Date | null = null;
   for (const p of posts) {
     if (!isSent(p)) continue;
     const d = progressDay(p);
     if (!first || d < first) first = d;
   }
+  // A creator who sent a post before their start date has started: the date is the latest posts become due, never a wait.
+  if (start) return first && first < start ? first : start;
   return first && first < now ? first : now;
 }
 

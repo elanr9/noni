@@ -46,6 +46,14 @@ describe('weekProgress', () => {
     expect(w.target).toBe(8);
   });
 
+  it('counts a creator who posted before their start date as started', () => {
+    const w = weekProgress([post('a', 4)], { perDay: 2, start: addDays(now, 1), now });
+    expect(w.today?.target).toBe(2);
+    expect(w.today?.status).toBe('open');
+    // No post yet: nothing is due until the start date.
+    expect(weekProgress([], { perDay: 2, start: addDays(now, 1), now }).today?.target).toBe(0);
+  });
+
   it('starts a creator with no start date on their first post, or today', () => {
     expect(weekProgress([], { perDay: 2, now }).behind).toBe(0);
     expect(weekProgress([post('a', 2)], { perDay: 2, now }).behind).toBe(3);

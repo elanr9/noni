@@ -263,6 +263,8 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
   const goal = Math.max(1, Math.round(perDay));
   // A day off asks for nothing: no count to chase, no Done to earn and no frames to fill.
   const dayOff = cell.target === 0;
+  // Today, ahead of the start date: nothing is due yet, and the day is still open to post on.
+  const early = dayOff && isToday && cell.day < week.from;
   const met = !dayOff && cell.count >= goal;
   const most = Math.max(goal, Math.round(perDayMax ?? goal));
 
@@ -273,8 +275,8 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
   let cols = COLS;
   if (isToday) {
     // A draft is not sent yet, so its frame stays open: one for every post the day still pays for.
-    const open = dayOff ? 0 : Math.max(0, most - cell.count);
-    for (let i = 0; i < open; i++) tiles.push({ kind: 'open', extra: cell.count + i >= cell.target, n: cell.count + i });
+    const open = dayOff && !early ? 0 : Math.max(0, most - cell.count);
+    for (let i = 0; i < open; i++) tiles.push({ kind: 'open', extra: cell.count + i >= (early ? goal : cell.target), n: cell.count + i });
     // Every draft sits in one frame, the last in sight on the first page: after three posts when there are that many.
     if (drafts.length) {
       if (tiles.length >= COLS) cols = COLS + 1;
