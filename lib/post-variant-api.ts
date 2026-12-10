@@ -11,10 +11,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { profileCanCreate } from './active-mode';
 import { useAuth } from './auth';
-import type { Brief, BriefClip } from './brief-library';
+import { placedClip, type Brief, type BriefClip } from './brief-library';
 import { ensureClipVariants, libFind, refreshBrief, useLibStore } from './brief-library-api';
 import { liveVariants, longTextMaster } from './long-text';
-import { currentPool, hasScripts, livePool, nudgeClips, offlineSlot, personalClips, variantClips, variantLongText, versionCount, withName } from './post-variant';
+import { currentPool, livePool, nudgeClips, offlineSlot, personalClips, variantClips, variantLongText, varies, versionCount, wantsScreen, withName } from './post-variant';
 import { supabase } from './supabase';
 import type { Database, Json } from './types';
 
@@ -287,6 +287,9 @@ export function loadCreatorVersion(brief: Brief, creatorId: string): Promise<Cre
   return run;
 }
 
+/** Slideshow briefs whose server cannot reword slide words yet (see useCreatorBrief). */
+const unreworded = new Set<string>();
+
 /** Pools already asked to grow, by brief and the number of scripts they held: asked once each. */
 const growing = new Set<string>();
 
@@ -341,13 +344,13 @@ export function useCreatorBrief(briefId: string | null | undefined): { brief: Br
       live = false;
     };
   }, [sk, creatorId, briefId]);
-  const stale = !!sk && !!brief && hasScripts(brief) && !currentPool(brief);
+  const stale = !!sk && !!brief && varies(brief) && !currentPool(brief);
   useEffect(() => {
     if (stale && briefId) void withClipPool(libFind(briefId) ?? (brief as Brief));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stale, briefId, brief?.ts]);
   // More creators than scripts on offer: the pool is asked for more rewordings, so no creator gets one already given.
-  const short = !!sk && !!brief && !stale && mySlot != null && hasScripts(brief) && mySlot >= versionCount(brief);
+  const short = !!sk && !!brief && !stale && mySlot != null && varies(brief) && mySlot >= versionCount(brief);
   useEffect(() => {
     if (!short || !briefId) return;
     const b = libFind(briefId);
@@ -359,7 +362,32 @@ export function useCreatorBrief(briefId: string | null | undefined): { brief: Br
   }, [short, briefId]);
   // Their own name wherever the script says [your name].
   const myName = profile?.full_name ?? null;
-  const clipBrief = useMemo(() => (brief && sk && mySlot != null ? { ...brief, clips: personalClips(variantClips(brief, mySlot), myName) } : undefined), [brief, sk, mySlot, myName]);
+  // A slideshow also has every text and picture placed a hair differently, so no two creators' slides match pixel for pixel.
+  const clipBrief = useMemo(() => {
+    if (!brief || !sk || mySlot == null) return undefined;
+    const own = variantClips(brief, mySlot);
+    return { ...brief, clips: personalClips(brief.type === 'Slideshow' ? nudgeClips(own.map(placedClip), brief.id, mySlot) : own, myName) };
+  }, [brief, sk, mySlot, myName]);
+  // A slideshow is never shown in the manager's own words: it waits for its rewordings, however long (as a Long Text does).
+  const waiting = !!sk && !!brief && wantsScreen(brief) && !currentPool(brief) && !unreworded.has(brief.id);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!waiting || !briefId) return;
+    let live = true;
+    const ask = async () => {
+      const state = await ensureClipVariants(briefId).catch(() => 'none' as const);
+      const now = libFind(briefId);
+      // The server calls the pool done and it holds no slide words: a server from before slides were reworded. Waiting
+      // would never end, so this brief opens as it is until that server is updated.
+      if (state === 'ready' && now && !currentPool(now)) unreworded.add(briefId);
+      if (live) setTick((n) => n + 1);
+    };
+    const t = setTimeout(() => void ask(), tick === 0 ? 0 : RETRY_MS);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [waiting, briefId, tick]);
 
   // Long Text: its own copy, kept on the server.
   const key = longText && creatorId && brief ? `${memKey(creatorId, brief.id)}@${brief.ts}` : null;
@@ -392,5 +420,5 @@ export function useCreatorBrief(briefId: string | null | undefined): { brief: Br
 
   if (!needs) return { brief, ready: true, longText: null };
   if (longText) return { brief: ltBrief, ready: !!version, longText: version?.longText != null ? withName(version.longText, myName) : null };
-  return { brief: clipBrief ?? brief, ready: mySlot != null, longText: null };
+  return { brief: clipBrief ?? brief, ready: mySlot != null && !waiting, longText: null };
 }

@@ -58,7 +58,7 @@ export function sayFingerprint(clips: BriefClip[]): string {
 /** The pool as the row carries it; null for anything that is not one. */
 export function parseClipPool(v: unknown): ClipPool | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
-  const p = v as { for?: unknown; at?: unknown; pending?: unknown; movable?: unknown; texts?: unknown; sayFor?: unknown; sayFrom?: unknown };
+  const p = v as { for?: unknown; at?: unknown; pending?: unknown; movable?: unknown; texts?: unknown; sayFor?: unknown; sayFrom?: unknown; screen?: unknown };
   if (typeof p.for !== 'string') return null;
   const texts: Record<string, string[]> = {};
   if (p.texts && typeof p.texts === 'object' && !Array.isArray(p.texts)) {
@@ -70,6 +70,7 @@ export function parseClipPool(v: unknown): ClipPool | null {
     for: p.for,
     ...(typeof p.at === 'string' ? { at: p.at } : {}),
     ...(p.pending === true ? { pending: true } : {}),
+    ...(p.screen === true ? { screen: true } : {}),
     movable: Array.isArray(p.movable) ? p.movable.filter((id): id is string => typeof id === 'string') : [],
     texts,
     ...(typeof p.sayFor === 'string' ? { sayFor: p.sayFor } : {}),
@@ -108,7 +109,46 @@ export function hasScripts(b: Pick<Brief, 'clips'>): boolean {
 export function currentPool(b: Pick<Brief, 'type' | 'clips' | 'clipVariants'>): ClipPool | null {
   const pool = livePool(b);
   if (!pool) return null;
+  // A slideshow's pool has to hold rewordings of its slides: one from before they were reworded is asked for again.
+  if (wantsScreen(b) && !pool.screen) return null;
   return sayLive(b, pool) ? pool : null;
+}
+
+/** A clip's texts on screen as the pool keys them: its placed texts by id, else its one line under `_`. */
+function screenTexts(c: BriefClip): { key: string; id: string; text: string }[] {
+  const placed = c.doc?.texts?.length ? c.doc.texts.map((t) => ({ id: t.id, text: t.text ?? '' })) : [{ id: '_', text: c.onScreen ?? '' }];
+  return placed.filter((t) => t.id && /\S/.test(t.text)).map((t) => ({ key: `${c.id}/${t.id}`, id: t.id, text: t.text }));
+}
+
+/**
+ * True for a slideshow with words on a slide after the first. Nothing is said on a slideshow, so its words are all
+ * that tells two creators' posts apart: every creator gets them reworded (owner 2026-12-09: a little different for
+ * each creator, no matter what, or the accounts are flagged).
+ */
+export function wantsScreen(b: Pick<Brief, 'type' | 'clips'>): boolean {
+  return b.type === 'Slideshow' && (b.clips ?? []).slice(1).some((c) => screenTexts(c).length > 0);
+}
+
+/** True when a brief gives each creator their own words: scripts to reword, or a slideshow's slides. */
+export function varies(b: Pick<Brief, 'type' | 'clips'>): boolean {
+  return hasScripts(b) || wantsScreen(b);
+}
+
+/** The rewordings on offer for each slide text after the first slide, by key; empty when none can be used. */
+function screenOptions(brief: VariantBrief): Map<string, string[]> {
+  const options = new Map<string, string[]>();
+  if (!wantsScreen(brief)) return options;
+  const pool = livePool(brief);
+  if (!pool?.screen) return options;
+  (brief.clips ?? []).forEach((c, i) => {
+    if (i === 0) return;
+    for (const t of screenTexts(c)) {
+      const m = markerOf(t.text);
+      const alts = rewordings(pool.texts[t.key], (m ? t.text.slice(m.raw.length) : t.text).trim());
+      if (alts.length) options.set(t.key, alts);
+    }
+  });
+  return options;
 }
 
 function factorial(n: number): number {
@@ -197,6 +237,8 @@ function sayOptions(brief: VariantBrief): Map<string, string[]> {
 export function versionCount(brief: VariantBrief): number {
   let n = 1;
   for (const alts of sayOptions(brief).values()) n *= alts.length + 1;
+  // A slide text with rewordings is never given out as the manager wrote it.
+  for (const alts of screenOptions(brief).values()) n *= alts.length;
   return n;
 }
 
@@ -212,11 +254,14 @@ export function variantClips(brief: VariantBrief, slot: number): BriefClip[] {
   const clips = brief.clips ?? [];
   if (clips.length < 2 || brief.type === 'Long Text') return clips.slice();
   const options = sayOptions(brief);
+  const screen = screenOptions(brief);
+  for (const [k, alts] of screen) options.set(k, alts);
   const keys = [...options.keys()].sort();
   if (!keys.length) return clips.slice();
 
   // The choices as one mixed radix number, one digit per line: two slots never pick the same set until all are used.
-  const radices = keys.map((k) => (options.get(k)?.length ?? 0) + 1);
+  // A script may stay as written (choice 0); a slide text always takes a rewording.
+  const radices = keys.map((k) => (options.get(k)?.length ?? 0) + (screen.has(k) ? 0 : 1));
   const total = radices.reduce((t, r) => t * BigInt(r), BigInt(1));
   let n = scrambleSlot(slot, total, brief.id);
   const pick = new Map<string, number>();
@@ -229,7 +274,18 @@ export function variantClips(brief: VariantBrief, slot: number): BriefClip[] {
     if (i === 0) return c;
     const choice = pick.get(sayKey(c)) ?? 0;
     const alt = choice > 0 ? options.get(sayKey(c))?.[choice - 1] : undefined;
-    return alt ? { ...c, text: (markerOf(c.text)?.raw ?? '') + alt } : c;
+    const said = alt ? { ...c, text: (markerOf(c.text)?.raw ?? '') + alt } : c;
+    // The slide's own words: each text takes its rewording, with the number it was typed with put back.
+    const mine = new Map<string, string>();
+    for (const t of screenTexts(c)) {
+      const to = screen.get(t.key)?.[pick.get(t.key) ?? 0];
+      if (to) mine.set(t.id, (markerOf(t.text)?.raw ?? '') + to);
+    }
+    if (!mine.size) return said;
+    if (!said.doc?.texts?.length) return { ...said, onScreen: mine.get('_') ?? said.onScreen };
+    // A colour span is counted in letters of the old wording, so a reworded text drops its spans.
+    const texts = said.doc.texts.map((t) => (mine.has(t.id) ? { ...t, text: mine.get(t.id) as string, spans: [] } : t));
+    return { ...said, doc: { ...said.doc, texts }, onScreen: texts.map((t) => t.text).join(' · ') };
   });
 }
 

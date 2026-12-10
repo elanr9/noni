@@ -122,7 +122,7 @@ export type LongTextState = { title: string; onScreen: string; notes: string; do
  * `<clip id>/<text id>` (`<clip id>/_` for a clip with no text document).
  * `for` is the fingerprint of the clips it was written from.
  */
-export type ClipPool = { for: string; at?: string; pending?: boolean; movable: string[]; texts: Record<string, string[]>; /** The fingerprint of the scripts its `/say` rewordings were written from. */ sayFor?: string; /** Each `/say` key's line as it read when its rewordings were written. */ sayFrom?: Record<string, string> };
+export type ClipPool = { for: string; at?: string; pending?: boolean; /** The words on screen were reworded too (a slideshow). */ screen?: boolean; movable: string[]; texts: Record<string, string[]>; /** The fingerprint of the scripts its `/say` rewordings were written from. */ sayFor?: string; /** Each `/say` key's line as it read when its rewordings were written. */ sayFrom?: Record<string, string> };
 
 export type Brief = {
   id: string;
@@ -268,6 +268,11 @@ function laidOut(c: BriefClip): ClipDoc {
     overlays = [{ ...overlays[0], w, y: Math.round(top + Math.min(room, w * PIC_TALL) / 2) }];
   }
   return { texts, overlays };
+}
+
+/** A clip with its placed words and pictures laid out (see laidOut); a clip with nothing placed is returned as it is. */
+export function placedClip(c: BriefClip): BriefClip {
+  return c.doc ? { ...c, doc: laidOut(c) } : c;
 }
 
 /** The texts drawn on a clip tile: its doc, else one default text from onScreen or the script. */

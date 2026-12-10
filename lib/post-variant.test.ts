@@ -118,6 +118,31 @@ describe('variantClips', () => {
     }
   });
 
+  // Owner 2026-12-09: a slideshow's words are a little different for every creator, no matter what.
+  it('gives every creator of a slideshow their own slide words, never the manager\'s, with the order and the first slide kept', () => {
+    const { clips, pool } = tips();
+    const show = { ...brief(clips, { ...pool, screen: true, sayFor: sayFingerprint(clips) }), type: 'Slideshow' as const };
+    const seen = new Set<string>();
+    for (let slot = 0; slot < 200; slot += 1) {
+      const out = variantClips(show, slot);
+      expect(out.map((c) => c.id)).toEqual(clips.map((c) => c.id));
+      expect(out[0]).toEqual(clips[0]);
+      out.slice(1).forEach((c, i) => {
+        const words = c.doc?.texts[0].text ?? '';
+        expect(words).not.toBe(clips[i + 1].doc?.texts[0].text);
+        expect(words.startsWith(`${i + 1}. ${POINTS[i]} `)).toBe(true);
+        expect(c.onScreen).toBe(words);
+      });
+      seen.add(JSON.stringify(out.map((c) => c.doc?.texts[0].text)));
+    }
+    // Three rewordings of five slides: 243 versions, so 200 creators are 200 different posts.
+    expect(seen.size).toBe(200);
+    // A pool from before slides were reworded changes nothing and is asked for again.
+    expect(variantClips({ ...show, clipVariants: { ...show.clipVariants!, screen: undefined } }, 3)).toEqual(clips);
+    expect(currentPool({ ...show, clipVariants: { ...show.clipVariants!, screen: undefined } })).toBeNull();
+    expect(currentPool(show)).not.toBeNull();
+  });
+
   it('keeps the order with no pool at all', () => {
     const { clips } = tips();
     for (let slot = 0; slot < 30; slot += 1) expect(variantClips(brief(clips, null), slot)).toEqual(clips);

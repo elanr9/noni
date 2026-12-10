@@ -25,7 +25,7 @@ export const COPIES_MAX = 24;
 /** On-screen texts one brief sends to the model. More than this is not a post. */
 const MAX_TEXTS = 40;
 
-export type ClipVariantPool = { for: string; at: string; pending?: true; movable: string[]; texts: Record<string, string[]>; /** The fingerprint of the scripts the `/say` copies were written from. */ sayFor?: string; /** Each `/say` key's line as it read when its copies were written: a line not edited since keeps its copies. */ sayFrom?: Record<string, string> };
+export type ClipVariantPool = { for: string; at: string; pending?: true; movable: string[]; texts: Record<string, string[]>; /** The fingerprint of the scripts the `/say` copies were written from. */ sayFor?: string; /** Each `/say` key's line as it read when its copies were written: a line not edited since keeps its copies. */ sayFrom?: Record<string, string>; /** Set when the on-screen texts were reworded too: a slideshow's words are all it posts. */ screen?: true };
 
 /** The parts of a saved clip this file reads. Everything is unknown until checked: the row is jsonb. */
 type RawText = { id?: unknown; text?: unknown };
@@ -333,6 +333,8 @@ export async function writeClipVariants(
     companyId: string | null;
     /** Unused: every brief now keeps its order and has only its scripts reworded (owner 2026-12-08). */
     talkingHead?: boolean;
+    /** A slideshow: nothing is said, so the words on its slides are reworded (owner 2026-12-09: no two creators' slides may read the same). */
+    onScreen?: boolean;
     /** Copies already written for lines not edited since: kept, and only the other lines are asked for. */
     keep?: Record<string, string[]>;
     /** A pool to add to: more creators opened the brief than it has versions. The order it settled stays. */
@@ -344,7 +346,7 @@ export async function writeClipVariants(
   const now = deps.now ?? (() => Date.now());
   // Owner 2026-12-08: never change the order of a brief's clips, only randomize the teleprompter words.
   const talking = true;
-  const { clips, texts } = readClips(input.clips, { say: true, onlySay: true });
+  const { clips, texts } = readClips(input.clips, { say: true, onlySay: !input.onScreen });
   const grow = input.grow ?? null;
   const pool: Record<string, string[]> = {};
   const seed = grow?.texts ?? input.keep ?? {};
