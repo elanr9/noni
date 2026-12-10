@@ -11,7 +11,7 @@
 // the brief screen: close and the title in the top bar, a Save pill, and with
 // `scripts` a first Script tool that opens the teleprompter sheet for the
 // clip under the playhead.
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
 import { AppState, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -97,6 +97,8 @@ export type ReelEditorProps = {
   status?: string;
   /** Label under the sparkles tool; AI by default. */
   aiLabel?: string;
+  /** A small card laid over the bottom left corner of the video, such as Auto edit's activity. */
+  stageSlot?: ReactNode;
   /** Preview captions from the words Edit my video heard. */
   captions?: boolean;
   /** Template editing: close and `title` in the top bar, a Save pill in place of Next. */
@@ -349,7 +351,7 @@ function SplitTool({ doc, blockId }: { doc: VideoDocument; blockId: string }): J
 }
 
 export function ReelEditor(props: ReelEditorProps): JSX.Element {
-  const { doc, items, companyId, cuts, place, onBack, onNext, onSaveDraft, onAddClip, onRedoClip, onAi, status, aiLabel = 'AI', captions = false, onClose, title = '', scripts, onScript, soundMode = null, talkingHead = false, missing } = props;
+  const { doc, items, companyId, cuts, place, onBack, onNext, onSaveDraft, onAddClip, onRedoClip, onAi, status, aiLabel = 'AI', stageSlot, captions = false, onClose, title = '', scripts, onScript, soundMode = null, talkingHead = false, missing } = props;
   const [soundOpen, setSoundOpen] = useState(false);
   const insets = useSafeAreaInsets();
   const selection = useStudioStore((s) => s.selection);
@@ -601,6 +603,11 @@ export function ReelEditor(props: ReelEditorProps): JSX.Element {
             <Icon name="keyboard_arrow_down" size={30} color={editor.white} style={styles.watchHandleIcon} />
           </Press>
         ) : null}
+        {stageSlot ? (
+          <View pointerEvents="box-none" style={styles.stageSlot}>
+            {stageSlot}
+          </View>
+        ) : null}
       </View>
 
       {watch ? (
@@ -746,6 +753,7 @@ const styles = StyleSheet.create({
   miniBtn: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
   timeline: { height: TIMELINE_H, justifyContent: 'center' },
   stageWrap: { flex: 1, minHeight: 0 },
+  stageSlot: { position: 'absolute', left: 10, bottom: 40, width: 252 },
   watchHandle: { position: 'absolute', alignSelf: 'center', bottom: 6, width: 56, height: 32, alignItems: 'center', justifyContent: 'center' },
   watchHandleIcon: { textShadowColor: editor.k50, textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3 },
   watch: { paddingHorizontal: 12, paddingTop: 4 },

@@ -569,6 +569,13 @@ export async function getLibraryFeature(id: string): Promise<LibraryFeature | nu
   return data ? ((await withFeatureMedia([libraryFeatureFromRow(data)]))[0] ?? null) : null;
 }
 
+/** The company's screen recordings and screenshots, newest first, as stored. */
+export async function listLibraryMediaRows(companyId: string): Promise<{ id: string; kind: string; path: string | null; title: string | null; description: string | null }[]> {
+  const { data, error } = await supabase.from('media_library').select('id, kind, path, title, description').eq('company_id', companyId).order('created_at', { ascending: false }).limit(40);
+  if (error) throw error;
+  return data ?? [];
+}
+
 /** The company's General feature, used when no feature fits the post. */
 export async function getGeneralFeature(companyId: string): Promise<LibraryFeature | null> {
   const { data, error } = await supabase

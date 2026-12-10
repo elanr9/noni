@@ -204,6 +204,28 @@ export function stText(text: string, o: Partial<StText> = {}): StText {
   return { id: uid(), text, x: 50, y: 17, w: 60, size: 26, font: 0, color: '#FFFFFF', align: 'center', style: 'outline', spans: [], ...o };
 }
 
+/**
+ * Where default words sit when nobody has placed them: wide enough that a title breaks into a few even lines and
+ * never one word a line, smaller when it is long, and low enough that its top edge clears the feed's top bar. Sizes
+ * are on the 300 wide frame every text is drawn from.
+ */
+export function labelBox(label: string): Pick<StText, 'w' | 'size' | 'y'> {
+  const w = 88;
+  const lines = label.split('\n').map((l) => l.trim());
+  const letters = label.replace(/[^A-Za-z]/g, '');
+  const caps = letters.length > 0 && letters.replace(/[^A-Z]/g, '').length / letters.length > 0.6;
+  /** Letters a line holds at a size: the classic face runs about 0.62 of its size a capital, 0.52 otherwise. */
+  const room = (size: number) => Math.max(1, Math.floor((3 * w) / (size * (caps ? 0.62 : 0.52))));
+  const linesAt = (size: number) => lines.reduce((n, line) => n + Math.max(1, Math.ceil(line.length / room(size))), 0);
+  const longest = Math.max(...lines.map((l) => l.length));
+  // Lines the writer broke stay whole, each on one line; one run of words takes three lines at most.
+  const fits = (size: number) => (lines.length > 1 ? longest <= room(size) : linesAt(size) <= 3);
+  const size = [26, 24, 22, 20, 18, 16].find(fits) ?? 16;
+  // Texts are centred on y; the frame is 533 tall and the bar ends 15% down.
+  const tall = ((linesAt(size) * size * 1.25) / 533) * 100;
+  return { w, size, y: Math.round(Math.max(17, 16 + tall / 2)) };
+}
+
 /** On-screen label from a spoken line: first clause, at most six words, no trailing punctuation. */
 export function shortLabel(t: string): string {
   if (!t) return '';
@@ -216,7 +238,7 @@ export function clipTexts(c: BriefClip): StText[] {
   // 46 was the old default, a little left of centre: default placed text is centred.
   if (c.doc && c.doc.texts.length) return c.doc.texts.map((t) => (t.x === 46 && t.align === 'center' ? { ...t, x: 50 } : t));
   const label = c.onScreen || shortLabel(c.text);
-  return label ? [stText(label, { id: `${c.id}-t` })] : [];
+  return label ? [stText(label, { id: `${c.id}-t`, ...labelBox(label) })] : [];
 }
 
 export function clipOverlays(c: BriefClip): StOverlay[] {

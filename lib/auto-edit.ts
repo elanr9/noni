@@ -299,6 +299,20 @@ export function autoFeatures(features: LibraryFeature[]): AutoFeatureInput[] {
   return out.slice(0, 12);
 }
 
+/**
+ * The company's own screen recordings and screenshots as media the edit may show. A company can have these in its
+ * media library with no product feature written for them; the edit still needs them to show the product when it is
+ * named. Recordings first.
+ */
+export function autoLibraryMedia(rows: { id: string; kind: string; path: string | null; title: string | null; description: string | null }[]): AutoFeatureInput[] {
+  const out: AutoFeatureInput[] = [];
+  for (const r of rows) {
+    if (!r.path || !r.title?.trim() || (r.kind !== 'recording' && r.kind !== 'screenshot')) continue;
+    out.push({ id: r.id, title: r.title.trim(), description: (r.description ?? '').trim(), kind: r.kind === 'recording' ? 'clip' : 'still', path: r.path });
+  }
+  return out.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'clip' ? -1 : 1));
+}
+
 async function errorMessage(error: unknown): Promise<string> {
   const ctx = (error as { context?: { json?: () => Promise<unknown>; status?: number } }).context;
   const status = ctx?.status;
@@ -822,21 +836,39 @@ export function applyEditPlan(doc: VideoDocument, plan: EditPlan, takes: MediaAs
     }
   }
 
+  // New text looks like the text the post already has (a guided post's own title and headers), so one video never
+  // carries two formats, and it stays up for the whole clip it is put on: every piece cut from that take.
+  const own = kept.find((o): o is TextOverlay => o.kind === 'text');
+  const spans: { takeId: string; startMs: number; endMs: number }[] = [];
+  let at = 0;
+  for (const b of blocks) {
+    const endMs = at + blockDurationMs(b);
+    const takeId = b.cells[0].assetId;
+    const last = spans[spans.length - 1];
+    if (last && last.takeId === takeId) last.endMs = endMs;
+    else spans.push({ takeId, startMs: at, endMs });
+    at = endMs;
+  }
   const texts: TextOverlay[] = [];
+  const taken = (w: { startMs: number; endMs: number }) => [...kept, ...texts].some((o) => o.kind === 'text' && o.startMs < w.endMs && o.endMs > w.startMs);
   for (const t of plan.texts) {
-    const w = win(t.start_ms, t.end_ms);
-    if (!t.text.trim() || w.endMs - w.startMs < MIN_OVERLAY_MS) continue;
+    const asked = win(t.start_ms, t.end_ms);
+    if (!t.text.trim() || asked.endMs - asked.startMs < MIN_OVERLAY_MS) continue;
+    const clip = spans.find((r) => asked.startMs >= r.startMs && asked.startMs < r.endMs);
+    const whole = clip ? { startMs: clip.startMs, endMs: clip.endMs } : asked;
+    // A clip that already has text keeps the moment the plan asked for, so two texts are never up together for long.
+    const w = taken(whole) ? asked : whole;
     const look = TEXT_LOOK[t.role] ?? TEXT_LOOK.header;
     texts.push({
       kind: 'text',
       id: newId('o'),
       text: t.text.trim(),
-      color: CLASSIC_TEXT_COLOR,
-      bg: look.bg,
-      size: look.size,
+      color: own?.color ?? CLASSIC_TEXT_COLOR,
+      bg: own ? own.bg : look.bg,
+      size: own?.size ?? look.size,
       x: 0.5,
-      y: TEXT_ZONE_Y[t.position] ?? TEXT_ZONE_Y.upper,
-      width: TEXT_WIDTH,
+      y: own && !taken(w) ? own.y : (TEXT_ZONE_Y[t.position] ?? TEXT_ZONE_Y.upper),
+      width: own?.width ?? TEXT_WIDTH,
       ...w,
     });
   }

@@ -3,7 +3,7 @@
 // AsyncStorage under the brief id so closing the app keeps the work.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { shortLabel, stText, type Brief, type ClipDoc } from '../../../../lib/brief-library';
+import { labelBox, shortLabel, stText, type Brief, type ClipDoc } from '../../../../lib/brief-library';
 import { toTextOverlay } from '../../../../lib/brief-template-doc';
 import type { SlideImage } from '../../../../lib/edit-document';
 import type { OverlayBox } from '../../../../lib/overlay-boxes';
@@ -33,7 +33,7 @@ export function slidesFromBrief(b: Brief): Slide[] {
 }
 
 export function slideDoc(s: Slide): ClipDoc {
-  return s.doc ?? { texts: s.text ? [stText(s.text)] : [], overlays: [] };
+  return s.doc ?? { texts: s.text ? [stText(s.text, labelBox(s.text))] : [], overlays: [] };
 }
 
 export async function loadSlidesDraft(briefId: string): Promise<Slide[] | null> {

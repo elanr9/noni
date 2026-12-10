@@ -263,7 +263,8 @@ describe('applyEditPlan', () => {
   it('places plan text in its zone, clamps it, and replaces only the overlay the plan names', () => {
     const texts = edited.overlays.flatMap((o) => (o.kind === 'text' ? [o] : []));
     expect(texts.map((t) => t.text)).toEqual(['My note', 'New hook', 'One hour back']);
-    expect(texts[1]).toMatchObject({ y: TEXT_ZONE_Y.upper, startMs: 0, endMs: 2600, bg: true });
+    // New text takes the look of the text the post already has; its clip is taken, so it keeps the moment asked for.
+    expect(texts[1]).toMatchObject({ y: TEXT_ZONE_Y.upper, startMs: 0, endMs: 2600, bg: texts[0].bg, size: texts[0].size });
     expect(texts[2].endMs).toBe(6000);
     // The creator's own text sat 1 s into t2; t2 now opens the video from 0.5 s.
     expect(texts[0]).toMatchObject({ id: 'mine', startMs: 500, endMs: 3500, y: 0.5 });

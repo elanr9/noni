@@ -4,6 +4,7 @@
 // ?select=edit to open typing on the first text, ?drag=1 to show the drag guides, ?at=ms for
 // the playhead, ?video=1 to make the second clip a real video, ?video=all for four video clips: a cut inside
 // one file, a cut to another file, then a clip that carries straight on.
+import { AutoEditCard } from '../../components/creator/v2/record/AutoEditCard';
 import { useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
@@ -78,7 +79,8 @@ function one(v: string | string[] | undefined): string | undefined {
 }
 
 export default function Preview() {
-  const params = useLocalSearchParams<{ mode?: string; empty?: string; select?: string; at?: string; video?: string; missing?: string; drag?: string }>();
+  const params = useLocalSearchParams<{ mode?: string; empty?: string; select?: string; at?: string; video?: string; missing?: string; drag?: string; ai?: string }>();
+  const ai = one(params.ai);
   const template = one(params.mode) === 'template';
   const empty = one(params.empty) === '1';
   const video = one(params.video) === '1' || one(params.video) === 'bad';
@@ -105,6 +107,7 @@ export default function Preview() {
 
   if (!doc) return <View style={{ flex: 1, backgroundColor: editor.black }} />;
   return (
+    <View style={{ flex: 1 }}>
     <ReelEditor
       doc={doc}
       items={[]}
@@ -117,11 +120,18 @@ export default function Preview() {
       onAddClip={() => toast.show('Camera')}
       onAi={template ? undefined : () => toast.show('Auto edit')}
       aiLabel="Auto edit"
+      // ?ai=1 shows Auto edit at work, ?ai=2 what it did.
+      stageSlot={
+        ai ? (
+          <AutoEditCard running={ai === '1'} lines={ai === '1' ? null : ['Cut the opening silences and the restart on things that coaches look for', 'Added three punch-ins on Huge mistake', 'Captions on, low in the frame']} fresh onUndo={() => toast.show('Undo')} onAgain={() => undefined} onDone={() => undefined} />
+        ) : undefined
+      }
       onClose={template ? () => toast.show('Closed') : undefined}
       title={template ? 'Subscriptions hook' : undefined}
       scripts={template ? scripts : undefined}
       onScript={template ? (id, t) => setScripts((s) => ({ ...s, [id]: t })) : undefined}
       missing={missing}
     />
+    </View>
   );
 }

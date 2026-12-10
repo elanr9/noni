@@ -8,10 +8,10 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
 
 import { useAuth } from '../../../../lib/auth';
-import { appliedEdit, applyEditPlan, autoFeatures, logEditPlanDelta, readAutoEdit, rememberWords, requestEditPlan, runAutoEdit as hearTakes, takesOf, timelineTakes, undoEditPlan, unheardTakes, type Word } from '../../../../lib/auto-edit';
+import { appliedEdit, applyEditPlan, autoFeatures, autoLibraryMedia, logEditPlanDelta, readAutoEdit, rememberWords, requestEditPlan, runAutoEdit as hearTakes, takesOf, timelineTakes, undoEditPlan, unheardTakes, type Word } from '../../../../lib/auto-edit';
 import { useCaptionStatus } from '../../../../lib/caption-status';
 import { renameCreatorPost } from '../../../../lib/creator-posts-api';
-import { listLibraryFeatures } from '../../../../lib/library-api';
+import { listLibraryFeatures, listLibraryMediaRows } from '../../../../lib/library-api';
 import { blockRanges } from '../../../../lib/edit-document';
 import { forgetDraft, warmDraft } from '../../../../lib/draft-warm';
 import { clearDraft } from '../../../../lib/recording-drafts';
@@ -28,6 +28,7 @@ import { TikTokSoundCard } from '../../../admin/v2/audio/TikTokSoundCard';
 import type { PostAudio } from '../../../../lib/brief-library';
 import { ReelEditor } from '../../briefs/reel/ReelEditor';
 import { SentOverlay } from '../SentOverlay';
+import { AutoEditCard } from './AutoEditCard';
 import { clearRecordDraft, loadEditHandoff, saveEditHandoff, type EditHandoff } from './model';
 import { missingTarget } from './send';
 import { SendSheet, type SendPhase } from './SendSheet';
@@ -209,7 +210,10 @@ export function EditorScreen({ assignmentId, fromCamera = false }: { assignmentI
     setEditing(true);
     useStudioStore.getState().setPlaying(false);
     try {
-      const features = autoFeatures(await listLibraryFeatures(scope.companyId).catch(() => []));
+      // What the edit may show: the product's features, then the company's own recordings and screenshots that no feature holds.
+      const [feats, rows] = await Promise.all([listLibraryFeatures(scope.companyId).catch(() => []), listLibraryMediaRows(scope.companyId).catch(() => [])]);
+      const fromFeatures = autoFeatures(feats);
+      const features = fromFeatures.concat(autoLibraryMedia(rows).filter((m) => !fromFeatures.some((f) => f.path === m.path))).slice(0, 12);
       const reply = await requestEditPlan({ assignmentId, doc: current, takes, features });
       const store = useStudioStore.getState();
       if (store.ownerId !== assignmentId) return;
@@ -400,7 +404,6 @@ export function EditorScreen({ assignmentId, fromCamera = false }: { assignmentI
       if (said && scripts[b.id] === undefined) scripts[b.id] = said;
     }
   }
-  const hasScripts = Object.keys(scripts).length > 0;
 
   const creatorStarted = assignment?.briefs?.created_by === scope.creatorId;
   return (
@@ -440,49 +443,34 @@ export function EditorScreen({ assignmentId, fromCamera = false }: { assignmentI
           save();
         }}
         onAddClip={() => router.push({ pathname: '/(creator)/capture', params: { mode: 'free', post: assignmentId, add: '1' } })}
-        scripts={hasScripts ? scripts : undefined}
-        onScript={hasScripts ? (blockId, t) => setHandoff((h) => (h ? { ...h, scripts: { ...h.scripts, [blockId]: t } } : h)) : undefined}
-        soundMode={handoff.soundMode ?? null}
+        // The tools are Text, Image, Captions and Auto edit: no Script and no Sound here.
+        soundMode="none"
         talkingHead={!!handoff.talkingHead}
         onAi={() => {
           if (editing) return;
           if (applied) setEditSheet('again');
           else void runAutoEdit();
         }}
-        aiLabel={editing ? 'Editing' : 'Auto edit'}
+        aiLabel="Auto edit"
+        stageSlot={
+          editing || (editSheet !== 'closed' && applied) ? (
+            <AutoEditCard
+              running={editing}
+              lines={editing ? null : (applied?.plan.summary ?? null)}
+              fresh={editSheet !== 'again'}
+              trimmedOnly={!editing && applied?.plan.ai === false}
+              onUndo={undoAutoEdit}
+              onAgain={() => {
+                setEditSheet('closed');
+                void runAutoEdit();
+              }}
+              onDone={() => setEditSheet('closed')}
+            />
+          ) : undefined
+        }
         captions={!!readAutoEdit(doc)}
         missing={uploads.missing}
       />
-      <Sheet
-        open={editSheet !== 'closed' && applied !== null}
-        onClose={() => setEditSheet('closed')}
-        title={applied?.plan.ai === false ? 'Pauses trimmed only' : 'Auto edit'}
-        footer={
-          <>
-            <Button variant="quiet" icon="undo" label="Undo edit" onPress={undoAutoEdit} />
-            {editSheet === 'again' || applied?.plan.ai === false ? (
-              <Button
-                icon="auto_awesome"
-                label={applied?.plan.ai === false ? 'Try again' : 'Edit again'}
-                onPress={() => {
-                  setEditSheet('closed');
-                  void runAutoEdit();
-                }}
-              />
-            ) : (
-              <Button label="Done" onPress={() => setEditSheet('closed')} />
-            )}
-          </>
-        }
-      >
-        <View style={{ gap: 8 }}>
-          {(applied?.plan.summary ?? []).map((line, i) => (
-            <Text key={i} style={text.body}>
-              {line}
-            </Text>
-          ))}
-        </View>
-      </Sheet>
       <SendSheet
         open={sendOpen}
         onClose={() => setSendOpen(false)}
