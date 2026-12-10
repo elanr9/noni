@@ -168,6 +168,9 @@ export function briefHow(b: Pick<Brief, 'type' | 'kind'>): string {
 /** A post of the campaign's own with this many views has blown up: it leads Winning formats, so every creator is told to make it. */
 export const BLEW_UP_VIEWS = 10_000;
 
+/** A post of the campaign's own is a winning format from this many views on TikTok or on Instagram; under it, it is not shown (owner 2026-12-10). A post the manager pinned by hand is shown whatever it has. */
+export const WINNING_MIN_VIEWS = 2_000;
+
 /**
  * Home's Winning formats: one mix of the campaign's own posts and the reference videos the company gave, the best
  * first (owner 2026-12-09). A post of the campaign's that the manager pinned leads, then its own posts that blew up
@@ -201,7 +204,7 @@ export function winningFormats(winners: Winner[], briefs: Brief[], picked: reado
   }
   // A pinned link to one of the campaign's own posts is that post once, not twice.
   const linked = new Set(links.map((t) => (t.kind === 'link' ? t.url : '')));
-  const own = winners.filter((w) => !linked.has(w.url)).map(ofPost);
+  const own = winners.filter((w) => !linked.has(w.url) && w.views >= WINNING_MIN_VIEWS).map(ofPost);
   for (const t of own) if (t.views >= BLEW_UP_VIEWS) add(t);
   const known = [...own, ...links.filter((t) => t.views > 0)].sort((a, b) => b.views - a.views);
   for (const t of known) add(t);

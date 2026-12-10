@@ -71,8 +71,13 @@ describe('winningFormats', () => {
   const made = (n: number, refViews?: number) => ({ id: `b${n}`, kind: 'Guided', title: `ref ${n}`, link: `${ref(n)}?x=1`, g: { refViews } }) as never;
 
   it('mixes the references and the campaign posts, best first, with a blown up post of ours leading', () => {
-    const out = winningFormats([post('small', 900), post('viral', 40_000)], [made(1, 2_000_000), made(2, 5_000)], [ref(1), ref(2), ref(3)]);
+    const out = winningFormats([post('small', 2400), post('viral', 40_000)], [made(1, 2_000_000), made(2, 5_000)], [ref(1), ref(2), ref(3)]);
     expect(out.map((t) => t.key)).toEqual(['p:viral', `l:${ref(1)}`, `l:${ref(2)}`, 'p:small', `l:${ref(3)}`]);
+  });
+
+  it('leaves out a post of ours under 2,000 views, unless the manager pinned it', () => {
+    expect(winningFormats([post('test', 132), post('ok', 2000)], [], null).map((t) => t.key)).toEqual(['p:ok']);
+    expect(winningFormats([post('test', 132)], [], ['a-test']).map((t) => t.key)).toEqual(['p:test']);
   });
 
   it('gives a reference its guided post and the views it had', () => {
