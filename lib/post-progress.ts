@@ -54,6 +54,8 @@ export type WeekProgress = {
   behind: number;
   /** Today's cell when this is the current week. */
   today: DayCell | null;
+  /** The first day posts are due: a day before it is not a day off, the creator has not started. */
+  from: Date;
 };
 
 export type ProgressOptions = {
@@ -120,7 +122,7 @@ export function weekProgress(posts: V2Post[], { perDay, days: postDays, start, w
     if (due && day < now) behind += Math.max(0, goal - count);
     if (isToday) todayCell = cell;
   }
-  return { days, done, target, behind, today: todayCell };
+  return { days, done, target, behind, today: todayCell, from };
 }
 
 export type CreatorProgress = WeekProgress & {

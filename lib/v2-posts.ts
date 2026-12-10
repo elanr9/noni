@@ -361,7 +361,8 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
         timezone: zones.get(r.id) ?? null,
         perDay: signedTerms.get(r.id)?.perDay ?? null,
         perDayMax: signedTerms.get(r.id)?.perDayMax ?? null,
-        postDays: signedTerms.get(r.id)?.postDays ?? null,
+        // The days signed for, less any day the campaign no longer posts on (see the creator's Home).
+        postDays: ((signedDays) => (signedDays ? (signedDays.filter((d) => postDays.includes(d)).length ? signedDays.filter((d) => postDays.includes(d)) : postDays) : null))(signedTerms.get(r.id)?.postDays ?? null),
       };
     });
 

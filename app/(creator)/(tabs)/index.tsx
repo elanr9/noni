@@ -162,7 +162,13 @@ export default function CreatorHome() {
             if (typeof terms.video_post_cents === 'number') cents.set(s.company_id, terms.video_post_cents);
             if (typeof terms.posts_per_day_min === 'number') least.set(s.company_id, terms.posts_per_day_min);
             if (typeof terms.posts_per_day_max === 'number') most.set(s.company_id, terms.posts_per_day_max);
-            if (Array.isArray(terms.post_days) && terms.post_days.length) days.set(s.company_id, terms.post_days as number[]);
+            // The days signed for, less any day the campaign has since stopped posting on: a campaign that moves to
+            // weekdays gives everyone their weekends without a new agreement, and never asks for a day nobody signed.
+            if (Array.isArray(terms.post_days) && terms.post_days.length) {
+              const now = days.get(s.company_id);
+              const kept = now ? (terms.post_days as number[]).filter((d) => now.includes(d)) : (terms.post_days as number[]);
+              days.set(s.company_id, kept.length ? kept : (now ?? (terms.post_days as number[])));
+            }
           }
           const next: typeof pace = {};
           for (const c of rows) {

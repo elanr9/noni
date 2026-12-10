@@ -634,7 +634,11 @@ async function loadDailyStatus(admin: Admin): Promise<DailyStatus[]> {
     const today = todayInTz(tz);
     const start = starts.get(key) ?? null;
     if ((start && start > today) || scheduled.has(`${key}:${today}`)) continue;
-    const terms = signed.get(key) ?? target.get(creator.company_id) ?? { goal: DEFAULT_POSTS_PER_DAY, days: null };
+    const campaign = target.get(creator.company_id);
+    const own = signed.get(key);
+    // The days signed for, less any day the campaign no longer posts on: nobody is reminded on a day off.
+    const ownDays = own?.days && campaign?.days ? new Set([...own.days].filter((d) => campaign.days!.has(d))) : (own?.days ?? null);
+    const terms = own ? { goal: own.goal, days: ownDays && ownDays.size ? ownDays : (campaign?.days ?? own.days) } : (campaign ?? { goal: DEFAULT_POSTS_PER_DAY, days: null });
     // Not a day this creator posts on (a Monday to Friday campaign at the weekend): nothing is due.
     if (terms.days && !terms.days.has(weekday(today))) continue;
     const days = sentOn.get(key);

@@ -345,7 +345,7 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
         ) : met ? (
           <Chip small tone="green" icon="check" label="Done" />
         ) : dayOff ? (
-          <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '600', color: color.grey4 }}>Day off</Text>
+          <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '600', color: color.grey4 }}>{cell.day < week.from ? `Starts ${week.from.toLocaleDateString(undefined, { weekday: 'long' })}` : 'Day off'}</Text>
         ) : cell.day >= now ? (
           // What is left to make: the one number to bring down.
           <View style={styles.due}>
