@@ -14,6 +14,47 @@ export type Database = {
   }
   public: {
     Tables: {
+      account_preapprovals: {
+        Row: {
+          company_id: string
+          created_at: string
+          creator_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          created_at?: string
+          creator_id: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          creator_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "account_preapprovals_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "account_preapprovals_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "account_preapprovals_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       agreement_updates: {
         Row: {
           application_id: string
@@ -6366,6 +6407,7 @@ export type Database = {
       }
       reference_posts: {
         Row: {
+          auto: boolean
           company_id: string
           created_at: string
           created_by: string
@@ -6379,6 +6421,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          auto?: boolean
           company_id: string
           created_at?: string
           created_by: string
@@ -6391,6 +6434,7 @@ export type Database = {
           url: string
         }
         Update: {
+          auto?: boolean
           company_id?: string
           created_at?: string
           created_by?: string
@@ -8426,6 +8470,13 @@ export type Database = {
         Returns: undefined
       }
       brief_snapshot_json: { Args: { p_brief_id: string }; Returns: Json }
+      campaign_creators: {
+        Args: { p_company_id: string }
+        Returns: {
+          full_name: string
+          id: string
+        }[]
+      }
       campaign_notify_at: { Args: { p_drop_date: string }; Returns: string }
       campaign_terms_changed: {
         Args: {
