@@ -34,6 +34,20 @@ function isPickCopy(uri: string): boolean {
   return uri.includes(`/${PICKS_DIR}/`);
 }
 
+/** Every photo copy this phone holds, newest first: each one was chosen for a slideshow at some point. */
+export function listPickCopies(): string[] {
+  try {
+    return picksDir()
+      .list()
+      .filter((f): f is File => f instanceof File && /\.(jpe?g|png|heic|heif|webp)$/i.test(f.name))
+      // A copy is named for the moment it was made, so the names sort by age.
+      .sort((a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : 0))
+      .map((f) => f.uri);
+  } catch {
+    return [];
+  }
+}
+
 /** The pick copied into documents/noni-picks; the original when the copy fails. */
 export async function persistPick(photo: PickedPhoto): Promise<PickedPhoto> {
   if (isPickCopy(photo.uri)) return photo;

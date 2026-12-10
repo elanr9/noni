@@ -15,7 +15,7 @@ import { pickFromLibrary } from '../../briefs/slides/photo-picker';
 import { Button, Sheet, tap } from '../../../v2';
 import { toast } from '../../../v2/Toast';
 import { useAuth } from '../../../../lib/auth';
-import { addUsedPhotos, loadUsedPhotos } from '../../../../lib/slide-photos';
+import { addUsedPhotos, loadUsedPhotos, sizedPhoto } from '../../../../lib/slide-photos';
 import type { PickedPhoto } from '../../../../lib/submissions';
 import { PhotoSheet } from './PhotoSheet';
 import { CaptionCard } from '../CaptionCard';
@@ -90,8 +90,7 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
   const cropSeq = useRef(0);
   const framed = (id: string) => setCropNow({ id, n: ++cropSeq.current });
 
-  // Photos used on slideshows before, on this phone. With any, Add image opens them beside the camera roll; with
-  // none it goes straight to the camera roll.
+  // Photos used on slideshows before, on this phone: Add image opens them beside the camera roll.
   const meId = useAuth().profile?.id ?? null;
   const [used, setUsed] = useState<PickedPhoto[]>([]);
   useEffect(() => {
@@ -104,10 +103,6 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
   }, [meId]);
   const [sheet, setSheet] = useState<{ limit: number; done: (photos: PickedPhoto[]) => void } | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const usedRef = useRef(used);
-  useEffect(() => {
-    usedRef.current = used;
-  }, [used]);
   /** Up to `limit` photos: from the camera roll, or one used before. Empty when nothing was chosen. */
   const choose = useCallback(
     async (limit: number): Promise<PickedPhoto[]> => {
@@ -116,7 +111,6 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
         if (photos.length && meId) void addUsedPhotos(meId, photos).then(setUsed);
         return photos;
       };
-      if (!usedRef.current.length) return fromRoll();
       const how = await new Promise<PickedPhoto[] | 'roll'>((resolve) => {
         setSheet({ limit, done: (photos) => resolve(photos) });
         rollRef.current = () => resolve('roll');
@@ -332,8 +326,10 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
           onRoll={() => rollRef.current()}
           onPick={(p) => {
             // Its own copy of the crop: the same photo on two slides is framed on each by itself.
-            sheet?.done([{ ...p }]);
-            if (meId) void addUsedPhotos(meId, [p]).then(setUsed);
+            void sizedPhoto(p).then((ready) => {
+              sheet?.done([{ ...ready }]);
+              if (meId) void addUsedPhotos(meId, [ready]).then(setUsed);
+            });
           }}
         />
         {sent ? <SentOverlay /> : null}
