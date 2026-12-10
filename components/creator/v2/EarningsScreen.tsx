@@ -140,6 +140,9 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
   const [sent, setSent] = useState<number | null>(null);
   const [all, setAll] = useState(false);
   const [page, setPage] = useState(0);
+  // The room the pane has. The pane is given exactly this height: sized by flex inside the scroll view it could only
+  // grow (the chart draws its bars from its own height), so a line added to the wallet pushed Top posts off the screen.
+  const [room, setRoom] = useState(0);
 
   const mine = useMemo(() => scopedPosts(posts), [posts]);
   // Nothing live yet: the numbers stay real, and Top posts asks for the first post.
@@ -221,6 +224,7 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
       {/* Everything fits the screen; the scroll view is only there for pull to refresh. */}
       <ScrollView
         style={{ flex: 1 }}
+        onLayout={(e) => setRoom(Math.floor(e.nativeEvent.layout.height))}
         contentContainerStyle={{ flexGrow: 1, paddingHorizontal: space.screen }}
         showsVerticalScrollIndicator={false}
         refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={color.grey4} /> : undefined}
@@ -234,7 +238,7 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
         ) : failed ? (
           <LoadError title="Could not load your earnings" onRetry={() => (onRetry ?? onRefresh)?.()} retrying={refreshing} />
         ) : (
-          <Animated.View entering={FadeIn.duration(220)} style={{ flex: 1, gap: space.cardGap }}>
+          <Animated.View entering={FadeIn.duration(220)} style={[{ gap: space.cardGap, overflow: 'hidden' }, room ? { height: room } : { flex: 1 }]}>
             {/* The wallet: the balance big on a clean white card, what they have earned in total under it, and one wide button to take it. */}
             <View style={[styles.wallet, short ? styles.walletShort : null]}>
               <Press accessibilityRole="button" accessibilityLabel={`Balance ${money(available)}, ${money(total)} earned in total. Open payouts`} onPress={onPayouts} scaleTo={0.99} style={short ? { flex: 1, minWidth: 0 } : null}>
