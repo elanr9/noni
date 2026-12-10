@@ -8,7 +8,7 @@ import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
-import { payoutStatus, payoutStatusLabel, type PayoutSummary } from '../../../lib/payouts-api';
+import { bankOffered, payoutStatus, payoutStatusLabel, type PayoutSummary } from '../../../lib/payouts-api';
 import { money, shortDate } from '../../../lib/v2-format';
 import { ledgerKindLabel, type WalletLedgerRow } from '../../../lib/wallet-api';
 import { color, radius } from '../../../theme/v2';
@@ -128,7 +128,7 @@ export function PayoutsScreen({ summary, ledger, failed = false, refreshing = fa
                 <Text style={{ flex: 1, fontSize: 17, fontWeight: '700', letterSpacing: -0.2, color: color.ink }}>Bank connected</Text>
                 <Icon name="check_circle" size={24} color={color.green} />
               </View>
-            ) : (
+            ) : !bankOffered(linkSent, summary.wallet.available_cents) ? null : (
               <Press accessibilityRole="button" accessibilityLabel={linkSent ? 'Finish bank setup' : 'Connect your bank'} onPress={connect} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, height: 60, marginTop: 14, borderRadius: 20, backgroundColor: color.blue }}>
                 <Icon name="account_balance" size={22} color={color.white} />
                 <Text style={{ fontSize: 18, fontWeight: '700', letterSpacing: -0.3, color: color.white }}>{linkSent ? 'Finish bank setup' : 'Connect your bank'}</Text>
