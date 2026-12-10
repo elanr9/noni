@@ -1,15 +1,17 @@
-// A post's caption for the creator: written for them the moment the post
-// needs one, one tap for a different one, tap the words to type their own,
-// and Copy for posting by hand. Every creator's caption is their own; the
-// server writes it and checks it again before the post goes out.
-import { useCallback, useEffect, useRef, useState } from 'react';
+// A post's caption for the creator: the words, then its hashtags as chips.
+// It is written ahead of time (the editor asks as it opens), so the send
+// sheet shows it at once. The words can be typed over, a hashtag taken off
+// or added, a different caption asked for in one tap, and Copy is there for
+// posting by hand. Every creator's caption is their own; the server writes
+// it and checks it again before the post goes out.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import * as Clipboard from 'expo-clipboard';
 
-import { savePostCaption, writePostCaption, type CaptionHints } from '../../../lib/post-caption';
+import { cleanTag, joinCaption, knownCaption, MAX_TAGS, savePostCaption, splitCaption, writePostCaption, type CaptionHints } from '../../../lib/post-caption';
 import { color, radius, text } from '../../../theme/v2';
-import { Icon, Label, Press, Skeleton, type IconName } from '../../v2';
+import { Icon, Press, Skeleton, tap, type IconName } from '../../v2';
 import { toast } from '../../v2/Toast';
 
 export interface CaptionCardProps {
@@ -24,21 +26,23 @@ export interface CaptionCardProps {
   /** What the post says when it is not saved yet (the open editor). */
   hints?: () => CaptionHints;
   onChange?: (caption: string) => void;
-  /** Every change to the words, typed or written, before they are saved. */
+  /** Every change to the caption, typed or written, before it is saved. */
   onText?: (caption: string) => void;
 }
 
-function Action({ icon, label, onPress, busy = false }: { icon: IconName; label: string; onPress: () => void; busy?: boolean }) {
+function Round({ icon, label, onPress, busy = false }: { icon: IconName; label: string; onPress: () => void; busy?: boolean }) {
   return (
-    <Press accessibilityRole="button" accessibilityLabel={label} disabled={busy} onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 36, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: color.grey1 }}>
+    <Press accessibilityRole="button" accessibilityLabel={label} disabled={busy} onPress={onPress} hitSlop={6} style={{ width: 34, height: 34, borderRadius: radius.pill, backgroundColor: color.card, alignItems: 'center', justifyContent: 'center' }}>
       {busy ? <ActivityIndicator size="small" color={color.grey4} /> : <Icon name={icon} size={18} color={color.ink} />}
-      <Text style={{ fontSize: 14, lineHeight: 18, fontWeight: '600', color: color.ink }}>{label}</Text>
     </Press>
   );
 }
 
+const CHIP = { height: 32, borderRadius: radius.pill, backgroundColor: color.card, flexDirection: 'row', alignItems: 'center' } as const;
+const CHIP_TEXT = { fontSize: 14, lineHeight: 18, fontWeight: '600', color: color.ink } as const;
+
 export function CaptionCard({ assignmentId, companyId, caption, editable, auto = false, hints, onChange, onText }: CaptionCardProps) {
-  const [value, setText] = useState((caption ?? '').trim());
+  const [value, setText] = useState(() => (caption ?? '').trim() || knownCaption(assignmentId));
   const setValue = useCallback(
     (next: string) => {
       setText(next);
@@ -46,6 +50,7 @@ export function CaptionCard({ assignmentId, companyId, caption, editable, auto =
     },
     [onText],
   );
+  const { body, tags } = useMemo(() => splitCaption(value), [value]);
   const [busy, setBusy] = useState<'first' | 'again' | null>(null);
   /** Why the last write failed. Shown in the card: a toast sits under the send sheet and is never seen. */
   const [failed, setFailed] = useState<string | null>(null);
@@ -53,16 +58,23 @@ export function CaptionCard({ assignmentId, companyId, caption, editable, auto =
   const [turn, setTurn] = useState(0);
   /** The words' own height, so the box always shows all of them. */
   const [height, setHeight] = useState(40);
+  /** A hashtag being typed in, or null. */
+  const [adding, setAdding] = useState<string | null>(null);
   const saved = useRef(value);
   const asked = useRef(false);
   const live = useRef(true);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // A caption written ahead of time is already the post's: the screen that holds the post hears of it.
+    if (value && !(caption ?? '').trim()) {
+      onText?.(value);
+      onChange?.(value);
+    }
+    return () => {
       live.current = false;
-    },
-    [],
-  );
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // The post's caption changed under the card (a refresh, another phone) and nothing is being typed.
   useEffect(() => {
@@ -101,18 +113,31 @@ export function CaptionCard({ assignmentId, companyId, caption, editable, auto =
     void write(false);
   }, [auto, value, write]);
 
-  const commit = async () => {
-    const next = value.trim();
-    if (next === saved.current) return;
+  /** Saves what the card holds now, or `next` when a hashtag was just changed. */
+  const commit = async (next = value) => {
+    const want = next.trim();
+    if (want === saved.current) return;
     const before = saved.current;
-    saved.current = next;
+    saved.current = want;
     try {
-      await savePostCaption(assignmentId, companyId, next);
-      onChange?.(next);
+      await savePostCaption(assignmentId, companyId, want);
+      onChange?.(want);
+      setFailed(null);
     } catch {
       saved.current = before;
       setFailed('Could not save the caption. Try again.');
     }
+  };
+
+  const setTags = (next: string[]) => {
+    const whole = joinCaption(body, next);
+    setValue(whole);
+    void commit(whole);
+  };
+  const addTag = () => {
+    const t = cleanTag(adding ?? '');
+    setAdding(null);
+    if (t && !tags.includes(t) && tags.length < MAX_TAGS) setTags([...tags, t]);
   };
 
   const copy = async () => {
@@ -123,49 +148,98 @@ export function CaptionCard({ assignmentId, companyId, caption, editable, auto =
   if (!value && !editable && !busy) return null;
 
   return (
-    <View style={{ marginBottom: 12 }}>
-      <Label style={{ marginTop: 8, marginBottom: 8, marginLeft: 4 }}>Caption</Label>
-      <View style={{ backgroundColor: color.card, borderRadius: radius.card, padding: 16, gap: 14, boxShadow: `inset 0 0 0 1px ${color.grey2}` }}>
-        {busy === 'first' ? (
-          <View style={{ gap: 8 }}>
-            <Skeleton h={14} r={7} style={{ marginBottom: 0 }} />
-            <Skeleton h={14} w="72%" r={7} style={{ marginBottom: 0 }} />
-          </View>
-        ) : editable ? (
-          <Animated.View key={turn} entering={FadeIn.duration(220)} style={{ opacity: busy === 'again' ? 0.4 : 1 }}>
-            <TextInput
-              value={value}
-              onChangeText={setValue}
-              onBlur={() => void commit()}
-              editable={!busy}
-              multiline
-              scrollEnabled={false}
-              maxLength={600}
-              placeholder={failed ? 'Tap New caption' : 'Your caption'}
-              placeholderTextColor={color.grey3}
-              accessibilityLabel="Caption"
-              onContentSizeChange={(e) => setHeight(Math.ceil(e.nativeEvent.contentSize.height))}
-              style={[text.body, { padding: 0, margin: 0, minHeight: 40, height: Math.max(40, height), textAlignVertical: 'top' }]}
-            />
-          </Animated.View>
-        ) : (
-          <Text selectable style={text.body}>
-            {value}
-          </Text>
-        )}
-        {failed && !busy ? (
-          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
-            <Icon name="error" size={18} color={color.pink} />
-            <Text style={[text.meta, { flex: 1, color: color.ink }]}>{failed}</Text>
-          </View>
-        ) : null}
+    <View style={{ marginBottom: 12, backgroundColor: color.grey1, borderRadius: 20, padding: 14, gap: 12 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 34 }}>
+        <Text style={{ flex: 1, fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.ink }}>Caption</Text>
         {busy === 'first' ? null : (
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {editable ? <Action icon="auto_awesome" label="New caption" busy={busy === 'again'} onPress={() => void write(true)} /> : null}
-            {value ? <Action icon="content_copy" label="Copy" onPress={() => void copy()} /> : null}
-          </View>
+          <>
+            {editable ? <Round icon="auto_awesome" label="New caption" busy={busy === 'again'} onPress={() => (tap(), void write(true))} /> : null}
+            {value ? <Round icon="content_copy" label="Copy caption" onPress={() => void copy()} /> : null}
+          </>
         )}
       </View>
+
+      {busy === 'first' ? (
+        <View style={{ gap: 8 }}>
+          <Skeleton h={14} r={7} style={{ marginBottom: 0 }} />
+          <Skeleton h={14} w="72%" r={7} style={{ marginBottom: 0 }} />
+        </View>
+      ) : editable ? (
+        <Animated.View key={turn} entering={FadeIn.duration(220)} style={{ opacity: busy === 'again' ? 0.4 : 1 }}>
+          <TextInput
+            value={body}
+            onChangeText={(t) => setValue(joinCaption(t, tags))}
+            onBlur={() => void commit()}
+            editable={!busy}
+            multiline
+            scrollEnabled={false}
+            maxLength={500}
+            placeholder={failed ? 'Tap the star for a caption' : 'Your caption'}
+            placeholderTextColor={color.grey3}
+            accessibilityLabel="Caption"
+            onContentSizeChange={(e) => setHeight(Math.ceil(e.nativeEvent.contentSize.height))}
+            style={[text.body, { padding: 0, margin: 0, minHeight: 40, height: Math.max(40, height), textAlignVertical: 'top' }]}
+          />
+        </Animated.View>
+      ) : (
+        <Text selectable style={text.body}>
+          {body}
+        </Text>
+      )}
+
+      {failed && !busy ? (
+        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
+          <Icon name="error" size={18} color={color.pink} />
+          <Text style={[text.meta, { flex: 1, color: color.ink }]}>{failed}</Text>
+        </View>
+      ) : null}
+
+      {busy === 'first' ? (
+        <View style={{ flexDirection: 'row', gap: 6 }}>
+          {[64, 88, 72].map((w, i) => (
+            <Skeleton key={i} h={32} w={w} r={16} style={{ marginBottom: 0 }} />
+          ))}
+        </View>
+      ) : tags.length > 0 || editable ? (
+        // The hashtags, each its own chip: a tap on one takes it off, the plus adds one.
+        <Animated.View key={`t${turn}`} entering={FadeIn.duration(220)} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, opacity: busy === 'again' ? 0.4 : 1 }}>
+          {tags.map((t) =>
+            editable ? (
+              <Press key={t} accessibilityRole="button" accessibilityLabel={`Remove hashtag ${t}`} disabled={!!busy} onPress={() => (tap(), setTags(tags.filter((x) => x !== t)))} style={[CHIP, { paddingLeft: 12, paddingRight: 8, gap: 4 }]}>
+                <Text numberOfLines={1} style={CHIP_TEXT}>#{t}</Text>
+                <Icon name="close" size={14} color={color.grey3} />
+              </Press>
+            ) : (
+              <View key={t} style={[CHIP, { paddingHorizontal: 12 }]}>
+                <Text numberOfLines={1} style={CHIP_TEXT}>#{t}</Text>
+              </View>
+            ),
+          )}
+          {!editable || tags.length >= MAX_TAGS ? null : adding !== null ? (
+            <View style={[CHIP, { paddingLeft: 12, paddingRight: 12 }]}>
+              <Text style={[CHIP_TEXT, { color: color.grey3 }]}>#</Text>
+              <TextInput
+                value={adding}
+                onChangeText={(t) => setAdding(t.replace(/\s/g, ''))}
+                onSubmitEditing={addTag}
+                onBlur={addTag}
+                autoFocus
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="done"
+                maxLength={30}
+                accessibilityLabel="New hashtag"
+                style={[CHIP_TEXT, { minWidth: 70, padding: 0, margin: 0, height: 32 }]}
+              />
+            </View>
+          ) : (
+            <Press accessibilityRole="button" accessibilityLabel="Add a hashtag" disabled={!!busy} onPress={() => (tap(), setAdding(''))} style={[CHIP, { paddingLeft: 8, paddingRight: 12, gap: 2, backgroundColor: color.blueTint }]}>
+              <Icon name="add" size={16} weight={700} color={color.blueDeep} />
+              <Text style={[CHIP_TEXT, { color: color.blueDeep }]}>Hashtag</Text>
+            </Press>
+          )}
+        </Animated.View>
+      ) : null}
     </View>
   );
 }

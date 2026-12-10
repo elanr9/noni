@@ -17,7 +17,7 @@ import { forgetDraft, warmDraft } from '../../../../lib/draft-warm';
 import { clearDraft } from '../../../../lib/recording-drafts';
 import { flushProjectSave, onVideo, saveProjectNow, useProjectAutosave, useStudioStore } from '../../../../lib/studio-store';
 import { useStudioUploads } from '../../../../lib/studio-uploads';
-import { captionHints } from '../../../../lib/post-caption';
+import { captionHints, prewarmPostCaption } from '../../../../lib/post-caption';
 import { submitProject } from '../../../../lib/submissions';
 import { getAssignment, type AssignmentWithBrief } from '../../../../lib/tasks-api';
 import { useV2Data } from '../../../../lib/v2-posts';
@@ -82,6 +82,12 @@ export function EditorScreen({ assignmentId, fromCamera = false }: { assignmentI
   /** The caption as the send sheet shows it, typed or written; null until the sheet has one. */
   const captionText = useRef<string | null>(null);
   const hintsNow = useCallback(() => captionHints(useStudioStore.getState().document, handoff?.scripts), [handoff]);
+  // The caption is written while they edit, so the send sheet opens with it there (owner 2026-12-09).
+  const editorUp = !!doc;
+  const needsCaption = !!assignment && !assignment.caption;
+  useEffect(() => {
+    if (editorUp && needsCaption) prewarmPostCaption(assignmentId, hintsNow());
+  }, [editorUp, needsCaption, assignmentId, hintsNow]);
   useProjectAutosave(scope);
   const uploads = useStudioUploads(scope);
 

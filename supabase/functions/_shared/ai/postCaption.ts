@@ -204,6 +204,76 @@ export function joinCaption(body: string, tags: string[]): string {
   return [body.trim(), tags.join(' ')].filter(Boolean).join(' ');
 }
 
+// ---------------------------------------------------------------- hashtags
+
+/** Every post goes out with this many hashtags (owner 2026-12-09: "the 5 hashtags that the AI generated"). */
+export const TAG_COUNT = 5;
+
+export const TAGS_SCHEMA: JsonSchema = {
+  type: 'object',
+  properties: { tags: { type: 'array', items: { type: 'string' } } },
+  required: ['tags'],
+  additionalProperties: false,
+};
+
+export const TAGS_SYSTEM = `You pick hashtags for one short video a creator posts on TikTok and Instagram. You are given what the post is about. Return eight hashtags a person who wants this exact video would search or follow, most specific first: the niche and the subject of this video, the way people in that niche actually tag (for example sororityrecruitment, rushweek, rushprep, collegesoccer, d1soccer). One of them may be a broad one for the whole niche. Never a generic reach tag (fyp, foryou, viral, trending, explore), never the product or company name, never an ad or disclosure tag. Each is one lower case word of letters and digits, no spaces, no "#", at most 24 characters.`;
+
+/** One hashtag as it is stored and shown: lower case letters and digits, or '' when nothing usable is left. */
+export function cleanTag(raw: string): string {
+  return normalizeTag(String(raw ?? '')).replace(/[^\p{L}\p{N}_]/gu, '').slice(0, 30);
+}
+
+const NO_TAGS = /^(fyp|foryou|foryoupage|viral|trending|explore|xyzbca|ad|sponsored|partner)$/;
+
+/**
+ * The post's hashtags, TAG_COUNT of them when there are enough: the ones already chosen from the company's own list
+ * (with any disclosure tag), then the product's own tag, then the niche tags suggested for this post. Each once.
+ */
+export function fillHashtags(picked: string[], suggested: string[], productName: string): string[] {
+  const out: string[] = [];
+  const add = (raw: string) => {
+    const t = cleanTag(raw);
+    if (t && !NO_TAGS.test(t) && !out.includes(t) && out.length < TAG_COUNT) out.push(t);
+  };
+  for (const t of picked) {
+    const c = cleanTag(t);
+    if (c && !out.includes(c)) out.push(c);
+  }
+  if (out.length < TAG_COUNT) add(productName.replace(/\s+/g, ''));
+  for (const t of suggested) add(t);
+  return out.map((t) => `#${t}`);
+}
+
+/** Niche hashtags for this post, from the fast model. Empty when it could not say: the post still goes out. */
+export async function suggestTags(m: CaptionMaterial, opts: { companyId: string | null }, deps: { generate?: Generate } = {}): Promise<string[]> {
+  const gen = deps.generate ?? generate;
+  try {
+    const { data } = await gen<{ tags: unknown }>({
+      task: 'post.tags',
+      tier: 'fast',
+      system: TAGS_SYSTEM,
+      input: [
+        m.sells ? `What the company sells: ${m.sells}` : '',
+        m.audience ? `Who the posts are for: ${m.audience}` : '',
+        m.title ? `The post: ${m.title}` : '',
+        m.phrase ? `What a viewer would search: ${m.phrase}` : '',
+        m.onScreen.length ? `On screen: ${m.onScreen.slice(0, 8).join(' / ').slice(0, 600)}` : '',
+        m.said ? `Said: ${m.said.slice(0, 800)}` : '',
+      ].filter(Boolean).join('\n') || 'A short video.',
+      schema: TAGS_SCHEMA,
+      effort: 'low',
+      maxTokens: 300,
+      companyId: opts.companyId,
+      timeoutMs: 12_000,
+    });
+    return (Array.isArray(data?.tags) ? data.tags : []).filter((t): t is string => typeof t === 'string').map(cleanTag).filter(Boolean).slice(0, 10);
+  } catch (e) {
+    if (e instanceof LlmSpendCapError) throw e;
+    console.warn('post-caption: no hashtags suggested', e instanceof Error ? e.message : e);
+    return [];
+  }
+}
+
 // ---------------------------------------------------------------- the model call
 
 export const CAPTION_SYSTEM = `You write the caption for one short video or slideshow that one creator posts from their own TikTok and Instagram account. The creator makes posts about a product they use. Many creators post about the same product, and the platforms hold back accounts whose captions match each other or read like ads. So this caption has to sound like this one person typed it under their own post, and like nobody else's.

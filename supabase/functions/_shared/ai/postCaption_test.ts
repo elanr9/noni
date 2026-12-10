@@ -2,7 +2,7 @@ import { describe, it } from 'jsr:@std/testing@1/bdd';
 import { expect } from 'jsr:@std/expect@1';
 
 import { assertStrictSchema } from './llm.ts';
-import { adHits, CAPTION_SCHEMA, captionBody, captionClashes, captionKey, captionRepeats, captionInput, captionIssue, joinCaption, namesProduct, pickHashtags, writeCaption, type CaptionMaterial } from './postCaption.ts';
+import { adHits, CAPTION_SCHEMA, captionBody, fillHashtags, captionClashes, captionKey, captionRepeats, captionInput, captionIssue, joinCaption, namesProduct, pickHashtags, writeCaption, type CaptionMaterial } from './postCaption.ts';
 
 const M: CaptionMaterial = {
   productName: 'Fern',
@@ -143,5 +143,15 @@ describe('writeCaption', () => {
       return n === 1 ? Promise.reject(new Error('down')) : Promise.resolve({ data: { captions: ['Fern is how I remember to water anything'] } });
     }) as never;
     expect((await writeCaption(free, { companyId: null }, { generate })).body).toBe('Fern is how I remember to water anything');
+  });
+});
+
+describe('the five hashtags of a post', () => {
+  it("fills up from the product's own tag and the niche tags, each once, never a reach tag", () => {
+    expect(fillHashtags([], ['collegesoccer', 'fyp', 'd1soccer', 'CollegeSoccer', 'soccer recruiting', 'recruiting', 'highlightvideo'], 'Inkbound AI')).toEqual(['#inkboundai', '#collegesoccer', '#d1soccer', '#soccerrecruiting', '#recruiting']);
+  });
+
+  it("keeps the company's own tags first and adds only what is missing", () => {
+    expect(fillHashtags(['#ad', '#plants', '#fern'], ['houseplants', 'plantcare'], 'Fern')).toEqual(['#ad', '#plants', '#fern', '#houseplants', '#plantcare']);
   });
 });

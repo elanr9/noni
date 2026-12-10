@@ -18,7 +18,7 @@ import { LlmSpendCapError } from '../_shared/ai/llm.ts';
 import { loadCompanySnapshot } from '../_shared/ai/brain.ts';
 import { isManagerOf } from '../_shared/membership.ts';
 import { extractHashtags } from '../_shared/copyVariance.ts';
-import { captionBody, captionClashes, captionKey, captionRepeats, joinCaption, pickHashtags, writeCaption, type CaptionMaterial } from '../_shared/ai/postCaption.ts';
+import { captionBody, captionClashes, captionKey, captionRepeats, fillHashtags, joinCaption, pickHashtags, suggestTags, TAG_COUNT, writeCaption, type CaptionMaterial } from '../_shared/ai/postCaption.ts';
 
 type Admin = ReturnType<typeof adminClient>;
 type Rec = Record<string, unknown>;
@@ -219,7 +219,10 @@ Deno.serve(async (req) => {
     }
     if (!words) return jsonResponse({ error: 'No caption could be written. Try again.' }, 502);
     // A new seed each time, so asking again also changes the tags.
-    const caption = joinCaption(words, pickHashtags(allowedTags, `${assignmentId}:${again || check ? words : ''}`, masterCaption));
+    let tags = pickHashtags(allowedTags, `${assignmentId}:${again || check ? words : ''}`, masterCaption);
+    // Every post carries five: what the company's own list does not give is picked for this post.
+    if (tags.length < TAG_COUNT) tags = fillHashtags(tags, await suggestTags(m, { companyId }), m.productName);
+    const caption = joinCaption(words, tags);
     let update = admin.from('assignments').update({ caption }).eq('id', assignmentId).eq('company_id', companyId);
     // Two calls at once for a post with no caption: the first one in wins and both show the same.
     if (!current) update = update.is('caption', null);
