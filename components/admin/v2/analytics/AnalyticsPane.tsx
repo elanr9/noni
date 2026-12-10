@@ -68,7 +68,8 @@ const SNAP_EMPTY_H = 44;
 const TOP_IN_VIEW_FULL = 4.5;
 const TOP_GAP = 8;
 
-function MetricTab({ m, on, value, change, onPress }: { m: Metric; on: boolean; value: string; change: number | null; onPress: () => void }) {
+/** One number over the chart, and the switch for its line. The creator's own Analytics uses it too. */
+export function MetricTab({ m, on, value, change, onPress }: { m: Metric; on: boolean; value: string; change: number | null; onPress: () => void }) {
   const up = change != null && change > 0;
   return (
     <Press accessibilityRole="switch" accessibilityLabel={m.label} accessibilityState={{ checked: on }} onPress={onPress} style={[styles.metric, on ? { backgroundColor: m.tint } : null]}>
