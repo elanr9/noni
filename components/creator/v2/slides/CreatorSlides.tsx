@@ -321,7 +321,6 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
         <Sheet
           open={sendOpen}
           onClose={() => setSendOpen(false)}
-          title="Caption"
           footer={
             <Button
               label="Review"

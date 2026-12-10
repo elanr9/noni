@@ -50,7 +50,11 @@ export function CaptionCard({ assignmentId, companyId, caption, editable, auto =
     },
     [onText],
   );
-  const { body, tags } = useMemo(() => splitCaption(value), [value]);
+  const { body: tidy, tags } = useMemo(() => splitCaption(value), [value]);
+  // The words exactly as they are being typed. The saved caption is tidied (its ends trimmed, doubled spaces made
+  // one), and showing that tidied text back in the box ate every space the moment it was typed.
+  const [typing, setTyping] = useState<string | null>(null);
+  const body = typing ?? tidy;
   const [busy, setBusy] = useState<'first' | 'again' | null>(null);
   /** Why the last write failed. Shown in the card: a toast sits under the send sheet and is never seen. */
   const [failed, setFailed] = useState<string | null>(null);
@@ -92,6 +96,7 @@ export function CaptionCard({ assignmentId, companyId, caption, editable, auto =
         const next = await writePostCaption(assignmentId, { again, hints: hints?.() });
         if (!live.current) return;
         saved.current = next;
+        setTyping(null);
         setValue(next);
         setTurn((t) => t + 1);
         onChange?.(next);
@@ -128,7 +133,7 @@ export function CaptionCard({ assignmentId, companyId, caption, editable, auto =
   };
 
   const setTags = (next: string[]) => {
-    const whole = joinCaption(body, next);
+    const whole = joinCaption(tidy, next);
     setValue(whole);
     void commit(whole);
   };
@@ -171,8 +176,14 @@ export function CaptionCard({ assignmentId, companyId, caption, editable, auto =
           </Text>
           <TextInput
             value={body}
-            onChangeText={(t) => setValue(joinCaption(t, tags))}
-            onBlur={() => void commit()}
+            onChangeText={(t) => {
+              setTyping(t);
+              setValue(joinCaption(t, tags));
+            }}
+            onBlur={() => {
+              setTyping(null);
+              void commit();
+            }}
             editable={!busy}
             multiline
             scrollEnabled={false}
