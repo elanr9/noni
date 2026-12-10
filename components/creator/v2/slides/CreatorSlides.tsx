@@ -70,7 +70,7 @@ function resetText(draft: Slide, fresh: Slide | undefined): Slide {
   return changed ? { ...draft, doc: { ...draft.doc, texts }, text: slideOnScreen({ ...draft.doc, texts }) } : draft;
 }
 
-const toEd = (s: Slide, hint?: string): EdSlide => ({ id: s.id, doc: slideDoc(s), photo: s.photo?.uri ?? null, crop: s.crop, hint });
+const toEd = (s: Slide, hint?: string): EdSlide => ({ id: s.id, doc: slideDoc(s), photo: s.photo?.uri ?? null, crop: s.crop, aspect: s.photo?.source ? s.photo.source.width / s.photo.source.height : null, hint });
 
 export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, onSubmit, onSent, draftKey: ownKey, photoLine }: CreatorSlidesProps) {
   const guided = !!brief && brief.kind === 'Guided' && (brief.clips ?? []).length > 0;
@@ -85,6 +85,10 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
   const [sent, setSent] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const slidesRef = useRef<Slide[]>([]);
+  /** The slide whose photo was just added, so the editor opens its crop. */
+  const [cropNow, setCropNow] = useState<{ id: string; n: number } | null>(null);
+  const cropSeq = useRef(0);
+  const framed = (id: string) => setCropNow({ id, n: ++cropSeq.current });
 
   // Photos used on slideshows before, on this phone. With any, Add image opens them beside the camera roll; with
   // none it goes straight to the camera roll.
@@ -178,7 +182,10 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
         const target = ss[at];
         if (target?.photo) {
           const [photo] = await choose(1);
-          if (photo) patch(target.id, { photo, crop: null });
+          if (photo) {
+            patch(target.id, { photo, crop: null });
+            framed(target.id);
+          }
           return;
         }
         const order = ss.slice(at).concat(ss.slice(0, at)).filter((s) => !s.photo);
@@ -186,6 +193,8 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
         if (!photos.length) return;
         const byId = new Map(photos.map((photo, k) => [order[k].id, photo]));
         commit((cur) => cur.map((s) => (byId.has(s.id) ? { ...s, photo: byId.get(s.id) ?? null, crop: null } : s)));
+        // The slide in view is framed first; the others keep the middle of their photo until they are opened.
+        if (target && byId.has(target.id)) framed(target.id);
       } catch (e) {
         toast.error(e instanceof Error && /permission|denied|access/i.test(e.message) ? 'Allow photo access in Settings to add photos.' : 'Could not open your photos. Try again.');
       } finally {
@@ -258,6 +267,7 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
         primary={ready ? { label: 'Next', onPress: next, disabled: picking } : null}
         onPhoto={(id) => void pick(id || null)}
         onCrop={(id, crop) => patch(id, { crop })}
+        cropNow={cropNow}
         onAdd={guided || n === 0 || n >= MAX_SLIDES ? undefined : () => void pick(null, true)}
         onDelete={
           guided

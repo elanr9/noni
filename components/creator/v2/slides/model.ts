@@ -55,11 +55,26 @@ export function clearSlidesDraft(briefId: string): void {
   AsyncStorage.removeItem(KEY(briefId)).catch(() => undefined);
 }
 
-/** Keep zoom in 1..3 and the pan inside the photo. */
-export function clampCrop(n: SlideCrop): SlideCrop {
+/**
+ * How far a photo may be moved each way at a zoom, in the crop's own percent of the frame. A photo is drawn to cover
+ * the frame, so one wider than the frame has more of itself to the left and right (and a taller one above and below)
+ * even before it is zoomed: `aspect` is the photo's width over its height, and without it the photo is taken to be
+ * the frame's own shape. Runs on the UI thread too.
+ */
+export function cropRoom(z: number, aspect?: number | null): { x: number; y: number } {
+  'worklet';
+  const a = aspect && aspect > 0 ? aspect : FRAME_ASPECT;
+  const wide = Math.max(1, a / FRAME_ASPECT);
+  const tall = Math.max(1, FRAME_ASPECT / a);
+  return { x: Math.max(0, (50 * (wide * z - 1)) / z), y: Math.max(0, (50 * (tall * z - 1)) / z) };
+}
+
+/** Keep zoom in 1..3 and the frame inside the photo, all of which can be reached. */
+export function clampCrop(n: SlideCrop, aspect?: number | null): SlideCrop {
+  'worklet';
   const z = Math.max(1, Math.min(3, n.z));
-  const lim = ((z - 1) * 50) / z;
-  return { z, x: Math.max(-lim, Math.min(lim, n.x)), y: Math.max(-lim, Math.min(lim, n.y)) };
+  const lim = cropRoom(z, aspect);
+  return { z, x: Math.max(-lim.x, Math.min(lim.x, n.x)), y: Math.max(-lim.y, Math.min(lim.y, n.y)) };
 }
 
 /** The window of the source photo that fills the frame after zoom and pan, as fractions of the source. */

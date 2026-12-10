@@ -17,15 +17,23 @@ export type EdSlide = {
   doc: ClipDoc;
   photo?: string | null;
   crop?: SlideCrop | null;
+  /** The photo's width over its height, so the crop knows how much of it lies outside the frame. */
+  aspect?: number | null;
   /** What picture belongs here, from the brief. */
   hint?: string;
 };
 
 const FRAME: readonly [string, string] = [editor.panelTop, editor.panel];
 
+/** The photo's transform for a crop: zoom about the middle, then the move, which is counted in the zoomed photo's own measure (as the cut for the post counts it). */
+export function cropTransform(c: SlideCrop, width: number, height: number) {
+  'worklet';
+  return [{ scale: c.z }, { translateX: (c.x / 100) * width }, { translateY: (c.y / 100) * height }];
+}
+
 export function SlidePhoto({ uri, crop, width, height }: { uri: string; crop?: SlideCrop | null; width: number; height: number }) {
   const c = crop ?? { z: 1, x: 0, y: 0 };
-  return <Image source={{ uri }} resizeMode="cover" style={[StyleSheet.absoluteFill, { transform: [{ translateX: (c.x / 100) * width }, { translateY: (c.y / 100) * height }, { scale: c.z }] }]} />;
+  return <Image source={{ uri }} resizeMode="cover" style={[StyleSheet.absoluteFill, { transform: cropTransform(c, width, height) }]} />;
 }
 
 /** A placed picture or recording on a slide, at the file's own shape or its crop, as the editor shows it. */

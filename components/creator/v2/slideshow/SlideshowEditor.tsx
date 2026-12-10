@@ -24,7 +24,7 @@ import { Icon, Press, tap, type IconName } from '../../../v2';
 import { StTextBlock } from '../../../v2/StTextView';
 import { clampCrop, type SlideCrop } from '../slides/model';
 import { TikTokChrome } from '../story/TikTokChrome';
-import { SlideView, type EdSlide } from './SlideView';
+import { SlideView, cropTransform, type EdSlide } from './SlideView';
 import { StageItem } from './StageItem';
 import { MAX_SIZE, MIN_SIZE, TextMode } from './TextMode';
 
@@ -52,6 +52,8 @@ export interface SlideshowEditorProps {
   onPhoto?: (id: string) => void;
   /** Pan and zoom of that photo. */
   onCrop?: (id: string, crop: SlideCrop | null) => void;
+  /** A photo just added to this slide: its crop opens by itself, once per `n`. */
+  cropNow?: { id: string; n: number } | null;
   /** Opens the brief. */
   onBrief?: () => void;
   handle?: string;
@@ -61,7 +63,7 @@ export interface SlideshowEditorProps {
   children?: ReactNode;
 }
 
-export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIcon = 'chevron_left', primary, onAdd, onDelete, onPhoto, onCrop, onBrief, handle, empty, children }: SlideshowEditorProps) {
+export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIcon = 'chevron_left', primary, onAdd, onDelete, onPhoto, onCrop, cropNow, onBrief, handle, empty, children }: SlideshowEditorProps) {
   const insets = useSafeAreaInsets();
   const win = useWindowDimensions();
   const bottom = Math.max(insets.bottom, 12);
@@ -168,6 +170,13 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
     setCropping(false);
   }
 
+  // A photo just added is framed first: its crop opens as soon as it is on the slide in view.
+  const [cropped, setCropped] = useState(0);
+  if (cropNow && cropNow.n !== cropped && cur && cur.id === cropNow.id && cur.photo && onCrop) {
+    setCropped(cropNow.n);
+    setCropping(true);
+  }
+
   // Swipe: the slide follows the finger with its neighbours beside it, then the one let go on settles in.
   const tx = useSharedValue(0);
   useLayoutEffect(() => {
@@ -243,30 +252,64 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
     return { transform: [{ translateX: held ? v * 0.25 : v }] };
   });
 
-  // Crop: one finger pans the photo, two zoom it.
-  const cropRef = useRef({ start: NO_CROP, now: NO_CROP, id: '', onCrop });
+  // Crop: one finger moves the photo, two zoom it. The photo follows the fingers on the UI thread and is saved
+  // when they lift, so it never lags a finger and nothing is written while it moves.
+  const cz = useSharedValue(1);
+  const cx = useSharedValue(0);
+  const cy = useSharedValue(0);
+  const start = useSharedValue<SlideCrop>(NO_CROP);
+  const aspect = cur?.aspect ?? null;
+  const curCrop = cur?.crop ?? null;
+  useEffect(() => {
+    const c = clampCrop(curCrop ?? NO_CROP, aspect);
+    cz.set(c.z);
+    cx.set(c.x);
+    cy.set(c.y);
+  }, [curCrop, aspect, cur?.id, cz, cx, cy]);
+  const cropRef = useRef({ id: '', onCrop });
   useLayoutEffect(() => {
-    cropRef.current = { ...cropRef.current, now: cur?.crop ?? NO_CROP, id: cur?.id ?? '', onCrop };
+    cropRef.current = { id: cur?.id ?? '', onCrop };
   });
+  const saveCrop = useCallback((c: SlideCrop) => {
+    cropRef.current.onCrop?.(cropRef.current.id, c.z === 1 && c.x === 0 && c.y === 0 ? null : c);
+  }, []);
   const cropGesture = useMemo(() => {
     const begin = () => {
-      cropRef.current.start = cropRef.current.now;
+      'worklet';
+      start.set({ z: cz.get(), x: cx.get(), y: cy.get() });
     };
-    const put = (c: SlideCrop) => cropRef.current.onCrop?.(cropRef.current.id, clampCrop(c));
+    const put = (c: SlideCrop) => {
+      'worklet';
+      const n = clampCrop(c, aspect);
+      cz.set(n.z);
+      cx.set(n.x);
+      cy.set(n.y);
+    };
+    const end = () => {
+      'worklet';
+      scheduleOnRN(saveCrop, { z: cz.get(), x: cx.get(), y: cy.get() });
+    };
     return Gesture.Simultaneous(
       Gesture.Pan()
-        .runOnJS(true)
         .onStart(begin)
         .onUpdate((e) => {
-          const s = cropRef.current.start;
-          put({ ...s, x: s.x + ((e.translationX / fw) * 100) / s.z, y: s.y + ((e.translationY / fh) * 100) / s.z });
-        }),
+          'worklet';
+          const s = start.get();
+          const z = cz.get();
+          // The move is counted in the zoomed photo's measure, so the photo stays under the finger at any zoom.
+          put({ z, x: s.x + ((e.translationX / fw) * 100) / z, y: s.y + ((e.translationY / fh) * 100) / z });
+        })
+        .onEnd(end),
       Gesture.Pinch()
-        .runOnJS(true)
         .onStart(begin)
-        .onUpdate((e) => put({ ...cropRef.current.start, z: cropRef.current.start.z * e.scale })),
+        .onUpdate((e) => {
+          'worklet';
+          put({ z: start.get().z * e.scale, x: cx.get(), y: cy.get() });
+        })
+        .onEnd(end),
     );
-  }, [fw, fh]);
+  }, [fw, fh, aspect, cz, cx, cy, start, saveCrop]);
+  const cropStyle = useAnimatedStyle(() => ({ transform: cropTransform({ z: cz.get(), x: cx.get(), y: cy.get() }, fw, fh) }));
 
   const chrome = useSharedValue(0);
   useEffect(() => {
@@ -317,6 +360,7 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
             {cur ? (
               <View style={{ width: fw, height: fh, borderRadius: 14, overflow: 'hidden', backgroundColor: editor.panel }}>
                 <SlideView slide={cur} width={fw} height={fh} texts={false} />
+                {cropping && cur.photo ? <Animated.Image source={{ uri: cur.photo }} resizeMode="cover" style={[StyleSheet.absoluteFill, cropStyle]} /> : null}
                 <GestureDetector gesture={cropping ? cropGesture : stageGesture}>
                   <View style={StyleSheet.absoluteFill} />
                 </GestureDetector>
