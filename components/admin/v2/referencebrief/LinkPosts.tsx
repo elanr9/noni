@@ -39,7 +39,7 @@ export async function makingRows(): Promise<MakingRow[]> {
   ];
 }
 
-export function LinkPosts({ onOpen, load = makingRows }: { onOpen: (row: MakingRow) => void; load?: () => Promise<MakingRow[]> }) {
+export function LinkPosts({ onOpen, load = makingRows, tick = 0 }: { onOpen: (row: MakingRow) => void; load?: () => Promise<MakingRow[]>; /** Changes when a run was just started: the list looks again. */ tick?: number }) {
   const [posts, setPosts] = useState<MakingRow[]>([]);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -58,7 +58,7 @@ export function LinkPosts({ onOpen, load = makingRows }: { onOpen: (row: MakingR
         live = false;
         if (timer.current) clearTimeout(timer.current);
       };
-    }, [load]),
+    }, [load, tick]),
   );
 
   if (!posts.length) return null;
