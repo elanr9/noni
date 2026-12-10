@@ -13,7 +13,7 @@ import { FlatList, Text, TextInput, View, useWindowDimensions, type RefreshContr
 import { useScrollToTop } from 'expo-router';
 
 import { DEFAULT_PER_DAY, teamDay, teamProgress, teamWeek } from '../../../../lib/post-progress';
-import { fmt, fmtRange, MONTHS, sameDay, today } from '../../../../lib/v2-format';
+import { fmt, MONTHS, sameDay, today } from '../../../../lib/v2-format';
 import { BRIEF_TYPES, type BriefType } from '../../../../lib/brief-library';
 import { creatorFor, type V2Creator, type V2Post } from '../../../../lib/v2-posts';
 import { color, radius, text } from '../../../../theme/v2';
@@ -27,7 +27,6 @@ const weekArrow = { width: 26, height: 26, borderRadius: 999, backgroundColor: c
 
 type Mode = 'progress' | 'list' | 'cal';
 /** How far back Progress pages, in weeks. */
-const MIN_WEEK = -10;
 type Sort = 'views' | 'new' | 'old';
 type Format = 'All' | BriefType;
 
@@ -143,14 +142,22 @@ export function PostsPane({ posts, all, creators, perDay = DEFAULT_PER_DAY, post
 
   // Progress: each creator's week, and the team's count for the header.
   const rows = useMemo(() => teamProgress(creators, all ?? posts, { perDay, days: postDays, week: pWeek }), [creators, all, posts, perDay, postDays, pWeek]);
-  const pDays = useMemo(() => weekDays(pWeek), [pWeek]);
   const team = useMemo(() => {
     const t = pWeek === 0 ? teamDay(rows, today().getDay()) : null;
     if (t && t.target > 0) return `${t.count} of ${t.target} today`;
     const w = teamWeek(rows);
     return w.target > 0 ? `${w.done} of ${w.target} posts` : '';
   }, [rows, pWeek]);
-  const stepWeek = (step: number) => setPWeek((w) => Math.min(0, Math.max(MIN_WEEK, w + step)));
+  // Weeks count from the company's first one: the week its first creator started or first post was made. Nothing comes before Week 1.
+  const minWeek = useMemo(() => {
+    let first: Date | null = null;
+    for (const c of creators) if (c.startDate && (!first || c.startDate < first)) first = c.startDate;
+    for (const p of all ?? posts) if (!first || p.date < first) first = p.date;
+    if (!first) return 0;
+    const weeks = Math.round((weekDays(0)[0].getTime() - weekDays(0, first)[0].getTime()) / (7 * 86_400_000));
+    return -Math.max(0, weeks);
+  }, [creators, all, posts]);
+  const stepWeek = (step: number) => setPWeek((w) => Math.min(0, Math.max(minWeek, w + step)));
 
   const monthOf = day ?? days[3];
   const count = `${list.length.toLocaleString('en-US')} ${list.length === 1 ? 'post' : 'posts'}`;
@@ -168,9 +175,9 @@ export function PostsPane({ posts, all, creators, perDay = DEFAULT_PER_DAY, post
             <View style={{ flex: 1, minWidth: 0 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 18, lineHeight: 24, fontWeight: '700', letterSpacing: -0.3, color: color.ink }}>
-                  {pWeek === 0 ? 'This week' : pWeek === -1 ? 'Last week' : fmtRange(pDays[0], pDays[6])}
+                  {`Week ${Math.max(pWeek, minWeek) - minWeek + 1}`}
                 </Text>
-                <Press accessibilityRole="button" accessibilityLabel="Week before" disabled={pWeek <= MIN_WEEK} onPress={() => stepWeek(-1)} hitSlop={8} style={[weekArrow, pWeek <= MIN_WEEK ? { opacity: 0.3 } : null]}>
+                <Press accessibilityRole="button" accessibilityLabel="Week before" disabled={pWeek <= minWeek} onPress={() => stepWeek(-1)} hitSlop={8} style={[weekArrow, pWeek <= minWeek ? { opacity: 0.3 } : null]}>
                   <Icon name="chevron_left" size={18} color={color.ink} />
                 </Press>
                 <Press accessibilityRole="button" accessibilityLabel="Week after" disabled={pWeek >= 0} onPress={() => stepWeek(1)} hitSlop={8} style={[weekArrow, pWeek >= 0 ? { opacity: 0.3 } : null]}>
