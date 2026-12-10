@@ -6,10 +6,11 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { clearSlidesDraft, loadSlidesDraft, saveSlidesDraft, slidesForSubmit } from '../../../components/creator/v2/slides/model';
 import { CreatorSlides } from '../../../components/creator/v2/slides/CreatorSlides';
-import { Button, Icon } from '../../../components/v2';
+import { Button, Icon, Press } from '../../../components/v2';
 import { useAuth } from '../../../lib/auth';
 import { useLibStore } from '../../../lib/brief-library-api';
 import { useCreatorBrief } from '../../../lib/post-variant-api';
@@ -23,6 +24,7 @@ import { color, text } from '../../../theme/v2';
 export default function SlidesRoute() {
   const { id, post, fresh } = useLocalSearchParams<{ id: string; post?: string; fresh?: string }>();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { profile } = useAuth();
   const companyId = profile?.active_company_id;
   const load = useLibStore((s) => s.load);
@@ -75,7 +77,16 @@ export default function SlidesRoute() {
             </View>
           </Animated.View>
         ) : (
-          <ActivityIndicator color={color.white} />
+          <>
+            <ActivityIndicator color={color.white} />
+            {/* The first open of a new slideshow waits for this creator's own wording of the slides. */}
+            {brief && !ready ? <Text style={[text.body, { marginTop: 14, color: color.grey3, textAlign: 'center' }]}>Writing your slides</Text> : null}
+          </>
+        )}
+        {missing ? null : (
+          <Press accessibilityRole="button" accessibilityLabel="Close" onPress={() => router.back()} hitSlop={10} style={{ position: 'absolute', top: insets.top + 8, left: 16, width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)' }}>
+            <Icon name="close" size={22} color={color.white} />
+          </Press>
         )}
       </View>
     );

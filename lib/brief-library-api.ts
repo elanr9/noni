@@ -10,7 +10,7 @@ import { create } from 'zustand';
 
 import { outlineLine, outlineNotesWithCta, outlineTwinId, type Brief, type BriefKind } from './brief-library';
 import { liveVariants, longTextMaster } from './long-text';
-import { clipsFingerprint, currentPool, livePool, parseClipPool, sayFingerprint } from './post-variant';
+import { clipsFingerprint, currentPool, livePool, parseClipPool, sayFingerprint, wantsScreen } from './post-variant';
 import { supabase } from './supabase';
 import type { Database, Json } from './types';
 
@@ -249,6 +249,14 @@ export const useLibStore = create<LibState>((set, get) => {
       save();
       if (unsent.length) void upsertRemote(unsent, companyId, null);
       if (deleted.length) void deleteRemote(deleted, companyId);
+      // A slideshow cannot open until its slides are reworded, so one that has none yet is asked for now, one at a
+      // time, while the list is being looked at: the wait is over before anyone opens it.
+      void (async () => {
+        for (const b of remote) {
+          if (get().companyId !== companyId) return;
+          if (b.kind === 'Guided' && wantsScreen(b) && !currentPool(b)) await ensureClipVariants(b.id);
+        }
+      })();
     } catch (e) {
       warnOnce(e);
       if (get().companyId === companyId) set({ loaded: true, offline: true });
