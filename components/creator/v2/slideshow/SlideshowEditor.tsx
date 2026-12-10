@@ -445,7 +445,8 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
         {cropping ? (
           cur?.crop ? railBtn('Reset', () => cur && onCrop?.(cur.id, null), railIcon('replay')) : null
         ) : cur ? (
-          <View style={{ gap: 6 }}>
+          // A little down from the corner, clear of the frame's rounded top.
+          <View style={{ gap: 6, marginTop: 40 }}>
             {picSel && cur.doc.overlays.some((o) => o.id === picSel) ? railBtn('Crop picture', () => setCropPic(picSel), railIcon('crop'), 'Crop') : null}
             {railBtn('Text', addText, <Text style={[{ fontSize: 24, lineHeight: 28, fontWeight: '700', color: editor.white }, SHADOW]}>Aa</Text>, 'Text')}
             {onPhoto ? railBtn(cur.photo ? 'Change photo' : 'Add photo', () => onPhoto(cur.id), railIcon('photo_library'), 'Photo') : null}
