@@ -184,7 +184,6 @@ export function PostsPane({ posts, all, creators, perDay = DEFAULT_PER_DAY, post
                   <Icon name="chevron_right" size={18} color={color.ink} />
                 </Press>
               </View>
-              <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 18, fontWeight: '600', color: color.grey4 }}>{team}</Text>
             </View>
           ) : (
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -206,8 +205,14 @@ export function PostsPane({ posts, all, creators, perDay = DEFAULT_PER_DAY, post
             onChange={setMode}
           />
           {mode === 'progress' ? null : <FilterButton active={active} onPress={() => setFilt(true)} />}
-          {companyId ? <ScoutEntry companyId={companyId} /> : null}
         </View>
+        {/* Progress only: the team's count, and the way to find more creators. */}
+        {mode === 'progress' ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 28, paddingLeft: 2, marginTop: -6, marginBottom: 12 }}>
+            <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 13, lineHeight: 18, fontWeight: '600', color: color.grey4 }}>{team}</Text>
+            {companyId ? <ScoutEntry companyId={companyId} /> : null}
+          </View>
+        ) : null}
         {mode === 'cal' ? (
           <View style={{ marginBottom: 12 }}>
             <WeekCard

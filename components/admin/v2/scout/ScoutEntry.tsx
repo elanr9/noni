@@ -1,11 +1,12 @@
-// The way into Scout from the manager's Creators tab: a round button beside
-// the view toggle, and the Scout screen it opens. The people are read when it
+// The way into Scout from the manager's Creators tab: a small Find creators
+// pill under the view toggle on Progress, and the Scout screen it opens. The people are read when it
 // is first opened, and again each time after.
 import { useCallback, useState } from 'react';
+import { Text } from 'react-native';
 
 import { useAuth } from '../../../../lib/auth';
 import { loadScout, saveScoutSender, senderFrom, updateScoutCreator, type ScoutData, type ScoutStatus } from '../../../../lib/scout';
-import { color, radius, shadow } from '../../../../theme/v2';
+import { color, radius } from '../../../../theme/v2';
 import { Icon, Press } from '../../../v2';
 import { toast } from '../../../v2/Toast';
 import { ScoutScreen } from './ScoutScreen';
@@ -41,14 +42,16 @@ export function ScoutEntry({ companyId }: { companyId: string }) {
     <>
       <Press
         accessibilityRole="button"
-        accessibilityLabel="Scout"
+        accessibilityLabel="Find creators"
+        hitSlop={8}
         onPress={() => {
           setOpen(true);
           load();
         }}
-        style={{ width: 38, height: 38, borderRadius: radius.pill, backgroundColor: color.card, alignItems: 'center', justifyContent: 'center', ...shadow.card }}
+        style={{ height: 28, paddingLeft: 9, paddingRight: 11, borderRadius: radius.pill, backgroundColor: color.blueTint, flexDirection: 'row', alignItems: 'center', gap: 5 }}
       >
-        <Icon name="person_add" size={20} color={color.ink} />
+        <Icon name="person_add" size={15} color={color.blueDeep} />
+        <Text allowFontScaling={false} style={{ fontSize: 13, lineHeight: 17, fontWeight: '700', color: color.blueDeep }}>Find creators</Text>
       </Press>
       <ScoutScreen open={open} onClose={() => setOpen(false)} data={data} failed={failed} onRetry={load} sender={senderFrom(profile)} onMove={move} onSaveDm={saveDm} onSender={saveSender} />
     </>
