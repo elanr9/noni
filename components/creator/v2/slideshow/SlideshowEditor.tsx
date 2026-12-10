@@ -53,11 +53,13 @@ export interface SlideshowEditorProps {
   /** Opens the brief. */
   onBrief?: () => void;
   handle?: string;
+  /** With no slides yet: what the empty frame says under its add mark. */
+  empty?: ReactNode;
   /** Sheets the caller lays over the editor. */
   children?: ReactNode;
 }
 
-export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIcon = 'chevron_left', primary, onAdd, onDelete, onPhoto, onCrop, onBrief, handle, children }: SlideshowEditorProps) {
+export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIcon = 'chevron_left', primary, onAdd, onDelete, onPhoto, onCrop, onBrief, handle, empty, children }: SlideshowEditorProps) {
   const insets = useSafeAreaInsets();
   const win = useWindowDimensions();
   const bottom = Math.max(insets.bottom, 12);
@@ -266,9 +268,11 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
   const busy = !!editT || cropping;
   const scale = fw / 300;
 
-  const railBtn = (label: string, onPress: () => void, child: ReactNode) => (
-    <Press key={label} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={4} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+  // A tool says what it is under its icon; back and done are plain.
+  const railBtn = (label: string, onPress: () => void, child: ReactNode, name?: string) => (
+    <Press key={label} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={4} style={{ width: 52, height: name ? 50 : 44, alignItems: 'center', justifyContent: 'center', gap: 1 }}>
       {child}
+      {name ? <Text style={[{ fontSize: 10, lineHeight: 12, fontWeight: '600', color: editor.white }, SHADOW]}>{name}</Text> : null}
     </Press>
   );
   const railIcon = (name: IconName) => <Icon name={name} size={28} color={editor.white} style={SHADOW} />;
@@ -301,12 +305,12 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
                 </GestureDetector>
 
                 {onPhoto && !cur.photo ? (
-                  <View pointerEvents="none" style={{ position: 'absolute', left: 24, right: 24, bottom: '16%', alignItems: 'center', gap: 12 }}>
-                    <View style={{ height: 48, paddingHorizontal: 20, borderRadius: 999, backgroundColor: editor.white, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      <Icon name="add_photo_alternate" size={22} color={editor.black} />
-                      <Text style={{ fontSize: 16, lineHeight: 20, fontWeight: '700', color: editor.black }}>Add photo</Text>
+                  <View pointerEvents="none" style={{ position: 'absolute', left: 28, right: 28, top: '50%', alignItems: 'center', gap: 10 }}>
+                    <View style={ADD_MARK}>
+                      <Icon name="add_photo_alternate" size={28} color={editor.white} />
                     </View>
-                    {cur.hint ? <Text numberOfLines={3} style={{ textAlign: 'center', fontSize: 14, lineHeight: 19, fontWeight: '500', color: editor.w70 }}>{cur.hint}</Text> : null}
+                    <Text style={{ fontSize: 13, lineHeight: 17, fontWeight: '700', color: editor.w55 }}>{`Photo ${i + 1} of ${n}`}</Text>
+                    {cur.hint ? <Text numberOfLines={3} style={{ textAlign: 'center', fontSize: 16, lineHeight: 22, fontWeight: '600', color: editor.white }}>{cur.hint}</Text> : null}
                   </View>
                 ) : null}
 
@@ -349,9 +353,11 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
                 </Animated.View>
               </View>
             ) : onPhoto ? (
-              <Press accessibilityRole="button" onPress={() => onPhoto('')} style={{ height: 52, paddingHorizontal: 24, borderRadius: 999, backgroundColor: editor.white, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Icon name="add_photo_alternate" size={22} color={editor.black} />
-                <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: editor.black }}>Add photos</Text>
+              <Press accessibilityRole="button" accessibilityLabel="Add photos" onPress={() => onPhoto('')} style={{ width: fw, height: fh, borderRadius: 14, overflow: 'hidden', backgroundColor: editor.panel, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, gap: 16 }}>
+                <View style={ADD_MARK}>
+                  <Icon name="add_photo_alternate" size={28} color={editor.white} />
+                </View>
+                {empty}
               </Press>
             ) : null}
           </View>
@@ -365,16 +371,16 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
           cur?.crop ? railBtn('Reset', () => cur && onCrop?.(cur.id, null), railIcon('replay')) : null
         ) : cur ? (
           <View style={{ gap: 6 }}>
-            {picSel && cur.doc.overlays.some((o) => o.id === picSel) ? railBtn('Crop', () => setCropPic(picSel), railIcon('crop')) : null}
-            {railBtn('Text', addText, <Text style={[{ fontSize: 24, lineHeight: 30, fontWeight: '700', color: editor.white }, SHADOW]}>Aa</Text>)}
-            {onPhoto ? railBtn(cur.photo ? 'Change photo' : 'Add photo', () => onPhoto(cur.id), railIcon('photo_library')) : null}
-            {onCrop && cur.photo ? railBtn('Crop', () => setCropping(true), railIcon('crop')) : null}
-            {railBtn('Add picture', () => setPick(true), railIcon('add_photo_alternate'))}
-            {onBrief ? railBtn('Brief', onBrief, railIcon('list_alt')) : null}
-            {onDelete && n > 1 ? railBtn('Delete slide', () => onDelete(cur.id), railIcon('delete')) : null}
+            {picSel && cur.doc.overlays.some((o) => o.id === picSel) ? railBtn('Crop picture', () => setCropPic(picSel), railIcon('crop'), 'Crop') : null}
+            {railBtn('Text', addText, <Text style={[{ fontSize: 24, lineHeight: 28, fontWeight: '700', color: editor.white }, SHADOW]}>Aa</Text>, 'Text')}
+            {onPhoto ? railBtn(cur.photo ? 'Change photo' : 'Add photo', () => onPhoto(cur.id), railIcon('photo_library'), 'Photo') : null}
+            {onCrop && cur.photo ? railBtn('Crop', () => setCropping(true), railIcon('crop'), 'Crop') : null}
+            {railBtn('Add picture', () => setPick(true), railIcon('layers'), 'Overlay')}
+            {onBrief ? railBtn('Brief', onBrief, railIcon('list_alt'), 'Brief') : null}
+            {onDelete && n > 1 ? railBtn('Delete slide', () => onDelete(cur.id), railIcon('delete'), 'Delete') : null}
           </View>
         ) : onBrief ? (
-          railBtn('Brief', onBrief, railIcon('list_alt'))
+          railBtn('Brief', onBrief, railIcon('list_alt'), 'Brief')
         ) : null}
       </Animated.View>
 
@@ -445,4 +451,5 @@ function PicCropper({ o, onDone, onClose }: { o: StOverlay; onDone: (crop: Overl
   return <OverlayCropper overlay={{ crop: o.crop ?? undefined }} asset={null} source={{ uri: overlaySrc(o), aspect }} onDone={onDone} onClose={onClose} />;
 }
 
+const ADD_MARK = { width: 64, height: 64, borderRadius: 999, backgroundColor: editor.w14, alignItems: 'center', justifyContent: 'center' } as const;
 const SHADOW = { textShadowColor: editor.k50, textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3 } as const;

@@ -505,7 +505,8 @@ export function importSaveInput(post: WrittenPost, id: string = uid(), edited?: 
   }
   const g: GuidedState = edited ?? guidedOf(post);
   const phrase = (g.phrase || g.title).trim();
-  const notes = [`Search: ${phrase}`].concat(g.clips.map((c, i) => `${i === 0 ? 'Hook' : `Clip ${i}`}: ${c.text}`)).join('\n');
+  // A slide has no spoken line, so it adds no row of its own.
+  const notes = [`Search: ${phrase}`].concat(g.clips.flatMap((c, i) => (c.text.trim() ? [`${i === 0 ? 'Hook' : `Clip ${i}`}: ${c.text}`] : []))).join('\n');
   return {
     id,
     type,

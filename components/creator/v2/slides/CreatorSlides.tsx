@@ -1,24 +1,23 @@
-// A creator's slideshow, start to send, on one editor. A guided brief opens on
-// one page that says what the post is and what photo each slide wants; one
-// trip to the camera roll fills every slide, in order, with the words already
-// in place. With no template (an outline or a post from scratch) the photos
+// A creator's slideshow, start to send, on one editor. A guided brief opens
+// straight on its slides: the words are already in place and each empty slide
+// says what photo it wants; one trip to the camera roll fills them all, in
+// order. With no template (an outline or a post from scratch) the photos
 // picked become the slides and more can be added. Next opens the caption and
 // Send.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ActivityIndicator, Text, View } from 'react-native';
 
 import { uid, type Brief, type ClipDoc } from '../../../../lib/brief-library';
 import { slideOnScreen } from '../../../../lib/brief-template-slides';
 import type { CaptionHints } from '../../../../lib/post-caption';
-import { color, editor } from '../../../../theme/v2';
+import { color, editor, text } from '../../../../theme/v2';
 import { pickFromLibrary } from '../../briefs/slides/photo-picker';
-import { Button, Icon, Press, Sheet, tap } from '../../../v2';
+import { Button, Sheet, tap } from '../../../v2';
 import { toast } from '../../../v2/Toast';
 import { CaptionCard } from '../CaptionCard';
 import { SentOverlay } from '../SentOverlay';
 import { SlideshowEditor } from '../slideshow/SlideshowEditor';
-import { SlideView, type EdSlide } from '../slideshow/SlideView';
+import type { EdSlide } from '../slideshow/SlideView';
 import { clearSlidesDraft, loadSlidesDraft, saveSlidesDraft, slideDoc, slidesFromBrief, type Slide } from './model';
 
 /** Most photos one post holds, the same as TikTok. */
@@ -40,6 +39,16 @@ export interface CreatorSlidesProps {
   draftKey?: string;
 }
 
+/** A row the brief writes by itself from the script: the slides already say it. */
+const AUTO_ROW = /^(search|hook|clip \d+)\s*:/i;
+/** The team's own note for a slideshow, without the script rows. */
+function teamNotes(brief: Brief, guided: boolean): string {
+  const lines = brief.notes.split('\n').map((l) => l.trim());
+  return (guided ? lines.filter((l) => !AUTO_ROW.test(l)) : lines).join('\n').trim();
+}
+/** What photo a slide wants: the picture only, never the words that were on the original. */
+const photoHint = (shot?: string | null) => (shot ?? '').replace(/;[^;]*\btext\b.*$/i, '').trim();
+
 const toEd = (s: Slide, hint?: string): EdSlide => ({ id: s.id, doc: slideDoc(s), photo: s.photo?.uri ?? null, crop: s.crop, hint });
 
 export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, onSubmit, onSent, draftKey: ownKey }: CreatorSlidesProps) {
@@ -47,7 +56,7 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
   const draftKey = ownKey ?? brief?.id ?? 'free';
   const [slides, setSlides] = useState<Slide[] | null>(null);
   const [idx, setIdx] = useState(0);
-  const [intro, setIntro] = useState(!!brief);
+  const [briefOpen, setBriefOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
   const [post, setPost] = useState<{ id: string; caption?: string | null } | null>(null);
@@ -65,7 +74,6 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
       const start = d && (!guided || d.length === fresh.length) ? d : fresh;
       slidesRef.current = start;
       setSlides(start);
-      if (start.some((s) => s.photo)) setIntro(false);
     });
     return () => {
       live = false;
@@ -100,7 +108,6 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
           if (!photos.length) return;
           commit((cur) => cur.concat(photos.map((photo) => ({ id: uid(), photo, text: '', doc: null, crop: null }))));
           setIdx(ss.length);
-          setIntro(false);
           return;
         }
         const at = Math.max(0, ss.findIndex((s) => s.id === id));
@@ -115,7 +122,6 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
         if (!photos.length) return;
         const byId = new Map(photos.map((photo, k) => [order[k].id, photo]));
         commit((cur) => cur.map((s) => (byId.has(s.id) ? { ...s, photo: byId.get(s.id) ?? null, crop: null } : s)));
-        setIntro(false);
       } catch (e) {
         toast.error(e instanceof Error && /permission|denied|access/i.test(e.message) ? 'Allow photo access in Settings to add photos.' : 'Could not open your photos. Try again.');
       } finally {
@@ -135,7 +141,8 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
 
   if (!slides) return <View style={{ flex: 1, backgroundColor: editor.black }} />;
 
-  const hints = guided ? (brief?.clips ?? []).map((c) => (c.shot ?? '').trim()) : [];
+  const hints = guided ? (brief?.clips ?? []).map((c) => photoHint(c.shot)) : [];
+  const notes = brief ? teamNotes(brief, guided) : '';
   const eds = slides.map((s, k) => toEd(s, hints[k]));
   const n = slides.length;
   const filled = slides.filter((s) => s.photo).length;
@@ -183,7 +190,7 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
         onBack={onClose}
         backIcon="close"
         handle={handle}
-        primary={{ label: ready ? 'Next' : n === 0 ? 'Add photos' : filled === 0 ? 'Add photos' : `Add ${n - filled} more`, onPress: next }}
+        primary={{ label: ready ? 'Next' : n === 0 ? 'Add photos' : n - filled === 1 ? (filled ? 'Add 1 more' : 'Add photo') : filled ? `Add ${n - filled} more` : `Add ${n} photos`, onPress: next, disabled: picking }}
         onPhoto={(id) => void pick(id || null)}
         onCrop={(id, crop) => patch(id, { crop })}
         onAdd={guided || n === 0 || n >= MAX_SLIDES ? undefined : () => void pick(null, true)}
@@ -195,9 +202,27 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
                 setIdx((k) => Math.max(0, Math.min(k, slidesRef.current.length - 1)));
               }
         }
-        onBrief={brief ? () => setIntro(true) : undefined}
+        onBrief={brief && notes && n > 0 ? () => setBriefOpen(true) : undefined}
+        empty={
+          brief ? (
+            <View style={{ alignItems: 'center', gap: 8 }}>
+              <Text numberOfLines={3} style={{ textAlign: 'center', fontSize: 20, lineHeight: 25, fontWeight: '800', letterSpacing: -0.2, color: editor.white }}>
+                {brief.title}
+              </Text>
+              {notes ? (
+                <Text numberOfLines={7} style={{ textAlign: 'center', fontSize: 15, lineHeight: 21, color: editor.w70 }}>
+                  {notes}
+                </Text>
+              ) : null}
+            </View>
+          ) : undefined
+        }
       >
-        {intro && brief ? <BriefPage brief={brief} slides={eds} started={filled > 0} busy={picking} onClose={filled > 0 ? () => setIntro(false) : onClose} onStart={() => (filled > 0 ? setIntro(false) : void pick(slides[0]?.id ?? null))} /> : null}
+        {brief ? (
+          <Sheet open={briefOpen} onClose={() => setBriefOpen(false)} title={brief.title}>
+            <Text style={[text.body, { color: color.ink }]}>{notes}</Text>
+          </Sheet>
+        ) : null}
         <Sheet
           open={sendOpen}
           onClose={() => (sending ? undefined : setSendOpen(false))}
@@ -214,69 +239,6 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
         </Sheet>
         {sent ? <SentOverlay /> : null}
       </SlideshowEditor>
-    </View>
-  );
-}
-
-/**
- * The brief on one page: what the post is, the note from the team, and every
- * slide small with its words. Tap a slide to read what photo it wants.
- */
-function BriefPage({ brief, slides, started, busy, onClose, onStart }: { brief: Brief; slides: EdSlide[]; started: boolean; busy: boolean; onClose: () => void; onStart: () => void }) {
-  const insets = useSafeAreaInsets();
-  const { width: W } = useWindowDimensions();
-  const [at, setAt] = useState(0);
-  const n = slides.length;
-  const gap = 8;
-  const tw = n ? Math.max(22, Math.min(84, Math.floor((W - 40 - (n - 1) * gap) / n))) : 0;
-  const th = Math.round((tw * 16) / 9);
-  const hint = slides[at]?.hint;
-  const anyHint = slides.some((s) => s.hint);
-  const notes = brief.notes.trim();
-  return (
-    <View style={[StyleSheet.absoluteFill, { backgroundColor: editor.black, paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 12) }]}>
-      <View style={{ height: 52, paddingHorizontal: 6, justifyContent: 'center' }}>
-        <Press accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="close" size={28} color={editor.white} />
-        </Press>
-      </View>
-      <View style={{ flex: 1, minHeight: 0, paddingHorizontal: 20, gap: 14 }}>
-        <Text numberOfLines={3} style={{ fontSize: 28, lineHeight: 33, fontWeight: '800', letterSpacing: -0.4, color: editor.white }}>
-          {brief.title}
-        </Text>
-        {notes ? (
-          <Text numberOfLines={n ? 5 : 12} style={{ fontSize: 16, lineHeight: 23, color: editor.w75 }}>
-            {notes}
-          </Text>
-        ) : null}
-        {n ? (
-          <View style={{ flex: 1, minHeight: 0, justifyContent: 'center', gap: 16 }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'center', gap }}>
-              {slides.map((s, k) => (
-                <Press key={s.id} accessibilityRole="button" accessibilityLabel={`Slide ${k + 1}`} accessibilityState={{ selected: k === at }} onPress={() => setAt(k)} style={{ width: tw, height: th, borderRadius: Math.min(10, tw / 4), overflow: 'hidden', opacity: !anyHint || k === at ? 1 : 0.5 }}>
-                  <SlideView slide={s} width={tw} height={th} base={300} />
-                </Press>
-              ))}
-            </View>
-            {anyHint ? (
-              <View style={{ minHeight: 92, alignItems: 'center', gap: 4 }}>
-                <Text style={{ fontSize: 13, lineHeight: 17, fontWeight: '700', color: editor.w55 }}>{`Photo ${at + 1} of ${n}`}</Text>
-                <Text numberOfLines={3} style={{ textAlign: 'center', fontSize: 17, lineHeight: 24, fontWeight: '600', color: editor.white }}>
-                  {hint}
-                </Text>
-              </View>
-            ) : null}
-          </View>
-        ) : (
-          <View style={{ flex: 1 }} />
-        )}
-      </View>
-      <View style={{ height: 64, paddingHorizontal: 16, justifyContent: 'center' }}>
-        <Press accessibilityRole="button" disabled={busy} onPress={onStart} style={{ height: 52, borderRadius: 999, backgroundColor: color.blue, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-          {started ? null : <Icon name="add_photo_alternate" size={22} color={editor.white} />}
-          <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: editor.white }}>{started ? 'Keep going' : 'Add photos'}</Text>
-        </Press>
-      </View>
     </View>
   );
 }
