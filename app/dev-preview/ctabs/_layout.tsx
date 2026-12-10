@@ -9,7 +9,7 @@ const ENTRIES: TabBarEntry[] = [
   { kind: 'route', name: 'market', icon: 'storefront', label: 'Campaigns' },
   { kind: 'create', label: 'Create Post' },
   { kind: 'route', name: 'messages', icon: 'chat_bubble', label: 'Messages' },
-  { kind: 'route', name: 'earnings', icon: 'payments', label: 'Earnings' },
+  { kind: 'route', name: 'earnings', icon: 'bar_chart', label: 'Analytics' },
 ];
 
 /** Dev only: the creator's tab bar over Home and Earnings with sample data. */

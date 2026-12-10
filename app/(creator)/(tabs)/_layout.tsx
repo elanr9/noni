@@ -22,7 +22,7 @@ const ENTRIES: TabBarEntry[] = [
   { kind: 'route', name: 'market', icon: 'storefront', label: 'Campaigns' },
   { kind: 'create', label: 'Create Post' },
   { kind: 'route', name: 'messages', icon: 'chat_bubble', label: 'Messages' },
-  { kind: 'route', name: 'earnings', icon: 'payments', label: 'Earnings' },
+  { kind: 'route', name: 'earnings', icon: 'bar_chart', label: 'Analytics' },
 ];
 
 export default function CreatorTabsLayout() {
@@ -91,7 +91,7 @@ export default function CreatorTabsLayout() {
       <Tabs.Screen name="index" options={{ title: 'Home' }} />
       <Tabs.Screen name="market" options={{ title: 'Campaigns' }} />
       <Tabs.Screen name="messages" options={{ title: 'Messages' }} />
-      <Tabs.Screen name="earnings" options={{ title: 'Earnings' }} />
+      <Tabs.Screen name="earnings" options={{ title: 'Analytics' }} />
     </Tabs>
       {/* Walkthroughs that start on Home are drawn over the tabs and the tab bar alike. */}
       <TourLayer screen="home" />

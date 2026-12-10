@@ -275,7 +275,7 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
               <Animated.View entering={FadeIn.duration(220)} style={[{ gap: 10, overflow: 'hidden' }, room ? { height: room } : { flex: 1 }]}>
                 {/* The wallet, one card and one row: the balance and all they have earned on the left; Payouts, and the bank or Cash out, on the right. */}
                 <View style={styles.wallet}>
-                  <Press accessibilityRole="button" accessibilityLabel={`Balance ${money(available)}, ${money(total)} earned in total. Open payouts`} onPress={onPayouts} scaleTo={0.99} style={{ flex: 1, minWidth: 0 }}>
+                  <Press accessibilityRole="button" accessibilityLabel={`Balance ${money(available)}, ${money(total)} earned in total`} disabled={!ready} onPress={onPayouts} scaleTo={0.99} style={{ flex: 1, minWidth: 0 }}>
                     <Text style={styles.walletLabel}>Balance</Text>
                     <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
                       <Text style={[styles.balanceSign, small ? { marginTop: 4, fontSize: 22, lineHeight: 26 } : null]}>$</Text>
@@ -287,21 +287,27 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
                       <Text numberOfLines={1} style={styles.totalValue}>{money(total)}</Text>
                     </View>
                   </Press>
+                  {/* One thing on the right. Locked: a grey Connect bank that says when it opens. Then Connect bank.
+                      With a bank: Cash out, and the way into Payouts, which nobody sees before that (owner 2026-12-10). */}
                   <View style={styles.walletSide}>
-                    <Press accessibilityRole="button" accessibilityLabel="Payouts" onPress={onPayouts} hitSlop={10} style={{ flexDirection: 'row', alignItems: 'center' }}>
-                      <Text style={styles.walletLink}>Payouts</Text>
-                      <Icon name="chevron_right" size={18} color={color.blueDeep} />
-                    </Press>
-                    {!summary ? null : !ready && !bankOffered(settingUp, available) ? (
-                      // Too little to need a bank yet: no button, only when one comes (the owner's line, 2026-12-09).
-                      <Text style={styles.bankLater}>Once your balance reaches $10 you can connect your bank</Text>
-                    ) : ready ? (
-                      <Press accessibilityRole="button" accessibilityLabel="Cash out" accessibilityState={{ disabled: !canCash }} disabled={!canCash} onPress={() => setAsking(true)} style={[styles.walletButton, { opacity: canCash ? 1 : 0.45 }]}>
-                        <Text style={styles.walletButtonText}>Cash out</Text>
-                      </Press>
-                    ) : (
+                    {!summary ? null : ready ? (
+                      <>
+                        <Press accessibilityRole="button" accessibilityLabel="Cash out" accessibilityState={{ disabled: !canCash }} disabled={!canCash} onPress={() => setAsking(true)} style={[styles.walletButton, { opacity: canCash ? 1 : 0.45 }]}>
+                          <Text style={styles.walletButtonText}>Cash out</Text>
+                        </Press>
+                        <Press accessibilityRole="button" accessibilityLabel="View payouts" onPress={onPayouts} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center' }}>
+                          <Text style={styles.walletLink}>View payouts</Text>
+                          <Icon name="chevron_right" size={18} color={color.blueDeep} />
+                        </Press>
+                      </>
+                    ) : bankOffered(settingUp, available) ? (
                       <Press accessibilityRole="button" accessibilityLabel={settingUp ? 'Finish bank setup' : 'Connect bank'} onPress={onBank} style={styles.walletButton}>
                         <Text style={styles.walletButtonText}>{settingUp ? 'Finish setup' : 'Connect bank'}</Text>
+                      </Press>
+                    ) : (
+                      <Press accessibilityRole="button" accessibilityLabel="Connect bank, opens at $10" onPress={() => toast.show('Opens at $10')} style={styles.walletGhost}>
+                        <Icon name="lock" size={15} color={color.grey3} />
+                        <Text style={styles.walletGhostText}>Connect bank</Text>
                       </Press>
                     )}
                   </View>
@@ -376,7 +382,9 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
 
 const styles = StyleSheet.create({
   wallet: { flexDirection: 'row', gap: 12, borderRadius: 24, backgroundColor: color.card, paddingVertical: 14, paddingLeft: 18, paddingRight: 14, ...shadow.card },
-  walletSide: { width: 132, alignItems: 'flex-end', justifyContent: 'space-between' },
+  walletSide: { alignItems: 'flex-end', justifyContent: 'center', gap: 10 },
+  walletGhost: { height: 42, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: color.grey1, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  walletGhostText: { fontSize: 15, lineHeight: 20, fontWeight: '700', letterSpacing: -0.2, color: color.grey3 },
   walletLabel: { fontSize: 14, lineHeight: 20, fontWeight: '700', color: color.grey4 },
   walletLink: { fontSize: 14, lineHeight: 20, fontWeight: '700', color: color.blueDeep },
   balanceSign: { marginTop: 6, marginRight: 2, fontSize: 26, lineHeight: 30, fontWeight: '800', color: color.grey3 },
@@ -387,7 +395,6 @@ const styles = StyleSheet.create({
   totalValue: { fontSize: 14, lineHeight: 20, fontWeight: '800', color: color.ink, fontVariant: ['tabular-nums'] },
   walletButton: { height: 42, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center' },
   walletButtonText: { fontSize: 15, lineHeight: 20, fontWeight: '800', letterSpacing: -0.2, color: color.white },
-  bankLater: { textAlign: 'right', fontSize: 12, lineHeight: 16, fontWeight: '600', color: color.grey4 },
   card: { padding: 8, borderRadius: radius.card, backgroundColor: color.card, ...shadow.card },
   count: { fontSize: 18, lineHeight: 24, fontWeight: '700', letterSpacing: -0.3, color: color.ink },
   countViews: { fontSize: 13, lineHeight: 18, fontWeight: '600', color: color.grey4 },

@@ -1,6 +1,7 @@
-// The big chart: one metric over time as a smooth line on a soft fill, round
-// numbers on one axis, a few dates under it. With two or three metrics picked
-// each line fills the plot on its own scale, so they read against each other. Tap, hold or drag to pick a day:
+// The big chart: each metric over time as a smooth line on a soft fill of its own colour, round
+// numbers on the axis, a few dates under it. With two or three metrics picked each line fills the plot
+// on its own scale: the first reads against the left axis, the second against the right, both in the
+// line's colour and both on the same rules. Tap, hold or drag to pick a day:
 // a cursor lands on it and stays, and the screen around shows that day's numbers and posts. A tap on the
 // picked day lets it go. A drag that turns out to be a scroll leaves the pick as it was.
 // The line draws in from the left whenever the span or the metric changes.
@@ -48,6 +49,12 @@ export function smoothPath(pts: readonly (readonly [number, number])[]): string 
   return d;
 }
 
+/** A round step no smaller than this, for an axis that shares another line's rules. */
+function niceStep(raw: number): number {
+  const pow = Math.pow(10, Math.floor(Math.log10(raw)));
+  return Math.max(1, [1, 2, 2.5, 5, 10].map((m) => m * pow).find((s) => s >= raw) ?? 10 * pow);
+}
+
 export type ChartSeries = {
   key: string;
   values: number[];
@@ -78,35 +85,42 @@ export function MetricChart({ series, labels, sel, onSel, pickable = true, endsT
   const [pillW, setPillW] = useState(56);
   const n = labels.length;
   const solo = series.length === 1;
-  // One line reads against its axis; several have no shared axis, so the plot takes the full width.
-  const gutter = solo ? GUTTER : 6;
-  const plotW = Math.max(1, width - gutter - RIGHT);
+  const gutter = GUTTER;
+  // A second line has its own numbers down the right side.
+  const right = solo ? RIGHT : GUTTER;
+  const plotW = Math.max(1, width - gutter - right);
   const plotH = Math.max(1, height - TOP - AXIS);
   const base = TOP + plotH;
 
   const x = (i: number) => gutter + (n <= 1 ? plotW / 2 : (i / (n - 1)) * plotW);
-  const drawn = series.map((s) => {
-    const ticks = niceTicks(Math.max(0, ...s.values));
-    const top = ticks[ticks.length - 1] || 1;
+  // Every line shares the first line's rules, so each axis number sits on a rule.
+  const firstTicks = niceTicks(Math.max(0, ...(series[0]?.values ?? [0])));
+  const steps = firstTicks.length > 1 ? firstTicks.length - 1 : 3;
+  const drawn = series.map((s, j) => {
+    const max = Math.max(0, ...s.values);
+    const top = max <= 0 ? 1 : j === 0 ? firstTicks[firstTicks.length - 1] : niceStep(max / steps) * steps;
     const y = (v: number) => base - (Math.max(0, v) / top) * plotH;
     const pts = s.values.map((v, i) => [x(i), y(v)] as const);
-    return { ...s, ticks, y, pts, line: smoothPath(pts) };
+    const line = smoothPath(pts);
+    const area = n > 1 && max > 0 ? `${line} L${pts[n - 1][0].toFixed(2)} ${base} L${pts[0][0].toFixed(2)} ${base} Z` : '';
+    return { ...s, top, pts, line, area, flat: max <= 0 };
   });
   const first = drawn[0];
-  const area = solo && first && n > 1 ? `${first.line} L${first.pts[n - 1][0].toFixed(2)} ${base} L${first.pts[0][0].toFixed(2)} ${base} Z` : '';
-  // Rules: the axis ticks of the one line, or even thirds under several.
-  const rules =
-    solo && first && first.ticks.length > 1
-      ? first.ticks.map((t) => ({
-          y: first.y(t),
-          label: first.format(t),
-          zero: t === 0,
-        }))
-      : [0, 1, 2, 3].map((j) => ({
-          y: base - (j / 3) * plotH,
-          label: solo && j === 0 ? '0' : null,
-          zero: j === 0,
-        }));
+  const second = drawn[1];
+  /** The numbers down one side: every rule for a line with something on it, only the zero for a flat one. */
+  const axis = (s: (typeof drawn)[number] | undefined) => {
+    let last: string | null = null;
+    return Array.from({ length: steps + 1 }, (_, i) => {
+      if (!s || (s.flat && i > 0)) return null;
+      const label = s.format((s.top * i) / steps);
+      if (label === last) return null;
+      last = label;
+      return label;
+    });
+  };
+  const leftAxis = axis(first);
+  const rightAxis = axis(second);
+  const rules = Array.from({ length: steps + 1 }, (_, i) => ({ y: base - (i / steps) * plotH, zero: i === 0 }));
 
   // Draw in from the left.
   const reveal = useSharedValue(0);
@@ -203,30 +217,33 @@ export function MetricChart({ series, labels, sel, onSel, pickable = true, endsT
           <>
             <Svg width={width} height={height} style={{ position: 'absolute', top: 0, left: 0 }}>
               {rules.map((r, j) => (
-                <Line key={j} x1={gutter} x2={width} y1={r.y} y2={r.y} stroke={r.zero ? color.grey2 : color.grey1} strokeWidth={1} />
+                <Line key={j} x1={gutter} x2={gutter + plotW + (solo ? RIGHT : 0)} y1={r.y} y2={r.y} stroke={r.zero ? color.grey2 : color.grey1} strokeWidth={1} />
               ))}
             </Svg>
-            {rules.map((r, j) =>
-              r.label != null ? (
-                <Text
-                  key={j}
-                  numberOfLines={1}
-                  style={{
-                    position: 'absolute',
-                    left: 0,
-                    width: GUTTER - 8,
-                    top: r.y - 7,
-                    textAlign: 'right',
-                    fontSize: 10,
-                    lineHeight: 14,
-                    fontWeight: '600',
-                    color: color.grey3,
-                    fontVariant: ['tabular-nums'],
-                  }}
-                >
-                  {r.label}
-                </Text>
-              ) : null,
+            {[leftAxis, solo ? [] : rightAxis].map((side, k) =>
+              side.map((label, j) =>
+                label != null ? (
+                  <Text
+                    key={`${k}:${j}`}
+                    numberOfLines={1}
+                    style={{
+                      position: 'absolute',
+                      left: k === 0 ? 0 : gutter + plotW + 8,
+                      width: GUTTER - 8,
+                      top: rules[j].y - 7,
+                      textAlign: k === 0 ? 'right' : 'left',
+                      fontSize: 10,
+                      lineHeight: 14,
+                      fontWeight: solo ? '600' : '700',
+                      // With two axes each wears its line's colour, so it is plain which numbers are whose.
+                      color: solo ? color.grey3 : (k === 0 ? first : second)?.color,
+                      fontVariant: ['tabular-nums'],
+                    }}
+                  >
+                    {label}
+                  </Text>
+                ) : null,
+              ),
             )}
             <Animated.View
               pointerEvents="none"
@@ -243,12 +260,14 @@ export function MetricChart({ series, labels, sel, onSel, pickable = true, endsT
             >
               <Svg width={width} height={height}>
                 <Defs>
-                  <LinearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-                    <Stop offset="0" stopColor={first?.color} stopOpacity={0.24} />
-                    <Stop offset="1" stopColor={first?.color} stopOpacity={0} />
-                  </LinearGradient>
+                  {drawn.map((s, j) => (
+                    <LinearGradient key={s.key} id={`${id}${j}`} x1="0" y1="0" x2="0" y2="1">
+                      <Stop offset="0" stopColor={s.color} stopOpacity={solo ? 0.24 : 0.16} />
+                      <Stop offset="1" stopColor={s.color} stopOpacity={0} />
+                    </LinearGradient>
+                  ))}
                 </Defs>
-                {area ? <Path d={area} fill={`url(#${id})`} /> : null}
+                {drawn.map((s, j) => (s.area ? <Path key={s.key} d={s.area} fill={`url(#${id}${j})`} /> : null))}
                 {drawn.map((s) => (
                   <Path key={s.key} d={s.line} fill="none" stroke={s.color} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
                 ))}
