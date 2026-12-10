@@ -944,7 +944,7 @@ Deno.serve(async (req) => {
           // The app opens the moment a signed-in creator finishes, so it asks for no closing line to be written out.
           if (!(fixed === YOU_ARE_IN && body.no_ending === true)) controller.enqueue(sse({ type: 'delta', text }));
         } else {
-        const client = new Anthropic({ apiKey: Deno.env.get('ANTHROPIC-TEST-KEY') || Deno.env.get('ANTHROPIC_API_KEY') }); /* TEMP 2026-12-07: test key first while the main key has no credits, as in _shared/wp8.ts */
+        const client = new Anthropic({ apiKey: Deno.env.get('ANTHROPIC_API_KEY') || Deno.env.get('ANTHROPIC-TEST-KEY') }); /* main key first since 2026-12-09 (it has credits again); the test key is only a fallback */
         const history: Anthropic.MessageParam[] = [];
         for (const m of s.chat.messages.slice(-16)) {
           const role = m.role === 'assistant' ? 'assistant' : 'user';

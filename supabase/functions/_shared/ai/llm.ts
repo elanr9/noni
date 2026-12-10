@@ -289,7 +289,7 @@ let defaultClient: LlmClient | undefined;
 function clientFrom(deps: LlmDeps): LlmClient {
   if (deps.client) return deps.client;
   if (!defaultClient) {
-    const apiKey = (Deno.env.get('ANTHROPIC-TEST-KEY') || Deno.env.get('ANTHROPIC_API_KEY')) /* TEMP 2026-12-07: test key first while the main key has no credits; delete the ANTHROPIC-TEST-KEY secret to go back */;
+    const apiKey = (Deno.env.get('ANTHROPIC_API_KEY') || Deno.env.get('ANTHROPIC-TEST-KEY')) /* main key first since 2026-12-09 (it has credits again); the test key is only a fallback */;
     if (!apiKey) throw new LlmRequestError('ANTHROPIC_API_KEY not set');
     defaultClient = new Anthropic({ apiKey, maxRetries: 3 });
   }
