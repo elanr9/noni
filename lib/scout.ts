@@ -51,7 +51,7 @@ const COLUMNS =
 
 const db = supabase as unknown as SupabaseClient;
 
-/** Everyone still to message, best first. A search finds hundreds and the API pages at 1000 rows. */
+/** Everyone found, messaged or not, best first. A search finds hundreds and the API pages at 1000 rows. */
 export async function loadScout(companyId: string): Promise<ScoutData> {
   const creators: ScoutCreator[] = [];
   for (let from = 0; from < 5000; from += 1000) {
@@ -59,7 +59,7 @@ export async function loadScout(companyId: string): Promise<ScoutData> {
       .from('scout_creators')
       .select(COLUMNS)
       .eq('company_id', companyId)
-      .eq('status', 'match')
+      .in('status', ['match', 'contacted', 'replied'])
       .order('score', { ascending: false, nullsFirst: false })
       .order('id')
       .range(from, from + 999);
@@ -228,6 +228,11 @@ export function sortScout(rows: ScoutCreator[], sort: ScoutSort, now = Date.now(
       return b.k - a.k || (b.c.score ?? 0) - (a.c.score ?? 0);
     })
     .map((x) => x.c);
+}
+
+/** Already reached out to: they stay in the list, with a small Messaged tag. */
+export function messaged(c: Pick<ScoutCreator, 'status'>): boolean {
+  return c.status === 'contacted' || c.status === 'replied';
 }
 
 export function compact(n: number | null | undefined): string {

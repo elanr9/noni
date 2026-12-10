@@ -19,6 +19,7 @@ import {
   faceSources,
   filterCount,
   lastPosted,
+  messaged,
   passes,
   perWeek,
   phoneLabel,
@@ -82,6 +83,16 @@ const Cover = memo(function Cover({ url, views, width }: { url: string; views: n
   );
 });
 
+/** The one mark that says this person was already reached out to. */
+function Messaged() {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, height: 20, paddingLeft: 5, paddingRight: 8, borderRadius: radius.pill, backgroundColor: '#E4F6EC' }}>
+      <Icon name="check" size={13} weight={700} color={GREEN} />
+      <Text allowFontScaling={false} style={{ fontSize: 11.5, lineHeight: 15, fontWeight: '700', color: GREEN }}>Messaged</Text>
+    </View>
+  );
+}
+
 /** The type size at which a whole handle fits `room` points, between `min` and `max`. */
 function handleSize(handle: string, room: number, max: number, min = 11): number {
   return Math.max(min, Math.min(max, Math.floor((room / ((handle.length + 1) * 0.58)) * 2) / 2));
@@ -111,7 +122,8 @@ const Card = memo(function Card({ c, width, onOpen }: { c: ScoutCreator; width: 
           <View style={{ flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Glyph platform={c.platform} />
-              <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: handleSize(c.handle, width - 32 - 46 - 12 - 21 - 12 - 30, 17), lineHeight: 22, fontWeight: '700', letterSpacing: -0.2, color: color.ink }}>@{c.handle}</Text>
+              <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: handleSize(c.handle, width - 32 - 46 - 12 - 21 - 12 - 30 - (messaged(c) ? 86 : 0), 17), lineHeight: 22, fontWeight: '700', letterSpacing: -0.2, color: color.ink }}>@{c.handle}</Text>
+              {messaged(c) ? <Messaged /> : null}
             </View>
             <Text numberOfLines={1} style={{ fontSize: 14, lineHeight: 19, fontWeight: '600', color: color.grey4 }}>{statLine(c)}</Text>
           </View>
@@ -182,11 +194,15 @@ function Person({
   };
   const send = async () => {
     if (dirty) onSaveDm(dm);
-    await Clipboard.setStringAsync(dm.trim()).catch(() => undefined);
-    toast.success('Message copied');
+    const copied = await Clipboard.setStringAsync(dm.trim()).then(() => true, () => false);
+    if (!copied) {
+      toast.error('Could not copy the message');
+      return;
+    }
     // Opening their messages is not sending: they only move once marked sent.
     setSent(true);
-    void Linking.openURL(dmUrl(c.platform, c.handle)).catch(() => toast.error('Could not open'));
+    // A beat with "Copied to clipboard" in sight before the other app takes the screen.
+    setTimeout(() => void Linking.openURL(dmUrl(c.platform, c.handle)).catch(() => toast.error('Could not open')), 700);
   };
   const save = async () => {
     setBusy(true);
@@ -215,7 +231,13 @@ function Person({
                 <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: handleSize(c.handle, Math.min(screen, 560) - 32 - 40 - 64 - 14 - 24 - 14 - 36 - 14 - 30, 20), lineHeight: 25, fontWeight: '700', letterSpacing: -0.3, color: color.ink }}>@{c.handle}</Text>
                 {rank !== null ? <Text style={{ fontSize: 16, lineHeight: 25, fontWeight: '700', color: rank >= 80 ? GREEN : rank >= 60 ? color.blueDeep : color.grey4 }}>{rank}</Text> : null}
               </View>
-              {c.name && c.name !== c.handle ? <Text numberOfLines={1} style={{ fontSize: 15, lineHeight: 20, fontWeight: '600', color: color.grey4 }}>{c.name}</Text> : null}
+              {messaged(c) ? (
+                <View style={{ flexDirection: 'row', marginTop: 3 }}>
+                  <Messaged />
+                </View>
+              ) : c.name && c.name !== c.handle ? (
+                <Text numberOfLines={1} style={{ fontSize: 15, lineHeight: 20, fontWeight: '600', color: color.grey4 }}>{c.name}</Text>
+              ) : null}
             </View>
             <Press accessibilityRole="button" accessibilityLabel="Close" onPress={close} hitSlop={8} style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: color.grey1, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start' }}>
               <Icon name="close" size={20} color={color.grey4} />
@@ -251,17 +273,26 @@ function Person({
             </View>
           )}
 
+          {ready && sent ? (
+            <View accessibilityLiveRegion="polite" style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+              <Icon name="check" size={18} weight={700} color={GREEN} />
+              <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: GREEN }}>Copied to clipboard</Text>
+            </View>
+          ) : null}
+
           {/* What there is to do, in the middle of the bottom edge. */}
           <View style={{ marginTop: 16, minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
             {!ready ? (
               <Button label="Save" disabled={busy || phone.replace(/\D/g, '').length < 10} onPress={() => void save()} />
-            ) : sent ? (
+            ) : sent && c.status === 'match' ? (
               <Button label="Mark sent" icon="check" onPress={() => move('contacted')} />
             ) : (
               <>
-                <Press accessibilityRole="button" accessibilityLabel="Skip" onPress={() => move('skipped')} hitSlop={10} style={{ position: 'absolute', left: 2 }}>
-                  <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.grey3 }}>Skip</Text>
-                </Press>
+                {c.status === 'match' ? (
+                  <Press accessibilityRole="button" accessibilityLabel="Skip" onPress={() => move('skipped')} hitSlop={10} style={{ position: 'absolute', left: 2 }}>
+                    <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.grey3 }}>Skip</Text>
+                  </Press>
+                ) : null}
                 <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: color.ink }}>Send</Text>
                 <Press accessibilityRole="button" accessibilityLabel={c.platform === 'tiktok' ? 'Send on TikTok' : 'Send on Instagram'} onPress={() => void send()}>
                   <SocialMark k={c.platform} size={56} round />
@@ -302,7 +333,7 @@ export function ScoutScreen({ open, onClose, data, failed = false, onRetry, send
   const [filt, setFilt] = useState(false);
   const [openId, setOpenId] = useState<string | null>(initialOpen);
 
-  const list = useMemo(() => sortScout((data?.creators ?? []).filter((c) => c.status === 'match' && passes(c, filters)), sort), [data, filters, sort]);
+  const list = useMemo(() => sortScout((data?.creators ?? []).filter((c) => (c.status === 'match' || messaged(c)) && passes(c, filters)), sort), [data, filters, sort]);
   const person = openId ? ((data?.creators ?? []).find((c) => c.id === openId) ?? null) : null;
   const active = filterCount(filters) + (sort !== 'best' ? 1 : 0);
   const toggle = <K extends 'platform' | 'size' | 'gender'>(group: K, value: ScoutFilters[K][number]) =>
