@@ -15,7 +15,14 @@ import {
   SUBTITLE_WIDTH,
   SUBTITLE_Y,
 } from './renderAdapter.ts';
-import { wrapCaptionLines, wrapOverlayLines, type OverlayFont } from './overlayTextMetrics.ts';
+import {
+  EMOJI_WIDTH_EM,
+  measureOverlayLine,
+  overlayRuns,
+  wrapCaptionLines,
+  wrapOverlayLines,
+  type OverlayFont,
+} from './overlayTextMetrics.ts';
 import { readFontMetrics, stillEncodeFlags, videoQuality, type FontMetrics } from './ffmpegOverlay.ts';
 
 /** Characters Upload-Post rejects anywhere in full_command. */
@@ -76,11 +83,76 @@ function baselineY(centreY: number, fontPx: number, m: FontMetrics): number {
   return centreY + ((m.hheaAscender + m.hheaDescender) / 2 / m.unitsPerEm) * fontPx;
 }
 
+/**
+ * One emoji the text leaves room for. The font cannot draw it, so the
+ * composite pass lays its picture there (buildOverlayGraph `emoji`).
+ */
+export type EmojiPlacement = {
+  /** The emoji as typed. */
+  emoji: string;
+  /** Left edge and vertical centre of the picture, in px. */
+  x: number;
+  centreY: number;
+  /** Width of the picture in px; its height follows the file. */
+  width: number;
+  startMs: number;
+  durationMs: number;
+};
+
+/** The picture is a little narrower than the room the emoji takes. */
+const EMOJI_DRAWN_EM = 1.06;
+/** Centre of the picture above the baseline, in em: where an iPhone sets an emoji beside capitals. */
+const EMOJI_RISE_EM = 0.35;
+
+/**
+ * Where a line's emoji sit and where each run of letters between them
+ * starts, from the line's measured left edge. A line with no emoji is one
+ * run. Shared by the plain chain and the per word color one.
+ */
+export function layoutEmojiLine(params: {
+  line: string;
+  font: OverlayFont;
+  fontPx: number;
+  /** Left edge of the line in px. */
+  left: number;
+  /** Baseline of the line in px. */
+  baseline: number;
+  startMs: number;
+  durationMs: number;
+}): { runs: { text: string; x: number }[]; emoji: EmojiPlacement[] } {
+  const { line, font, fontPx, left, baseline } = params;
+  const runs: { text: string; x: number }[] = [];
+  const emoji: EmojiPlacement[] = [];
+  let at = 0;
+  for (const run of overlayRuns(line)) {
+    if (run.emoji) {
+      emoji.push({
+        emoji: run.text,
+        x: left + (at + (EMOJI_WIDTH_EM - EMOJI_DRAWN_EM) / 2) * fontPx,
+        centreY: baseline - EMOJI_RISE_EM * fontPx,
+        width: EMOJI_DRAWN_EM * fontPx,
+        startMs: params.startMs,
+        durationMs: params.durationMs,
+      });
+      at += EMOJI_WIDTH_EM;
+      continue;
+    }
+    // drawtext places the first glyph at x, so leading spaces move x instead of being drawn.
+    const lead = run.text.length - run.text.trimStart().length;
+    const text = run.text.trim();
+    if (text) runs.push({ text, x: left + (at + measureOverlayLine(run.text.slice(0, lead), font)) * fontPx });
+    at += measureOverlayLine(run.text, font);
+  }
+  return { runs, emoji };
+}
+
 export type DrawtextPlan = {
   /** The -vf chain; empty when the timeline has no text. */
   vf: string;
   /** Contents of text files the chain reads through `textfile=`; index i is placeholder textfilePlaceholder(i). */
   textfiles: string[];
+  /** Emoji the chain left room for; the caller composites their pictures, or the room stays empty. */
+  emoji: EmojiPlacement[];
 };
 
 /**
@@ -224,26 +296,45 @@ export function buildDrawtextChain(params: {
   }
 
   const textfiles: string[] = [];
-  const filters = lines.map((line) => {
-    const source = FORBIDDEN_IN_COMMAND.test(line.text)
-      ? `textfile=${textfilePlaceholder(textfiles.push(line.text) - 1)}`
-      : `text=${escapeDrawtextText(line.text)}`;
+  const emoji: EmojiPlacement[] = [];
+  const filters = lines.flatMap((line) => {
     const stroke = line.stroke
       ? `:borderw=${Math.max(1, Math.round(line.fontPx * OVERLAY_TEXT_SPEC.condensed.strokeRatio))}:bordercolor=${drawtextColor(line.stroke)}`
       : '';
     // To the centisecond, the way the bubble shapes are timed (assTime), so a bubble and its letters land on the same frame.
     const start = Math.round(line.startMs / 10) / 100;
     const end = Math.round((line.startMs + line.durationMs) / 10) / 100;
-    return (
-      `drawtext=fontfile=${fontPlaceholder}:${source}:fontsize=${px(line.fontPx)}` +
-      `:fontcolor=${drawtextColor(line.fill)}${stroke}` +
-      `:x=${px(line.centreX)}-text_w/2:y=${px(baselineY(line.centreY, line.fontPx, metrics))}-ascent` +
-      `:expansion=none:enable='gte(t,${start.toFixed(3)})*lt(t,${end.toFixed(3)})'`
-    );
+    const baseline = baselineY(line.centreY, line.fontPx, metrics);
+    const draw = (text: string, x: string): string => {
+      const source = FORBIDDEN_IN_COMMAND.test(text)
+        ? `textfile=${textfilePlaceholder(textfiles.push(text) - 1)}`
+        : `text=${escapeDrawtextText(text)}`;
+      return (
+        `drawtext=fontfile=${fontPlaceholder}:${source}:fontsize=${px(line.fontPx)}` +
+        `:fontcolor=${drawtextColor(line.fill)}${stroke}` +
+        `:x=${x}:y=${px(baseline)}-ascent` +
+        `:expansion=none:enable='gte(t,${start.toFixed(3)})*lt(t,${end.toFixed(3)})'`
+      );
+    };
+    // A line with no emoji is one drawtext centred by its own width, as ever.
+    if (!overlayRuns(line.text).some((r) => r.emoji)) return [draw(line.text, `${px(line.centreX)}-text_w/2`)];
+    // With emoji the line is laid out from its measured left edge: letters
+    // in runs, and room left for each picture.
+    const laid = layoutEmojiLine({
+      line: line.text,
+      font: line.font,
+      fontPx: line.fontPx,
+      left: line.centreX - (measureOverlayLine(line.text, line.font) * line.fontPx) / 2,
+      baseline,
+      startMs: line.startMs,
+      durationMs: line.durationMs,
+    });
+    emoji.push(...laid.emoji);
+    return laid.runs.map((run) => draw(run.text, px(run.x)));
   });
 
   const chain = [...(params.prefix ?? []), ...filters];
-  return { vf: chain.join(','), textfiles };
+  return { vf: chain.join(','), textfiles, emoji };
 }
 
 /** True when the timeline needs the composite pass (pictures or bubble shapes). */

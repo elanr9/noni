@@ -13,7 +13,7 @@ Deno.test('wrappedLineIndices maps collapsed whitespace and newlines', () => {
 });
 
 Deno.test('a box without spans draws nothing here', () => {
-  assertEquals(plan([{ text: 'hi', x: 0.5, y: 0.5, size: 0.05, color: '#FFFFFF', bg: false }]), { filters: [], textfiles: [] });
+  assertEquals(plan([{ text: 'hi', x: 0.5, y: 0.5, size: 0.05, color: '#FFFFFF', bg: false }]), { filters: [], textfiles: [], emoji: [] });
 });
 
 Deno.test('colored runs become separate drawtext calls, left to right', () => {
@@ -71,4 +71,16 @@ Deno.test('slide boxes keep spans through the parser and into the bake box', () 
   const box = doc.slides[0].boxes[0];
   assertEquals(box.spans, [{ start: 6, end: 11, color: '#E5484D' }]);
   assertEquals(slideBoxToBakeBox(box).spans, [{ start: 6, end: 11, color: '#E5484D' }]);
+});
+
+Deno.test('an emoji in a colored run leaves room and is handed back as a picture', () => {
+  const out = plan([
+    { text: 'USA \u{1F1FA}\u{1F1F8} now', x: 0.5, y: 0.5, size: 0.05, color: '#FFFFFF', bg: false, spans: [{ start: 0, end: 3, color: '#E5484D' }] },
+  ]);
+  assertEquals(out.emoji.length, 1);
+  assertEquals(out.emoji[0].emoji, '\u{1F1FA}\u{1F1F8}');
+  // No drawtext carries the flag: the font would draw two empty squares.
+  assert(out.filters.every((f) => !f.includes('\u{1F1FA}')));
+  const xs = out.filters.map((f) => Number(/:x=([\d.]+)/.exec(f)?.[1]));
+  assert(xs[0] < out.emoji[0].x && out.emoji[0].x + out.emoji[0].width < xs[xs.length - 1]);
 });

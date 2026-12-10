@@ -24,10 +24,12 @@ import {
 import { renderGreenScreenClip, awaitRender, startOverlayRender } from './renderAdapter.ts';
 import { removeBackground } from './backgroundRemoval.ts';
 import { buildOverlayGraph, buildShapeAss, overlayCommand, readFontMetrics, slideCommand, stillEncodeFlags, type FontMetrics } from './ffmpegOverlay.ts';
-import { measureOverlayLine, wrapOverlayLines, type OverlayFont } from './overlayTextMetrics.ts';
+import { drawableOverlayText, measureOverlayLine, overlayUnits, wrapOverlayLines, type OverlayFont } from './overlayTextMetrics.ts';
 import {
   buildDrawtextChain,
+  layoutEmojiLine,
   needsCompositePass,
+  type EmojiPlacement,
   textImageCommand,
   textVideoCommand,
 } from './ffmpegText.ts';
@@ -441,10 +443,11 @@ export function buildSpanDrawtext(params: {
   fontPlaceholder: string;
   /** Placeholder for the i-th text file this call returns. */
   textfilePlaceholder: (index: number) => string;
-}): { filters: string[]; textfiles: string[] } {
+}): { filters: string[]; textfiles: string[]; emoji: EmojiPlacement[] } {
   const { frame, metrics, fontPlaceholder, textfilePlaceholder } = params;
   const filters: string[] = [];
   const textfiles: string[] = [];
+  const emoji: EmojiPlacement[] = [];
   for (const box of params.boxes) {
     if (!box.spans?.length) continue;
     const font: OverlayFont = box.bg ? 'bubble' : 'condensed';
@@ -473,26 +476,116 @@ export function buildSpanDrawtext(params: {
         else runs.push({ from: ci, to: ci + 1, color: c });
       }
       for (const run of runs) {
-        const raw = line.slice(run.from, run.to);
-        const lead = raw.length - raw.trimStart().length;
-        const text = raw.trim();
-        if (!text) continue;
-        const x = left + measureOverlayLine(line.slice(0, run.from + lead), font) * fontPx;
-        const source = SPAN_FORBIDDEN.test(text)
-          ? `textfile=${textfilePlaceholder(textfiles.push(text) - 1)}`
-          : `text=${spanEscape(text)}`;
+        // The run's letters, in pieces around any emoji in it; the emoji
+        // themselves are pictures the composite pass lays in the gaps.
+        const laid = layoutEmojiLine({
+          line: line.slice(run.from, run.to),
+          font,
+          fontPx,
+          left: left + measureOverlayLine(line.slice(0, run.from), font) * fontPx,
+          baseline,
+          startMs: 0,
+          durationMs: 1000,
+        });
+        emoji.push(...laid.emoji);
         const stroke = box.bg
           ? ''
           : `:borderw=${Math.max(1, Math.round(fontPx * OVERLAY_TEXT_SPEC.condensed.strokeRatio))}:bordercolor=${spanDrawtextColor(classicOutlineColor(run.color))}`;
-        filters.push(
-          `drawtext=fontfile=${fontPlaceholder}:${source}:fontsize=${spanPx(fontPx)}` +
-            `:fontcolor=${spanDrawtextColor(run.color)}${stroke}` +
-            `:x=${spanPx(x)}:y=${spanPx(baseline)}-ascent:expansion=none`,
-        );
+        for (const piece of laid.runs) {
+          const source = SPAN_FORBIDDEN.test(piece.text)
+            ? `textfile=${textfilePlaceholder(textfiles.push(piece.text) - 1)}`
+            : `text=${spanEscape(piece.text)}`;
+          filters.push(
+            `drawtext=fontfile=${fontPlaceholder}:${source}:fontsize=${spanPx(fontPx)}` +
+              `:fontcolor=${spanDrawtextColor(run.color)}${stroke}` +
+              `:x=${spanPx(piece.x)}:y=${spanPx(baseline)}-ascent:expansion=none`,
+          );
+        }
       }
     });
   }
-  return { filters, textfiles };
+  return { filters, textfiles, emoji };
+}
+
+// ---- Emoji pictures ----
+//
+// The render font has no emoji, so the bake lays a picture of each one into
+// the room the text leaves for it. The pictures are Google's Noto emoji
+// (open licence), fetched once each and kept in the public render-fonts
+// bucket under emoji/, where the ffmpeg job reads them like the font.
+
+const EMOJI_SOURCE = 'https://cdn.jsdelivr.net/gh/iamcal/emoji-data@v15.1.2/img-google-136';
+/** The most emoji pictures one slide carries; each is an input of the job. */
+const MAX_SLIDE_EMOJI = 16;
+const emojiUrlCache = new Map<string, string | null>();
+
+/** File names an emoji may be stored under: as typed, then with and without the emoji presentation mark. */
+export function emojiFileNames(emoji: string): string[] {
+  const points = [...emoji].map((c) => (c.codePointAt(0) ?? 0).toString(16));
+  const bare = points.filter((c) => c !== 'fe0f');
+  const names = [points.join('-'), bare.join('-')];
+  if (bare.length >= 1) names.push([bare[0], 'fe0f', ...bare.slice(1)].join('-'));
+  return [...new Set(names)];
+}
+
+/** A public URL of the emoji's picture, or null when there is none to draw. */
+async function emojiPictureUrl(admin: AdminClient, emoji: string): Promise<string | null> {
+  const known = emojiUrlCache.get(emoji);
+  if (known !== undefined) return known;
+  let found: string | null = null;
+  for (const name of emojiFileNames(emoji)) {
+    const stored = fontUrl(`emoji/${name}.png`);
+    try {
+      if ((await fetch(stored, { method: 'HEAD' })).ok) {
+        found = stored;
+        break;
+      }
+      const res = await fetch(`${EMOJI_SOURCE}/${name}.png`);
+      if (!res.ok) continue;
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      const { error } = await admin.storage
+        .from('render-fonts')
+        .upload(`emoji/${name}.png`, bytes, { contentType: 'image/png', upsert: true });
+      if (error) throw new Error(error.message);
+      found = stored;
+      break;
+    } catch (e) {
+      console.warn('emoji picture', name, e instanceof Error ? e.message : e);
+    }
+  }
+  emojiUrlCache.set(emoji, found);
+  return found;
+}
+
+/**
+ * The boxes as the bake can draw them: characters the font lacks are taken
+ * out (they would bake as empty squares), and so is any emoji with no
+ * picture. Returns the picture URL of every emoji that stays.
+ */
+async function drawableSlideBoxes(
+  admin: AdminClient,
+  boxes: SlideTextBox[],
+): Promise<{ boxes: SlideTextBox[]; pictures: Map<string, string> }> {
+  const pictures = new Map<string, string>();
+  const missing = new Set<string>();
+  const wanted = new Set(boxes.flatMap((b) => overlayUnits(b.text).filter((u) => u.emoji).map((u) => u.text)));
+  await Promise.all(
+    [...wanted].map(async (emoji) => {
+      const url = await emojiPictureUrl(admin, emoji);
+      if (url) pictures.set(emoji, url);
+      else missing.add(emoji);
+    }),
+  );
+  const cleaned = boxes.map((box) => {
+    // Per word colors index into the text as typed, so that text is left alone.
+    if (box.spans?.length) return box;
+    const kept = overlayUnits(box.text)
+      .filter((u) => !(u.emoji && missing.has(u.text)))
+      .map((u) => u.text)
+      .join('');
+    return { ...box, text: drawableOverlayText(kept) };
+  });
+  return { boxes: cleaned, pictures };
 }
 
 // Bake one slideshow slide on Upload-Post ffmpeg: the photo conformed to the
@@ -512,7 +605,8 @@ export async function renderSlideWithFfmpeg(params: {
   /** Filters run on the photo before the frame conform (a document's source crop). */
   preFilters?: string[];
 }): Promise<void> {
-  const { admin, photoPath, boxes, inset, outputPath, label, frame } = params;
+  const { admin, photoPath, inset, outputPath, label, frame } = params;
+  const { boxes, pictures } = await drawableSlideBoxes(admin, params.boxes);
   const apiKey = uploadPostKey();
   const extension = stillExtension(outputPath);
   const conform = [...(params.preFilters ?? []), conformFilter(frame.width, frame.height)].join(',');
@@ -556,25 +650,38 @@ export async function renderSlideWithFfmpeg(params: {
   // seconds when a still has none; a one second anchor video first makes a
   // slide cost one second of quota instead of a minute.
   const anchorUrl = fontUrl(QUOTA_ANCHOR_FILE);
+  // Where every emoji sits is known from the text layout alone, so it is
+  // worked out before any job runs: the pictures go on in the composite
+  // pass and the letters around them in the text pass.
+  const plainTimeline = { ...timeline, texts: timeline.texts.filter((_t, i) => !boxes[i].spans?.length) };
+  const fontMetrics = readFontMetrics(font);
+  const emoji = [
+    ...buildDrawtextChain({ timeline: plainTimeline, font, fontPlaceholder: '', textfilePlaceholder: () => '' }).emoji,
+    ...buildSpanDrawtext({ boxes, frame, metrics: fontMetrics, fontPlaceholder: '', textfilePlaceholder: () => '' }).emoji,
+  ]
+    .filter((e) => pictures.has(e.emoji))
+    .slice(0, MAX_SLIDE_EMOJI);
   try {
     let basePath = photoPath;
     let prefix = [conform];
-    if (needsCompositePass(timeline)) {
+    if (needsCompositePass(timeline) || emoji.length > 0) {
       const compositedPath = `${outputPath}.composited.png`;
       const imageUrls = inset ? await signBriefAssets(admin, [inset.path]) : [];
+      const emojiUrls = emoji.map((e) => pictures.get(e.emoji) as string);
       const [photoUrl] = await signVideoUrls(admin, [photoPath]);
       await runFfmpegJob({
         admin,
         apiKey,
-        files: [anchorUrl, photoUrl, ...imageUrls],
+        files: [anchorUrl, photoUrl, ...imageUrls, ...emojiUrls],
         filterGraph: buildOverlayGraph({
           timeline,
           images: inset ? [{ index: 2, isVideo: false }] : [],
           ass: buildShapeAss(timeline),
           baseFilters: conform,
           baseInput: 1,
+          emoji: emoji.map((e, i) => ({ ...e, index: 2 + imageUrls.length + i })),
         }),
-        fullCommand: slideCommand({ inputCount: 2 + imageUrls.length }),
+        fullCommand: slideCommand({ inputCount: 2 + imageUrls.length + emojiUrls.length }),
         outputPath: compositedPath,
         outputExtension: 'png',
         label: `${label} composite`,
@@ -587,7 +694,7 @@ export async function renderSlideWithFfmpeg(params: {
     // Boxes with per word colors are drawn run by run (buildSpanDrawtext);
     // the composite pass above still drew every box's bubble shape.
     const plan = buildDrawtextChain({
-      timeline: { ...timeline, texts: timeline.texts.filter((_t, i) => !boxes[i].spans?.length) },
+      timeline: plainTimeline,
       font,
       fontPlaceholder: '{input2}',
       textfilePlaceholder: (i) => `{input${3 + i}}`,
@@ -596,7 +703,7 @@ export async function renderSlideWithFfmpeg(params: {
     const spanPlan = buildSpanDrawtext({
       boxes,
       frame,
-      metrics: readFontMetrics(font),
+      metrics: fontMetrics,
       fontPlaceholder: '{input2}',
       textfilePlaceholder: (i) => `{input${3 + plan.textfiles.length + i}}`,
     });

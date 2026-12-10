@@ -1044,16 +1044,73 @@ export const TIKTOK_SANS_FALLBACK_WIDTH: Readonly<Record<OverlayFont, number>> =
   condensed: 0.58,
 };
 
+// ---- Emoji ----
+//
+// The font has no emoji, and drawtext draws an empty box for a glyph it does
+// not have (a flag is two of them). The slide bake lays an emoji picture in
+// the line instead: the text around it is drawn in runs and the picture sits
+// in the gap. An emoji is one unit to the wrap and the measure, as wide as
+// EMOJI_WIDTH_EM.
+
+/** The room an emoji takes in a line, in em: what an iPhone gives one. */
+export const EMOJI_WIDTH_EM = 1.15;
+
+const PICTO =
+  "[\\u{1F000}-\\u{1F1E5}\\u{1F200}-\\u{1F3FA}\\u{1F400}-\\u{1FAFF}\\u2600-\\u27BF\\u2300-\\u23FF\\u2B00-\\u2BFF" +
+  "\\u2190-\\u21FF\\u2900-\\u297F\\u25A0-\\u25FF\\u3030\\u303D\\u3297\\u3299\\u00A9\\u00AE\\u203C\\u2049\\u2122\\u2139\\u24C2]";
+const PICTO_TAIL = "(?:\\uFE0F|[\\u{1F3FB}-\\u{1F3FF}])?[\\u{E0020}-\\u{E007F}]*";
+/** One emoji as typed: a flag, a keycap, or a picture with its skin tone and joined pictures. */
+const EMOJI_CLUSTER = new RegExp(
+  `[\\u{1F1E6}-\\u{1F1FF}]{2}|[#*0-9]\\uFE0F?\\u20E3|${PICTO}${PICTO_TAIL}(?:\\u200D${PICTO}${PICTO_TAIL})*`,
+  "gu",
+);
+
+export type OverlayUnit = { text: string; emoji: boolean };
+
+/**
+ * The text as the units the render lays out: each emoji whole, every other
+ * character on its own. A pictograph the font does have (a (c) sign, an
+ * arrow) stays a letter.
+ */
+export function overlayUnits(text: string): OverlayUnit[] {
+  const out: OverlayUnit[] = [];
+  const letters = (from: number, to: number) => {
+    for (const ch of text.slice(from, to)) out.push({ text: ch, emoji: false });
+  };
+  let last = 0;
+  for (const m of text.matchAll(EMOJI_CLUSTER)) {
+    const at = m.index ?? 0;
+    if (m[0] in TIKTOK_SANS_BUBBLE_WIDTHS) continue;
+    letters(last, at);
+    out.push({ text: m[0], emoji: true });
+    last = at + m[0].length;
+  }
+  letters(last, text.length);
+  return out;
+}
+
+/** A line as runs of letters and single emoji, in order. */
+export function overlayRuns(line: string): OverlayUnit[] {
+  const out: OverlayUnit[] = [];
+  for (const u of overlayUnits(line)) {
+    const prev = out[out.length - 1];
+    if (!u.emoji && prev && !prev.emoji) prev.text += u.text;
+    else out.push({ ...u });
+  }
+  return out;
+}
+
 /**
  * The text with everything the render cannot draw taken out. The font has no
- * emoji and no CJK, Arabic or Thai: drawtext draws an empty box for each, so
- * they are dropped while typing instead of shipping boxes. Runs of spaces
- * collapse and a line never starts with one, the way the wrap reads them.
+ * CJK, Arabic or Thai: drawtext draws an empty box for each, so they are
+ * dropped instead of shipping boxes. Emoji stay: the bake draws them as
+ * pictures. Runs of spaces collapse and a line never starts with one, the
+ * way the wrap reads them.
  */
 export function drawableOverlayText(text: string): string {
   let out = "";
-  for (const ch of text) {
-    if (ch === "\n" || ch in TIKTOK_SANS_BUBBLE_WIDTHS) out += ch;
+  for (const u of overlayUnits(text)) {
+    if (u.emoji || u.text === "\n" || u.text in TIKTOK_SANS_BUBBLE_WIDTHS) out += u.text;
   }
   return out.replace(/[ \t]{2,}/g, " ").replace(/^[ \t]+/gm, "");
 }
@@ -1061,8 +1118,8 @@ export function drawableOverlayText(text: string): string {
 export function measureOverlayLine(text: string, font: OverlayFont): number {
   const widths = TIKTOK_SANS_BUBBLE_WIDTHS;
   let total = 0;
-  for (const ch of text) {
-    total += widths[ch] ?? TIKTOK_SANS_FALLBACK_WIDTH[font];
+  for (const u of overlayUnits(text)) {
+    total += u.emoji ? EMOJI_WIDTH_EM : (widths[u.text] ?? TIKTOK_SANS_FALLBACK_WIDTH[font]);
   }
   return total;
 }
@@ -1089,7 +1146,7 @@ export function wrapOverlayLines(text: string, maxWidthEm: number, font: Overlay
       if (line.length > 0) out.push(line);
       line = "";
       let chunk = "";
-      for (const ch of word) {
+      for (const { text: ch } of overlayUnits(word)) {
         if (measureOverlayLine(chunk + ch, font) > maxWidthEm && chunk.length > 0) {
           out.push(chunk);
           chunk = "";

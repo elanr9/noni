@@ -791,6 +791,12 @@ export function buildOverlayGraph(params: {
   baseFilters?: string;
   /** Input index of the base video or photo; 0 unless a quota anchor sits first. */
   baseInput?: number;
+  /**
+   * Emoji pictures laid over everything else, each from its own input: left
+   * edge, vertical centre and width in px. The text pass draws the letters
+   * around them afterwards.
+   */
+  emoji?: Array<{ index: number; x: number; centreY: number; width: number; startMs: number; durationMs: number }>;
 }): string {
   const { timeline, images, ass } = params;
   const baseIndex = params.baseInput ?? 0;
@@ -864,9 +870,23 @@ export function buildOverlayGraph(params: {
     base = `[v${i}]`;
   });
 
+  const emoji = params.emoji ?? [];
+  const shaped = emoji.length > 0 ? '[shaped]' : '[outv]';
   chains.push(
-    ass.length > 0 ? `${base}subtitles=filename='${assDataUri(ass)}'[outv]` : `${base}null[outv]`,
+    ass.length > 0 ? `${base}subtitles=filename='${assDataUri(ass)}'${shaped}` : `${base}null${shaped}`,
   );
+  // Emoji go on last, over the bubble shapes their line sits in.
+  let under = shaped;
+  emoji.forEach((e, i) => {
+    const widthPx = Math.max(2, Math.round(e.width / 2) * 2);
+    const out = i === emoji.length - 1 ? '[outv]' : `[emo${i}]`;
+    chains.push(`[${e.index}:v]scale=${widthPx}:-2:flags=lanczos,setsar=1,format=rgba[emj${i}]`);
+    chains.push(
+      `${under}[emj${i}]overlay=x='${px(e.x)}':y='${px(e.centreY)}-overlay_h/2':eof_action=repeat` +
+        `:enable='between(t,${sec(e.startMs)},${sec(e.startMs + e.durationMs)})'${out}`,
+    );
+    under = out;
+  });
   return chains.join(';\n');
 }
 
