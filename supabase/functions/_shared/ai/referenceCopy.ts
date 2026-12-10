@@ -65,7 +65,8 @@ Change only what has to change. That is four things, and you look for every one 
    - A list where the product is not any item but belongs with them: the last item, one among equals, in the same shape as the others, saying what it helps with.
    - A story: at the turn, as what the person started doing differently, or as a passing shout out at the moment where what it does made the difference ("shout out to X on that, I've been using it to...").
    - A how-to that the product itself performs: the product is the how, walked through step by step.
-   Pick the one that fits and use it once. Do not rebuild the video around the product, and do not change points, verdicts or ratings the product has nothing to do with.
+   - A ranking or comparison whose winner was the original's own sponsor. The sponsor's top verdict was paid for, so it does not survive. The sponsor's item stays in the video as that kind of thing (agencies, courses, camps), described fairly, and is re-judged honestly as an ordinary option with its real cost in money, time or control: no longer the winner. The item that is what the product does keeps the original's verdict for doing it by hand, and then the product is how the creator does it instead, and that way of doing it takes the top verdict the sponsor used to hold ("by hand that's a six out of ten. I use X for it, and that's a ten"). The order of the items does not change.
+   Pick the one that fits and use it once. Do not rebuild the video around the product: apart from what this rule says, points, verdicts and ratings stay the original's.
 
 4. Whatever no longer fits once 1 to 3 are done, and nothing more. A transition or callback that pointed at something you removed is mended. Nothing in the video is praised in a way that makes the product pointless. Everything else stays the original's.
 
@@ -110,7 +111,7 @@ You get what is known about the company, the original video's clips, and the scr
 - The product named in more than one clip besides a short callback in the last one.
 
 - The product moment reads like the company wrote it: brand adjectives, a list of features, a line that could sit on a website, a hard sell. It should sound like the creator telling a friend, in one to three sentences.
-- The video was rebuilt around the product: points, verdicts or ratings changed that the product has nothing to do with.
+- The video was rebuilt around the product: points, verdicts or ratings changed that the product has nothing to do with. Two changes are correct and are never a problem: the original's own sponsor losing the top verdict it was given and being judged as an ordinary option, and the item that is what the product does getting a higher verdict when done with the product than by hand. The product does not have to sit where the sponsor sat: it belongs in the item that is about what it does.
 
 Report only real problems of these kinds. Do not comment on style, and do not report cosmetic differences from the original: emoji, capital letters, punctuation, line breaks, a word or two of rhythm.
 
