@@ -187,7 +187,10 @@ async function kick(name: string, body: Record<string, unknown>): Promise<void> 
  */
 async function saveToLibrary(admin: Admin, row: Row, result: Record<string, unknown>, views: number | null): Promise<void> {
   const { data: have } = await admin.from('library_briefs').select('link').eq('company_id', row.company_id).not('link', 'is', null);
-  if ((have ?? []).some((b) => videoKey((b as { link: string | null }).link) === videoKey(row.url))) return;
+  if ((have ?? []).some((b) => videoKey((b as { link: string | null }).link) === videoKey(row.url))) {
+    await admin.from('reference_posts').delete().eq('id', row.id);
+    return;
+  }
 
   const type = typeof result.type === 'string' ? result.type : 'Talking Head';
   const title = (typeof result.title === 'string' ? result.title : '').trim() || 'Post from link';
@@ -207,6 +210,7 @@ async function saveToLibrary(admin: Admin, row: Row, result: Record<string, unkn
       clips: [{ id: uid(), text: notes, cta: false, green: true, gs: null, onScreen, doc: null }],
     });
     if (error) throw new Error(`library save failed: ${error.message}`);
+    await admin.from('reference_posts').delete().eq('id', row.id);
     await kick('long-text-variants', { brief_id: id, company_id: row.company_id });
     return;
   }
@@ -249,6 +253,8 @@ async function saveToLibrary(admin: Admin, row: Row, result: Record<string, unkn
     { ...base, id: `${id}-o`, kind: 'Outline', from_id: id, notes: outlineNote || `Video on ${title.charAt(0).toLowerCase()}${title.slice(1)}`, updated_at: new Date(Date.now() - 1).toISOString() },
   ]);
   if (error) throw new Error(`library save failed: ${error.message}`);
+  // The run is done the moment the post is in the library, before anything slower is asked for.
+  await admin.from('reference_posts').delete().eq('id', row.id);
   // What the app asks for after a save: the caption, and each creator's own wording.
   await Promise.all([kick('brief-caption', { library_brief_id: id }), kick('clip-variants', { brief_id: id, company_id: row.company_id })]);
 }
@@ -299,7 +305,6 @@ async function write(admin: Admin, row: Row): Promise<void> {
     try {
       const state = await getAnalysisState(admin, row.company_id, row.url, REFERENCE_ANALYSIS_VERSION);
       await saveToLibrary(admin, row, result, state.status === 'done' ? state.analysis.metrics?.views ?? null : null);
-      await admin.from('reference_posts').delete().eq('id', row.id);
     } catch (e) {
       console.error('reference-post auto save failed:', e instanceof Error ? e.message : e);
       await patch(admin, row.id, { status: 'failed', error: WRITE_FAILED }, 'writing');
@@ -351,8 +356,8 @@ const SCRAPER_DOWN = /could not be read just now/i;
 const AUTO_TRIES = 3;
 const AUTO_RETRY_MS = 5 * 60_000;
 const AUTO_DOWN_RETRY_MS = 10 * 60_000;
-/** Runs started in one sweep: each is a read and a write of its own. */
-const SWEEP_STARTS = 6;
+/** Runs started in one sweep. Two, not all of them: five rewrites at once ran one worker out of CPU time and it was killed mid-write. */
+const SWEEP_STARTS = 2;
 
 /**
  * Every company's reference videos (the links pinned on its campaign) that have no post in the library yet: a run is
