@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 
-import { uid, type Brief, type ClipDoc } from '../../../../lib/brief-library';
+import { labelBox, uid, type Brief, type ClipDoc } from '../../../../lib/brief-library';
 import { slideOnScreen } from '../../../../lib/brief-template-slides';
 import type { CaptionHints } from '../../../../lib/post-caption';
 import { color, editor, text } from '../../../../theme/v2';
@@ -48,6 +48,24 @@ function teamNotes(brief: Brief, guided: boolean): string {
   const lines = brief.notes.split('\n').map((l) => l.trim());
   return (guided ? lines.filter((l) => !AUTO_ROW.test(l)) : lines).join('\n').trim();
 }
+const words = (t: string) => t.replace(/\s+/g, ' ').trim();
+/**
+ * A draft from before words were set by fitLabel holds them in the old box, broken where the source broke them.
+ * Words the creator has not touched (the same words, still in that old box) take today's setting; their photo, crop
+ * and anything they did edit stay.
+ */
+function resetText(draft: Slide, fresh: Slide | undefined): Slide {
+  if (!draft.doc || !fresh?.doc) return draft;
+  let changed = false;
+  const texts = draft.doc.texts.map((t) => {
+    const now = fresh.doc?.texts.find((f) => f.id === t.id);
+    if (!now || now.text === t.text || t.spans.length || words(now.text) !== words(t.text) || t.w !== 88 || t.size !== labelBox(t.text).size) return t;
+    changed = true;
+    return { ...t, text: now.text, w: now.w, size: now.size, x: now.x, y: now.y };
+  });
+  return changed ? { ...draft, doc: { ...draft.doc, texts }, text: slideOnScreen({ ...draft.doc, texts }) } : draft;
+}
+
 const toEd = (s: Slide, hint?: string): EdSlide => ({ id: s.id, doc: slideDoc(s), photo: s.photo?.uri ?? null, crop: s.crop, hint });
 
 export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, onSubmit, onSent, draftKey: ownKey, photoLine }: CreatorSlidesProps) {
@@ -70,7 +88,8 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
       if (!live) return;
       const fresh = brief && guided ? slidesFromBrief(brief) : [];
       // A draft keeps its photos, crops and edits; a template that changed length starts over.
-      const start = d && (!guided || d.length === fresh.length) ? d : fresh;
+      const kept = d && (!guided || d.length === fresh.length) ? d : null;
+      const start = kept ? (guided ? kept.map((sl, k) => resetText(sl, fresh[k])) : kept) : fresh;
       slidesRef.current = start;
       setSlides(start);
     });

@@ -321,17 +321,6 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
                   <View style={StyleSheet.absoluteFill} />
                 </GestureDetector>
 
-                {onPhoto && !cur.photo ? (
-                  // The one thing to do on an empty slide, in its middle. The whole slide takes the tap (tapStage).
-                  <View pointerEvents="none" style={{ position: 'absolute', left: 28, right: 28, top: '50%', alignItems: 'center', gap: 12 }}>
-                    <View style={{ height: 50, paddingLeft: 18, paddingRight: 22, borderRadius: 999, backgroundColor: color.blue, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      <Icon name="add_photo_alternate" size={22} color={editor.white} />
-                      <Text allowFontScaling={false} style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: editor.white }}>Add image</Text>
-                    </View>
-                    {cur.hint ? <Text numberOfLines={3} style={{ textAlign: 'center', fontSize: 15, lineHeight: 21, fontWeight: '600', color: editor.w70 }}>{cur.hint}</Text> : null}
-                  </View>
-                ) : null}
-
                 <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, chromeStyle]}>
                   <TikTokChrome handle={handle} caption="" width={fw} bare />
                 </Animated.View>
@@ -352,6 +341,18 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
                       </View>
                     </StageItem>
                   ))}
+
+                {onPhoto && !cur.photo && !drag ? (
+                  // The one thing to do on an empty slide, in its middle and over anything placed on it, so a picture
+                  // the brief put there never hides it.
+                  <View pointerEvents="box-none" style={{ position: 'absolute', left: 28, right: 28, top: '50%', alignItems: 'center', gap: 12 }}>
+                    <Press accessibilityRole="button" accessibilityLabel="Add image" onPress={() => onPhoto(cur.id)} style={{ height: 50, paddingLeft: 18, paddingRight: 22, borderRadius: 999, backgroundColor: color.blue, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <Icon name="add_photo_alternate" size={22} color={editor.white} />
+                      <Text allowFontScaling={false} style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: editor.white }}>Add image</Text>
+                    </Press>
+                    {cur.hint && !cur.doc.overlays.length ? <Text pointerEvents="none" numberOfLines={3} style={{ textAlign: 'center', fontSize: 15, lineHeight: 21, fontWeight: '600', color: editor.w70 }}>{cur.hint}</Text> : null}
+                  </View>
+                ) : null}
 
                 {cropping ? (
                   <View pointerEvents="none" style={StyleSheet.absoluteFill}>

@@ -1,3 +1,4 @@
+import { classicWidth } from './classic-metrics';
 import type { OverlayCrop } from './edit-document';
 /**
  * The v2 Briefs library model (BRIEFS.md section 6). A Brief is anything the
@@ -226,6 +227,93 @@ export function labelBox(label: string): Pick<StText, 'w' | 'size' | 'y'> {
   return { w, size, y: Math.round(Math.max(17, 16 + tall / 2)) };
 }
 
+const SIZES = [26, 24, 22, 20, 18, 16] as const;
+const capsRun = (t: string) => {
+  const letters = t.replace(/[^A-Za-z]/g, '');
+  return letters.length > 1 && !/[a-z]/.test(letters);
+};
+
+/**
+ * The lines a writer meant, from words whose breaks may be an accident. Words copied from a video carry the breaks
+ * of the screen they were read off ("3. REACH OUT TO / SCHOOLS (as many / possible)"), and a rewording keeps them
+ * even when its words no longer fit them. A break is kept when it ends a thought (the line before ends a sentence
+ * or a bracket) or starts one (a bracket, a number, a capital after small letters); a break in the middle of a run
+ * of words is dropped. An aside in brackets at the end of a line gets a line to itself, as it is typed on TikTok.
+ */
+export function meantLines(label: string): string[] {
+  const out: string[] = [];
+  for (const raw of label.split('\n')) {
+    const line = raw.replace(/[ \t]+/g, ' ').trim();
+    if (!line) continue;
+    const prev = out[out.length - 1];
+    const runsOn = prev !== undefined && !/[.!?:)\]]$/.test(prev) && (/^[a-z'"\u2018\u201c]/.test(line) || (capsRun(prev) && /^[A-Z]/.test(line) && capsRun(line.split(' ')[0] + 'A')));
+    if (runsOn) out[out.length - 1] = `${prev} ${line}`;
+    else out.push(line);
+  }
+  return out.flatMap((line) => {
+    const aside = /^(.*\S) (\([^()]+\))$/.exec(line);
+    return aside && /[A-Za-z]{2}/.test(aside[1]) ? [aside[1], aside[2]] : [line];
+  });
+}
+
+/** One run of words on `n` lines of even width (the least uneven split), none wider than `room`; null when it cannot be done. */
+function evenLines(words: string[], n: number, room: number): string[] | null {
+  const wide = (a: number, b: number) => classicWidth(words.slice(a, b).join(' '));
+  // best[k][i]: the lowest sum of squared line widths for the first i words on k lines.
+  const best: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(words.length + 1).fill(Infinity));
+  const cut: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(words.length + 1).fill(-1));
+  best[0][0] = 0;
+  for (let k = 1; k <= n; k++) {
+    for (let i = k; i <= words.length; i++) {
+      for (let j = k - 1; j < i; j++) {
+        const l = wide(j, i);
+        if (l > room || best[k - 1][j] === Infinity) continue;
+        const cost = best[k - 1][j] + l * l;
+        if (cost < best[k][i]) {
+          best[k][i] = cost;
+          cut[k][i] = j;
+        }
+      }
+    }
+  }
+  if (best[n][words.length] === Infinity) return null;
+  const lines: string[] = [];
+  for (let k = n, i = words.length; k > 0; k--) {
+    const j = cut[k][i];
+    lines.unshift(words.slice(j, i).join(' '));
+    i = j;
+  }
+  return lines;
+}
+
+/**
+ * Words nobody has placed, set the way they would be typed on TikTok: the lines the writer meant (meantLines), each
+ * broken into even lines that fit the box by the face's real letter widths (classicWidth), at the largest size that
+ * keeps the whole text short: four lines at a size of 20 or more, else five. The breaks are written into the text,
+ * so the phone, the render and the post all break it at the same words.
+ */
+export function fitLabel(label: string): Pick<StText, 'text' | 'w' | 'size' | 'y'> {
+  const w = 88;
+  const paras = meantLines(label);
+  // The box on the 300 wide frame every text is drawn from, less a hair for the stroke, in multiples of the size.
+  const room = (size: number) => (3 * w * 0.97) / size;
+  const set = (size: number) =>
+    paras.flatMap((para) => {
+      const words = para.split(' ');
+      for (let n = Math.max(1, Math.ceil(classicWidth(para) / room(size))); n <= words.length; n++) {
+        const lines = evenLines(words, n, room(size));
+        if (lines) return lines;
+      }
+      // A word wider than the box: left to wrap where it must.
+      return [para];
+    });
+  const size = SIZES.find((sz) => sz >= 20 && set(sz).length <= 4) ?? SIZES.find((sz) => set(sz).length <= 5) ?? 16;
+  const lines = set(size);
+  // Texts are centred on y; the frame is 533 tall and the bar ends 15% down.
+  const tall = ((lines.length * size * 1.1) / 533) * 100;
+  return { text: lines.join('\n'), w, size, y: Math.round(Math.max(17, 16 + tall / 2)) };
+}
+
 /** On-screen label from a spoken line: first clause, at most six words, no trailing punctuation. */
 export function shortLabel(t: string): string {
   if (!t) return '';
@@ -250,16 +338,17 @@ const PIC_TALL = (19.5 / 9) * (9 / 16);
 
 /**
  * A clip's words and pictures where they are drawn. Anything a person placed stays put. Words still on the written
- * default get a box that fits them (labelBox), and a picture still on its default sits under the words, as large as
+ * default are set as they would be typed on TikTok (fitLabel), and a picture still on its default sits under the words, as large as
  * the room down to the feed's caption allows, so the two never lie over each other.
  */
 function laidOut(c: BriefClip): ClipDoc {
   if (!c.doc || !c.doc.texts.length) {
     const label = c.doc ? '' : c.onScreen || shortLabel(c.text);
-    return { texts: label ? [stText(label, { id: `${c.id}-t`, ...labelBox(label) })] : [], overlays: c.doc ? c.doc.overlays : [] };
+    return { texts: label ? [stText(label, { id: `${c.id}-t`, ...fitLabel(label) })] : [], overlays: c.doc ? c.doc.overlays : [] };
   }
   // 46 was the old default, a little left of centre: default placed text is centred.
-  const texts = c.doc.texts.map((t) => (unplacedText(t) ? { ...t, ...labelBox(t.text) } : t.x === 46 && t.align === 'center' ? { ...t, x: 50 } : t));
+  // Coloured words are counted by letter, so a text with any keeps its own breaks and only gets its box.
+  const texts = c.doc.texts.map((t) => (unplacedText(t) ? { ...t, ...(t.spans.length ? labelBox(t.text) : fitLabel(t.text)) } : t.x === 46 && t.align === 'center' ? { ...t, x: 50 } : t));
   let overlays = c.doc.overlays;
   if (texts.length === 1 && overlays.length === 1 && unplacedPic(overlays[0])) {
     const top = texts[0].y + textTall(texts[0]) / 2 + 3;
