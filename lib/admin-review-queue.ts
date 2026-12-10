@@ -23,6 +23,7 @@ import { listAccountApprovalQueue, type AccountApprovalItem } from './creator-ac
 import type { MarketCreator } from './marketplace';
 import { loadApplicantLane, loadThreadUnread, signAvatars } from './marketplace-api';
 import { supabase } from './supabase';
+import { listViewFlags, type ViewFlag } from './view-flags';
 
 export type ReviewPost = {
   /** Assignment id. */
@@ -59,6 +60,8 @@ type ReviewQueueState = {
   accounts: AccountApprovalItem[];
   /** Creators who signed and applied to the campaign and wait on a yes or no, newest first. */
   applicants: MarketCreator[];
+  /** Posts whose views look bought and wait on a manager's call (migration 261), newest first. */
+  flags: ViewFlag[];
   /** Unread messages from applicants, by application id. */
   unread: Record<string, number>;
   /** The campaign's colour, worn by the message thread; null until known. */
@@ -78,6 +81,7 @@ type ReviewQueueState = {
   removeMusic: (assignmentId: string) => () => void;
   removeAccount: (accountId: string) => () => void;
   removeApplicant: (applicationId: string) => () => void;
+  removeFlag: (flagId: string) => () => void;
   /** The thread was opened, so its dot goes. */
   markRead: (applicationId: string) => void;
 };
@@ -133,12 +137,14 @@ export const useReviewQueue = create<ReviewQueueState>((set, get) => {
       })
       .catch(() => undefined);
     try {
-      const [queue, music, accounts, applied] = await Promise.all([
+      const [queue, music, accounts, applied, flagged] = await Promise.all([
         listAssignmentQueue(companyId),
         listMusicApprovalQueue(companyId),
         listAccountApprovalQueue(companyId),
         // Applicants are an extra lane: if they cannot be read the rest of the queue still shows.
         loadApplicantLane(companyId).catch(() => null),
+        // So are view flags: the list last read stays when they cannot be.
+        listViewFlags(companyId).catch(() => null),
       ]);
       const subs = await latestSubmissionsByAssignment(queue.map((a) => a.id));
       const posts: ReviewPost[] = queue
@@ -165,7 +171,8 @@ export const useReviewQueue = create<ReviewQueueState>((set, get) => {
         .sort((a, b) => Number(a.status === 'needs_changes') - Number(b.status === 'needs_changes'));
       if (get().companyId !== companyId) return;
       const applicants = applied?.applicants ?? get().applicants;
-      set({ posts, music, accounts: sortedAccounts, applicants, brandColor: applied ? applied.brandColor : get().brandColor, status: 'ready', error: null });
+      const flags = flagged ?? get().flags;
+      set({ posts, music, accounts: sortedAccounts, applicants, flags, brandColor: applied ? applied.brandColor : get().brandColor, status: 'ready', error: null });
       void loadThreadUnread(applicants.map((a) => a.application_id))
         .then((unread) => {
           if (get().companyId === companyId) set({ unread });
@@ -185,6 +192,7 @@ export const useReviewQueue = create<ReviewQueueState>((set, get) => {
           ...posts.map((p) => p.creatorId),
           ...music.map((m) => m.assignment.creator_id),
           ...accounts.map((a) => a.creator_id),
+          ...flags.map((f) => f.creator_id).filter((id): id is string => !!id),
         ]),
       );
       void creatorAvatars(companyId, ids)
@@ -206,6 +214,7 @@ export const useReviewQueue = create<ReviewQueueState>((set, get) => {
   music: [],
   accounts: [],
   applicants: [],
+  flags: [],
   unread: {},
   brandColor: null,
   avatars: {},
@@ -213,7 +222,7 @@ export const useReviewQueue = create<ReviewQueueState>((set, get) => {
 
   load(companyId, opts) {
     const switched = get().companyId !== companyId;
-    if (switched) set({ companyId, posts: [], music: [], accounts: [], applicants: [], unread: {}, brandColor: null, avatars: {}, creatorCount: null, status: 'loading', error: null });
+    if (switched) set({ companyId, posts: [], music: [], accounts: [], applicants: [], flags: [], unread: {}, brandColor: null, avatars: {}, creatorCount: null, status: 'loading', error: null });
     else if (!opts?.quiet) set({ status: 'loading', error: null });
     if (inflight && inflight.companyId === companyId) {
       if (opts?.again) inflight.again = true;
@@ -260,6 +269,14 @@ export const useReviewQueue = create<ReviewQueueState>((set, get) => {
     return () => set({ applicants: reinsert(get().applicants, item, index, (a) => a.application_id === applicationId) });
   },
 
+  removeFlag(flagId) {
+    const index = get().flags.findIndex((f) => f.id === flagId);
+    const item = get().flags[index];
+    if (!item) return () => undefined;
+    set({ flags: get().flags.filter((f) => f.id !== flagId) });
+    return () => set({ flags: reinsert(get().flags, item, index, (f) => f.id === flagId) });
+  },
+
   markRead(applicationId) {
     if (!get().unread[applicationId]) return;
     const rest = { ...get().unread };
@@ -275,8 +292,8 @@ export function pendingAccounts(accounts: AccountApprovalItem[]): AccountApprova
 }
 
 /** Everything the manager owes: the Review chip and the tab badge. */
-export function reviewTotal(s: Pick<ReviewQueueState, 'posts' | 'music' | 'accounts' | 'applicants'>): number {
-  return s.posts.length + s.music.length + pendingAccounts(s.accounts).length + s.applicants.length;
+export function reviewTotal(s: Pick<ReviewQueueState, 'posts' | 'music' | 'accounts' | 'applicants'> & { flags?: ViewFlag[] }): number {
+  return s.posts.length + s.music.length + pendingAccounts(s.accounts).length + s.applicants.length + (s.flags?.length ?? 0);
 }
 
 /** Who the Review tab shows: the newest applicant, else the creator of the newest post, else of a pending account. */

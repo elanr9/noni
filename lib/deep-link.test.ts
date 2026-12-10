@@ -36,6 +36,12 @@ describe('parseDeepLink', () => {
     expect(routeForDeepLink(link!)).toBe(`/(creator)/agreement/${ASSIGNMENT}`);
   });
 
+  it('opens Review on a fake views flag', () => {
+    const link = parseDeepLink(`noni://manager/${A}/views/${ASSIGNMENT}`);
+    expect(link).not.toBeNull();
+    expect(routeForDeepLink(link!)).toBe(`/(admin)/(tabs)?flag=${ASSIGNMENT}`);
+  });
+
   it('rejects bad input', () => {
     expect(parseDeepLink(undefined)).toBeNull();
     expect(parseDeepLink('https://usenoni.app/x')).toBeNull();

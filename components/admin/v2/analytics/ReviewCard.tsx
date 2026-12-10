@@ -26,8 +26,10 @@ export function ReviewCard({ companyId, onOpen }: { companyId: string | null | u
   const music = useReviewQueue((s) => s.music.length);
   const accounts = useReviewQueue((s) => pendingAccounts(s.accounts).length);
   const applicants = useReviewQueue((s) => s.applicants.length);
+  // Posts whose views look bought count as waiting; they sit above the lanes on Review.
+  const flags = useReviewQueue((s) => (s.companyId === companyId ? s.flags.length : 0));
   const counts: Record<ReviewLane, number> = mine ? { posts, music, accounts, creators: applicants } : { posts: 0, music: 0, accounts: 0, creators: 0 };
-  const total = counts.posts + counts.music + counts.accounts + counts.creators;
+  const total = counts.posts + counts.music + counts.accounts + counts.creators + flags;
 
   return (
     <View style={styles.card}>

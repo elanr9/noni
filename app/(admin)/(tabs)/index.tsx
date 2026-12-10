@@ -8,6 +8,7 @@ import { AccountCard, ApplicantCard, CreatorQueueCard, MusicCard } from '../../.
 import { ManagerSetup } from '../../../components/admin/v2/setup/ManagerSetup';
 import { InviteCreatorsSheet } from '../../../components/admin/v2/review/InviteCreatorsSheet';
 import { LaneEmpty } from '../../../components/admin/v2/review/ReviewStates';
+import { ViewFlagCard, ViewFlagSheet } from '../../../components/admin/v2/review/ViewFlags';
 import { ElsewhereStrip } from '../../../components/shared';
 import { Icon as LineIcon } from '../../../components/ui/Icon';
 import { Chip, Icon, Press, Seg, Sheet, Skeleton, TabPane, useTabBarInset } from '../../../components/v2';
@@ -80,12 +81,20 @@ function ReviewScreen() {
   const music = useReviewQueue((s) => s.music);
   const accounts = useReviewQueue((s) => s.accounts);
   const applicants = useReviewQueue((s) => s.applicants);
+  const flags = useReviewQueue((s) => s.flags);
   const avatars = useReviewQueue((s) => s.avatars);
   const queueCompany = useReviewQueue((s) => s.companyId);
   const load = useReviewQueue((s) => s.load);
 
   // The Dashboard's Review card names the lane it was tapped on.
-  const { lane: asked } = useLocalSearchParams<{ lane?: string }>();
+  // A fake views push names its flag: Review opens with that flag up.
+  const { lane: asked, flag: askedFlag } = useLocalSearchParams<{ lane?: string; flag?: string }>();
+  const [flagId, setFlagId] = useState<string | null>(askedFlag ?? null);
+  const [seenFlag, setSeenFlag] = useState(askedFlag);
+  if (askedFlag !== seenFlag) {
+    setSeenFlag(askedFlag);
+    if (askedFlag) setFlagId(askedFlag);
+  }
   const [lane, setLane] = useState<Lane>(() => LANES.find((l) => l === asked) ?? 'posts');
   const [seen, setSeen] = useState(asked);
   if (asked !== seen) {
@@ -145,7 +154,8 @@ function ReviewScreen() {
 
   const groups = useMemo(() => groupByCreator(posts, avatars), [posts, avatars]);
   const pending = pendingAccounts(accounts);
-  const total = reviewTotal({ posts, music, accounts, applicants });
+  const total = reviewTotal({ posts, music, accounts, applicants, flags });
+  const openFlag = flagId ? (flags.find((f) => f.id === flagId) ?? null) : null;
   const loading = queueCompany !== companyId || status === 'idle' || (status === 'loading' && !refreshing) || held;
   const failed = status === 'error';
 
@@ -216,6 +226,15 @@ function ReviewScreen() {
           </View>
         </View>
         <ElsewhereStrip style={{ marginTop: 4, marginBottom: 4 }} />
+        {loading || flags.length === 0 ? null : (
+          <View style={{ gap: 8, marginTop: 8 }}>
+            {flags.map((f) => (
+              <Animated.View key={f.id} exiting={FadeOut.duration(180)} layout={LinearTransition.duration(240)}>
+                <ViewFlagCard flag={f} photo={f.creator_id ? (avatars[f.creator_id] ?? null) : null} onPress={() => setFlagId(f.id)} />
+              </Animated.View>
+            ))}
+          </View>
+        )}
         <Seg<Lane>
           style={{ marginTop: 8, marginBottom: 16 }}
           value={lane}
@@ -258,6 +277,7 @@ function ReviewScreen() {
           ))}
         </View>
       </Sheet>
+      <ViewFlagSheet flag={openFlag} photo={openFlag?.creator_id ? (avatars[openFlag.creator_id] ?? null) : null} onClose={() => setFlagId(null)} />
       <InviteCreatorsSheet open={invite === 'email'} companyId={companyId ?? undefined} onClose={() => setInvite(null)} onSent={() => companyId && void load(companyId, { quiet: true })} />
     </View>
   );

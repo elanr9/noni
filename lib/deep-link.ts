@@ -14,7 +14,7 @@ import type { AppMode } from './active-mode';
  *        manager: home | settings | analytics | posts | briefs | market[/<creator id>] | review/<id>
  *                 | chat/<id> | messages/<id> | account-approval/<id>
  *                 | creator/<id> | music/<id> | link-post/<id>
- *                 | brief-import/<id>
+ *                 | brief-import/<id> | views/<view flag id>
  */
 export type DeepLinkRole = 'creator' | 'manager';
 
@@ -72,6 +72,8 @@ export function routeForDeepLink(link: DeepLink): string {
   }
   if (screen === 'home') return `${MANAGER_ROOT}/(tabs)`;
   if (screen === 'settings') return `${MANAGER_ROOT}/settings`;
+  // Views that look bought: Review, with that flag open.
+  if (screen === 'views') return id ? `${MANAGER_ROOT}/(tabs)?flag=${id}` : `${MANAGER_ROOT}/(tabs)`;
   // A creator applied: their application opens, whole profile and the decision.
   if (screen === 'market' && id) return `${MANAGER_ROOT}/review/applicant/${id}`;
   // Who is posting this week: Home, opened on Posts.

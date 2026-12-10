@@ -14,6 +14,7 @@ import {
 } from '../_shared/push.ts';
 import { creatorLink, managerLink } from '../_shared/deep-link.ts';
 import { asInt, extractMetrics, type FetchedMetrics } from '../_shared/post-metrics.ts';
+import { questionedPosts, watchPost } from './flagViews.ts';
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
@@ -528,7 +529,11 @@ async function pollCompany(
     let current: Snapshot | null = null;
     if (metrics) {
       const views = await recordReading(admin, post.postId, metrics);
-      if (views !== null) current = { ...metrics, views };
+      if (views !== null) {
+        current = { ...metrics, views };
+        // Fake view watch: every new reading is judged (migration 261).
+        await watchPost(admin, post.postId, post.platform, views);
+      }
     }
     if (current) {
       polled += 1;
@@ -698,7 +703,10 @@ async function pollCompany(
       }
     }
     const recipients = await adminRecipients(admin, companyId);
+    // A post whose views are in question is not held up as the one to copy.
+    const questioned = await questionedPosts(admin, [...topByPost.keys()]);
     for (const claim of topByPost.values()) {
+      if (questioned.has(claim.postId)) continue;
       const name = claim.creatorId
         ? (creatorName.get(claim.creatorId) ?? 'A creator')
         : 'A creator';
@@ -796,7 +804,8 @@ const TICK_PARALLEL = 4;
 /**
  * The 5 minute job: reads views for the live posts read longest ago (none
  * more than once in 55 minutes, newer posts first), so today's views are
- * never more than about an hour old. Views only: no pay, no pushes.
+ * never more than about an hour old. Views only: no pay, and no pushes but
+ * the fake view flag.
  */
 async function tick(): Promise<void> {
   const admin = adminClient();
@@ -809,12 +818,18 @@ async function tick(): Promise<void> {
   const queue = [...((data ?? []) as { id: string; platform: string | null; provider_post_id: string }[])];
   let read = 0;
   let empty = 0;
+  let flagged = 0;
   const worker = async () => {
     for (let post = queue.shift(); post; post = queue.shift()) {
       try {
         const metrics = await fetchPostAnalytics(post.provider_post_id, post.platform, budget);
         if (metrics) {
-          if ((await recordReading(admin, post.id, metrics)) !== null) read += 1;
+          const views = await recordReading(admin, post.id, metrics);
+          if (views !== null) {
+            read += 1;
+            // Fake view watch: a flag goes out within the hour, not at the daily run.
+            if (await watchPost(admin, post.id, post.platform, views)) flagged += 1;
+          }
         } else if (!budget.limited && Date.now() <= budget.deadline) {
           // Nothing to read yet: back of the line, so it never holds up the rest.
           empty += 1;
@@ -828,7 +843,7 @@ async function tick(): Promise<void> {
   const total = queue.length;
   await Promise.all(Array.from({ length: TICK_PARALLEL }, worker));
   if (total > 0) {
-    console.log(`poll-metrics tick: due=${total} read=${read} empty=${empty}${budget.limited ? ' rate limited' : ''}`);
+    console.log(`poll-metrics tick: due=${total} read=${read} empty=${empty} flagged=${flagged}${budget.limited ? ' rate limited' : ''}`);
   }
 }
 
