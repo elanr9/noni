@@ -268,6 +268,14 @@ async function reconcilePending(admin: Admin): Promise<void> {
           })
           .eq('id', post.id);
         if (posted && post.assignment_id) await payOnLive(admin, post.assignment_id, post.id);
+        // A platform that refused the post after the first minute: the reason is kept on the
+        // post's assignment, so it is not only a silent 'failed' row.
+        if (failed && post.assignment_id) {
+          await admin
+            .from('assignments')
+            .update({ publish_error: `${post.platform}: ${(r.error_message ?? 'not posted').slice(0, 300)}` })
+            .eq('id', post.assignment_id);
+        }
         if (posted && post.assignment_id && post.assignments && r.post_url) {
           await admin
             .from('assignments')
