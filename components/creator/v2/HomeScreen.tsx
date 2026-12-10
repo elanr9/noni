@@ -136,9 +136,9 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
     try {
       await onDiscard(discard);
       setDiscard(null);
-      toast.success('Post discarded');
+      toast.success('Draft deleted');
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not discard this post');
+      toast.error(e instanceof Error ? e.message : 'Could not delete this draft');
     } finally {
       setDiscarding(false);
     }
@@ -263,7 +263,7 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
                     <Stat icon="check_circle" tint={color.blue} value={String(week.done)} of={week.target > 0 ? String(week.target) : undefined} label="Posts" />
                   </View>
                 </Press>
-                <WeekGoal tileH={todayH} posts={mine} drafts={drafts} perDay={perDay} perDayMax={perDayMax} postDays={postDays} start={startDate} onPost={onPost} onDiscard={onDiscard ? setDiscard : undefined} onCreate={onCreate} onFrames={setFrames} peekAhead={peekAhead} />
+                <WeekGoal tileH={todayH} posts={mine} drafts={drafts} perDay={perDay} perDayMax={perDayMax} postDays={postDays} start={startDate} onPost={onPost} onDiscard={onDiscard ? setDiscard : undefined} onDelete={onDiscard} onCreate={onCreate} onFrames={setFrames} peekAhead={peekAhead} />
                 <View style={{ height: SECTION_GAP }} />
               </>
             ) : null}
@@ -294,11 +294,11 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
       <Sheet
         open={discard !== null}
         onClose={() => (discarding ? undefined : setDiscard(null))}
-        title="Discard this draft?"
+        title="Delete this draft?"
         footer={
           <>
             <Button variant="quiet" label="Keep it" disabled={discarding} onPress={() => setDiscard(null)} />
-            <Button variant="ink" label={discarding ? 'Discarding' : 'Discard'} disabled={discarding} onPress={() => void confirmDiscard()} />
+            <Button variant="ink" label={discarding ? 'Deleting' : 'Delete'} disabled={discarding} onPress={() => void confirmDiscard()} />
           </>
         }
       >

@@ -15,7 +15,7 @@ import type { V2Post } from '../../../lib/v2-posts';
 import { tourRef } from '../../../lib/tour';
 import { color, editor, radius, shadow } from '../../../theme/v2';
 import { PostFrame } from '../../admin/v2/posts/PostFrame';
-import { Chip, GoalRing, Icon, Press, Sheet, tap } from '../../v2';
+import { Button, Chip, GoalRing, Icon, Press, Sheet, tap } from '../../v2';
 import { SocialMark } from '../../shared/SocialMark';
 import { toast } from '../../v2/Toast';
 
@@ -43,6 +43,8 @@ export interface WeekGoalProps {
   onPost: (p: V2Post) => void;
   /** Throws a draft away (asks first). */
   onDiscard?: (p: V2Post) => void;
+  /** Deletes a draft without asking: the Drafts sheet asks inside itself, so no second sheet opens over one that is closing. */
+  onDelete?: (p: V2Post) => Promise<void>;
   /** Starts a new post. */
   onCreate?: () => void;
   /** Height of the frames; Home sets it from the room the screen has. */
@@ -114,11 +116,27 @@ function PostTile({ post, draft, height, onPress, onDiscard, more = 0 }: { post:
 
 type Tile = { kind: 'post'; post: V2Post } | { kind: 'drafts' } | { kind: 'open'; extra: boolean; n: number } | { kind: 'missed' };
 
-export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [], onPost, onDiscard, onCreate, tileH = TILE_H, onFrames, peekAhead = false }: WeekGoalProps) {
+export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [], onPost, onDiscard, onDelete, onCreate, tileH = TILE_H, onFrames, peekAhead = false }: WeekGoalProps) {
   const now = today();
   const week = weekProgress(posts, { perDay, days: postDays, start, now });
   const [picked, setPicked] = useState<Date | null>(null);
   const [page, setPage] = useState(0);
+  // Deleting a draft from the Drafts sheet: asked and done inside that sheet.
+  const [asking, setAsking] = useState<V2Post | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const confirmDelete = async () => {
+    if (!asking || !onDelete || deleting) return;
+    setDeleting(true);
+    try {
+      await onDelete(asking);
+      setAsking(null);
+      toast.success('Draft deleted');
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not delete this draft');
+    } finally {
+      setDeleting(false);
+    }
+  };
   const cell: DayCell = week.days.find((d) => sameDay(d.day, picked ?? now)) ?? week.days[0];
   const isToday = sameDay(cell.day, now);
   const goal = Math.max(1, Math.round(perDay));
@@ -172,6 +190,11 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
     else onPost(p);
   };
   const [stack, setStack] = useState(false);
+  // The last draft gone: nothing left for the sheet to show. A sheet that closes forgets what it was asking.
+  useEffect(() => {
+    if (stack && drafts.length === 0 && !deleting) setStack(false);
+    if (!stack && asking) setAsking(null);
+  }, [stack, drafts.length, deleting, asking]);
   const turn = (d: number) => {
     tap();
     setPage(at + d);
@@ -305,8 +328,27 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
           ))}
         </View>
       </Sheet>
-      <Sheet open={stack} onClose={() => setStack(false)} title="Drafts">
-        {/* Every draft, three across; the sheet scrolls when they run past it. */}
+      <Sheet
+        open={stack}
+        onClose={() => (deleting ? undefined : asking ? setAsking(null) : setStack(false))}
+        title={asking ? 'Delete this draft?' : 'Drafts'}
+        footer={
+          asking ? (
+            <>
+              <Button variant="quiet" label="Keep it" disabled={deleting} onPress={() => setAsking(null)} />
+              <Button variant="ink" label={deleting ? 'Deleting' : 'Delete'} disabled={deleting} onPress={() => void confirmDelete()} />
+            </>
+          ) : undefined
+        }
+      >
+        {asking ? (
+          // The draft in question, in the same sheet: a second sheet opened over this one as it closed froze the screen.
+          <View style={{ alignItems: 'center' }}>
+            <View style={{ width: Math.round((SHEET_H * 9) / 16), height: SHEET_H }}>
+              <PostTile post={asking} draft height={SHEET_H} onPress={() => undefined} />
+            </View>
+          </View>
+        ) : (
         <View style={{ gap: GAP }}>
           {Array.from({ length: Math.ceil(drafts.length / COLS) }, (_, r) => (
             <View key={r} style={{ flexDirection: 'row', gap: GAP, height: SHEET_H }}>
@@ -317,11 +359,12 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
                   setStack(false);
                   then(d);
                 };
-                return <PostTile key={d.id} post={d} draft height={SHEET_H} onPress={shut(onPost)} onDiscard={onDiscard ? shut(onDiscard) : undefined} />;
+                return <PostTile key={d.id} post={d} draft height={SHEET_H} onPress={shut(onPost)} onDiscard={onDelete ? () => setAsking(d) : onDiscard ? shut(onDiscard) : undefined} />;
               })}
             </View>
           ))}
         </View>
+        )}
       </Sheet>
     </View>
   );
