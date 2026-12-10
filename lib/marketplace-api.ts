@@ -143,6 +143,12 @@ export async function releaseCreator(requestId: string): Promise<void> {
   fail(error);
 }
 
+/** A manager takes a creator off the active campaign today (migration 271). Their posts and earnings stay. */
+export async function removeCreator(creatorId: string): Promise<void> {
+  const { error } = await db.rpc('remove_creator', { p_creator_id: creatorId });
+  fail(error);
+}
+
 export async function withdrawApplication(applicationId: string): Promise<void> {
   const { error } = await db.rpc('withdraw_marketplace_application', { p_id: applicationId });
   fail(error);

@@ -6,7 +6,7 @@ import { useV2Refresh } from '../../../components/admin/v2/posts/useV2Refresh';
 import { useAuth } from '../../../lib/auth';
 import type { MarketCreator } from '../../../lib/marketplace';
 import { creatorAvatars } from '../../../lib/admin-review-queue';
-import { loadCreatorExtras, loadCreatorForCompany, loadLeaveRequest, releaseCreator, type CreatorExtras, type LeaveRequest } from '../../../lib/marketplace-api';
+import { loadCreatorExtras, loadCreatorForCompany, loadLeaveRequest, releaseCreator, removeCreator, type CreatorExtras, type LeaveRequest } from '../../../lib/marketplace-api';
 import { toast } from '../../../components/v2/Toast';
 import { creatorById, useV2Data } from '../../../lib/v2-posts';
 
@@ -100,6 +100,17 @@ export default function AdminCreatorProfile() {
         onRefresh();
         router.back();
       }}
+      // A manager cannot remove themselves from here.
+      onRemove={
+        id && id !== profile?.id
+          ? async () => {
+              await removeCreator(id);
+              toast.show(`${(name ?? resume?.full_name?.trim() ?? 'Creator').split(' ')[0]} removed`);
+              onRefresh();
+              router.back();
+            }
+          : undefined
+      }
       onMessage={() =>
         router.push({
           pathname: '/(admin)/chat/[creatorId]',

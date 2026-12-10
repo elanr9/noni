@@ -18,6 +18,8 @@ import { dayKey, fmt, today } from '../../../../lib/v2-format';
 import { creatorById, platformStats, useV2Data, type V2Post } from '../../../../lib/v2-posts';
 import { sampleAnalytics } from '../../../../lib/v2-preview-data';
 import { color } from '../../../../theme/v2';
+import { dialog } from '../../../v2/Dialog';
+import { toast } from '../../../v2/Toast';
 import { Avatar, Button, FilterButton, Icon, Press, Screen, Seg, Sheet, Skeleton, SwipeTabs, UnderlineTabs } from '../../../v2';
 import { SocialMark } from '../../../shared/SocialMark';
 import { AnalyticsPane } from '../analytics/AnalyticsPane';
@@ -69,6 +71,8 @@ export interface CreatorScreenProps {
   /** Try again after a failed load. */
   onRetry?: () => void;
   /** They asked to leave (migration 234): the day it ends and why. */
+  /** Takes this creator off the campaign today. Absent: nothing to remove them with (their own profile, a tab root). */
+  onRemove?: () => Promise<void>;
   leaving?: { endsOn: string; reason: string } | null;
   /** Let them go today instead. Rejects with a message to show. */
   onRelease?: () => Promise<void>;
@@ -136,7 +140,7 @@ function creatorDays(posts: V2Post[]): AnalyticsDay[] {
 
 const NO_MONEY = { sales: false };
 
-export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPost, postsPerDay = DEFAULT_TERMS.posts_per_day_min, profile = false, resume, extras, photo = null, refreshing = false, onRefresh, onRetry, leaving, onRelease }: CreatorScreenProps) {
+export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPost, postsPerDay = DEFAULT_TERMS.posts_per_day_min, profile = false, resume, extras, photo = null, refreshing = false, onRefresh, onRetry, leaving, onRelease, onRemove }: CreatorScreenProps) {
   const insets = useSafeAreaInsets();
   const posts = useV2Data((s) => s.posts);
   const creators = useV2Data((s) => s.creators);
@@ -152,6 +156,7 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
   const [sorting, setSorting] = useState(false);
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [releasing, setReleasing] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [releaseError, setReleaseError] = useState<string | null>(null);
 
   const now = today();
@@ -204,10 +209,40 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
       <Icon name="settings" size={20} color={color.ink} />
     </Press>
   ) : onMessage ? (
-    <Press accessibilityRole="button" accessibilityLabel="Message" onPress={onMessage} style={styles.message}>
-      <Icon name="chat_bubble" size={16} color={color.blueDeep} />
-      <Text style={styles.messageText}>Message</Text>
-    </Press>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <Press accessibilityRole="button" accessibilityLabel="Message" onPress={onMessage} style={styles.message}>
+        <Icon name="chat_bubble" size={16} color={color.blueDeep} />
+        <Text style={styles.messageText}>Message</Text>
+      </Press>
+      {onRemove ? (
+        // The one thing under the dots is taking them off the campaign, asked once more before it is done.
+        <Press
+          accessibilityRole="button"
+          accessibilityLabel="Remove creator"
+          disabled={removing}
+          hitSlop={6}
+          onPress={() =>
+            dialog.alert(`Remove ${who?.split(' ')[0] ?? 'this creator'}?`, undefined, [
+              {
+                text: 'Remove',
+                style: 'destructive',
+                onPress: () => {
+                  setRemoving(true);
+                  onRemove().catch((e: unknown) => {
+                    setRemoving(false);
+                    toast.error(e instanceof Error ? e.message : 'Could not remove. Try again.');
+                  });
+                },
+              },
+              { text: 'Cancel', style: 'cancel' },
+            ])
+          }
+          style={{ width: 36, height: 36, borderRadius: 999, backgroundColor: color.grey2, alignItems: 'center', justifyContent: 'center', opacity: removing ? 0.4 : 1 }}
+        >
+          <Icon name="more_horiz" size={20} color={color.ink} />
+        </Press>
+      ) : null}
+    </View>
   ) : undefined;
   const header = tabRoot ? (
     <View
