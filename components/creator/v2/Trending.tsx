@@ -87,6 +87,11 @@ const Poster = memo(function Poster({ item, tint, width, height, onPost, onLink,
         <View style={{ width, height, flexDirection: 'row' }}>
           <VideoTile url={item.url} ratio={width / height} onPress={() => onLink?.(item.url)} />
         </View>
+        {item.views > 0 ? (
+          <View pointerEvents="none" style={styles.top}>
+            <Views n={item.views} platform={item.platform} />
+          </View>
+        ) : null}
         {use}
       </View>
     );
@@ -201,7 +206,7 @@ export function WinningList({ items, onPost, onLink, onUse, onClose }: { items: 
         renderItem={({ item, index }) => {
           const brief = item.brief;
           const url = item.kind === 'link' ? item.url : item.kind === 'post' && onLink ? item.url : undefined;
-          const title = item.kind === 'post' ? item.post.title : item.kind === 'link' ? `${item.platform === 'instagram' ? 'Instagram' : 'TikTok'} video` : briefHook(item.brief);
+          const title = item.kind === 'post' ? item.post.title : item.kind === 'link' ? (item.brief ? briefHook(item.brief) : `${item.platform === 'instagram' ? 'Instagram' : 'TikTok'} video`) : briefHook(item.brief);
           const open = () => (item.kind === 'link' ? onLink?.(item.url) : item.kind === 'post' ? (url ? onLink?.(url) : onPost(item.post)) : onUse(item.brief));
           return (
             <View style={styles.row}>
@@ -219,10 +224,10 @@ export function WinningList({ items, onPost, onLink, onUse, onClose }: { items: 
                 )}
                 <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
                   <Text numberOfLines={2} style={[text.row, { fontWeight: '700' }]}>{title}</Text>
-                  <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 17, fontWeight: '600', color: color.grey4 }}>{item.kind === 'post' ? item.post.creatorName : item.kind === 'link' ? 'Reference' : briefHow(item.brief)}</Text>
+                  {item.kind === 'link' && !item.brief ? null : <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 17, fontWeight: '600', color: color.grey4 }}>{item.kind === 'post' ? item.post.creatorName : briefHow(item.brief as Brief)}</Text>}
                   {item.views > 0 ? (
                     <View style={{ flexDirection: 'row' }}>
-                      <Views n={item.views} platform={item.kind === 'post' && item.url ? item.platform : undefined} />
+                      <Views n={item.views} platform={item.kind === 'link' || (item.kind === 'post' && item.url) ? item.platform : undefined} />
                     </View>
                   ) : null}
                 </View>

@@ -191,11 +191,11 @@ async function post<T>(body: Record<string, unknown>): Promise<T | null> {
   return data ?? null;
 }
 
-function writtenOf(res: FillResponse & { type?: string }, link: string): WrittenPost {
+function writtenOf(res: FillResponse & { type?: string }, link: string, views: number | null = null): WrittenPost {
   const type: BriefType = BRIEF_TYPES.includes(res.type as BriefType) ? (res.type as BriefType) : 'Talking Head';
   const plan = guidedPlanOf(res, emptyGuided(), type);
   if (!plan.clips.length) throw new Error('empty plan');
-  return { index: 0, type, plan, link };
+  return { index: 0, type, plan, link, views };
 }
 
 /** Starts a run for this link and answers its id. The run goes on without the app. */
@@ -237,7 +237,7 @@ export async function followPost(id: string, handlers: FollowHandlers = {}): Pro
           told = true;
           handlers.onRead?.(readOf(res));
         }
-        if (res.status === 'ready' && res.result) return writtenOf(res.result, res.url ?? '');
+        if (res.status === 'ready' && res.result) return writtenOf(res.result, res.url ?? '', res.analysis ? readOf(res).views : null);
       }
     }
     await new Promise((r) => setTimeout(r, POLL_MS));

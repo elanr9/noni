@@ -122,7 +122,7 @@ export type PlanHandlers = {
   signal?: AbortSignal;
 };
 
-export type WrittenPost = { index: number; type: BriefType; plan: GuidedPlan; /** The example video the brief points to for this post. */ link?: string; /** What the rule check could not put right. */ flags?: PostFlag[] };
+export type WrittenPost = { index: number; type: BriefType; plan: GuidedPlan; /** The example video the brief points to for this post. */ link?: string; /** The views that video had when it was read. */ views?: number | null; /** What the rule check could not put right. */ flags?: PostFlag[] };
 
 /** What the picker offers: documents, slides, sheets, text and pictures of pages. */
 const PICK_TYPES = [
@@ -490,7 +490,7 @@ export async function pool<T>(items: T[], limit: number, work: (item: T) => Prom
 /** A written post as the template it becomes: what the review shows, and what the editor changes. */
 export function guidedOf(post: WrittenPost): GuidedState {
   const { plan } = post;
-  return { ...emptyGuided(), title: plan.title.trim(), link: post.link || '', phrase: plan.phrase, clips: plan.clips, caption: plan.caption, tags: plan.tags, angle: plan.angle, outlineNote: plan.outlineNote, ai: plan.ai, filled: true };
+  return { ...emptyGuided(), title: plan.title.trim(), link: post.link || '', ...(post.views && post.views > 0 ? { refViews: post.views } : {}), phrase: plan.phrase, clips: plan.clips, caption: plan.caption, tags: plan.tags, angle: plan.angle, outlineNote: plan.outlineNote, ai: plan.ai, filled: true };
 }
 
 /** A written post as the Briefs library saves it: the same shape Create writes after Fill in with AI. `edited` is the template after the manager changed it in review. */

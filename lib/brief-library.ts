@@ -93,6 +93,8 @@ export type BriefAi = {
 export type GuidedState = {
   title: string;
   link: string;
+  /** The views the video at `link` had when this post was made from it. Shown on it under Winning formats. */
+  refViews?: number;
   linkNotes: string;
   phrase: string;
   notes: string;

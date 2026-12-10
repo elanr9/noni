@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Brief } from './brief-library';
-import { briefHook, briefPicks, topPosts, trending } from './inspiration';
+import { briefHook, briefPicks, topPosts, trending, winningFormats } from './inspiration';
 import { addDays, dayKey, sunday } from './v2-format';
 import type { V2Post } from './v2-posts';
 
@@ -62,5 +62,27 @@ describe('briefHook', () => {
     expect(briefHook(brief('t', { clips: [clip(' Nobody tells you this about film ')] }))).toBe('Nobody tells you this about film');
     expect(briefHook(brief('t', { clips: [clip('x'.repeat(91))] }))).toBe('t');
     expect(briefHook(brief('t'))).toBe('t');
+  });
+});
+
+describe('winningFormats', () => {
+  const post = (id: string, views: number) => ({ post: { id, assignmentId: `a-${id}`, title: id, libraryBriefId: null } as never, views, platform: 'tiktok' as const, url: `https://www.tiktok.com/@c/video/${id}` });
+  const ref = (n: number) => `https://www.tiktok.com/@ref/video/${n}`;
+  const made = (n: number, refViews?: number) => ({ id: `b${n}`, kind: 'Guided', title: `ref ${n}`, link: `${ref(n)}?x=1`, g: { refViews } }) as never;
+
+  it('mixes the references and the campaign posts, best first, with a blown up post of ours leading', () => {
+    const out = winningFormats([post('small', 900), post('viral', 40_000)], [made(1, 2_000_000), made(2, 5_000)], [ref(1), ref(2), ref(3)]);
+    expect(out.map((t) => t.key)).toEqual(['p:viral', `l:${ref(1)}`, `l:${ref(2)}`, 'p:small', `l:${ref(3)}`]);
+  });
+
+  it('gives a reference its guided post and the views it had', () => {
+    const [first] = winningFormats([], [made(1, 1200)], [ref(1)]);
+    expect(first.kind).toBe('link');
+    expect(first.brief?.id).toBe('b1');
+    expect(first.views).toBe(1200);
+  });
+
+  it('keeps the order the references were given in while none has views', () => {
+    expect(winningFormats([], [], [ref(2), ref(1)]).map((t) => t.key)).toEqual([`l:${ref(2)}`, `l:${ref(1)}`]);
   });
 });

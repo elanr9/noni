@@ -107,7 +107,7 @@ export type TrendItem =
   | { kind: 'post'; key: string; post: V2Post; views: number; /** The brief it was made from, when the campaign still has it. */ brief: Brief | null; /** Where it did best, and its own link there: a tap opens the video itself. */ platform?: Winner['platform']; url?: string }
   | { kind: 'brief'; key: string; brief: Brief; views: number }
   /** A reference video the manager pinned by its link: any TikTok or Instagram post, the campaign's own or not. */
-  | { kind: 'link'; key: string; url: string; platform: Winner['platform']; /** The guided post made from this video, once there is one. */ brief: Brief | null; views: 0 };
+  | { kind: 'link'; key: string; url: string; platform: Winner['platform']; /** The guided post made from this video, once there is one. */ brief: Brief | null; /** The views the video had when its post was made; 0 when not known. */ views: number };
 
 /** How many winning formats a manager can pin (the server keeps seven). */
 export const FORMAT_PICKS = 7;
@@ -165,9 +165,14 @@ export function briefHow(b: Pick<Brief, 'type' | 'kind'>): string {
   return b.kind === 'Guided' ? 'Guided' : 'Outline';
 }
 
+/** A post of the campaign's own with this many views has blown up: it leads Winning formats, so every creator is told to make it. */
+export const BLEW_UP_VIEWS = 10_000;
+
 /**
- * Home's Winning formats: what the manager pinned first, in their order (a post of the campaign's, or a reference
- * video by its link), then the campaign's top performing videos (each once, where it did best; see winningPosts).
+ * Home's Winning formats: one mix of the campaign's own posts and the reference videos the company gave, the best
+ * first (owner 2026-12-09). A post of the campaign's that the manager pinned leads, then its own posts that blew up
+ * (BLEW_UP_VIEWS), then everything else by views: reference videos by the views they had, own posts by theirs. A
+ * reference whose views are not known keeps the manager's order, after those. Each video once (see winningPosts).
  * Only videos with a link of their own: a brief nobody has a live post for is not here. Empty when nothing is pinned
  * and nothing is live yet, and Home then leaves the section out.
  */
@@ -181,17 +186,25 @@ export function winningFormats(winners: Winner[], briefs: Brief[], picked: reado
     seen.add(t.key);
     out.push(t);
   };
+  const links: TrendItem[] = [];
   for (const entry of picked ?? []) {
     if (isFormatLink(entry)) {
       const made = briefs.filter((b) => sameVideo(b.link, entry));
-      add({ kind: 'link', key: `l:${entry}`, url: entry, platform: /instagram\.com/i.test(entry) ? 'instagram' : 'tiktok', brief: made.find((b) => b.kind === 'Guided') ?? made[0] ?? null, views: 0 });
+      const brief = made.find((b) => b.kind === 'Guided') ?? made[0] ?? null;
+      const views = made.map((b) => b.g?.refViews ?? 0).find((n) => n > 0) ?? 0;
+      links.push({ kind: 'link', key: `l:${entry}`, url: entry, platform: /instagram\.com/i.test(entry) ? 'instagram' : 'tiktok', brief, views });
       continue;
     }
+    // A post of the campaign's the manager pinned leads.
     const w = entry ? winners.find((x) => x.post.assignmentId === entry) : undefined;
     if (w) add(ofPost(w));
   }
   // A pinned link to one of the campaign's own posts is that post once, not twice.
-  const linked = new Set(out.filter((t) => t.kind === 'link').map((t) => (t.kind === 'link' ? t.url : '')));
-  for (const w of winners) if (!linked.has(w.url)) add(ofPost(w));
+  const linked = new Set(links.map((t) => (t.kind === 'link' ? t.url : '')));
+  const own = winners.filter((w) => !linked.has(w.url)).map(ofPost);
+  for (const t of own) if (t.views >= BLEW_UP_VIEWS) add(t);
+  const known = [...own, ...links.filter((t) => t.views > 0)].sort((a, b) => b.views - a.views);
+  for (const t of known) add(t);
+  for (const t of links) add(t);
   return out.slice(0, count);
 }
