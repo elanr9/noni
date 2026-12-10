@@ -232,11 +232,18 @@ export function changeOf(now: number, before: number | null): number | null {
 }
 
 /** Axis top and ticks on round numbers: 0, then two to four even steps that clear the peak. */
+/** The round step at or above this: 1, 2, 2.5, 5 or 10 times a power of ten, and always a whole number (never 2.5 views or 2.5 cents). */
+export function roundStep(raw: number): number {
+  if (!(raw > 1)) return 1;
+  const pow = Math.pow(10, Math.floor(Math.log10(raw)));
+  const steps = pow >= 10 ? [1, 2, 2.5, 5, 10] : [1, 2, 5, 10];
+  return steps.map((m) => m * pow).find((s) => s >= raw) ?? 10 * pow;
+}
+
 export function niceTicks(max: number): number[] {
   if (max <= 0) return [0];
   const raw = max / 3;
-  const pow = Math.pow(10, Math.floor(Math.log10(raw)));
-  const step = Math.max(1, [1, 2, 2.5, 5, 10].map((m) => m * pow).find((s) => s >= raw) ?? 10 * pow);
+  const step = roundStep(raw);
   const ticks: number[] = [];
   for (let v = 0; v < max + step; v += step) ticks.push(v);
   return ticks;

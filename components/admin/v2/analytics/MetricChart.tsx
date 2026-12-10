@@ -13,9 +13,10 @@ import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop } from 'react-nativ
 
 import { color, motion, radius, shadow } from '../../../../theme/v2';
 import { tap, useSwipeBlock } from '../../../v2';
-import { niceTicks } from './series';
+import { niceTicks, roundStep } from './series';
 
-const GUTTER = 38;
+// Room for the longest axis number, "$37.5k".
+const GUTTER = 44;
 const RIGHT = 8;
 const TOP = 26;
 const AXIS = 22;
@@ -47,12 +48,6 @@ export function smoothPath(pts: readonly (readonly [number, number])[]): string 
     d += ` C${(pts[i][0] + dx).toFixed(2)} ${(pts[i][1] + dx * m[i]).toFixed(2)} ${(pts[i + 1][0] - dx).toFixed(2)} ${(pts[i + 1][1] - dx * m[i + 1]).toFixed(2)} ${pts[i + 1][0].toFixed(2)} ${pts[i + 1][1].toFixed(2)}`;
   }
   return d;
-}
-
-/** A round step no smaller than this, for an axis that shares another line's rules. */
-function niceStep(raw: number): number {
-  const pow = Math.pow(10, Math.floor(Math.log10(raw)));
-  return Math.max(1, [1, 2, 2.5, 5, 10].map((m) => m * pow).find((s) => s >= raw) ?? 10 * pow);
 }
 
 export type ChartSeries = {
@@ -98,7 +93,7 @@ export function MetricChart({ series, labels, sel, onSel, pickable = true, endsT
   const steps = firstTicks.length > 1 ? firstTicks.length - 1 : 3;
   const drawn = series.map((s, j) => {
     const max = Math.max(0, ...s.values);
-    const top = max <= 0 ? 1 : j === 0 ? firstTicks[firstTicks.length - 1] : niceStep(max / steps) * steps;
+    const top = max <= 0 ? 1 : j === 0 ? firstTicks[firstTicks.length - 1] : roundStep(max / steps) * steps;
     const y = (v: number) => base - (Math.max(0, v) / top) * plotH;
     const pts = s.values.map((v, i) => [x(i), y(v)] as const);
     const line = smoothPath(pts);
@@ -226,6 +221,8 @@ export function MetricChart({ series, labels, sel, onSel, pickable = true, endsT
                   <Text
                     key={`${k}:${j}`}
                     numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.8}
                     style={{
                       position: 'absolute',
                       left: k === 0 ? 0 : gutter + plotW + 8,
@@ -347,26 +344,29 @@ export function MetricChart({ series, labels, sel, onSel, pickable = true, endsT
                     left: Math.max(-PILL_OVER, Math.min(width + PILL_OVER - pillW, cx - pillW / 2)),
                   }}
                 >
+                  {/* The day and what each line reads on it, each figure behind a dot of its line's colour. */}
                   <View
                     style={{
-                      height: 22,
-                      paddingHorizontal: 9,
+                      height: 24,
+                      paddingHorizontal: 10,
                       borderRadius: radius.pill,
                       backgroundColor: color.ink,
-                      justifyContent: 'center',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 8,
                     }}
                   >
-                    <Text
-                      numberOfLines={1}
-                      style={{
-                        fontSize: 11,
-                        lineHeight: 14,
-                        fontWeight: '700',
-                        color: color.white,
-                      }}
-                    >
+                    <Text numberOfLines={1} style={{ fontSize: 11, lineHeight: 14, fontWeight: '600', color: color.grey2 }}>
                       {labels[cur]}
                     </Text>
+                    {drawn.map((s) => (
+                      <View key={s.key} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                        <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: s.color }} />
+                        <Text numberOfLines={1} style={{ fontSize: 11, lineHeight: 14, fontWeight: '800', color: color.white, fontVariant: ['tabular-nums'] }}>
+                          {s.format(s.values[cur] ?? 0)}
+                        </Text>
+                      </View>
+                    ))}
                   </View>
                 </View>
               </View>
