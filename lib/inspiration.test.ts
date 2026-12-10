@@ -75,9 +75,9 @@ describe('winningFormats', () => {
     expect(out.map((t) => t.key)).toEqual(['p:viral', `l:${ref(1)}`, `l:${ref(2)}`, 'p:small', `l:${ref(3)}`]);
   });
 
-  it('leaves out a post of ours under 2,000 views, unless the manager pinned it', () => {
+  it('leaves out a post of ours under 2,000 views, pinned or not', () => {
     expect(winningFormats([post('test', 132), post('ok', 2000)], [], null).map((t) => t.key)).toEqual(['p:ok']);
-    expect(winningFormats([post('test', 132)], [], ['a-test']).map((t) => t.key)).toEqual(['p:test']);
+    expect(winningFormats([post('test', 132)], [], ['a-test'])).toEqual([]);
   });
 
   it('gives a reference its guided post and the views it had', () => {

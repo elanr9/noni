@@ -67,7 +67,8 @@ export function winningPosts(posts: V2Post[], count = 6, now = today()): Winner[
   for (const post of posts) {
     if (post.state !== 'Posted' || !post.assignmentId || post.date > now) continue;
     const best = bestPlatform(post);
-    if (!best || best.views <= 0) continue;
+    // Under the floor on both platforms it is not a winning format, anywhere: Home, or the manager's list to pin from (owner 2026-12-10, twice).
+    if (!best || best.views < WINNING_MIN_VIEWS) continue;
     out.push({ post, ...best });
   }
   out.sort((a, b) => b.views - a.views);
@@ -168,7 +169,7 @@ export function briefHow(b: Pick<Brief, 'type' | 'kind'>): string {
 /** A post of the campaign's own with this many views has blown up: it leads Winning formats, so every creator is told to make it. */
 export const BLEW_UP_VIEWS = 10_000;
 
-/** A post of the campaign's own is a winning format from this many views on TikTok or on Instagram; under it, it is not shown (owner 2026-12-10). A post the manager pinned by hand is shown whatever it has. */
+/** A post of the campaign's own is a winning format from this many views on TikTok or on Instagram; under it, it is not shown (owner 2026-12-10). */
 export const WINNING_MIN_VIEWS = 2_000;
 
 /**
@@ -200,7 +201,7 @@ export function winningFormats(winners: Winner[], briefs: Brief[], picked: reado
     }
     // A post of the campaign's the manager pinned leads.
     const w = entry ? winners.find((x) => x.post.assignmentId === entry) : undefined;
-    if (w) add(ofPost(w));
+    if (w && w.views >= WINNING_MIN_VIEWS) add(ofPost(w));
   }
   // A pinned link to one of the campaign's own posts is that post once, not twice.
   const linked = new Set(links.map((t) => (t.kind === 'link' ? t.url : '')));
