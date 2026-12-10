@@ -1726,13 +1726,14 @@ export async function writeBrief(
         return certain.length ? { score: 50, issues: certain } : null;
       }
     };
-    let adapted = await write(adaptInput(analysis, type, units, notes));
+    const shown = g.media.map((m) => ({ ref: m.ref, kind: m.kind, title: m.title, description: m.description }));
+    let adapted = await write(adaptInput(analysis, type, units, notes, shown));
     let clips = finishAdapt(adapted, type, sanitizeCopy);
     let verdict = await review(clips);
     // Rewritten, up to twice, until the review passes it. The best scoring script is the one kept.
     for (let round = 0; round < 2 && verdict && (verdict.score < ADAPT_PASS || verdict.issues.length) && leftHere() > STEP_MS.revision + STEP_MS.check; round += 1) {
       try {
-        const fixed = await write(adaptFixInput(analysis, type, units, notes, clips, verdict.issues));
+        const fixed = await write(adaptFixInput(analysis, type, units, notes, clips, verdict.issues, shown));
         const fixedClips = finishAdapt(fixed, type, sanitizeCopy);
         const next = await review(fixedClips);
         if (!next || next.score >= verdict.score) {
@@ -1746,7 +1747,7 @@ export async function writeBrief(
         break;
       }
     }
-    console.log(`brief engine: copy scored ${verdict ? verdict.score : 'unreviewed'}${verdict?.issues.length ? `, ${verdict.issues.length} open` : ''}`);
+    console.log(`brief engine: copy scored ${verdict ? verdict.score : 'unreviewed'}${verdict?.issues.length ? `, open: ${verdict.issues.map((i) => i.problem).join(' | ').slice(0, 900)}` : ''}`);
     // What is still open after the rewrites is said on the post, never passed over.
     const still = verdict && (verdict.score < ADAPT_PASS || verdict.issues.length)
       ? [`Noni's review scored this script ${verdict.score} out of 100. Read it before creators film it.`, ...verdict.issues.slice(0, 4).map((i) => i.problem)]
@@ -1755,7 +1756,7 @@ export async function writeBrief(
       title: clean(adapted.title, 100) || 'Post from link',
       phrase: clean(adapted.phrase, 80).toLowerCase(),
       angle: clean(adapted.read, 400),
-      clips,
+      clips: await withMedia(clips),
       hooks: [],
       // Written from the saved post (brief-caption): the reference's own caption is not this company's.
       caption: '',

@@ -31,7 +31,7 @@ const BASE = {
 } as unknown as ReferenceAnalysis;
 
 const same = (s: string) => s;
-const clip = (say: string, onScreen = '', cta = false, from = 1) => ({ from, say, onScreen, shot: 'Face to camera', cta });
+const clip = (say: string, onScreen = '', cta = false, from = 1) => ({ from, say, onScreen, shot: 'Face to camera', cta, media_id: null });
 
 describe('a reference post laid out for the writer', () => {
   it('has strict schemas', () => {

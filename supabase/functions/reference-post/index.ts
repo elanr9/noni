@@ -161,7 +161,7 @@ function uid(): string {
   return `${Date.now().toString(36)}${seq.toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 }
 
-type PlanClipOut = { say?: string; onScreen?: string; cta?: boolean; shot?: string };
+type PlanClipOut = { say?: string; onScreen?: string; cta?: boolean; shot?: string; media?: { src?: string; poster?: string | null; kind?: string; label?: string; dur?: number } | null };
 
 /** Calls another function of this project the way the scheduler does. Never throws. */
 async function kick(name: string, body: Record<string, unknown>): Promise<void> {
@@ -228,8 +228,14 @@ async function saveToLibrary(admin: Admin, row: Row, result: Record<string, unkn
         green: true,
         gs: null,
         onScreen,
-        // A slideshow's closing slide carries its text lower and smaller, as the app lays it out.
-        doc: slides && c.cta ? { texts: [{ id: uid(), text: onScreen, x: 50, y: 22, w: 60, size: 20, font: 0, color: '#FFFFFF', align: 'center', style: 'outline', spans: [] }], overlays: [] } : null,
+        // A company screenshot or recording on the clip: its text up top, the picture placed below it (lib/brief-ai.ts mediaDoc).
+        // Else a slideshow's closing slide carries its text lower and smaller, as the app lays it out.
+        doc: c.media?.src
+          ? {
+              texts: onScreen ? [{ id: uid(), text: onScreen, x: 50, y: 17, w: 60, size: 26, font: 0, color: '#FFFFFF', align: 'center', style: 'outline', spans: [] }] : [],
+              overlays: [{ id: uid(), src: c.media.src, label: c.media.label ?? '', x: 50, y: 56, w: 62, kind: c.media.kind === 'video' ? 'video' : 'image', poster: c.media.poster ?? null, dur: c.media.dur ?? 0 }],
+            }
+          : slides && c.cta ? { texts: [{ id: uid(), text: onScreen, x: 50, y: 22, w: 60, size: 20, font: 0, color: '#FFFFFF', align: 'center', style: 'outline', spans: [] }], overlays: [] } : null,
         ...(shot ? { shot } : {}),
       };
     })
