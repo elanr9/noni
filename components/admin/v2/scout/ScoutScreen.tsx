@@ -22,7 +22,6 @@ import {
   messaged,
   passes,
   perWeek,
-  phoneLabel,
   profileUrl,
   rankOf,
   scoutMessage,
@@ -126,26 +125,20 @@ function Pick({ label, on, onPress }: { label: string; on: boolean; onPress: () 
   );
 }
 
-const field = { height: 50, paddingHorizontal: 16, borderRadius: 16, backgroundColor: color.grey1, fontSize: 16, fontWeight: '600', color: color.ink } as const;
-
 /** The person, the message, and Send: a pop up over the list, never a new screen. */
 function Person({
   c,
   draft,
-  sender,
   onClose,
   onMove,
   onSaveDm,
-  onSender,
 }: {
   c: ScoutCreator;
-  /** The template filled in for them; empty until the sender's phone is known. */
+  /** The template filled in for them. */
   draft: string;
-  sender: ScoutSender;
   onClose: () => void;
   onMove: (status: ScoutStatus) => Promise<void>;
   onSaveDm: (dm: string) => void;
-  onSender: (phone: string, title: string) => Promise<void>;
 }) {
   const insets = useSafeAreaInsets();
   const { width: screen } = useWindowDimensions();
@@ -154,11 +147,6 @@ function Person({
   const start = kept || draft;
   const [dm, setDm] = useState(start);
   const [sent, setSent] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [phone, setPhone] = useState(sender.phone ? phoneLabel(sender.phone) : '');
-  const [title, setTitle] = useState(sender.title);
-  const [busy, setBusy] = useState(false);
-  const ready = Boolean(sender.phone) && !editing;
   // On the phone the box is as tall as its words by itself. A browser's is not, so there its lines are counted.
   const perLine = Math.max(20, Math.floor((Math.min(screen, 560) - 32 - 40 - 32) / 7.9));
   const webBoxH = Platform.OS === 'web' ? 30 + 21 * dm.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / perLine)), 0) : undefined;
@@ -173,7 +161,7 @@ function Person({
 
   const openProfile = () => void Linking.openURL(profileUrl(c.platform, c.handle)).catch(() => toast.error('Could not open'));
   const close = () => {
-    if (ready && dirty) onSaveDm(dm);
+    if (dirty) onSaveDm(dm);
     onClose();
   };
   const send = async () => {
@@ -187,16 +175,6 @@ function Person({
     setSent(true);
     // A beat with "Copied to clipboard" in sight before the other app takes the screen.
     setTimeout(() => void Linking.openURL(dmUrl(c.platform, c.handle)).catch(() => toast.error('Could not open')), 700);
-  };
-  const save = async () => {
-    setBusy(true);
-    try {
-      await onSender(phone, title);
-      setEditing(false);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not save');
-    }
-    setBusy(false);
   };
   const move = (status: ScoutStatus) => {
     void onMove(status).then(onClose, (e: unknown) => toast.error(e instanceof Error ? e.message : 'Could not save'));
@@ -248,25 +226,18 @@ function Person({
             </View>
           ) : null}
 
-          {ready ? (
-            <TextInput
-              accessibilityLabel="Message"
-              value={dm}
-              onChangeText={setDm}
-              multiline
-              scrollEnabled={false}
-              textAlignVertical="top"
-              style={{ flexShrink: 1, minHeight: 120, height: webBoxH, marginTop: 16, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 14, borderRadius: 20, backgroundColor: color.grey1, fontSize: 15, lineHeight: 21, fontWeight: '600', color: color.ink }}
-            />
-          ) : (
-            // Asked once: the number creators text back, and the sender's title when they want one in the message.
-            <View style={{ marginTop: 16, gap: 10 }}>
-              <TextInput accessibilityLabel="Your phone" value={phone} onChangeText={setPhone} placeholder="Your phone" placeholderTextColor={color.grey3} keyboardType="phone-pad" autoFocus style={field} />
-              <TextInput accessibilityLabel="Your title" value={title} onChangeText={setTitle} placeholder="Your title" placeholderTextColor={color.grey3} autoCapitalize="words" style={field} />
-            </View>
-          )}
+          {/* The message is ready as the card opens: nothing about the sender is asked for here. */}
+          <TextInput
+            accessibilityLabel="Message"
+            value={dm}
+            onChangeText={setDm}
+            multiline
+            scrollEnabled={false}
+            textAlignVertical="top"
+            style={{ flexShrink: 1, minHeight: 120, height: webBoxH, marginTop: 16, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 14, borderRadius: 20, backgroundColor: color.grey1, fontSize: 15, lineHeight: 21, fontWeight: '600', color: color.ink }}
+          />
 
-          {ready && sent ? (
+          {sent ? (
             <View accessibilityLiveRegion="polite" style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
               <Icon name="check" size={18} weight={700} color={GREEN} />
               <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: GREEN }}>Copied to clipboard</Text>
@@ -275,9 +246,7 @@ function Person({
 
           {/* What there is to do, in the middle of the bottom edge. */}
           <View style={{ marginTop: 16, minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-            {!ready ? (
-              <Button label="Save" disabled={busy || phone.replace(/\D/g, '').length < 10} onPress={() => void save()} />
-            ) : sent && c.status === 'match' ? (
+            {sent && c.status === 'match' ? (
               <Button label="Mark sent" icon="check" onPress={() => move('contacted')} />
             ) : (
               <>
@@ -287,9 +256,6 @@ function Person({
                 <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: color.ink }}>Send</Text>
                 <Press accessibilityRole="button" accessibilityLabel={c.platform === 'tiktok' ? 'Send on TikTok' : 'Send on Instagram'} onPress={() => void send()}>
                   <SocialMark k={c.platform} size={56} round />
-                </Press>
-                <Press accessibilityRole="button" accessibilityLabel="Change your phone" onPress={() => setEditing(true)} hitSlop={10} style={{ position: 'absolute', right: 2 }}>
-                  <Icon name="edit" size={20} color={color.grey3} />
                 </Press>
               </>
             )}
@@ -310,12 +276,13 @@ export interface ScoutScreenProps {
   sender: ScoutSender;
   onMove: (id: string, status: ScoutStatus) => Promise<void>;
   onSaveDm: (id: string, dm: string) => void;
-  onSender: (phone: string, title: string) => Promise<void>;
+  /** Not used by the screen any more: nothing about the sender is asked here. Kept for callers. */
+  onSender?: (phone: string, title: string) => Promise<void>;
   /** Dev preview only: a creator to open on load. */
   initialOpen?: string | null;
 }
 
-export function ScoutScreen({ open, onClose, data, failed = false, onRetry, sender, onMove, onSaveDm, onSender, initialOpen = null }: ScoutScreenProps) {
+export function ScoutScreen({ open, onClose, data, failed = false, onRetry, sender, onMove, onSaveDm, initialOpen = null }: ScoutScreenProps) {
   const insets = useSafeAreaInsets();
   const { width: screen } = useWindowDimensions();
   const listW = Math.min(screen, 560);
@@ -344,7 +311,7 @@ export function ScoutScreen({ open, onClose, data, failed = false, onRetry, send
     [onMove],
   );
   const renderItem = useCallback(({ item }: { item: ScoutCreator }) => <Card c={item} width={cardW} onOpen={setOpenId} onRemove={remove} />, [cardW, remove]);
-  const draft = person && data && sender.phone ? scoutMessage({ creator: person, sender, pitch: data.pitch, who: whoFrom((person.run_id ? data.briefs[person.run_id] : '') || data.brief) }) : '';
+  const draft = person && data ? scoutMessage({ creator: person, sender, pitch: data.pitch, who: whoFrom((person.run_id ? data.briefs[person.run_id] : '') || data.brief) }) : '';
 
   return (
     <Modal visible={open} animationType="slide" statusBarTranslucent onRequestClose={onClose}>
@@ -427,11 +394,9 @@ export function ScoutScreen({ open, onClose, data, failed = false, onRetry, send
           key={`${person.id}-${sender.phone}-${sender.title}`}
           c={person}
           draft={draft}
-          sender={sender}
           onClose={() => setOpenId(null)}
           onMove={(status) => onMove(person.id, status)}
           onSaveDm={(dm) => onSaveDm(person.id, dm)}
-          onSender={onSender}
         />
       ) : null}
     </Modal>

@@ -316,7 +316,8 @@ export function scoutMessage(p: { creator: Pick<ScoutCreator, 'name' | 'handle' 
     'PAID OPPORTUNITY\n\n' +
     `Hey${first ? ` ${first}` : ''}, I'm ${p.sender.name}${from} ${at}! ` +
     `We're launching a UGC program for ${p.pitch.company} this week and are looking for ${p.who} just like you, ` +
-    `${pay}will take 5 min/day, if you're interested shoot me a text at ${phoneLabel(p.sender.phone)} and I can tell you a bit more!`
+    // With no number on the sender's profile they are asked to answer where they are, never for one (owner 2026-12-10).
+    `${pay}will take 5 min/day, if you're interested ${p.sender.phone ? `shoot me a text at ${phoneLabel(p.sender.phone)}` : 'reply here'} and I can tell you a bit more!`
   );
 }
 
