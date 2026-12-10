@@ -14,6 +14,7 @@ import { isVideoLink } from '../../../../lib/video-thumb';
 import { color, radius, shadow, space } from '../../../../theme/v2';
 import { VideoTile } from '../../../creator/v2/profile/VideoTile';
 import { money } from '../analytics/series';
+import { CompanyMark } from '../../../shared/CompanyMark';
 import { SocialMark } from '../../../shared/SocialMark';
 import { Avatar, Press, Skeleton, tap } from '../../../v2';
 
@@ -87,6 +88,7 @@ export function CreatorProfile({ name, photo, resume: c, extras, posts, views, o
   const facts = [place, c && c.age !== null ? String(c.age) : null, (c?.languages ?? []).slice(0, 3).map(languageLabel).join(', ')].filter(Boolean).join(' · ');
   const bio = c?.bio?.trim() || null;
   const niches = c?.niches ?? [];
+  const active = (extras?.experience ?? []).filter((e) => e.active);
   const videos = (c?.portfolio ?? []).map((v) => v.url).filter(isVideoLink).slice(0, 3);
 
   return (
@@ -186,6 +188,30 @@ export function CreatorProfile({ name, photo, resume: c, extras, posts, views, o
           </View>
           )}
 
+          {/* The campaigns they are in now, along the bottom, as on their own profile. */}
+          {active.length > 0 ? (
+            <View style={{ marginTop: 14 }}>
+              <Text style={styles.section}>Active campaigns</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.campaignRail} contentContainerStyle={styles.campaignRailIn}>
+                {active.map((e) => (
+                  <View key={e.id} accessibilityLabel={`${e.name}, active`} style={styles.campaignCard}>
+                    <CompanyMark companyId={e.id} name={e.name} logoPath={e.logo_path} size={40} radius={12} />
+                    <View style={{ flexShrink: 1, minWidth: 0 }}>
+                      <Text numberOfLines={1} style={styles.accountHandle}>
+                        {e.name}
+                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                        <View style={styles.dot} />
+                        <Text numberOfLines={1} style={styles.accountSub}>
+                          {e.posts > 0 ? `${fmt(e.posts)} ${e.posts === 1 ? 'post' : 'posts'}` : 'Active'}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                ))}
+              </ScrollView>
+            </View>
+          ) : null}
         </Animated.View>
       )}
     </ScrollView>
@@ -210,4 +236,9 @@ const styles = StyleSheet.create({
   accountHandle: { fontSize: 15, lineHeight: 19, fontWeight: '700', letterSpacing: -0.2, color: color.ink },
   accountSub: { fontSize: 12, lineHeight: 15, fontWeight: '500', color: color.grey4 },
   videos: { flex: 1, minHeight: 96, marginTop: 16, justifyContent: 'flex-start' },
+  section: { fontSize: 13, lineHeight: 17, fontWeight: '700', color: color.grey4 },
+  campaignRail: { flexGrow: 0, marginHorizontal: -space.screen, marginBottom: -20 },
+  campaignRailIn: { paddingHorizontal: space.screen, gap: 8, paddingTop: 8, paddingBottom: 20 },
+  campaignCard: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 64, minWidth: 190, maxWidth: 260, paddingLeft: 12, paddingRight: 14, backgroundColor: color.card, borderRadius: 20, ...shadow.card },
+  dot: { width: 7, height: 7, borderRadius: radius.pill, backgroundColor: color.green },
 });
