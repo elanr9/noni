@@ -26,6 +26,7 @@ const NOTES = (companyId: string) => `noni.reference-notes.${companyId}`;
 const LOOK_MS = 8000;
 const TRIES = 3;
 const RETRY_MS = 5 * 60_000;
+const DOWN_RETRY_MS = 10 * 60_000;
 let busy = false;
 
 /** How often each link was started, and when last. */
@@ -78,10 +79,11 @@ export async function syncReferencePosts(companyId: string, userId: string | nul
     const started = await startedFor(companyId);
     const notes = await notesFor(companyId);
     let pending = false;
-    const begin = async (link: string) => {
+    // `free`: the last try never got as far as the video (the scraper was down), so it does not count as one.
+    const begin = async (link: string, free = false) => {
       const key = videoKey(link);
       await startPost(link, notes[key] ?? '', true);
-      started[key] = { n: (started[key]?.n ?? 0) + 1, at: Date.now() };
+      started[key] = { n: Math.max(1, (started[key]?.n ?? 0) + (free ? 0 : 1)), at: Date.now() };
       await AsyncStorage.setItem(STARTED(companyId), JSON.stringify(started)).catch(() => undefined);
       pending = true;
     };
@@ -103,11 +105,13 @@ export async function syncReferencePosts(companyId: string, userId: string | nul
       } else {
         const tried = started[videoKey(link)];
         // Never started, or its run failed and it has tries left. A link whose run is gone was made before: left alone.
-        const again = run ? (tried?.n ?? 1) < TRIES && Date.now() - (tried?.at ?? 0) > RETRY_MS : !tried;
+        // The scraper being down costs nothing and says nothing about the video: it is tried again for as long as it takes.
+        const down = !!run && /could not be read just now/i.test(run.error ?? '');
+        const again = run ? (down || (tried?.n ?? 1) < TRIES) && Date.now() - (tried?.at ?? 0) > (down ? DOWN_RETRY_MS : RETRY_MS) : !tried;
         if (!again) continue;
         try {
           if (run) await dismissPost(run.id);
-          await begin(link);
+          await begin(link, down);
         } catch {
           // Not a manager here, or the post could not be opened: nothing to wait on.
         }

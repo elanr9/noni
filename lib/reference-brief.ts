@@ -169,7 +169,7 @@ type PostResponse = AnalyzeResponse & {
 };
 
 /** A run as the Briefs tab lists it. */
-export type LinkPost = { id: string; url: string; /** Started by Noni for a reference video, not by the manager. */ auto?: boolean; status: 'reading' | 'writing' | 'ready' | 'failed'; title: string | null };
+export type LinkPost = { id: string; url: string; /** Started by Noni for a reference video, not by the manager. */ auto?: boolean; /** Why a failed run failed. */ error?: string | null; status: 'reading' | 'writing' | 'ready' | 'failed'; title: string | null };
 
 export type FollowHandlers = ReadHandlers & { onRead?: (read: ReferenceRead) => void; onLink?: (url: string, note: string) => void };
 

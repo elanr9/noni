@@ -229,7 +229,7 @@ Deno.serve(async (req) => {
       for (const row of (data ?? []) as Row[]) {
         const at = await advance(admin, row);
         const result = at.result as { title?: unknown } | undefined;
-        posts.push({ id: row.id, url: row.url, auto: row.auto, status: at.status, title: typeof result?.title === 'string' ? result.title : null });
+        posts.push({ id: row.id, url: row.url, auto: row.auto, error: at.status === 'failed' ? (at.error ?? null) : null, status: at.status, title: typeof result?.title === 'string' ? result.title : null });
       }
       return jsonResponse({ posts });
     }
