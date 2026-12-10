@@ -3,10 +3,9 @@
 // of the week, the week's count, and a button straight into their messages.
 // A day opens that day's posts. The message button offers a few lines that
 // send on one tap (a nudge when they are behind, a well done when they are
-// not) or the thread itself. The cards page; nothing here scrolls.
+// not) or the thread itself. The cards are one list that scrolls (owner 2026-12-09: a scroll, not pages).
 import { memo, useState } from 'react';
-import { StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
 import type { CreatorProgress, DayCell } from '../../../../lib/post-progress';
@@ -14,14 +13,13 @@ import { warmingLabel } from '../../../../lib/setup';
 import { DAY_LETTERS, DAY_NAMES, MONTHS_SHORT, sameDay } from '../../../../lib/v2-format';
 import type { V2Creator } from '../../../../lib/v2-posts';
 import { color, radius, shadow } from '../../../../theme/v2';
-import { Avatar, Button, Chip, GoalRing, Icon, Press, Sheet, tap } from '../../../v2';
+import { Avatar, Button, Chip, GoalRing, Icon, Press, Sheet } from '../../../v2';
 import { toast } from '../../../v2/Toast';
 import { PostTile } from '../creator/PostGrid';
 
 const SIDE = 20;
 const CARD_H = 132;
 const GAP = 10;
-const PAGER_H = 40;
 
 export interface ProgressPaneProps {
   /** Every creator's week, in the order to show (teamProgress). */
@@ -106,8 +104,6 @@ const Card = memo(function Card({ row, onOpen, onMessage, onDay }: { row: Creato
 
 export function ProgressPane({ rows, week, onCreator, onMessage, onNudge, onPost, bottomInset }: ProgressPaneProps) {
   const { width: screen } = useWindowDimensions();
-  const [height, setHeight] = useState(0);
-  const [page, setPage] = useState(0);
   const [open, setOpen] = useState<{ row: CreatorProgress; creator: V2Creator; cell: DayCell } | null>(null);
   const [nudge, setNudge] = useState<CreatorProgress | null>(null);
   const [sending, setSending] = useState<string | null>(null);
@@ -128,59 +124,22 @@ export function ProgressPane({ rows, week, onCreator, onMessage, onNudge, onPost
   };
   const nudgeFirst = nudge ? nudge.creator.name.trim().split(/\s+/)[0] || 'Creator' : '';
 
-  const room = Math.max(0, height - bottomInset);
-  const fitsAll = rows.length * (CARD_H + GAP) - GAP <= room;
-  const per = fitsAll ? Math.max(1, rows.length) : Math.max(1, Math.floor((room - PAGER_H + GAP) / (CARD_H + GAP)));
-  const pages = Math.max(1, Math.ceil(rows.length / per));
-  const at = Math.min(page, pages - 1);
-  const shown = rows.slice(at * per, at * per + per);
-  const go = (step: number) => {
-    const to = Math.min(pages - 1, Math.max(0, at + step));
-    if (to === at) return;
-    tap();
-    setPage(to);
-  };
-  // A drag up or down turns the page, like a deck of cards.
-  const swipe = Gesture.Pan()
-    .runOnJS(true)
-    .activeOffsetY([-16, 16])
-    .failOffsetX([-12, 12])
-    .onEnd((e) => {
-      if (Math.abs(e.translationY) > 40) go(e.translationY < 0 ? 1 : -1);
-    });
-
   const tile = Math.floor((screen - SIDE * 2 - 8 * 2) / 3);
   const first = open ? open.creator.name.trim().split(/\s+/)[0] || 'Creator' : '';
   const day = open?.cell.day;
 
   return (
-    <View style={{ flex: 1 }} onLayout={(e: LayoutChangeEvent) => setHeight(e.nativeEvent.layout.height)}>
-      {height === 0 ? null : rows.length === 0 ? (
+    <View style={{ flex: 1 }}>
+      {rows.length === 0 ? (
         <Text style={styles.empty}>No creators yet</Text>
       ) : (
-        <GestureDetector gesture={swipe}>
-          <View style={{ flex: 1, paddingHorizontal: SIDE }}>
-            <Animated.View key={`${week}:${at}`} entering={FadeIn.duration(180)} style={{ gap: GAP, minHeight: pages > 1 ? per * (CARD_H + GAP) - GAP : undefined }}>
-              {shown.map((row) => (
-                <Card key={row.creator.id} row={row} onOpen={onCreator} onMessage={message} onDay={(r, cell) => setOpen({ row: r, creator: r.creator, cell })} />
-              ))}
-            </Animated.View>
-            {pages > 1 ? (
-              <View style={styles.pager}>
-                <Press accessibilityRole="button" accessibilityLabel="Page before" disabled={at === 0} onPress={() => go(-1)} hitSlop={10} style={[styles.arrow, at === 0 ? { opacity: 0.3 } : null]}>
-                  <Icon name="chevron_left" size={20} color={color.ink} />
-                </Press>
-                <Text style={styles.pageText}>
-                  {at + 1}
-                  <Text style={{ color: color.grey4, fontWeight: '600' }}> of {pages}</Text>
-                </Text>
-                <Press accessibilityRole="button" accessibilityLabel="Page after" disabled={at === pages - 1} onPress={() => go(1)} hitSlop={10} style={[styles.arrow, at === pages - 1 ? { opacity: 0.3 } : null]}>
-                  <Icon name="chevron_right" size={20} color={color.ink} />
-                </Press>
-              </View>
-            ) : null}
-          </View>
-        </GestureDetector>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: SIDE, paddingTop: 2, paddingBottom: bottomInset + 16 }}>
+          <Animated.View key={week} entering={FadeIn.duration(180)} style={{ gap: GAP }}>
+            {rows.map((row) => (
+              <Card key={row.creator.id} row={row} onOpen={onCreator} onMessage={message} onDay={(r, cell) => setOpen({ row: r, creator: r.creator, cell })} />
+            ))}
+          </Animated.View>
+        </ScrollView>
       )}
       <Sheet
         open={open !== null}
@@ -265,8 +224,5 @@ const styles = StyleSheet.create({
   line: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingLeft: 16, paddingRight: 10, borderRadius: radius.card, backgroundColor: color.grey1 },
   lineText: { flex: 1, fontSize: 16, lineHeight: 21, fontWeight: '600', color: color.ink },
   send: { width: 34, height: 34, borderRadius: radius.pill, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center' },
-  pager: { height: PAGER_H, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center', gap: 14 },
-  arrow: { width: 28, height: 28, borderRadius: radius.pill, backgroundColor: color.card, alignItems: 'center', justifyContent: 'center', ...shadow.card },
-  pageText: { minWidth: 52, textAlign: 'center', fontSize: 14, lineHeight: 28, fontWeight: '800', color: color.ink, fontVariant: ['tabular-nums'] },
   empty: { paddingVertical: 40, textAlign: 'center', fontSize: 15, lineHeight: 20, fontWeight: '600', color: color.grey4 },
 });
