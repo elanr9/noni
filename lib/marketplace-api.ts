@@ -199,7 +199,8 @@ export async function saveListing(id: string | null, patch: ListingPatch): Promi
 
 export type CreatorQuery = {
   listingId: string | null;
-  scope: 'all' | 'applicants' | 'invited';
+  /** 'all' is everyone NOT on the team yet (browsing); 'team' is the people on it (migration 260). */
+  scope: 'all' | 'applicants' | 'invited' | 'team';
   search?: string;
   filters?: CreatorFilters;
   sort?: CreatorSort;
@@ -353,8 +354,14 @@ export async function signAvatars(paths: (string | null)[]): Promise<Map<string,
 export async function loadCreatorForCompany(companyId: string, creatorId: string, name: string | null): Promise<{ resume: MarketCreator | null; postsPerDay: number | null }> {
   const listing = pickListing(await loadMyListings(companyId));
   if (!listing) return { resume: null, postsPerDay: null };
-  const { rows } = await loadCreators({ listingId: listing.id, scope: 'all', search: name ?? undefined, limit: 50 });
-  return { resume: rows.find((r) => r.creator_id === creatorId) ?? null, postsPerDay: listing.posts_per_day_min ?? null };
+  // Someone on the team first: 'all' leaves the team out, which used to show a creator's page with nothing they had filled in.
+  const team = await loadCreators({ listingId: listing.id, scope: 'team', limit: 300 }).catch(() => ({ rows: [] as MarketCreator[] }));
+  let resume = team.rows.find((r) => r.creator_id === creatorId) ?? null;
+  if (!resume) {
+    const { rows } = await loadCreators({ listingId: listing.id, scope: 'all', search: name ?? undefined, limit: 50 });
+    resume = rows.find((r) => r.creator_id === creatorId) ?? null;
+  }
+  return { resume, postsPerDay: listing.posts_per_day_min ?? null };
 }
 
 /**

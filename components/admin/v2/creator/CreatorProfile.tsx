@@ -38,6 +38,8 @@ export interface CreatorProfileProps {
 }
 
 const AVATAR = 96;
+/** A profile video beside the week card: small, three across. */
+const PROFILE_VIDEO_H = 132;
 
 function open(url: string) {
   tap();
@@ -151,7 +153,19 @@ export function CreatorProfile({ name, photo, resume: c, extras, posts, views, o
 
           {activity ? (
             // Their week, then the posts of the week or of the day picked on it: the rest of the page.
-            <View style={{ flex: 1 }}>{activity}</View>
+            <View style={{ flex: 1 }}>
+              {/* Until they have posted here, the videos they put on their profile are what there is to see of them. */}
+              {posts === 0 && videos.length > 0 ? (
+                <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 8, height: PROFILE_VIDEO_H, marginTop: 12 }}>
+                  {videos.map((url) => (
+                    <View key={url} style={{ width: (PROFILE_VIDEO_H * 9) / 16, flexDirection: 'row' }}>
+                      <VideoTile url={url} ratio={9 / 16} onPress={() => (tap(), void openVideo(url))} />
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+              {activity}
+            </View>
           ) : (
           <View onLayout={onRoom} style={[styles.videos, videos.length === 0 ? { minHeight: 0 } : null]}>
             {room && videos.length > 0
