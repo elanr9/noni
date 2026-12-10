@@ -15,7 +15,6 @@ type Page = { shot: ShotName; tone: Tone; title: string; body: string };
 const PAGES: readonly Page[] = [
   { shot: 'how', tone: 'blue', title: "Here's how Noni works", body: 'Brands pay you to make short videos. It takes a few steps to start.' },
   { shot: 'profile', tone: 'purple', title: 'Build your profile', body: 'Brands look at it before they pick you, so show them who you are.' },
-  { shot: 'verify', tone: 'amber', title: 'Verify your identity', body: 'This is required so we can cash you out!' },
   { shot: 'apply', tone: 'blue', title: 'Apply to campaigns', body: 'Pick the brands you like. When one says yes, you sign its agreement.' },
   { shot: 'connect', tone: 'pink', title: 'Connect your accounts', body: 'Link the TikTok and Instagram you will post from.' },
   { shot: 'record', tone: 'blue', title: 'Record in the app', body: 'Film each post here with the script on screen.' },

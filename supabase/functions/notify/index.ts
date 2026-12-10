@@ -466,8 +466,9 @@ Deno.serve(async (req) => {
       return jsonResponse({ sent });
     }
 
-    // From here only post_live may run without a user caller (cron).
-    if (!caller && body.event !== 'post_live') {
+    // From here only post_live and submitted (the render saying the edit is
+    // ready to review) may run without a user caller.
+    if (!caller && body.event !== 'post_live' && body.event !== 'submitted') {
       return jsonResponse({ error: 'unauthorized' }, 401);
     }
 

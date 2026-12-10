@@ -29,6 +29,10 @@ const SETUP_EXEMPT = [
   '/setup',
   '/account-setup',
   '/settings',
+  // Settings rows and the thread with Noni open during setup too.
+  '/accounts',
+  '/contracts',
+  '/noni-chat',
   '/chat',
   '/messages',
   '/channel',

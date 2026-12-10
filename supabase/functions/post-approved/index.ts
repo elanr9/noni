@@ -851,6 +851,15 @@ Deno.serve(async (req) => {
       }
     }
 
+    // Every platform refused the post: that is a failure, not a live post.
+    // The caller (publish-due) records it and tries again; nobody is told it is live.
+    if (postRows.length > 0 && !anyPosted) {
+      const why = Object.entries(results)
+        .map(([platform, r]) => `${platform}: ${(r as { error?: string } | undefined)?.error ?? 'failed'}`)
+        .join('; ');
+      return jsonResponse({ error: `Posting failed (${why.slice(0, 300)})`, posts: postRows, results }, 502);
+    }
+
     return jsonResponse({
       request_id: requestId,
       assignment_id: target.assignmentId,

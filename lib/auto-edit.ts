@@ -337,8 +337,12 @@ export async function runAutoEdit(params: {
   if (error) throw new Error(await errorMessage(error));
   const raw = (data ?? {}) as Partial<AutoEditReply> & { error?: unknown };
   if (typeof raw.error === 'string') throw new Error(raw.error);
+  const unheardRaw = (raw as { unheard?: unknown }).unheard;
+  const unheardIds = new Set(Array.isArray(unheardRaw) ? unheardRaw.filter((x): x is string => typeof x === 'string') : []);
   return {
-    takes: Array.isArray(raw.takes) ? raw.takes : [],
+    // A take the server could not hear is left out, so it is not remembered as silent:
+    // the render hears it when the post is made.
+    takes: (Array.isArray(raw.takes) ? raw.takes : []).filter((t) => !unheardIds.has(t.asset_id)),
     blocks: Array.isArray(raw.blocks) ? raw.blocks : [],
     texts: Array.isArray(raw.texts) ? raw.texts : [],
     media: Array.isArray(raw.media) ? raw.media : [],
@@ -741,7 +745,7 @@ export function applyEditPlan(doc: VideoDocument, plan: EditPlan, takes: MediaAs
   for (const k of plan.keeps) {
     const take = takeById.get(k.asset_id);
     if (!take) continue;
-    const max = take.durationMs ?? k.out_ms;
+    const max = take.durationMs || k.out_ms;
     const inMs = Math.max(0, Math.min(Math.round(k.in_ms), max));
     const outMs = Math.max(inMs, Math.min(Math.round(k.out_ms), max));
     const speed = PLAN_SPEEDS.find((s) => s === k.speed) ?? 1;
