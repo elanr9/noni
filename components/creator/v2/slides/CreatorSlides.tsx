@@ -9,7 +9,7 @@ import { ActivityIndicator, Text, View } from 'react-native';
 
 import { labelBox, uid, type Brief, type ClipDoc } from '../../../../lib/brief-library';
 import { slideOnScreen } from '../../../../lib/brief-template-slides';
-import type { CaptionHints } from '../../../../lib/post-caption';
+import { prewarmPostCaption, type CaptionHints } from '../../../../lib/post-caption';
 import { color, editor, text } from '../../../../theme/v2';
 import { pickFromLibrary } from '../../briefs/slides/photo-picker';
 import { Button, Sheet, tap } from '../../../v2';
@@ -219,6 +219,15 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
     void pick(null);
   }, [slides, brief, pick]);
 
+  const captionHints = useCallback((): CaptionHints => ({ onScreen: slidesRef.current.map((s) => s.text).filter(Boolean) }), []);
+  // The caption is written as soon as there is a post to write it for (the first change to a slide), so it is
+  // waiting in the send sheet instead of being written while the creator watches.
+  const postId = post?.id;
+  const hasCaption = !!(post?.caption ?? '').trim();
+  useEffect(() => {
+    if (postId && !hasCaption) prewarmPostCaption(postId, captionHints());
+  }, [postId, hasCaption, captionHints]);
+
   if (!slides) return <View style={{ flex: 1, backgroundColor: editor.black }} />;
 
   const notes = brief ? teamNotes(brief, guided) : '';
@@ -240,7 +249,7 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
     setSendOpen(true);
     if (!post && ensurePost) void ensurePost().then(setPost).catch(() => undefined);
   };
-  const captionHints = (): CaptionHints => ({ onScreen: slidesRef.current.map((s) => s.text).filter(Boolean) });
+
   const send = async () => {
     if (sending) return;
     tap();

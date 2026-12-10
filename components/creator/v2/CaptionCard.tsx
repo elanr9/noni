@@ -1,11 +1,11 @@
-// A post's caption for the creator: the words, then its hashtags as chips.
+// A post's caption for the creator: the words, then its hashtags as one line of chips that slides sideways.
 // It is written ahead of time (the editor asks as it opens), so the send
 // sheet shows it at once. The words can be typed over, a hashtag taken off
 // or added, a different caption asked for in one tap, and Copy is there for
 // posting by hand. Every creator's caption is their own; the server writes
 // it and checks it again before the post goes out.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import * as Clipboard from 'expo-clipboard';
 
@@ -38,8 +38,8 @@ function Round({ icon, label, onPress, busy = false }: { icon: IconName; label: 
   );
 }
 
-const CHIP = { height: 32, borderRadius: radius.pill, backgroundColor: color.card, flexDirection: 'row', alignItems: 'center' } as const;
-const CHIP_TEXT = { fontSize: 14, lineHeight: 18, fontWeight: '600', color: color.ink } as const;
+const CHIP = { height: 28, borderRadius: radius.pill, backgroundColor: color.card, flexDirection: 'row', alignItems: 'center' } as const;
+const CHIP_TEXT = { fontSize: 13, lineHeight: 17, fontWeight: '600', color: color.ink } as const;
 
 export function CaptionCard({ assignmentId, companyId, caption, editable, auto = false, hints, onChange, onText }: CaptionCardProps) {
   const [value, setText] = useState(() => (caption ?? '').trim() || knownCaption(assignmentId));
@@ -56,8 +56,6 @@ export function CaptionCard({ assignmentId, companyId, caption, editable, auto =
   const [failed, setFailed] = useState<string | null>(null);
   /** Bumped with every written caption so the new words fade in. */
   const [turn, setTurn] = useState(0);
-  /** The words' own height, so the box always shows all of them. */
-  const [height, setHeight] = useState(40);
   /** A hashtag being typed in, or null. */
   const [adding, setAdding] = useState<string | null>(null);
   const saved = useRef(value);
@@ -166,6 +164,11 @@ export function CaptionCard({ assignmentId, companyId, caption, editable, auto =
         </View>
       ) : editable ? (
         <Animated.View key={turn} entering={FadeIn.duration(220)} style={{ opacity: busy === 'again' ? 0.4 : 1 }}>
+          {/* The same words, unseen, lay the box out: it is always as tall as the whole caption, so no line is ever
+              cut off (a height the field reported for itself came late and hid the last line). */}
+          <Text aria-hidden style={[text.body, { minHeight: 40, opacity: 0 }]}>
+            {body ? `${body}${body.endsWith('\n') ? ' ' : ''}` : ' '}
+          </Text>
           <TextInput
             value={body}
             onChangeText={(t) => setValue(joinCaption(t, tags))}
@@ -177,8 +180,7 @@ export function CaptionCard({ assignmentId, companyId, caption, editable, auto =
             placeholder={failed ? 'Tap the star for a caption' : 'Your caption'}
             placeholderTextColor={color.grey3}
             accessibilityLabel="Caption"
-            onContentSizeChange={(e) => setHeight(Math.ceil(e.nativeEvent.contentSize.height))}
-            style={[text.body, { padding: 0, margin: 0, minHeight: 40, height: Math.max(40, height), textAlignVertical: 'top' }]}
+            style={[text.body, { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, padding: 0, margin: 0, textAlignVertical: 'top' }]}
           />
         </Animated.View>
       ) : (
@@ -197,17 +199,18 @@ export function CaptionCard({ assignmentId, companyId, caption, editable, auto =
       {busy === 'first' ? (
         <View style={{ flexDirection: 'row', gap: 6 }}>
           {[64, 88, 72].map((w, i) => (
-            <Skeleton key={i} h={32} w={w} r={16} style={{ marginBottom: 0 }} />
+            <Skeleton key={i} h={28} w={w} r={14} style={{ marginBottom: 0 }} />
           ))}
         </View>
       ) : tags.length > 0 || editable ? (
         // The hashtags, each its own chip: a tap on one takes it off, the plus adds one.
-        <Animated.View key={`t${turn}`} entering={FadeIn.duration(220)} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, opacity: busy === 'again' ? 0.4 : 1 }}>
+        <Animated.View key={`t${turn}`} entering={FadeIn.duration(220)} style={{ marginHorizontal: -14, opacity: busy === 'again' ? 0.4 : 1 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 6, paddingHorizontal: 14, alignItems: 'center' }}>
           {tags.map((t) =>
             editable ? (
-              <Press key={t} accessibilityRole="button" accessibilityLabel={`Remove hashtag ${t}`} disabled={!!busy} onPress={() => (tap(), setTags(tags.filter((x) => x !== t)))} style={[CHIP, { paddingLeft: 12, paddingRight: 8, gap: 4 }]}>
+              <Press key={t} accessibilityRole="button" accessibilityLabel={`Remove hashtag ${t}`} disabled={!!busy} onPress={() => (tap(), setTags(tags.filter((x) => x !== t)))} style={[CHIP, { paddingLeft: 10, paddingRight: 6, gap: 3 }]}>
                 <Text numberOfLines={1} style={CHIP_TEXT}>#{t}</Text>
-                <Icon name="close" size={14} color={color.grey3} />
+                <Icon name="close" size={13} color={color.grey3} />
               </Press>
             ) : (
               <View key={t} style={[CHIP, { paddingHorizontal: 12 }]}>
@@ -229,7 +232,7 @@ export function CaptionCard({ assignmentId, companyId, caption, editable, auto =
                 returnKeyType="done"
                 maxLength={30}
                 accessibilityLabel="New hashtag"
-                style={[CHIP_TEXT, { minWidth: 70, padding: 0, margin: 0, height: 32 }]}
+                style={[CHIP_TEXT, { minWidth: 70, padding: 0, margin: 0, height: 28 }]}
               />
             </View>
           ) : (
@@ -238,6 +241,7 @@ export function CaptionCard({ assignmentId, companyId, caption, editable, auto =
               <Text style={[CHIP_TEXT, { color: color.blueDeep }]}>Hashtag</Text>
             </Press>
           )}
+          </ScrollView>
         </Animated.View>
       ) : null}
     </View>

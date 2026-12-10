@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Keyboard, Modal, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { useKeyboardHeight } from '../../lib/keyboard';
 import { color, motion, radius, shadow, text } from '../../theme/v2';
@@ -31,6 +31,8 @@ export function Sheet({ open, onClose, title, children, footer, fixed = false }:
   const [shown, setShown] = useState(open);
   const progress = useSharedValue(0);
   const drag = useSharedValue(0);
+  /** How far the body is scrolled: a pull down only closes the sheet from the top of it. */
+  const scrollY = useSharedValue(0);
   const panelH = useSharedValue(height);
   // The keyboard's height, moved on the UI thread in step with the keyboard itself. The sheet rides it with a
   // transform, so its layout never changes while it slides: a sheet with a focused field comes up with the keys
@@ -67,6 +69,7 @@ export function Sheet({ open, onClose, title, children, footer, fixed = false }:
     if (open) {
       wasOpen.current = true;
       drag.set(0);
+      scrollY.set(0);
       progress.set(withTiming(1, timing));
     } else {
       // The keys drop with the sheet, not after it. Only a sheet that was open does this: a closed one mounting leaves the keyboard alone.
@@ -78,16 +81,27 @@ export function Sheet({ open, onClose, title, children, footer, fixed = false }:
       );
       wasOpen.current = false;
     }
-  }, [open, progress, drag, leave]);
+  }, [open, progress, drag, scrollY, leave]);
 
+  // The whole sheet pulls down to close, not only its grabber: a pull that starts on the body counts while the body
+  // is at its top (a body scrolled down scrolls back up first). A sheet with a drawing surface keeps the pull on its
+  // header, so a stroke is never read as a pull.
+  const pulling = useSharedValue(false);
+  const body = Gesture.Native();
   const pan = Gesture.Pan()
-    .activeOffsetY(6)
+    .activeOffsetY(8)
+    .failOffsetX([-18, 18])
+    .simultaneousWithExternalGesture(body)
+    .onStart(() => {
+      pulling.set(scrollY.get() <= 0);
+    })
     .onUpdate((e) => {
-      drag.set(Math.max(0, e.translationY));
+      if (pulling.get()) drag.set(Math.max(0, e.translationY));
     })
     .onEnd((e) => {
+      if (!pulling.get()) return;
       if (e.translationY > CLOSE_DRAG || e.velocityY > 600) runOnJS(onClose)();
-      else drag.set(withSpring(0, { ...motion.settle, velocity: e.velocityY }));
+      else drag.set(withTiming(0, { duration: 180, easing: motion.sheetEase }));
     });
 
   const scrim = useAnimatedStyle(() => ({ opacity: progress.get() }));
@@ -96,6 +110,13 @@ export function Sheet({ open, onClose, title, children, footer, fixed = false }:
   }));
 
   if (!shown) return null;
+
+  const header = (
+    <View style={{ paddingBottom: 16, marginTop: -12, paddingTop: 12 }}>
+      <View style={{ width: 36, height: 4, borderRadius: radius.pill, backgroundColor: color.grey2, alignSelf: 'center' }} />
+      {title ? <Text style={[text.card, { fontSize: 24, lineHeight: 30, marginTop: 16 }]}>{title}</Text> : null}
+    </View>
+  );
 
   return (
     <Modal visible transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
@@ -124,20 +145,32 @@ export function Sheet({ open, onClose, title, children, footer, fixed = false }:
         >
           {/* The card carries on below its edge, so no scrim shows between the sheet and the keys while both move. */}
           <View pointerEvents="none" style={{ position: 'absolute', top: '100%', left: 0, right: 0, height, backgroundColor: color.card }} />
-          <GestureDetector gesture={pan}>
-            <View style={{ paddingBottom: 16, marginTop: -12, paddingTop: 12 }}>
-              <View style={{ width: 36, height: 4, borderRadius: radius.pill, backgroundColor: color.grey2, alignSelf: 'center' }} />
-              {title ? <Text style={[text.card, { fontSize: 24, lineHeight: 30, marginTop: 16 }]}>{title}</Text> : null}
-            </View>
-          </GestureDetector>
           {fixed ? (
-            <View>{children}</View>
+            <>
+              <GestureDetector gesture={pan}>{header}</GestureDetector>
+              <View>{children}</View>
+              {footer ? <View style={{ flexDirection: 'row', gap: 8, paddingTop: 16 }}>{footer}</View> : null}
+            </>
           ) : (
-            <ScrollView bounces={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 1 }}>
-              {children}
-            </ScrollView>
+            <GestureDetector gesture={pan}>
+              <View style={{ flexShrink: 1 }}>
+                {header}
+                <GestureDetector gesture={body}>
+                  <ScrollView
+                    bounces={false}
+                    keyboardShouldPersistTaps="handled"
+                    showsVerticalScrollIndicator={false}
+                    scrollEventThrottle={16}
+                    onScroll={(e) => scrollY.set(e.nativeEvent.contentOffset.y)}
+                    style={{ flexGrow: 0, flexShrink: 1 }}
+                  >
+                    {children}
+                  </ScrollView>
+                </GestureDetector>
+                {footer ? <View style={{ flexDirection: 'row', gap: 8, paddingTop: 16 }}>{footer}</View> : null}
+              </View>
+            </GestureDetector>
           )}
-          {footer ? <View style={{ flexDirection: 'row', gap: 8, paddingTop: 16 }}>{footer}</View> : null}
         </Animated.View>
       </GestureHandlerRootView>
     </Modal>
