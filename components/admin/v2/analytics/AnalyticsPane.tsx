@@ -14,9 +14,11 @@ import { ScrollView, StyleSheet, Text, View, type RefreshControlProps, type Scro
 import Animated, { FadeIn } from 'react-native-reanimated';
 
 import type { AnalyticsDay } from '../../../../lib/analytics-api';
+import { REFERENCE_VIDEOS } from '../../../../lib/inspiration';
 import { fmt, sales, type SalesView } from '../../../../lib/v2-format';
 import { creatorFor, type V2Creator, type V2Post } from '../../../../lib/v2-posts';
 import { color, radius, shadow } from '../../../../theme/v2';
+import { VideoTile } from '../../../creator/v2/profile/VideoTile';
 import { Icon, PillTabs, Press, useSwipeBlock } from '../../../v2';
 import { CreatorTag } from '../creator/PostGrid';
 import { PostFrame } from '../posts/PostFrame';
@@ -45,6 +47,10 @@ export interface AnalyticsPaneProps {
   header?: ReactNode;
   /** Nothing is live yet: the numbers are the real ones (zeros), and Top posts says so. */
   first?: boolean;
+  /** Dashboard, before the first post: the company's reference videos so far. Top posts holds their five places. */
+  references?: string[];
+  /** Opens the screen where reference videos are pasted. */
+  onReferences?: () => void;
 }
 
 const NO_SALES: SalesView = { sales: false };
@@ -55,7 +61,7 @@ const TOP_HEAD_H = 36;
 const TOP_PAD = 12;
 const TOP_MAX = 12;
 /** Posters in sight: the quarter of a fourth says the strip swipes. */
-const TOP_IN_VIEW = 3.75;
+const TOP_IN_VIEW = 3.4;
 /** The Dashboard with no posts to show: one line, and the chart takes the room. */
 const SNAP_EMPTY_H = 44;
 /** The full Analytics tab gives the chart the room: its top posts run smaller. */
@@ -99,7 +105,7 @@ function MetricTab({ m, on, value, change, onPress }: { m: Metric; on: boolean; 
   );
 }
 
-export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = NO_SALES, bottomInset, refreshControl, snapshot = false, onOpen, header, first = false }: AnalyticsPaneProps) {
+export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = NO_SALES, bottomInset, refreshControl, snapshot = false, onOpen, header, first = false, references, onReferences }: AnalyticsPaneProps) {
   const [span, setSpan] = useState<Span>('30d');
   const [picked, setPicked] = useState<MetricKey[]>(['views']);
   const [sel, setSel] = useState<number | null>(null);
@@ -161,6 +167,8 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
   const inView = snapshot ? TOP_IN_VIEW : TOP_IN_VIEW_FULL;
   const posterW = Math.max(56, Math.floor((cardW - 14 - TOP_GAP * Math.floor(inView)) / inView));
   const posterH = Math.round(posterW * 1.3);
+  // The five reference places stand in for Top posts only while nothing is live.
+  const slots = snapshot && references && (first || top.length === 0) ? references.slice(0, REFERENCE_VIDEOS) : null;
 
   return (
     <ScrollView
@@ -241,7 +249,11 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
               </Press>
             ) : null}
           </View>
-          {first ? null : (
+          {slots ? (
+            <Text style={{ fontSize: 13, lineHeight: 18, fontWeight: '700', color: color.grey4, fontVariant: ['tabular-nums'] }}>
+              {slots.length}/{REFERENCE_VIDEOS}
+            </Text>
+          ) : first ? null : (
           <Press accessibilityRole="button" onPress={onSeeAll} hitSlop={8}>
             <Text
               style={{
@@ -256,8 +268,31 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
           </Press>
           )}
         </View>
-        <View style={{ height: snapshot && (first || top.length === 0) ? SNAP_EMPTY_H : posterH }}>
-          {first ? (
+        <View style={{ height: slots ? posterH : snapshot && (first || top.length === 0) ? SNAP_EMPTY_H : posterH }}>
+          {slots ? (
+            // A new company's five reference videos: each place takes a link, and a filled one shows its cover.
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -14 }} contentContainerStyle={{ paddingHorizontal: 14, gap: TOP_GAP }} {...block}>
+              {Array.from({ length: REFERENCE_VIDEOS }, (_, i) => {
+                const url = slots[i];
+                const next = i === slots.length;
+                return url ? (
+                  <View key={i} style={{ width: posterW, height: posterH, flexDirection: 'row' }}>
+                    <VideoTile url={url} ratio={posterW / posterH} onPress={onReferences} />
+                  </View>
+                ) : (
+                  <Press
+                    key={i}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Add reference video ${i + 1}`}
+                    onPress={onReferences}
+                    style={{ width: posterW, height: posterH, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: next ? color.blueTint : color.grey1 }}
+                  >
+                    <Icon name="add" size={24} weight={700} color={next ? color.blueDeep : color.grey3} />
+                  </Press>
+                );
+              })}
+            </ScrollView>
+          ) : first ? (
             // Managers do not post: the line about a first post is the creator side's (owner 2026-12-08).
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
               <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.grey4 }}>No posts yet</Text>
