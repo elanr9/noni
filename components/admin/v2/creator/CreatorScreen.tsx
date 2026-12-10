@@ -169,8 +169,8 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
     if (sort === 'views') return mine.slice().sort((a, b) => b.views - a.views);
     return sort === 'old' ? mine.slice().reverse() : mine;
   }, [mine, sort]);
-  // The company side is Profile and Analytics: the week of activity and the posts are on the Profile (owner 2026-12-08).
-  const tabs = profile ? [PROFILE, ...PAGES.filter((t) => t.key === 'analytics')] : PAGES;
+  // The company side is three tabs (owner 2026-12-09): the profile they filled in, Posts (their week and its posts), Analytics.
+  const tabs = profile ? [PROFILE, { key: 'activity' as Page, label: 'Posts' }, ...PAGES.filter((t) => t.key === 'analytics')] : PAGES;
   const tabKeys = tabs.map((t) => t.key);
   // Someone still setting up has made nothing here: they are known by the profile they filled in.
   const who = c?.name ?? resume?.full_name?.trim() ?? null;
@@ -312,7 +312,7 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
                 const p = mine.find((x) => x.id === pid);
                 if (p) onPost(p);
               }}
-              onSeeAll={() => setPage(profile ? 'profile' : 'posts')}
+              onSeeAll={() => setPage(profile ? 'activity' : 'posts')}
               bottomInset={bottom}
               refreshControl={refresh}
             />
@@ -320,10 +320,10 @@ export function CreatorScreen({ id, onMessage, onSettings, tabRoot = false, onPo
             <CreatorProfile name={resume?.full_name?.trim() || who || 'Creator'} photo={c?.photo ?? photo} resume={resume} extras={extras} posts={mine.length} views={views} bottomInset={bottom}
               campaign={c ?? null}
               paidCents={paid}
-              activity={<CreatorActivity posts={sent} perDay={Math.max(1, c?.perDay ?? postsPerDay)} postDays={c?.postDays ?? campaignDays} now={now} onPost={openPost} bottomInset={0} embedded />}
+              onPosts={() => setPage('activity')}
             />
           ) : page === 'activity' ? (
-            <CreatorActivity posts={sent} perDay={Math.max(1, c?.perDay ?? postsPerDay)} postDays={c?.postDays ?? campaignDays} now={now} onPost={onPost} bottomInset={bottom} refreshControl={refresh} />
+            <CreatorActivity posts={sent} perDay={Math.max(1, c?.perDay ?? postsPerDay)} postDays={c?.postDays ?? campaignDays} now={now} onPost={profile ? openPost : onPost} bottomInset={bottom} refreshControl={refresh} />
           ) : (
             <PostGrid posts={grid} onPost={onPost} empty="No posts yet" bottomInset={bottom} refreshControl={refresh} />
           )}
