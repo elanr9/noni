@@ -141,6 +141,8 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
       .sort((a, b) => b.views - a.views)
       .slice(0, TOP_MAX);
   }, [posts, win, platform, topAt]);
+  // The strip keeps the span's height on a day with no posts, so picking days never resizes the chart.
+  const spanHasTop = useMemo(() => posts.some((p) => gainedBetween(p, win.from, win.to, platform).views > 0), [posts, win, platform]);
   const strip = useRef<ScrollViewInstance>(null);
   const block = useSwipeBlock();
   useEffect(() => {
@@ -267,7 +269,7 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
           </Press>
           )}
         </View>
-        <View style={{ height: slots ? posterH : snapshot && (first || top.length === 0) ? SNAP_EMPTY_H : posterH }}>
+        <View style={{ height: slots ? posterH : snapshot && (first || !spanHasTop) ? SNAP_EMPTY_H : posterH }}>
           {slots ? (
             // A new company's five reference videos: each place takes a link, and a filled one shows its cover.
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -14 }} contentContainerStyle={{ paddingHorizontal: 14, gap: TOP_GAP }} {...block}>
