@@ -75,8 +75,8 @@ const SAY_MAX_H = 180;
 const FLIP_SETTLE_MS = 200;
 /** After a flip or a camera start, the torch is turned on again this long after: past the camera's own change. */
 const TORCH_REARM_MS = 250;
-/** The front light's white ring, a share of the frame's width. */
-const RING = 0.14;
+/** The front light: how white the screen goes over the picture. */
+const LIGHT_WASH = 0.82;
 const SHADOW = { textShadowColor: editor.k50, textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3 } as const;
 
 /** Milliseconds into the live take. Only the small piece that shows the time re-renders, never the camera screen. */
@@ -819,8 +819,8 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
         {/* The one Long Text take, playing back under its words once it is filmed. */}
         {sevenClip?.asset.localUri ? <ClipLoop key={sevenClip.asset.id} uri={sevenClip.asset.localUri} /> : null}
 
-        {/* The front light: a white ring around the picture, so the face is lit and still in sight. */}
-        {lit ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderWidth: Math.round(FW * RING), borderColor: editor.white, borderRadius: frameRadius }]} /> : null}
+        {/* The front light: the whole screen goes white, with the picture faint under it so the face is still in sight. */}
+        {lit ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: editor.white, opacity: LIGHT_WASH }]} /> : null}
 
         {/* Pinch anywhere on the picture to zoom, double tap to flip. */}
         {granted ? (
