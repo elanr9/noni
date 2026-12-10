@@ -2,7 +2,7 @@
 // Instagram post and can leave. The post is read, the new post is written,
 // and a push says it is ready. Campaign managers.
 //
-//   POST { url, note? }     starts a run, answers { id } at once
+//   POST { url, note?, auto? }  starts a run, answers { id } at once (auto: nobody waits on it, no push)
 //   POST { id }             where the run stands:
 //                             { status: 'reading', phase }
 //                             { status: 'writing', brief_type, analysis }
@@ -34,15 +34,16 @@ type Row = {
   created_by: string;
   url: string;
   note: string;
+  auto: boolean;
   status: Status;
   result: Record<string, unknown> | null;
   error: string | null;
   created_at: string;
   updated_at: string;
 };
-type Body = { url?: string; note?: string; id?: string; list?: boolean; dismiss?: string; step?: string };
+type Body = { url?: string; note?: string; auto?: boolean; id?: string; list?: boolean; dismiss?: string; step?: string };
 
-const COLUMNS = 'id, company_id, created_by, url, note, status, result, error, created_at, updated_at';
+const COLUMNS = 'id, company_id, created_by, url, note, auto, status, result, error, created_at, updated_at';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const READ_FAILED = "Couldn't read that post. Try again.";
 const WRITE_FAILED = "Couldn't write that post. Try again.";
@@ -176,6 +177,8 @@ async function write(admin: Admin, row: Row): Promise<void> {
     return;
   }
   if (!(await patch(admin, row.id, { status: 'ready', result, error: null }, 'writing'))) return;
+  // A reference video made into a post on its own: the app saves it, nobody is told.
+  if (row.auto) return;
   try {
     const title = typeof result.title === 'string' ? result.title.trim() : '';
     await sendPush(admin, await recipientsForProfiles(admin, [row.created_by]), {
@@ -220,13 +223,13 @@ Deno.serve(async (req) => {
 
   try {
     if (body.list) {
-      const { data, error } = await mine().order('created_at', { ascending: false }).limit(5);
+      const { data, error } = await mine().order('created_at', { ascending: false }).limit(20);
       if (error) throw new Error(error.message);
       const posts = [];
       for (const row of (data ?? []) as Row[]) {
         const at = await advance(admin, row);
         const result = at.result as { title?: unknown } | undefined;
-        posts.push({ id: row.id, url: row.url, status: at.status, title: typeof result?.title === 'string' ? result.title : null });
+        posts.push({ id: row.id, url: row.url, auto: row.auto, status: at.status, title: typeof result?.title === 'string' ? result.title : null });
       }
       return jsonResponse({ posts });
     }
@@ -254,7 +257,7 @@ Deno.serve(async (req) => {
     // A post never read, or one whose last read failed, is read now.
     if (state.status !== 'done' && !running) await markAnalysisPending(admin, companyId, url);
 
-    const { data: made, error } = await admin.from('reference_posts').insert({ company_id: companyId, created_by: caller.userId, url, note }).select(COLUMNS).single();
+    const { data: made, error } = await admin.from('reference_posts').insert({ company_id: companyId, created_by: caller.userId, url, note, auto: body.auto === true }).select(COLUMNS).single();
     if (error || !made) throw new Error(error?.message ?? 'no row');
     const row = made as Row;
 

@@ -238,7 +238,7 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
       <View style={[styles.card, styles.top]}>
         <View style={styles.topHead}>
           <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Text style={styles.topTitle}>Top posts</Text>
+            <Text style={styles.topTitle}>{slots ? (slots.length >= REFERENCE_VIDEOS ? 'Reference posts' : `Add ${REFERENCE_VIDEOS} reference posts`) : 'Top posts'}</Text>
             {at ? (
               <Press accessibilityRole="button" accessibilityLabel={`${at.label}, clear`} onPress={() => setSel(null)} hitSlop={8} style={styles.day}>
                 <Text numberOfLines={1} style={styles.dayText}>

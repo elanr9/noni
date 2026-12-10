@@ -83,8 +83,11 @@ const Poster = memo(function Poster({ item, tint, width, height, onPost, onLink,
   if (item.kind === 'link') {
     // A reference video the manager pinned: its own cover, and a tap opens it where it lives.
     return (
-      <View style={{ width, height, flexDirection: 'row' }}>
-        <VideoTile url={item.url} ratio={width / height} onPress={() => onLink?.(item.url)} />
+      <View style={{ width, height }}>
+        <View style={{ width, height, flexDirection: 'row' }}>
+          <VideoTile url={item.url} ratio={width / height} onPress={() => onLink?.(item.url)} />
+        </View>
+        {use}
       </View>
     );
   }

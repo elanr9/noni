@@ -9,6 +9,7 @@ import { AddLinkSheet } from '../../../components/admin/v2/referencebrief/AddLin
 import { LinkPosts } from '../../../components/admin/v2/referencebrief/LinkPosts';
 import { useAuth } from '../../../lib/auth';
 import { useLibStore } from '../../../lib/brief-library-api';
+import { useReferencePosts } from '../../../lib/reference-auto';
 import { postsForBrief, useV2Data } from '../../../lib/v2-posts';
 import { color } from '../../../theme/v2';
 
@@ -20,6 +21,7 @@ export default function BriefsScreen() {
   const { link } = useLocalSearchParams<{ link?: string }>();
   const [linking, setLinking] = useState(false);
   const [started, setStarted] = useState(0);
+  useReferencePosts(profile?.active_company_id, session?.user.id ?? null);
   useEffect(() => {
     if (link !== '1') return;
     setLinking(true);

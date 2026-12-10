@@ -7,6 +7,7 @@ import { toast } from '../../components/v2/Toast';
 import { useAuth } from '../../lib/auth';
 import { FORMAT_PICKS, REFERENCE_VIDEOS, isFormatLink } from '../../lib/inspiration';
 import { loadOrMakeListing, saveListingFormats } from '../../lib/marketplace-api';
+import { useReferencePosts } from '../../lib/reference-auto';
 import { markReferencesSaved } from '../../lib/setup';
 import { resolveVideoLink } from '../../lib/video-thumb';
 
@@ -21,6 +22,8 @@ export default function ReferenceVideosRoute() {
   // The campaign's pinned formats: the links are the reference videos, the rest are posts of its own and stay as they are.
   const [listing, setListing] = useState<{ id: string; formats: string[] } | null>(null);
   const [working, setWorking] = useState<number | null>(null);
+  // Each video becomes a guided post on its own; a new link starts its run at once.
+  useReferencePosts(companyId, meId, listing?.formats.length ?? 0);
 
   useEffect(() => {
     if (!companyId) return;

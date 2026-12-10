@@ -23,7 +23,8 @@ const plural = (n: number) => (n === 1 ? '1 post' : `${n} posts`);
 export async function makingRows(): Promise<MakingRow[]> {
   const [links, briefs] = await Promise.all([linkPosts(), importRuns()]);
   return [
-    ...links.map((p): MakingRow => {
+    // Runs Noni started for a reference video save themselves; they are not the manager's to open.
+    ...links.filter((p) => !p.auto).map((p): MakingRow => {
       const status = p.status === 'ready' || p.status === 'failed' ? p.status : 'making';
       return { kind: 'link', id: p.id, status, url: p.url, says: status === 'ready' ? 'Your post is ready' : status === 'failed' ? "Couldn't make this post" : 'Writing your post', under: status === 'ready' && p.title ? p.title : linkLabel(p.url) };
     }),

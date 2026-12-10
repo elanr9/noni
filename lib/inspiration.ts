@@ -107,13 +107,24 @@ export type TrendItem =
   | { kind: 'post'; key: string; post: V2Post; views: number; /** The brief it was made from, when the campaign still has it. */ brief: Brief | null; /** Where it did best, and its own link there: a tap opens the video itself. */ platform?: Winner['platform']; url?: string }
   | { kind: 'brief'; key: string; brief: Brief; views: number }
   /** A reference video the manager pinned by its link: any TikTok or Instagram post, the campaign's own or not. */
-  | { kind: 'link'; key: string; url: string; platform: Winner['platform']; brief: null; views: 0 };
+  | { kind: 'link'; key: string; url: string; platform: Winner['platform']; /** The guided post made from this video, once there is one. */ brief: Brief | null; views: 0 };
 
 /** How many winning formats a manager can pin (the server keeps seven). */
 export const FORMAT_PICKS = 7;
 
 /** The reference videos a company gives before its first creators arrive, so Winning formats is never empty. */
 export const REFERENCE_VIDEOS = 5;
+
+/** A video's address without its scheme, www, query or trailing slash, so two copies of one link compare equal. */
+export function videoKey(url: string | null | undefined): string {
+  return (url ?? '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
+}
+
+/** Two links to the same video. */
+export function sameVideo(a: string | null | undefined, b: string | null | undefined): boolean {
+  const k = videoKey(a);
+  return !!k && k === videoKey(b);
+}
 
 /** A pinned entry that is a link to a video, not a post's id. */
 export function isFormatLink(entry: string | null | undefined): entry is string {
@@ -172,7 +183,8 @@ export function winningFormats(winners: Winner[], briefs: Brief[], picked: reado
   };
   for (const entry of picked ?? []) {
     if (isFormatLink(entry)) {
-      add({ kind: 'link', key: `l:${entry}`, url: entry, platform: /instagram\.com/i.test(entry) ? 'instagram' : 'tiktok', brief: null, views: 0 });
+      const made = briefs.filter((b) => sameVideo(b.link, entry));
+      add({ kind: 'link', key: `l:${entry}`, url: entry, platform: /instagram\.com/i.test(entry) ? 'instagram' : 'tiktok', brief: made.find((b) => b.kind === 'Guided') ?? made[0] ?? null, views: 0 });
       continue;
     }
     const w = entry ? winners.find((x) => x.post.assignmentId === entry) : undefined;

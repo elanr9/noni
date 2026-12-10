@@ -9,8 +9,10 @@ import { RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 
+import { useAuth } from '../../../../lib/auth';
 import { REFERENCE_VIDEOS, isFormatLink } from '../../../../lib/inspiration';
 import { loadMyListings, pickListing } from '../../../../lib/marketplace-api';
+import { useReferencePosts } from '../../../../lib/reference-auto';
 import { useV2Data } from '../../../../lib/v2-posts';
 import { color, shadow } from '../../../../theme/v2';
 import { ContextRow } from '../../../shared/ContextRow';
@@ -95,6 +97,8 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, onReview, compa
   // Before the first post, Top posts holds the company's five reference videos.
   const router = useRouter();
   const [references, setReferences] = useState<string[] | null>(null);
+  const { session } = useAuth();
+  useReferencePosts(companyId, session?.user.id ?? null);
   useFocusEffect(
     useCallback(() => {
       if (!fresh || !companyId) return;

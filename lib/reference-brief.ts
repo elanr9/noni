@@ -169,7 +169,7 @@ type PostResponse = AnalyzeResponse & {
 };
 
 /** A run as the Briefs tab lists it. */
-export type LinkPost = { id: string; url: string; status: 'reading' | 'writing' | 'ready' | 'failed'; title: string | null };
+export type LinkPost = { id: string; url: string; /** Started by Noni for a reference video, not by the manager. */ auto?: boolean; status: 'reading' | 'writing' | 'ready' | 'failed'; title: string | null };
 
 export type FollowHandlers = ReadHandlers & { onRead?: (read: ReferenceRead) => void; onLink?: (url: string, note: string) => void };
 
@@ -199,10 +199,10 @@ function writtenOf(res: FillResponse & { type?: string }, link: string): Written
 }
 
 /** Starts a run for this link and answers its id. The run goes on without the app. */
-export async function startPost(link: string, note: string): Promise<string> {
+export async function startPost(link: string, note: string, auto = false): Promise<string> {
   let res: { id?: string } | null = null;
   try {
-    res = await post<{ id?: string }>({ url: link, note: note.trim() });
+    res = await post<{ id?: string }>({ url: link, note: note.trim(), ...(auto ? { auto: true } : {}) });
   } catch (e) {
     throw new Error(e instanceof Error && /paste/i.test(e.message) ? e.message : GENERIC);
   }
