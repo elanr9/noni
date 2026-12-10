@@ -89,6 +89,8 @@ import {
   type TimelineModel,
 } from './layout';
 import { msForOffset, offsetForMs, originAfterCut, rulerStepMs, useTimelineScale, zoomAround, type Scale } from './scale';
+import { playheadMoving } from './playhead-motion';
+import { usePlaybackRate } from './playback-rate';
 import { useAssetFrames } from './useAssetFrames';
 
 const SCRUB_THROTTLE_MS = 33;
@@ -98,6 +100,10 @@ const EDGE_PX = 44;
 const EDGE_SPEED = 0.45;
 /** A selected bar is small: a touch this far above or below it still takes it. */
 const BAR_SLOP = 12;
+/** Playing: each frame the strip closes this share of its distance to the playhead it was last told. */
+const FOLLOW_PULL = 0.2;
+/** Further than this from the playhead while playing is a seek: the strip goes there at once. */
+const FOLLOW_JUMP_PX = 36;
 
 // What the one pan is doing. Decided at touch down, entered when the finger moves.
 const IDLE = 0;
@@ -294,7 +300,6 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
   /** The bar being moved or resized. */
   const drag = useRef<{ id: string; kind: OverlayDrag; base: { startMs: number; endMs: number }; targets: number[] } | null>(null);
   const lastScrubAt = useRef(0);
-  const lastBlock = useRef<string | null>(null);
 
   // UI thread state.
   const offset = useSharedValue(0);
@@ -356,23 +361,51 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
     if (!drag.current) ovOn.set(0);
   }, [originPx, model, width, box, msPerPx, lo, hi, origin, totalPx, count, centre, sel, minBarPx, ovOn]);
 
-  // The strip follows the playhead whenever no finger owns it.
+  // The strip follows the playhead whenever no finger owns it. Paused, it sits on the playhead. Playing, it moves
+  // by itself on the UI thread at the speed the video plays, every frame, and only leans towards the playhead it
+  // is told: however unevenly those arrive, the strip glides, through a cut like anywhere else.
+  const following = useSharedValue(0);
+  const followTo = useSharedValue(0);
+  const followPxPerMs = useSharedValue(0);
   useEffect(() => {
     if (width <= 0) return;
-    offset.set(offsetForMs(useStudioStore.getState().playheadMs, scaleNow()));
-    return useStudioStore.subscribe((state, prev) => {
+    const start = useStudioStore.getState();
+    offset.set(offsetForMs(start.playheadMs, scaleNow()));
+    followTo.set(offsetForMs(start.playheadMs, scaleNow()));
+    following.set(start.playing ? 1 : 0);
+    const unsubscribe = useStudioStore.subscribe((state, prev) => {
       if (state.playing && !prev.playing && busy.current === 'scrub') {
         // Play pressed while the strip was still coasting.
         cancelAnimation(offset);
         decaying.set(false);
         busy.current = 'idle';
       }
-      if (busy.current !== 'idle') return;
-      if (state.playheadMs === prev.playheadMs && state.document === prev.document) return;
-      const px = offsetForMs(state.playheadMs, scaleNow());
-      offset.set(state.playing && prev.playing ? withTiming(px, { duration: 50, easing: Easing.linear }) : px);
+      if (busy.current !== 'idle') {
+        following.set(0);
+        return;
+      }
+      if (state.playheadMs === prev.playheadMs && state.document === prev.document && state.playing === prev.playing) return;
+      const scale = scaleNow();
+      const px = offsetForMs(state.playheadMs, scale);
+      followTo.set(px);
+      followPxPerMs.set(usePlaybackRate.getState().rate / scale.msPerPx);
+      following.set(state.playing ? 1 : 0);
+      if (!(state.playing && prev.playing)) offset.set(px);
     });
-  }, [width, offset, decaying]);
+    return () => {
+      unsubscribe();
+      following.set(0);
+    };
+  }, [width, offset, decaying, following, followTo, followPxPerMs]);
+  useFrameCallback((info) => {
+    if (following.get() === 0 || mode.get() !== IDLE || decaying.get()) return;
+    const dt = Math.min(64, info.timeSincePreviousFrame ?? 16);
+    const to = followTo.get();
+    let next = offset.get() + followPxPerMs.get() * dt * playheadMoving.get();
+    const gap = to - next;
+    next = Math.abs(gap) > FOLLOW_JUMP_PX ? to : next + gap * FOLLOW_PULL;
+    offset.set(Math.max(lo.get(), Math.min(hi.get(), next)));
+  });
 
   const settleOnPlayhead = (animated: boolean) => {
     const px = offsetForMs(useStudioStore.getState().playheadMs, scaleNow());
@@ -383,7 +416,6 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
 
   const jsScrubStart = useEvent(() => {
     busy.current = 'scrub';
-    lastBlock.current = null;
     useStudioStore.getState().setPlaying(false);
   });
   const jsScrubPx = useEvent((px: number) => {
@@ -391,15 +423,8 @@ export function TimelineStrip(props: TimelineStripProps): JSX.Element {
     const now = Date.now();
     if (now - lastScrubAt.current < SCRUB_THROTTLE_MS) return;
     lastScrubAt.current = now;
-    const { model: m } = latest.current;
-    const ms = msForOffset(px, scaleNow(), m.totalMs);
-    useStudioStore.getState().setPlayhead(ms);
-    // A tick each time the playhead crosses a cut.
-    const under = m.clips.find((c) => ms >= c.startMs && ms < c.endMs)?.blockId ?? null;
-    if (under !== lastBlock.current) {
-      if (lastBlock.current !== null && under !== null) tick();
-      lastBlock.current = under;
-    }
+    // Sliding over a cut is silent and never stops: no tick, no snap.
+    useStudioStore.getState().setPlayhead(msForOffset(px, scaleNow(), latest.current.model.totalMs));
   });
   const jsScrubEnd = useEvent((px: number) => {
     if (busy.current !== 'scrub') return;
