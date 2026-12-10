@@ -5,7 +5,7 @@
 // drag anything to move it (cyan lines mark the centre, the feed's buttons
 // show through so nothing lands under them), pinch to resize, drop on the bin
 // to delete. Nothing here scrolls and nothing opens a second editor.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -222,6 +222,21 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
   // At either end the row gives a little and comes back.
   const first = i === 0;
   const last = i >= n - 1;
+  // The arrows under the slide move it the way a swipe does: the row glides a slide over, then the index follows.
+  const stepTo = useCallback((d: number) => {
+    const a = api.current;
+    const j = a.i + d;
+    if (j >= 0 && j < a.n) a.onIndex(j);
+  }, []);
+  const glide = (d: -1 | 1) => {
+    if ((d < 0 && first) || (d > 0 && last)) return;
+    tx.set(
+      withTiming(-d * win.width, { duration: 200 }, (done) => {
+        'worklet';
+        if (done) scheduleOnRN(stepTo, d);
+      }),
+    );
+  };
   const rowStyle = useAnimatedStyle(() => {
     const v = tx.get();
     const held = (v > 0 && first) || (v < 0 && last);
@@ -421,10 +436,23 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
           ) : null}
         </ScrollView>
         )}
-        <View style={{ height: ACTION_H, paddingHorizontal: 16, justifyContent: 'center' }}>
-          {primary ? (
-            <Press accessibilityRole="button" disabled={primary.disabled} onPress={primary.onPress} style={{ height: 52, borderRadius: 999, backgroundColor: primary.disabled ? editor.w14 : color.blue, alignItems: 'center', justifyContent: 'center' }}>
-              <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: primary.disabled ? editor.w40 : editor.white }}>{primary.label}</Text>
+        <View style={{ height: ACTION_H, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          {/* A creator's post: Previous and Next at either side, for a thumb that would rather tap than swipe. */}
+          {onPhoto && n > 1 ? (
+            <Press accessibilityRole="button" accessibilityLabel="Previous slide" disabled={first} onPress={() => glide(-1)} hitSlop={6} style={[ARROW, first ? { opacity: 0.3 } : null]}>
+              <Icon name="chevron_left" size={28} color={editor.white} />
+            </Press>
+          ) : null}
+          <View style={{ flex: 1 }}>
+            {primary ? (
+              <Press accessibilityRole="button" disabled={primary.disabled} onPress={primary.onPress} style={{ height: 52, borderRadius: 999, backgroundColor: primary.disabled ? editor.w14 : color.blue, alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: primary.disabled ? editor.w40 : editor.white }}>{primary.label}</Text>
+              </Press>
+            ) : null}
+          </View>
+          {onPhoto && n > 1 ? (
+            <Press accessibilityRole="button" accessibilityLabel="Next slide" disabled={last} onPress={() => glide(1)} hitSlop={6} style={[ARROW, last ? { opacity: 0.3 } : null]}>
+              <Icon name="chevron_right" size={28} color={editor.white} />
             </Press>
           ) : null}
         </View>
@@ -468,5 +496,6 @@ function PicCropper({ o, onDone, onClose }: { o: StOverlay; onDone: (crop: Overl
   return <OverlayCropper overlay={{ crop: o.crop ?? undefined }} asset={null} source={{ uri: overlaySrc(o), aspect }} onDone={onDone} onClose={onClose} />;
 }
 
+const ARROW = { width: 52, height: 52, borderRadius: 999, backgroundColor: editor.w14, alignItems: 'center', justifyContent: 'center' } as const;
 const ADD_MARK = { width: 64, height: 64, borderRadius: 999, backgroundColor: editor.w14, alignItems: 'center', justifyContent: 'center' } as const;
 const SHADOW = { textShadowColor: editor.k50, textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3 } as const;
