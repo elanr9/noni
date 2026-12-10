@@ -289,6 +289,13 @@ async function write(admin: Admin, row: Row): Promise<void> {
   }
   // A reference video made into a post on its own: saved here, and the run is done with. Nobody is told.
   if (row.auto) {
+    // Nobody reads these before creators do, so only a script the review passed is published. One that
+    // did not is a failed run: the sweep makes it again, and after its tries the reference stays without a post.
+    if (typeof result.quality === 'number' && result.quality < AUTO_PASS) {
+      console.warn(`reference-post: ${row.url} scored ${result.quality}, not published`);
+      await patch(admin, row.id, { status: 'failed', error: `Scored ${result.quality} of 100 in review` }, 'writing');
+      return;
+    }
     try {
       const state = await getAnalysisState(admin, row.company_id, row.url, REFERENCE_ANALYSIS_VERSION);
       await saveToLibrary(admin, row, result, state.status === 'done' ? state.analysis.metrics?.views ?? null : null);
@@ -337,6 +344,8 @@ async function start(admin: Admin, args: { companyId: string; userId: string; ur
   return row;
 }
 
+/** The review score a script needs before it is published to creators with nobody reading it first. */
+const AUTO_PASS = 90;
 const SCRAPER_DOWN = /could not be read just now/i;
 /** A reference is tried this many times when the video itself is the trouble; a scraper that is down does not count. */
 const AUTO_TRIES = 3;
