@@ -491,6 +491,8 @@ export type PickedPhoto = {
 
 /** Crops wider than this are downscaled; 2x the 1080 bake keeps text crisp. */
 const MAX_SLIDE_UPLOAD_WIDTH = 2160;
+/** The widest a whole photo is uploaded, however narrow the window of it that shows. */
+const MAX_SLIDE_SOURCE_WIDTH = 6000;
 
 /** The file that uploads: the framed window cut out of the original. */
 async function cutPhoto(photo: PickedPhoto, crop: PhotoCrop | undefined): Promise<PickedPhoto> {
@@ -636,8 +638,13 @@ export async function submitSlideshow(params: {
   const docSlides: DocSlide[] = [];
   for (let i = 0; i < slides.length; i++) {
     const { photo, boxes, pics } = slides[i];
-    const wide = (photo.source?.width ?? 0) > MAX_SLIDE_UPLOAD_WIDTH;
-    const file = await ImageManipulator.manipulateAsync(photo.uri, wide ? [{ resize: { width: MAX_SLIDE_UPLOAD_WIDTH } }] : [], {
+    // The part of the photo that is posted has to keep its own pixels: a wide photo framed to a tall slide shows a
+    // narrow window of itself, and shrinking the whole photo to the limit left that window under the slide's 1080.
+    // So the limit is on the window, and the whole photo is only made smaller when the window stays that wide.
+    const shown = Math.min(1, photo.crop?.width ?? 1, photo.cropInstagram?.width ?? 1);
+    const limit = Math.min(MAX_SLIDE_SOURCE_WIDTH, Math.ceil(MAX_SLIDE_UPLOAD_WIDTH / Math.max(0.05, shown)));
+    const wide = (photo.source?.width ?? 0) > limit;
+    const file = await ImageManipulator.manipulateAsync(photo.uri, wide ? [{ resize: { width: limit } }] : [], {
       compress: 0.92,
       format: ImageManipulator.SaveFormat.JPEG,
     });
