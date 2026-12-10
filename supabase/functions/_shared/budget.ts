@@ -38,3 +38,13 @@ export function nyDay(now: Date = new Date()): string {
     day: '2-digit',
   }).format(now);
 }
+
+/** The card processing fee on a budget invoice: 3% on top of the deposit. */
+export const FEE_RATE = 0.03;
+
+/** The fee charged with a deposit of `amountCents`. A company's first
+    deposit has none: Noni pays it. */
+export function processingFee(amountCents: number, firstDeposit: boolean): number {
+  if (firstDeposit || amountCents <= 0) return 0;
+  return Math.round(amountCents * FEE_RATE);
+}

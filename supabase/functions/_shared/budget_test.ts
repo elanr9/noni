@@ -1,5 +1,5 @@
 import { assertEquals } from 'jsr:@std/assert@1';
-import { budgetTopUp, monthStart, nextMonthStart, nextPeriod, nyDay } from './budget.ts';
+import { budgetTopUp, monthStart, nextMonthStart, nextPeriod, nyDay, processingFee } from './budget.ts';
 
 Deno.test('first month bills the whole budget', () => {
   assertEquals(budgetTopUp(100000, 0, 0), 100000);
@@ -31,4 +31,14 @@ Deno.test('a month starts on its first day and rolls into the next year', () => 
 Deno.test('an invoice is filed under the New York day', () => {
   assertEquals(nyDay(new Date('2026-12-01T01:39:00.000Z')), '2026-11-30');
   assertEquals(nyDay(new Date('2026-12-01T05:00:00.000Z')), '2026-12-01');
+});
+
+Deno.test('a deposit carries a 3% processing fee', () => {
+  assertEquals(processingFee(100000, false), 3000);
+  assertEquals(processingFee(17600, false), 528);
+  assertEquals(processingFee(33, false), 1);
+});
+Deno.test('the first deposit has no fee', () => {
+  assertEquals(processingFee(100000, true), 0);
+  assertEquals(processingFee(0, false), 0);
 });

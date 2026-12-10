@@ -8,6 +8,9 @@
 // invoice not paid yet. Nothing is billed until ops presses Send, and it
 // can be sent again any day the balance is below the budget. A balance
 // that already covers the budget sends nothing.
+// Every invoice carries a 3% processing fee on top of the deposit, except a
+// company's first deposit, which has none (Noni pays it). The fee is its
+// own line; only the deposit (metadata credit_cents) reaches the balance.
 // The invoice is charged to the card saved at checkout; without one, Stripe
 // emails an invoice due in 7 days. The paid invoice (metadata kind "budget")
 // is credited to the balance by the noni-web Stripe webhook, and creator pay
@@ -32,7 +35,7 @@ import Stripe from 'npm:stripe@17';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { adminClient, authenticate, handleCors, jsonResponse } from '../_shared/wp8.ts';
 import { sendEmail } from '../_shared/email.ts';
-import { budgetTopUp, nyDay } from '../_shared/budget.ts';
+import { budgetTopUp, nyDay, processingFee } from '../_shared/budget.ts';
 
 const WEB_URL = 'https://www.usenoni.app';
 const BILLABLE = new Set(['active', 'trialing']);
@@ -120,7 +123,53 @@ async function ensureCustomer(
   return { id, card: false };
 }
 
-type Outcome = { company_id: string; period: string; status: string; amount_cents?: number; error?: string };
+type Outcome = {
+  company_id: string;
+  period: string;
+  status: string;
+  /** The deposit: what the balance is credited with. */
+  amount_cents?: number;
+  /** The processing fee charged on top. */
+  fee_cents?: number;
+  /** First deposit: no fee was charged. */
+  fee_waived?: boolean;
+  error?: string;
+};
+
+/** True when the company has never been sent a deposit that still stands:
+    nothing credited, no budget invoice out (from the Invoices page or sent
+    by hand from the company's Billing tab). `period` is the invoice being
+    made now, which does not count against itself. */
+async function isFirstDeposit(
+  admin: SupabaseClient,
+  stripe: Stripe,
+  companyId: string,
+  customerId: string,
+  period: string,
+): Promise<boolean> {
+  const [{ count: credited }, { count: sent }] = await Promise.all([
+    admin
+      .from('company_credit_ledger')
+      .select('id', { count: 'exact', head: true })
+      .eq('company_id', companyId)
+      .eq('kind', 'budget')
+      .gt('amount_cents', 0),
+    admin
+      .from('company_budget_invoices')
+      .select('id', { count: 'exact', head: true })
+      .eq('company_id', companyId)
+      .in('status', ['open', 'billing', 'paid'])
+      .neq('period_start', period),
+  ]);
+  if ((credited ?? 0) > 0 || (sent ?? 0) > 0) return false;
+  const { data } = await stripe.invoices.list({ customer: customerId, limit: 100 });
+  return !data.some(
+    (i) =>
+      i.metadata?.kind === 'budget' &&
+      i.metadata?.period !== period &&
+      (i.status === 'open' || i.status === 'paid'),
+  );
+}
 
 /** Sends one company the invoice that fills its balance back up to the
     budget. `period` is the day it is filed under; that day's row is the
@@ -158,6 +207,8 @@ async function billPeriod(admin: SupabaseClient, stripe: Stripe, row: BillingRow
     budget_cents: budget,
     leftover_cents: leftover,
     amount_cents: amount,
+    fee_cents: 0,
+    fee_waived: false,
     updated_at: new Date().toISOString(),
   };
 
@@ -181,13 +232,32 @@ async function billPeriod(admin: SupabaseClient, stripe: Stripe, row: BillingRow
 
   try {
     const customer = await ensureCustomer(admin, stripe, row);
+    const first = await isFirstDeposit(admin, stripe, row.company_id, customer.id, period);
+    const fee = processingFee(amount, first);
+    await admin
+      .from('company_budget_invoices')
+      .update({ fee_cents: fee, fee_waived: first })
+      .eq('company_id', row.company_id)
+      .eq('period_start', period);
     const d = new Date(`${period}T00:00:00Z`);
     const month = `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
-    const description = leftover > 0
-      ? `Noni creator budget for ${month}: ${dollars(budget)} budget, ${dollars(leftover)} left on your balance.`
-      : `Noni creator budget for ${month}.`;
-    const metadata = { company_id: row.company_id, kind: 'budget', period };
-    const key = `budget-${row.company_id}-${period}-${amount}`;
+    const description = [
+      leftover > 0
+        ? `Noni creator budget for ${month}: ${dollars(budget)} budget, ${dollars(leftover)} left on your balance.`
+        : `Noni creator budget for ${month}.`,
+      first ? 'No processing fee on your first deposit.' : '',
+    ].filter(Boolean).join(' ');
+    /* credit_cents is what the paid invoice adds to the balance: the
+       deposit, never the fee. */
+    const metadata = {
+      company_id: row.company_id,
+      kind: 'budget',
+      period,
+      credit_cents: String(amount),
+      fee_cents: String(fee),
+      fee_waived: first ? 'true' : 'false',
+    };
+    const key = `budget-${row.company_id}-${period}-${amount}-${fee}`;
 
     const invoice = await stripe.invoices.create(
       {
@@ -214,6 +284,37 @@ async function billPeriod(admin: SupabaseClient, stripe: Stripe, row: BillingRow
         },
         { idempotencyKey: `${key}-item` },
       );
+      if (fee > 0) {
+        await stripe.invoiceItems.create(
+          {
+            customer: customer.id,
+            invoice: invoice.id,
+            amount: fee,
+            currency: 'usd',
+            description: 'Processing fee (3%)',
+            metadata,
+          },
+          { idempotencyKey: `${key}-fee` },
+        );
+      } else {
+        /* The waived fee shows as its own $0 line. It is only there to be
+           read, so the invoice still goes out if Stripe refuses it. */
+        try {
+          await stripe.invoiceItems.create(
+            {
+              customer: customer.id,
+              invoice: invoice.id,
+              amount: 0,
+              currency: 'usd',
+              description: 'Processing fee (3%), waived on your first deposit',
+              metadata,
+            },
+            { idempotencyKey: `${key}-fee` },
+          );
+        } catch (e) {
+          console.warn('budget-billing waived fee line', row.company_id, e instanceof Error ? e.message : e);
+        }
+      }
       await stripe.invoices.finalizeInvoice(invoice.id, { auto_advance: true });
     }
 
@@ -242,7 +343,7 @@ async function billPeriod(admin: SupabaseClient, stripe: Stripe, row: BillingRow
       .eq('company_id', row.company_id)
       .eq('period_start', period)
       .eq('status', 'billing');
-    return { company_id: row.company_id, period, status, amount_cents: amount };
+    return { company_id: row.company_id, period, status, amount_cents: amount, fee_cents: fee, fee_waived: first };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     await admin
