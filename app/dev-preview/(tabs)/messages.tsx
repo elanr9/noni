@@ -15,6 +15,7 @@ const SAMPLE: InboxData = {
     { id: 'd-elan', kind: 'creator', name: 'Elan', photo: null, tone: 'purple', online: false, last: 'You: Looks great, send it', lastAt: m(1440), unread: 0 },
   ],
   channels: [
+    { id: 'c-main', name: 'FieldVision', main: true, photo: null, last: 'Sam: Welcome, Maya. I\u2019m Sam, the campaign manager for FieldVision.', lastAt: m(30), unread: 1 },
     { id: 'c-all', name: '#everyone', last: 'Sam: Week 4 briefs are live', lastAt: m(2880), unread: 0 },
     { id: 'c-wins', name: '#wins', last: 'Fabrizio: 41k on the sprint video', lastAt: m(4320), unread: 0 },
   ],
@@ -34,6 +35,7 @@ export default function Preview() {
       onOpenDm={() => router.push('/dev-preview/chat')}
       onOpenChannel={() => router.push('/dev-preview/chat')}
       onNew={() => router.push('/dev-preview/chat')}
+      onNewChannel={() => router.push('/dev-preview/chat')}
     />
   );
 }

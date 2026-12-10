@@ -100,12 +100,19 @@ export function LongTextView({ lt, onChange }: { lt: LongTextState; onChange: (p
   );
 }
 
-/** An outline is its title and notes. */
-export function OutlineView({ title, notes }: { title: string; link?: string; music?: boolean; notes: string }) {
+/** An outline is its title, its notes when it has any, and its call to action. */
+export function OutlineView({ title, notes, cta, tags = [] }: { title: string; link?: string; music?: boolean; notes: string; cta: string; tags?: string[] }) {
   return (
     <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 8, paddingHorizontal: 20, paddingBottom: 24, gap: 12 }}>
       <Text style={{ fontSize: 24, lineHeight: 29, fontWeight: '800', letterSpacing: -0.5, color: color.ink, paddingTop: 4, paddingHorizontal: 2, paddingBottom: 2 }}>{title}</Text>
       {notes ? <NotesCard label="Notes" body={notes} /> : null}
+      {cta ? <NotesCard label="CTA" body={cta} /> : null}
+      {tags.length ? (
+        <View style={CARD18}>
+          <Label>Hashtags</Label>
+          <Text style={{ fontSize: 14, lineHeight: 20, fontWeight: '500', color: color.blueDeep }}>{tags.join(' ')}</Text>
+        </View>
+      ) : null}
     </ScrollView>
   );
 }

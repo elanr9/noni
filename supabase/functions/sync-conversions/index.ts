@@ -30,7 +30,8 @@
 // Sign-ups: a company that connected its Supabase project (read-only OAuth,
 // set up on the web) has them counted from its auth.users, hourly.
 //
-// Env: STRIPE_SECRET_KEY, NONI_SB_OAUTH_CLIENT_ID, NONI_SB_OAUTH_CLIENT_SECRET (function secrets cannot start with SUPABASE_);
+// Env: STRIPE_SECRET_KEY (or STRIPE_CONNECT_SECRET_KEY, when companies connect
+// to a different Stripe account than the one that bills them), NONI_SB_OAUTH_CLIENT_ID, NONI_SB_OAUTH_CLIENT_SECRET (function secrets cannot start with SUPABASE_);
 // optional FIELDVISION_URL, FIELDVISION_SERVICE_KEY,
 // FIELDVISION_COMPANY_ID.
 
@@ -243,6 +244,13 @@ type StripeCharge = {
   metadata?: Record<string, string> | null;
 };
 
+/** The key of the Stripe account companies connect theirs to. */
+function connectKey(): string {
+  const key = Deno.env.get('STRIPE_CONNECT_SECRET_KEY')?.trim() || Deno.env.get('STRIPE_SECRET_KEY');
+  if (!key) throw new Error('STRIPE_SECRET_KEY missing');
+  return key;
+}
+
 /** Every object of a Stripe list created since `since`, read on the connected account. */
 async function stripeList<T extends { id: string }>(
   account: string,
@@ -250,8 +258,7 @@ async function stripeList<T extends { id: string }>(
   since: number,
   extra: Record<string, string> = {},
 ): Promise<T[]> {
-  const key = Deno.env.get('STRIPE_SECRET_KEY');
-  if (!key) throw new Error('STRIPE_SECRET_KEY missing');
+  const key = connectKey();
   const rows: T[] = [];
   let after: string | null = null;
   for (;;) {
@@ -463,11 +470,10 @@ async function noniCustomerIds(): Promise<Set<string>> {
 
 let platformAccount: string | null | undefined;
 
-/** The account behind STRIPE_SECRET_KEY, read once per invocation. */
+/** The account companies connect to, read once per invocation. */
 async function platformAccountId(): Promise<string | null> {
   if (platformAccount !== undefined) return platformAccount;
-  const key = Deno.env.get('STRIPE_SECRET_KEY');
-  if (!key) throw new Error('STRIPE_SECRET_KEY missing');
+  const key = connectKey();
   const res = await fetch(`${STRIPE_API}/account`, { headers: { Authorization: `Bearer ${key}` } });
   if (!res.ok) throw new Error(`stripe account: ${res.status}`);
   platformAccount = ((await res.json()) as { id?: string }).id ?? null;
@@ -636,7 +642,9 @@ async function syncSources(companyId: string, days: number): Promise<SyncResult>
       return { company_id: companyId, source: 'none', rows: 0 };
     }
     if (account) {
-      const { rows } = await syncStripe(companyId, account, days, onPlatform ? await noniCustomerIds() : undefined);
+      // A company paying Noni is Noni's revenue, never another company's sale,
+      // whichever account it is billed from.
+      const { rows } = await syncStripe(companyId, account, days, await noniCustomerIds());
       return { company_id: companyId, source: 'stripe', rows };
     }
     if (

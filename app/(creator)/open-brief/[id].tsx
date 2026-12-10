@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
@@ -18,12 +18,25 @@ export default function OpenBrief() {
   const loaded = useLibStore((s) => s.loaded && s.companyId === companyId);
   const brief = useLibStore((s) => s.briefs.find((b) => b.id === id));
 
+  // The brief opens as the manager last saved it: this visit reads the list again first, and stops waiting
+  // after a moment on a slow connection (what the phone holds opens then).
+  const [read, setRead] = useState(false);
   useEffect(() => {
-    if (companyId) void load(companyId);
+    if (!companyId) return;
+    let on = true;
+    const done = () => {
+      if (on) setRead(true);
+    };
+    const timer = setTimeout(done, 2500);
+    void load(companyId).then(done);
+    return () => {
+      on = false;
+      clearTimeout(timer);
+    };
   }, [companyId, load]);
 
   useEffect(() => {
-    if (!id || !loaded) return;
+    if (!id || !loaded || !read) return;
     if (!brief) {
       toast.show('That brief was removed.');
       router.replace('/(creator)/briefs');
@@ -33,7 +46,7 @@ export default function OpenBrief() {
     else if (brief.kind === 'Guided') router.replace({ pathname: '/(creator)/capture', params: { mode: 'guided', id: brief.id, ...more } });
     else router.replace({ pathname: '/(creator)/outline/[id]', params: { id: brief.id, ...more } });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, loaded, brief, router, fresh]);
+  }, [id, loaded, read, brief, router, fresh]);
 
   return (
     <View style={{ flex: 1, backgroundColor: color.bg, alignItems: 'center', justifyContent: 'center', gap: 12 }}>

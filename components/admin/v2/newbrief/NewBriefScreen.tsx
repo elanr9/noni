@@ -7,7 +7,7 @@ import { logBriefEdit } from '../../../../lib/brief-ai';
 import { writeBriefCaption } from '../../../../lib/brief-caption';
 import { clearDraft, loadDraft, saveDraft, WIZ_V, type WizardState } from '../../../../lib/brief-drafts';
 import { useLibStore } from '../../../../lib/brief-library-api';
-import { briefWord, emptyGuided, outlineLine, emptyLongText, newClip, outlineTwinId, uid, type Brief, type BriefKind, type BriefType, type GuidedState, type LongTextState } from '../../../../lib/brief-library';
+import { briefWord, emptyGuided, outlineLine, outlineNotesWithCta, outlineParts, emptyLongText, newClip, outlineTwinId, uid, type Brief, type BriefKind, type BriefType, type GuidedState, type LongTextState } from '../../../../lib/brief-library';
 import { useKeyboardHeight } from '../../../../lib/keyboard';
 import { color, radius, shadow, text } from '../../../../theme/v2';
 import { postsForBrief, useV2Data } from '../../../../lib/v2-posts';
@@ -19,6 +19,7 @@ import { Celebration } from './Celebration';
 import { GuidedForm, type AiState } from './GuidedForm';
 import { LongTextForm } from './LongTextForm';
 import { OptionCards, type OptionDef } from './OptionCards';
+import { CreateSources } from '../importbrief/UploadBriefButton';
 import { OutlineForm } from './OutlineForm';
 import { StepDots } from './StepDots';
 import { TemplateEditor } from './TemplateEditor';
@@ -120,6 +121,14 @@ function fromBrief(b: Brief): Pick<WizardState, 'g' | 'lt'> {
   };
 }
 
+/** A guided post opened to edit shows the CTA its outline already carries. */
+function withTwinCta(parts: Pick<WizardState, 'g' | 'lt'>, b: Brief): Pick<WizardState, 'g' | 'lt'> {
+  if (!parts.g || /\S/.test(parts.g.outlineCta ?? '')) return parts;
+  const twin = useLibStore.getState().briefs.find((x) => x.id === outlineTwinId(b.id));
+  const cta = twin ? outlineParts(twin.notes).cta : '';
+  return cta ? { ...parts, g: { ...parts.g, outlineCta: cta } } : parts;
+}
+
 /** A draft worth coming back to: something was written. Picks alone are not, so a new post starts at step 1. */
 function draftOk(d: WizardState | null): d is WizardState {
   if (!d) return false;
@@ -152,7 +161,6 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
   const [arm, setArm] = useState(false);
   const [saving, setSaving] = useState(false);
   // Bumped when Save is pressed with no CTA: the form opens on it.
-  const [askCta, setAskCta] = useState(0);
   /** What this format is, before step 1 of a post whose format is fixed. */
   const [intro, setIntro] = useState(false);
   // The library is otherwise loaded by the Briefs tab only. Opened from the setup list before that tab
@@ -177,7 +185,7 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
       const init: WizardState = !ex && draftOk(d)
         ? d
         : ex
-          ? { v: WIZ_V, step: 2, type: ex.type, kind: ex.type === 'Long Text' && ex.kind === 'Guided' ? 'Long Text' : ex.kind, title: ex.title, notes: ex.notes, link: ex.link || '', music: !!ex.audio && ex.audio.mode !== 'none', g: null, lt: null, ...fromBrief(ex) }
+          ? { v: WIZ_V, step: 2, type: ex.type, kind: ex.type === 'Long Text' && ex.kind === 'Guided' ? 'Long Text' : ex.kind, title: ex.title, ...(ex.kind === 'Outline' ? outlineParts(ex.notes) : { notes: ex.notes }), link: ex.link || '', tags: ex.tags || [], music: !!ex.audio && ex.audio.mode !== 'none', g: null, lt: null, ...withTwinCta(fromBrief(ex), ex) }
           : { v: WIZ_V, step: 0, ...(fixedKind ? { kind: fixedKind } : {}) };
       // Unfinished writing goes straight back to where it was.
       setIntro(!!fixedKind && init.step === 0);
@@ -227,7 +235,8 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
   const type = (st.type ?? 'Talking Head') as BriefType;
   const g: GuidedState = st.g ?? emptyGuided();
   const lt: LongTextState = st.lt ?? emptyLongText();
-  const dots = fixedKind ? [0, 2] : [0, 1, 2];
+  // A Long Text is only ever guided: it has no format to pick.
+  const dots = fixedKind || st.type === 'Long Text' ? [0, 2] : [0, 1, 2];
   const val = compose
     ? guided
       ? /\S/.test(g.title) && g.clips.some((c) => /\S/.test(c.text) || /\S/.test(c.onScreen) || !!c.doc?.texts.some((t) => /\S/.test(t.text)))
@@ -239,8 +248,10 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
   const next = () =>
     setSt((x) => {
       if (!x) return x;
-      // A guided Long Text has a form of its own (one clip, its text); an outline one is a plain outline.
+      // A guided Long Text has a form of its own (one clip, its text), and a Long Text is always guided:
+      // the format step is skipped for it. One saved as an outline before that still opens as an outline.
       const kindOf = (k: WizardState['kind']) => (x.type === 'Long Text' && k === 'Guided' ? 'Long Text' : k);
+      if (x.step === 0 && x.type === 'Long Text' && !fixedKind) return { ...x, kind: 'Long Text', step: 2 };
       if (x.step === 0 && fixedKind) return { ...x, kind: kindOf(fixedKind), step: 2 };
       if (x.step === 1) return { ...x, kind: kindOf(x.kind), step: 2 };
       return { ...x, step: Math.min(2, x.step + 1) as WizardState['step'] };
@@ -262,7 +273,7 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
       router.back();
       return;
     }
-    setSt((x) => (x ? { ...x, step: (x.step === 2 && fixedKind ? 0 : x.step - 1) as WizardState['step'] } : x));
+    setSt((x) => (x ? { ...x, step: (x.step === 2 && (fixedKind || x.type === 'Long Text') ? 0 : x.step - 1) as WizardState['step'] } : x));
   };
 
   const celebrate = (id: string, twin: boolean) => {
@@ -285,16 +296,8 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
     );
   };
 
-  /** Waits for the server; a failed save stays queued on this device and offers a retry. */
-  const afterSave = async (synced: Promise<string | null>, id: string, twin: boolean) => {
-    setSaving(true);
-    const err = await synced;
-    setSaving(false);
-    if (err) {
-      toast.error("Couldn't save to your team yet. It's kept on this phone.", { label: 'Retry', onPress: () => void finish() });
-      return;
-    }
-    // What the manager kept and changed of an AI fill teaches the next one.
+  /** What the manager kept and changed of an AI fill teaches the next one. */
+  const learn = (id: string) => {
     if (guided) {
       logBriefEdit({
         libraryBriefId: id,
@@ -306,6 +309,29 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
     } else if (isLong) {
       logBriefEdit({ libraryBriefId: id, type: 'Long Text', ai: lt.ai, saved: { title: lt.title.trim(), clips: [{ say: '', onScreen: lt.onScreen, cta: false }], caption: '', tags: [] } });
     }
+  };
+
+  /** Waits for the server; a failed save stays queued on this device and offers a retry. */
+  const afterSave = async (synced: Promise<string | null>, id: string, twin: boolean) => {
+    // Save changes closes at once: the change is already in the list on this phone, and the server gets it behind
+    // the screen. One that does not get through stays queued and is sent again on its own.
+    if (existing) {
+      learn(id);
+      clearDraft(key);
+      router.back();
+      void synced.then((err) => {
+        if (err) toast.error("Couldn't save to your team yet. It's kept on this phone.");
+      });
+      return;
+    }
+    setSaving(true);
+    const err = await synced;
+    setSaving(false);
+    if (err) {
+      toast.error("Couldn't save to your team yet. It's kept on this phone.", { label: 'Retry', onPress: () => void finish() });
+      return;
+    }
+    learn(id);
     clearDraft(key);
     celebrate(id, twin);
   };
@@ -349,7 +375,8 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
       return;
     }
     // The music line is shown from audio.mode; strip any copy an older save appended to the notes.
-    const notes = (st.notes || '').replace(/\n?Music: pick a sound that fits and add it on Instagram and TikTok\./g, '').trim();
+    const written = (st.notes || '').replace(/\n?Music: pick a sound that fits and add it on Instagram and TikTok\./g, '').trim();
+    const notes = outlineNotesWithCta(written, st.cta);
     const { synced } = saveBrief(
       {
         id,
@@ -359,6 +386,7 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
         notes,
         audio: { mode: st.music ? 'creator' : 'none', track: null },
         link: (st.link || '').trim(),
+        tags: st.tags || [],
         // A Long Text outline is still the 6 second clip: one empty clip, the creator writes the text.
         ...(type === 'Long Text' ? { clips: [newClip('', { onScreen: '', doc: null })] } : {}),
       },
@@ -445,7 +473,7 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
               }}
             />
           ) : (
-            <OutlineView title={st.title || ''} link={st.link || ''} music={!!st.music} notes={st.notes || ''} />
+            <OutlineView title={st.title || ''} link={st.link || ''} music={!!st.music} notes={st.notes || ''} cta={st.cta || ''} tags={st.tags || []} />
           )}
         </TabPane>
       ) : compose ? (
@@ -456,7 +484,7 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
             <LongTextForm lt={lt} set={setLt} ai={gai} setAi={setGai} editingExisting={!!st.editingExisting} />
           ) : (
             <OutlineForm
-              st={{ title: st.title || '', notes: st.notes || '' }}
+              st={{ title: st.title || '', notes: st.notes || '', cta: st.cta || '', tags: st.tags || [] }}
               set={(p) => patch(p)}
               editingExisting={!!st.editingExisting}
             />
@@ -465,6 +493,12 @@ export function NewBriefScreen({ slot, startKind, briefsHref, postHref, userId =
       ) : (
         <TabPane k={`step${st.step}`}>
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 8, paddingHorizontal: 20, paddingBottom: 24 }}>
+            {/* From the Create button: a post can also come in from a link or from the company's own brief. */}
+            {st.step === 0 && !existing && !fixedKind ? (
+              <View style={{ marginBottom: 22 }}>
+                <CreateSources onLink={() => router.replace({ pathname: '/(admin)/(tabs)/briefs', params: { link: '1' } } as Href)} onUpload={() => router.replace('/(admin)/import-brief' as Href)} />
+              </View>
+            ) : null}
             <Text style={[text.meta, { fontWeight: '600' }]}>
               Step {st.step + 1} of {dots.length}
             </Text>

@@ -491,6 +491,7 @@ export type Database = {
           music_marked_by_creator_at: string | null
           paid_views: number
           pay_terms: Json | null
+          post_day: string | null
           post_url: string | null
           publish_at: string | null
           publish_attempts: number
@@ -527,6 +528,7 @@ export type Database = {
           music_marked_by_creator_at?: string | null
           paid_views?: number
           pay_terms?: Json | null
+          post_day?: string | null
           post_url?: string | null
           publish_at?: string | null
           publish_attempts?: number
@@ -560,6 +562,7 @@ export type Database = {
           music_marked_by_creator_at?: string | null
           paid_views?: number
           pay_terms?: Json | null
+          post_day?: string | null
           post_url?: string | null
           publish_at?: string | null
           publish_attempts?: number
@@ -2464,6 +2467,8 @@ export type Database = {
           company_id: string
           created_at: string
           error: string | null
+          fee_cents: number
+          fee_waived: boolean
           id: string
           leftover_cents: number
           period_start: string
@@ -2478,6 +2483,8 @@ export type Database = {
           company_id: string
           created_at?: string
           error?: string | null
+          fee_cents?: number
+          fee_waived?: boolean
           id?: string
           leftover_cents?: number
           period_start: string
@@ -2491,6 +2498,8 @@ export type Database = {
           company_id?: string
           created_at?: string
           error?: string | null
+          fee_cents?: number
+          fee_waived?: boolean
           id?: string
           leftover_cents?: number
           period_start?: string
@@ -8030,6 +8039,117 @@ export type Database = {
           },
         ]
       }
+      view_flags: {
+        Row: {
+          assignment_id: string | null
+          company_id: string
+          created_at: string
+          creator_id: string | null
+          engaged: number
+          gained: number
+          id: string
+          likes: number
+          platform: string | null
+          post_id: string
+          reason: string
+          resolved_at: string | null
+          resolved_by: string | null
+          status: string
+          usual_views: number | null
+          views: number
+          window_hours: number
+        }
+        ComputedFields: never
+        Insert: {
+          assignment_id?: string | null
+          company_id: string
+          created_at?: string
+          creator_id?: string | null
+          engaged?: number
+          gained: number
+          id?: string
+          likes?: number
+          platform?: string | null
+          post_id: string
+          reason: string
+          resolved_at?: string | null
+          resolved_by?: string | null
+          status?: string
+          usual_views?: number | null
+          views: number
+          window_hours: number
+        }
+        Update: {
+          assignment_id?: string | null
+          company_id?: string
+          created_at?: string
+          creator_id?: string | null
+          engaged?: number
+          gained?: number
+          id?: string
+          likes?: number
+          platform?: string | null
+          post_id?: string
+          reason?: string
+          resolved_at?: string | null
+          resolved_by?: string | null
+          status?: string
+          usual_views?: number | null
+          views?: number
+          window_hours?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "view_flags_assignment_id_fkey"
+            columns: ["assignment_id"]
+            isOneToOne: false
+            referencedRelation: "assignments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "view_flags_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "view_flags_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "view_flags_creator_id_fkey"
+            columns: ["creator_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "view_flags_post_id_fkey"
+            columns: ["post_id"]
+            isOneToOne: false
+            referencedRelation: "posts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "view_flags_resolved_by_fkey"
+            columns: ["resolved_by"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "view_flags_resolved_by_fkey"
+            columns: ["resolved_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       vocabulary: {
         Row: {
           company_id: string
@@ -9420,6 +9540,19 @@ export type Database = {
         Args: { p_assignments: Json; p_campaign_id: string }
         Returns: number
       }
+      raise_view_flag: {
+        Args: {
+          p_engaged: number
+          p_gained: number
+          p_likes: number
+          p_post: string
+          p_reason: string
+          p_usual: number
+          p_views: number
+          p_window_hours: number
+        }
+        Returns: Json
+      }
       record_post_metrics: {
         Args: {
           p_comments: number
@@ -9512,6 +9645,10 @@ export type Database = {
       }
       reset_broken_streaks: {
         Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
+      resolve_view_flag: {
+        Args: { p_flag: string; p_status: string }
         Returns: undefined
       }
       restart_onboarding: {
@@ -9819,6 +9956,49 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      set_creator_post_day: {
+        Args: { p_assignment_id: string; p_day: string }
+        Returns: {
+          agreement_id: string | null
+          base_paid_cents: number
+          bounty_amount_cents: number | null
+          bounty_credited_at: string | null
+          brief_id: string
+          campaign_id: string | null
+          caption: string | null
+          company_id: string
+          created_at: string | null
+          creator_id: string
+          id: string
+          library_brief_id: string | null
+          metrics: Json | null
+          music_approved_at: string | null
+          music_approved_by: string | null
+          music_marked_by_creator_at: string | null
+          paid_views: number
+          pay_terms: Json | null
+          post_day: string | null
+          post_url: string | null
+          publish_at: string | null
+          publish_attempts: number
+          publish_claimed_at: string | null
+          publish_error: string | null
+          scheduled_date: string
+          slides_variant: Json | null
+          slot_index: number
+          status: string
+          storage_cleaned_at: string | null
+          submission_id: string | null
+          task_id: string | null
+          view_paid_cents: number
+        }
+        SetofOptions: {
+          from: "*"
+          to: "assignments"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       set_listing_post_formats: {
         Args: { p_formats: string[]; p_id: string }
         Returns: string[]
@@ -9937,6 +10117,7 @@ export type Database = {
           music_marked_by_creator_at: string | null
           paid_views: number
           pay_terms: Json | null
+          post_day: string | null
           post_url: string | null
           publish_at: string | null
           publish_attempts: number
@@ -10073,6 +10254,29 @@ export type Database = {
           p_starts: string
         }
         Returns: string
+      }
+      view_flags_feed: {
+        Args: { p_company: string; p_open_only?: boolean }
+        Returns: {
+          assignment_id: string
+          created_at: string
+          creator_id: string
+          creator_name: string
+          engaged: number
+          gained: number
+          id: string
+          likes: number
+          platform: string
+          post_id: string
+          post_title: string
+          post_url: string
+          reason: string
+          resolved_at: string
+          status: string
+          usual_views: number
+          views: number
+          window_hours: number
+        }[]
       }
       wallet_ledger_balance: {
         Args: { p_company: string; p_creator: string }

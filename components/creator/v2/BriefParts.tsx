@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { TYPE_META, stText, type Brief, type BriefClip } from '../../../lib/brief-library';
+import { TYPE_META, outlineParts, stText, type Brief, type BriefClip } from '../../../lib/brief-library';
 import { color, editor, radius, shadow, tone as tones } from '../../../theme/v2';
 import { GradientFill } from '../../admin/v2/newbrief/ClipFrame';
 import { Chip, Icon, Label } from '../../v2';
@@ -29,16 +29,23 @@ export function BriefHero({ b, chips }: { b: Pick<Brief, 'type' | 'title'>; chip
   );
 }
 
+/** The manager's notes, when there are any, then the call to action under them. */
 export function BriefNotes({ notes }: { notes: string }) {
-  if (!notes.trim()) return null;
-  return (
+  const parts = outlineParts(notes);
+  const card = (label: string, body: string) => (
     <View style={[styles.card, { flexDirection: 'row', gap: 14, paddingVertical: 16, paddingHorizontal: 18 }]}>
       <View style={{ width: 3, borderRadius: 2, backgroundColor: color.blue }} />
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Label style={{ fontSize: 12, letterSpacing: 0.5, marginBottom: 6 }}>Direction</Label>
-        <Text style={styles.body}>{notes}</Text>
+        <Label style={{ fontSize: 12, letterSpacing: 0.5, marginBottom: 6 }}>{label}</Label>
+        <Text style={styles.body}>{body}</Text>
       </View>
     </View>
+  );
+  return (
+    <>
+      {parts.notes ? card('Direction', parts.notes) : null}
+      {parts.cta ? card('CTA', parts.cta) : null}
+    </>
   );
 }
 

@@ -87,7 +87,7 @@ const TITLE: Record<Step, string> = {
   languages: 'What languages do you speak?',
   interests: 'What do you post about?',
   socials: 'Which socials do you use?',
-  handles: "What's your username?",
+  handles: "What's your main handle?",
   videos: 'Add your best videos',
 };
 
@@ -357,7 +357,7 @@ export function ResumeEditor({ resume, onSave, onBack, onFinish, startTab, name,
 
   return (
     <>
-      <FlowScreen step={step} at={at + 1} total={steps.length} onBack={back} title={step === 'handles' && used.length > 1 ? 'What are your usernames?' : TITLE[step]} sub={sub} cta={cta} error={linkOpen ? null : error}>
+      <FlowScreen step={step} at={at + 1} total={steps.length} onBack={back} title={step === 'handles' && used.length > 1 ? 'What are your main handles?' : TITLE[step]} sub={sub} cta={cta} error={linkOpen ? null : error}>
             {step === 'photo' ? (
               <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 96 }}>
                 <Press accessibilityRole="button" accessibilityLabel={photo ? 'Change photo' : 'Choose a photo'} accessibilityState={{ busy: photoBusy }} onPress={onPhoto} disabled={photoBusy}>

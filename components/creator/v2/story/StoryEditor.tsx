@@ -4,7 +4,9 @@
 // move with centre snapping, drop on the bin to delete, pinch to resize.
 // A pinch sizes the text whole, the way TikTok does: the lines break where
 // they did and the text may run past the frame; only the width slider or a
-// return changes the lines. The outline hugs the words.
+// return changes the lines. A backspace at the start of a line that wrapped
+// on its own joins it to the line above, as it does after a typed return.
+// The outline hugs the words.
 // Dragging and pinching run on the UI thread and commit once on release;
 // gestures are built once per item and read the latest props through a ref,
 // so a re-render never swaps a handler out mid-gesture. The canvas never resizes for the
@@ -21,6 +23,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { stText, uid, type ClipDoc, type GsMedia, type StOverlay, type StText, type StTextStyle } from '../../../../lib/brief-library';
 import type { OverlayCrop } from '../../../../lib/edit-document';
 import { useKeyboardHeight } from '../../../../lib/keyboard';
+import { joinSoftLine, softLineStarts } from '../../../../lib/soft-wrap';
 import { useMediaAspect } from '../../../../lib/media-aspect';
 import { ST_FONT_FACES, ST_FONTS, stRender } from '../../../../lib/st-text';
 import { color, editor, motion } from '../../../../theme/v2';
@@ -151,6 +154,21 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
     setEditing(true);
     setTab('color');
     setRange(null);
+  };
+  /**
+   * Typing. A backspace at the start of a line that wrapped on its own joins it to the line above:
+   * the text goes as wide as the safe area and the other wraps are pinned as returns, so only that
+   * line moves. Left or right aligned text keeps its edge where it was.
+   */
+  const typeText = (id: string, next: string, soft: number[] | null) => {
+    const t = docRef.current.texts.find((x) => x.id === id);
+    if (!t) return;
+    const from = t.w || 60;
+    const w = Math.max(from, SAFE.r - SAFE.l);
+    const joined = soft && w > from ? joinSoftLine(t.text, next, soft) : null;
+    if (joined === null) return upd(id, { text: next });
+    const shift = (w - from) / 2;
+    upd(id, { text: joined, w, x: t.align === 'left' ? t.x + shift : t.align === 'right' ? t.x - shift : t.x });
   };
   const finishEdit = () => {
     const cur = docRef.current.texts.find((x) => x.id === sel);
@@ -450,7 +468,7 @@ export function StoryEditor({ doc, onChange, photo, green, title, script, onScri
                 return (
                   <Animated.View layout={sliding ? undefined : LinearTransition.duration(motion.sheet)} pointerEvents="box-none" style={{ position: 'absolute', left: cx - mw / 2, top: cy, transform: [{ translateY: '-50%' }, { scale: fit }], width: mw, alignItems: editT.align === 'left' ? 'flex-start' : editT.align === 'right' ? 'flex-end' : 'center' }}>
                     <View onLayout={(e) => setEditH(e.nativeEvent.layout.height)} style={{ maxWidth: mw }}>
-                      <EditingInput x={editT} scale={scale} maxWidth={mw} onText={(t) => upd(editT.id, { text: t })} onRange={setRange} />
+                      <EditingInput x={editT} scale={scale} maxWidth={mw} onText={(t, soft) => typeText(editT.id, t, soft)} onRange={setRange} />
                     </View>
                   </Animated.View>
                 );
@@ -682,19 +700,49 @@ function WidthSlider({ value, onChange, onHeld }: { value: number; onChange: (p:
   );
 }
 
-function EditingInput({ x, scale, maxWidth, onText, onRange }: { x: StText; scale: number; maxWidth: number; onText: (t: string) => void; onRange: (r: Range) => void }) {
+/**
+ * The field typed in. A hidden copy of the text, laid out at the same width, says where the
+ * lines that wrapped on their own start; `onText` hears them with each change, or null when
+ * the copy is not of this text or does not have the field's number of lines.
+ */
+function EditingInput({ x, scale, maxWidth, onText, onRange }: { x: StText; scale: number; maxWidth: number; onText: (t: string, soft: number[] | null) => void; onRange: (r: Range) => void }) {
   const r = stRender({ ...x, style: x.style === 'bg' || x.style === 'inv-bg' ? x.style : 'none' }, scale);
+  const padH = r.box.paddingHorizontal ?? 0;
+  const padV = r.box.paddingVertical ?? 0;
+  const lineH = r.text.lineHeight ?? 1;
+  const laid = useRef<{ text: string; soft: number[]; lines: number } | null>(null);
+  const fieldH = useRef(0);
+  const input = { padding: 0, margin: 0, textShadowColor: 'transparent' } as const;
   return (
     <View style={[r.box, { minWidth: 40, maxWidth }]}>
+      <Text
+        pointerEvents="none"
+        accessible={false}
+        onTextLayout={(e) => {
+          const lines = e.nativeEvent.lines.map((l) => l.text);
+          const soft = softLineStarts(x.text, lines);
+          laid.current = soft ? { text: x.text, soft, lines: lines.length } : null;
+        }}
+        style={[r.text, input, { position: 'absolute', left: padH, top: padV, width: maxWidth - 2 * padH, opacity: 0 }]}
+      >
+        {x.text}
+      </Text>
       <TextInput
         autoFocus
         multiline
         value={x.text}
-        onChangeText={onText}
+        onChangeText={(next) => {
+          const l = laid.current;
+          const same = l && l.text === x.text && (!fieldH.current || Math.round(fieldH.current / lineH) === l.lines);
+          onText(next, l && same ? l.soft : null);
+        }}
+        onContentSizeChange={(e) => {
+          fieldH.current = e.nativeEvent.contentSize.height;
+        }}
         onSelectionChange={(e) => onRange(e.nativeEvent.selection)}
         selectionColor={editor.white}
         scrollEnabled={false}
-        style={[r.text, { padding: 0, margin: 0, textShadowColor: 'transparent', minWidth: 40 }]}
+        style={[r.text, input, { minWidth: 40 }]}
       />
     </View>
   );

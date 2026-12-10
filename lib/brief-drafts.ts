@@ -17,6 +17,10 @@ export type WizardState = {
   /** Outline fields. */
   title?: string;
   notes?: string;
+  /** The call to action an outline's creators end on. */
+  cta?: string;
+  /** The hashtags the captions of an outline's posts draw from. */
+  tags?: string[];
   link?: string;
   music?: boolean;
   filled?: boolean;
