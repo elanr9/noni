@@ -2,8 +2,8 @@
 // straight on its slides: the words are already in place and each empty slide
 // has Add image with the company's one line on what pictures to use; one trip
 // to the camera roll fills them all, in order. With no template (an outline or a post from scratch) the photos
-// picked become the slides and more can be added. Next opens the caption and
-// Send.
+// picked become the slides and more can be added. Next opens the caption,
+// then Review shows the post as the feed will, and Send is there.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 
@@ -18,6 +18,7 @@ import { useAuth } from '../../../../lib/auth';
 import { addUsedPhotos, loadUsedPhotos, sizedPhoto } from '../../../../lib/slide-photos';
 import type { PickedPhoto } from '../../../../lib/submissions';
 import { PhotoSheet } from './PhotoSheet';
+import { ReviewSlides } from './ReviewSlides';
 import { CaptionCard } from '../CaptionCard';
 import { SentOverlay } from '../SentOverlay';
 import { SlideshowEditor } from '../slideshow/SlideshowEditor';
@@ -80,6 +81,8 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
   const [briefOpen, setBriefOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
+  /** The last look at the post, after the caption and before it is sent. */
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [post, setPost] = useState<{ id: string; caption?: string | null } | null>(null);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
@@ -259,6 +262,7 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
       await onSubmit(slidesRef.current, (done, total) => setProgress({ done, total }));
       clearSlidesDraft(draftKey);
       setSendOpen(false);
+      setReviewOpen(false);
       setSent(true);
       setTimeout(onSent, 1500);
     } catch (e) {
@@ -316,12 +320,20 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
         ) : null}
         <Sheet
           open={sendOpen}
-          onClose={() => (sending ? undefined : setSendOpen(false))}
-          title={sending ? 'Sending' : 'Send for review'}
-          footer={<Button icon="send" label={sending ? (progress && progress.done < progress.total ? `Uploading ${Math.min(progress.done + 1, progress.total)} of ${progress.total}` : 'Sending') : 'Send'} disabled={sending} onPress={() => void send()} />}
+          onClose={() => setSendOpen(false)}
+          title="Caption"
+          footer={
+            <Button
+              label="Review"
+              onPress={() => {
+                setSendOpen(false);
+                setReviewOpen(true);
+              }}
+            />
+          }
         >
           {post && companyId ? (
-            <CaptionCard assignmentId={post.id} companyId={companyId} caption={post.caption} onChange={(v) => setPost((p) => (p ? { ...p, caption: v || null } : p))} editable={!sending} auto hints={captionHints} />
+            <CaptionCard assignmentId={post.id} companyId={companyId} caption={post.caption} onChange={(v) => setPost((p) => (p ? { ...p, caption: v || null } : p))} editable auto hints={captionHints} />
           ) : ensurePost ? (
             <View style={{ height: 96, alignItems: 'center', justifyContent: 'center' }}>
               <ActivityIndicator color={color.grey4} />
@@ -341,8 +353,19 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
             });
           }}
         />
-        {sent ? <SentOverlay /> : null}
       </SlideshowEditor>
+      {reviewOpen ? (
+        <ReviewSlides
+          slides={eds}
+          handle={handle}
+          caption={(post?.caption ?? '').trim()}
+          sending={sending}
+          sendLabel={sending ? (progress && progress.done < progress.total ? `Uploading ${Math.min(progress.done + 1, progress.total)} of ${progress.total}` : 'Sending') : 'Send for review'}
+          onBack={() => setReviewOpen(false)}
+          onSend={() => void send()}
+        />
+      ) : null}
+      {sent ? <SentOverlay /> : null}
     </View>
   );
 }
