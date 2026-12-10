@@ -810,6 +810,13 @@ Deno.serve(async (req) => {
       if (live && target.assignmentId) await payOnLive(admin, target.assignmentId, live.id as string);
     }
 
+    // A platform that refused the post in its first answer: the reason is kept on the post's assignment, so a post
+    // that is live on one platform and missing on the other says why (publish-due does the same for a later refusal).
+    const refused = postRows.filter((p) => p.status === 'failed').map((p) => `${p.platform}: ${(results[p.platform]?.error ?? 'not posted').slice(0, 300)}`);
+    if (refused.length > 0 && target.assignmentId) {
+      await admin.from('assignments').update({ publish_error: refused.join(' | ').slice(0, 600) }).eq('id', target.assignmentId).eq('company_id', target.companyId);
+    }
+
     const anyPosted = postRows.some(
       (p) => p.status === 'posted' || p.status === 'pending',
     );
