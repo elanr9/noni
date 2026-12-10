@@ -47,7 +47,8 @@ export function CaptionCard({ assignmentId, companyId, caption, editable, auto =
     [onText],
   );
   const [busy, setBusy] = useState<'first' | 'again' | null>(null);
-  const [failed, setFailed] = useState(false);
+  /** Why the last write failed. Shown in the card: a toast sits under the send sheet and is never seen. */
+  const [failed, setFailed] = useState<string | null>(null);
   /** Bumped with every written caption so the new words fade in. */
   const [turn, setTurn] = useState(0);
   /** The words' own height, so the box always shows all of them. */
@@ -76,7 +77,7 @@ export function CaptionCard({ assignmentId, companyId, caption, editable, auto =
   const write = useCallback(
     async (again: boolean) => {
       setBusy(again ? 'again' : 'first');
-      setFailed(false);
+      setFailed(null);
       try {
         const next = await writePostCaption(assignmentId, { again, hints: hints?.() });
         if (!live.current) return;
@@ -86,8 +87,7 @@ export function CaptionCard({ assignmentId, companyId, caption, editable, auto =
         onChange?.(next);
       } catch (e) {
         if (!live.current) return;
-        setFailed(true);
-        if (again) toast.error(e instanceof Error ? e.message : 'Could not write a caption. Try again.');
+        setFailed(e instanceof Error && e.message ? e.message : 'Could not write a caption. Try again.');
       } finally {
         if (live.current) setBusy(null);
       }
@@ -111,7 +111,7 @@ export function CaptionCard({ assignmentId, companyId, caption, editable, auto =
       onChange?.(next);
     } catch {
       saved.current = before;
-      toast.error('Could not save the caption. Try again.');
+      setFailed('Could not save the caption. Try again.');
     }
   };
 
@@ -153,6 +153,12 @@ export function CaptionCard({ assignmentId, companyId, caption, editable, auto =
             {value}
           </Text>
         )}
+        {failed && !busy ? (
+          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
+            <Icon name="error" size={18} color={color.pink} />
+            <Text style={[text.meta, { flex: 1, color: color.ink }]}>{failed}</Text>
+          </View>
+        ) : null}
         {busy === 'first' ? null : (
           <View style={{ flexDirection: 'row', gap: 8 }}>
             {editable ? <Action icon="auto_awesome" label="New caption" busy={busy === 'again'} onPress={() => void write(true)} /> : null}

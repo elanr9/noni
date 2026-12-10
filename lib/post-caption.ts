@@ -25,10 +25,14 @@ export function writePostCaption(assignmentId: string, opts: { again?: boolean; 
       body: { assignment_id: assignmentId, again: opts.again === true, on_screen: opts.hints?.onScreen ?? [], said: opts.hints?.said ?? '' },
       timeout: 70_000,
     })
-    .then(({ data, error }) => {
+    .then(async ({ data, error }) => {
       const caption = typeof data?.caption === 'string' ? data.caption.trim() : '';
-      if (error || !caption) throw new Error(typeof data?.error === 'string' && data.error ? data.error : 'Could not write a caption. Try again.');
-      return caption;
+      if (!error && caption) return caption;
+      // A refused call carries the server's line in its body, not in data.
+      const ctx = (error as { context?: { json?: () => Promise<unknown> } } | null)?.context;
+      const body = typeof ctx?.json === 'function' ? ((await ctx.json().catch(() => null)) as { error?: unknown } | null) : null;
+      const said = typeof body?.error === 'string' ? body.error : typeof data?.error === 'string' ? data.error : '';
+      throw new Error(said && said !== 'not found' && said !== 'unauthorized' ? said : 'Could not write a caption. Try again.');
     })
     .finally(() => runs.delete(key));
   runs.set(key, run);

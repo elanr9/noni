@@ -163,9 +163,10 @@ function renderStale(row: {
 
 const NO_DISTINCT_CAPTION = 'No distinct caption could be written for this creator';
 
-async function callFunction(name: string, body: Record<string, unknown>): Promise<void> {
+/** True when the function answered 2xx. */
+async function callFunction(name: string, body: Record<string, unknown>): Promise<boolean> {
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-  await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/${name}`, {
+  return await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/${name}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -175,8 +176,14 @@ async function callFunction(name: string, body: Record<string, unknown>): Promis
     },
     body: JSON.stringify(body),
   })
-    .then((res) => (res.ok ? undefined : console.error(`post-approved ${name} returned`, res.status, body.assignment_id)))
-    .catch((e) => console.error(`post-approved ${name} error:`, body.assignment_id, e));
+    .then((res) => {
+      if (!res.ok) console.error(`post-approved ${name} returned`, res.status, body.assignment_id);
+      return res.ok;
+    })
+    .catch((e) => {
+      console.error(`post-approved ${name} error:`, body.assignment_id, e);
+      return false;
+    });
 }
 
 /**
@@ -203,11 +210,27 @@ async function requestDistinctCaption(
     const caption = (data?.caption ?? null) as string | null;
     return caption && caption.trim().length > 0 ? caption : null;
   };
-  await callFunction('post-caption', { assignment_id: assignmentId, check: true });
-  const caption = await read();
-  if (caption !== null) return caption;
+  /* Another post at this company already carries these exact words. */
+  const taken = async (caption: string): Promise<boolean> => {
+    const pattern = caption.trim().replace(/[\\%_]/g, (c) => `\\${c}`);
+    const { data } = await admin
+      .from('assignments')
+      .select('id')
+      .eq('company_id', companyId)
+      .neq('id', assignmentId)
+      .ilike('caption', pattern)
+      .limit(1);
+    return (data ?? []).length > 0;
+  };
+  const ok = await callFunction('post-caption', { assignment_id: assignmentId, check: true });
+  let caption = await read();
+  if (caption !== null && (ok || !(await taken(caption)))) return caption;
+  /* post-caption failed and left nothing, or left words another creator
+     has: never publish those. The older writer gets one try. */
   await callFunction('vary-copy', { brief_id: briefId, assignment_ids: [assignmentId] });
-  return read();
+  caption = await read();
+  if (caption !== null && !(await taken(caption))) return caption;
+  return null;
 }
 
 async function resolveTarget(
@@ -261,13 +284,12 @@ async function resolveTarget(
     // keeps the caption that already went out.
     let caption = (assignment.caption ?? null) as string | null;
     if (caption === null || repostPlatforms === null) {
-      caption =
-        (await requestDistinctCaption(
-          admin,
-          assignment.id as string,
-          assignment.brief_id as string,
-          companyId,
-        )) ?? caption;
+      caption = await requestDistinctCaption(
+        admin,
+        assignment.id as string,
+        assignment.brief_id as string,
+        companyId,
+      );
       if (caption === null) {
         await admin
           .from('assignments')

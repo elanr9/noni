@@ -146,8 +146,19 @@ export function captionIssue(candidate: string, m: CaptionMaterial): string | nu
   if (m.phrase.trim() && !phraseInFirstSentence(v, m.phrase)) return 'search phrase missing from the first sentence';
 
   const close = collisions(v, m.taken.map(captionBody).filter(Boolean), { maxJaccard: MAX_JACCARD, ignorePhrase: m.phrase || null });
-  if (close.length) return 'too close to another caption';
+  if (close.length) return TOO_CLOSE;
   return null;
+}
+
+/** A caption as it is compared for repeats: its own words, lowercase, punctuation and spacing gone. */
+export function captionKey(text: string): string {
+  return squash(captionBody(text));
+}
+
+/** True when the caption's words are, after normalising, exactly a caption already given. */
+export function captionRepeats(caption: string, given: string[]): boolean {
+  const key = captionKey(caption);
+  return !!key && given.some((g) => captionKey(g) === key);
 }
 
 /** True when a caption already on a post matches one on someone else's: same words, or nearly. */
@@ -250,20 +261,27 @@ export function captionInput(m: CaptionMaterial, rejected: { caption: string; wh
 
 type Generate = typeof generate;
 
+const TOO_CLOSE = 'too close to another caption';
+
 /**
  * The caption's words for one post, or null when nothing the model wrote
  * passed. One call, and a second that is told what was wrong with the first.
- * Never throws on a model failure: it logs and returns null. A spend cap
- * error is passed on so the caller can say so.
+ * When every candidate passed but read close to a caption already used, the
+ * first of those that is not word for word a used one is taken: a caption is
+ * never an exact repeat, and asking for one always gets one. Never throws on
+ * a model failure: it logs and returns null. A spend cap error is passed on
+ * so the caller can say so.
  */
 export async function writeCaption(
   m: CaptionMaterial,
-  opts: { companyId: string | null },
+  /** rounds: model calls at most (default 2, 25 s each). */
+  opts: { companyId: string | null; rounds?: number },
   deps: { generate?: Generate } = {},
 ): Promise<{ body: string | null; rejected: { caption: string; why: string }[] }> {
   const gen = deps.generate ?? generate;
   const rejected: { caption: string; why: string }[] = [];
-  for (let round = 0; round < 2; round += 1) {
+  let near: string | null = null;
+  for (let round = 0; round < (opts.rounds ?? 2); round += 1) {
     let data: { captions?: unknown };
     try {
       ({ data } = await gen<{ captions: unknown }>({
@@ -288,8 +306,9 @@ export async function writeCaption(
       const v = raw.replace(/\s+/g, ' ').trim();
       const why = captionIssue(v, m);
       if (!why) return { body: v, rejected };
+      if (why === TOO_CLOSE && near === null && !captionRepeats(v, m.taken)) near = v;
       rejected.push({ caption: v, why });
     }
   }
-  return { body: null, rejected };
+  return { body: near, rejected };
 }

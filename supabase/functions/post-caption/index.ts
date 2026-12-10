@@ -18,7 +18,7 @@ import { LlmSpendCapError } from '../_shared/ai/llm.ts';
 import { loadCompanySnapshot } from '../_shared/ai/brain.ts';
 import { isManagerOf } from '../_shared/membership.ts';
 import { extractHashtags } from '../_shared/copyVariance.ts';
-import { captionBody, captionClashes, joinCaption, pickHashtags, writeCaption, type CaptionMaterial } from '../_shared/ai/postCaption.ts';
+import { captionBody, captionClashes, captionKey, captionRepeats, joinCaption, pickHashtags, writeCaption, type CaptionMaterial } from '../_shared/ai/postCaption.ts';
 
 type Admin = ReturnType<typeof adminClient>;
 type Rec = Record<string, unknown>;
@@ -31,6 +31,10 @@ const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const OPEN = ['assigned', 'recorded', 'submitted', 'changes_requested'];
 /** Captions of other posts the new one is checked against. */
 const TAKEN_LIMIT = 80;
+/** Captions already given for the brief, newest first. */
+const GIVEN_LIMIT = 1000;
+/** Writes tried when the words are taken by another creator in the same moment. */
+const WRITE_TRIES = 2;
 
 /** The words on screen in a saved edit: text overlays on a video, text boxes on each slide. */
 function documentTexts(doc: unknown): string[] {
@@ -65,10 +69,19 @@ function clipTexts(clips: unknown): { onScreen: string[]; said: string } {
   return { onScreen, said: said.join(' ') };
 }
 
-async function material(admin: Admin, a: Rec, hints: { said: string; onScreen: string[] }): Promise<{ m: CaptionMaterial; allowedTags: string[]; masterCaption: string }> {
+/** The brief every caption of this post is counted under: the library brief many creators share, else the post's own. */
+function briefKey(a: Rec): string {
+  return str(a.library_brief_id) || str(a.brief_id) || str(a.id);
+}
+
+async function material(
+  admin: Admin,
+  a: Rec,
+  hints: { said: string; onScreen: string[] },
+): Promise<{ m: CaptionMaterial; allowedTags: string[]; masterCaption: string; others: string[] }> {
   const companyId = a.company_id as string;
   const libraryId = str(a.library_brief_id);
-  const [briefRes, libRes, variantRes, projectRes, companyRes, profileRes, snapshot, takenRes] = await Promise.all([
+  const [briefRes, libRes, variantRes, projectRes, companyRes, profileRes, snapshot, takenRes, givenRes] = await Promise.all([
     admin.from('briefs').select('title, caption, hashtags, search_phrase, created_by').eq('id', a.brief_id).eq('company_id', companyId).maybeSingle(),
     libraryId ? admin.from('library_briefs').select('id, kind, type, title, notes, caption, tags, clips, g, from_id').eq('id', libraryId).eq('company_id', companyId).maybeSingle() : Promise.resolve({ data: null }),
     libraryId ? admin.from('post_variants').select('clips, long_text').eq('library_brief_id', libraryId).eq('creator_id', a.creator_id).maybeSingle() : Promise.resolve({ data: null }),
@@ -77,7 +90,16 @@ async function material(admin: Admin, a: Rec, hints: { said: string; onScreen: s
     admin.from('brand_profiles').select('hashtag_bank').eq('company_id', companyId).maybeSingle(),
     loadCompanySnapshot(admin, companyId).catch(() => null),
     admin.from('assignments').select('id, caption').eq('company_id', companyId).neq('id', a.id).not('caption', 'is', null).order('created_at', { ascending: false }).limit(TAKEN_LIMIT),
+    admin.from('post_captions').select('caption, assignment_id').eq('company_id', companyId).eq('brief_key', briefKey(a)).order('created_at', { ascending: false }).limit(GIVEN_LIMIT),
   ]);
+  // A post still gets a caption if the history cannot be read; the company's recent captions still guard it.
+  if (givenRes.error) console.error('post-caption: history not read', givenRes.error.message);
+  const givenRows = list(givenRes.data).filter(isRec);
+  // Every caption ever written for this brief, this post's earlier ones too: none is ever given again.
+  const given = givenRows.map((r) => str(r.caption)).filter(Boolean);
+  const recent = list(takenRes.data).map((r) => (isRec(r) ? str(r.caption) : ''));
+  // What other posts carry or were given: a caption already on this post is checked against these only.
+  const elsewhere = givenRows.filter((r) => str(r.assignment_id) !== str(a.id)).map((r) => str(r.caption));
   const brief = (briefRes.data ?? {}) as Rec;
   const lib = (libRes.data ?? null) as Rec | null;
   const variant = (variantRes.data ?? null) as Rec | null;
@@ -123,9 +145,26 @@ async function material(admin: Admin, a: Rec, hints: { said: string; onScreen: s
     said,
     master: captionBody(masterCaption),
     phrase: str(brief.search_phrase),
-    taken: [masterCaption, ...list(takenRes.data).map((r) => (isRec(r) ? str(r.caption) : ''))].filter(Boolean),
+    // The brief's own captions first: the model sees the first 40 and those are the ones a new caption is most like.
+    taken: [...new Set([masterCaption, ...given, ...recent].filter(Boolean))],
   };
-  return { m, allowedTags, masterCaption };
+  return { m, allowedTags, masterCaption, others: [...new Set([masterCaption, ...elsewhere, ...recent].filter(Boolean))] };
+}
+
+/** Writes the caption down for the brief. False when the same words were given meanwhile (the unique key). */
+async function recordCaption(admin: Admin, a: Rec, caption: string): Promise<boolean> {
+  const { error } = await admin.from('post_captions').insert({
+    company_id: a.company_id,
+    brief_key: briefKey(a),
+    assignment_id: a.id,
+    creator_id: a.creator_id ?? null,
+    caption,
+    norm: captionKey(caption),
+  });
+  if (!error) return true;
+  if (error.code === '23505') return false;
+  console.error('post-caption: caption not recorded', error.message);
+  return true;
 }
 
 Deno.serve(async (req) => {
@@ -158,16 +197,27 @@ Deno.serve(async (req) => {
       said: str(body.said).slice(0, 2000),
       onScreen: list(body.on_screen).filter((t): t is string => typeof t === 'string' && t.trim().length > 0).slice(0, 20).map((t) => t.slice(0, 400)),
     };
-    const { m, allowedTags, masterCaption } = await material(admin, a, hints);
+    const { m, allowedTags, masterCaption, others } = await material(admin, a, hints);
     // A caption nobody else has stays as it is: the creator or the manager wrote or approved it.
-    if (current && check && !again && !captionClashes(current, m.taken, m.phrase)) return jsonResponse({ caption: current });
-    if (current) m.taken.unshift(current);
+    if (current && check && !again && !captionClashes(current, others, m.phrase)) return jsonResponse({ caption: current });
+    if (current && !m.taken.includes(current)) m.taken.unshift(current);
 
-    const { body: words, rejected } = await writeCaption(m, { companyId });
-    if (!words) {
-      console.error('post-caption: nothing passed', assignmentId, rejected.map((r) => r.why));
-      return jsonResponse({ error: 'No caption could be written. Try again.' }, 502);
+    // Written, then recorded under the brief. Words another creator was given in the same moment are written again.
+    let words: string | null = null;
+    for (let i = 0; i < WRITE_TRIES && !words; i += 1) {
+      // The retry gets one model call, so the whole ask stays inside the app's 70 s wait.
+      const out = await writeCaption(m, { companyId, rounds: i === 0 ? 2 : 1 });
+      if (!out.body) {
+        console.error('post-caption: nothing passed', assignmentId, out.rejected.map((r) => r.why));
+        break;
+      }
+      if (captionRepeats(out.body, m.taken) || !(await recordCaption(admin, a, out.body))) {
+        m.taken.unshift(out.body);
+        continue;
+      }
+      words = out.body;
     }
+    if (!words) return jsonResponse({ error: 'No caption could be written. Try again.' }, 502);
     // A new seed each time, so asking again also changes the tags.
     const caption = joinCaption(words, pickHashtags(allowedTags, `${assignmentId}:${again || check ? words : ''}`, masterCaption));
     let update = admin.from('assignments').update({ caption }).eq('id', assignmentId).eq('company_id', companyId);

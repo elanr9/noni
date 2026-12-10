@@ -2,7 +2,7 @@ import { describe, it } from 'jsr:@std/testing@1/bdd';
 import { expect } from 'jsr:@std/expect@1';
 
 import { assertStrictSchema } from './llm.ts';
-import { adHits, CAPTION_SCHEMA, captionBody, captionClashes, captionInput, captionIssue, joinCaption, namesProduct, pickHashtags, writeCaption, type CaptionMaterial } from './postCaption.ts';
+import { adHits, CAPTION_SCHEMA, captionBody, captionClashes, captionKey, captionRepeats, captionInput, captionIssue, joinCaption, namesProduct, pickHashtags, writeCaption, type CaptionMaterial } from './postCaption.ts';
 
 const M: CaptionMaterial = {
   productName: 'Fern',
@@ -122,6 +122,19 @@ describe('writeCaption', () => {
     expect(out.body).toBeNull();
     expect(inputs.length).toBe(2);
     expect(inputs[1]).toContain('These were thrown away');
+  });
+  it('takes one that is only close to a used caption, never one word for word', async () => {
+    const used = 'my plants stopped dying once Fern started reminding me';
+    const m = { ...free, taken: [used] };
+    const same = (() => Promise.resolve({ data: { captions: ['My plants stopped dying, once Fern started reminding me!'] } })) as never;
+    expect((await writeCaption(m, { companyId: null }, { generate: same })).body).toBeNull();
+    const close = (() => Promise.resolve({ data: { captions: ['my plants stopped dying when Fern started reminding me daily'] } })) as never;
+    expect((await writeCaption(m, { companyId: null }, { generate: close })).body).toBe('my plants stopped dying when Fern started reminding me daily');
+  });
+  it('compares captions without tags, case or punctuation', () => {
+    expect(captionKey('Fern, reminds me to water! #plants')).toBe('fern reminds me to water');
+    expect(captionRepeats('fern reminds me to water #a', ['Fern reminds me to water.'])).toBe(true);
+    expect(captionRepeats('fern reminds me to water daily', ['Fern reminds me to water.'])).toBe(false);
   });
   it('survives a failed call', async () => {
     let n = 0;
