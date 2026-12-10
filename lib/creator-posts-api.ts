@@ -4,6 +4,8 @@
  * (migration 123), reused while it is still open so a retry does not make
  * a second one.
  */
+import { stampPostDay } from './post-day';
+import { toast } from '../components/v2/Toast';
 import { supabase } from './supabase';
 import type { Assignment } from './tasks';
 
@@ -35,7 +37,15 @@ export async function startCreatorPost(params: { companyId: string; title: strin
   // A brief that only exists in the local library cache has no row to point at yet.
   if (error && params.libraryBriefId && /library_brief|foreign key/i.test(error.message)) ({ data, error } = await call(null));
   if (error) throw new Error(error.message);
-  return data as Assignment;
+  const made = data as Assignment;
+  // A post started from a day still to come is for that day: it goes out then and counts toward it.
+  try {
+    const day = await stampPostDay(made.id);
+    if (day) return { ...made, scheduled_date: day };
+  } catch {
+    toast.error('Day not saved. This post is for today.');
+  }
+  return made;
 }
 
 /** The open assignment for a library brief, or a fresh one. */

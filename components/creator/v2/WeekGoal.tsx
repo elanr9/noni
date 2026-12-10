@@ -5,6 +5,7 @@
 // frame. Three frames across, four when the drafts sit beside three posts; more
 // than that page. A day with nothing to show (a day off) is one line, and the
 // room goes to what is under the card.
+import { setPostDay } from '../../../lib/post-day';
 import { useEffect, useRef, useState } from 'react';
 import { Linking, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Animated, { Easing, FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -252,7 +253,7 @@ function DraftsSheet({ open, onClose, drafts, onOpen, onDelete, onDiscard }: { o
 
 type Tile = { kind: 'post'; post: V2Post } | { kind: 'drafts' } | { kind: 'open'; extra: boolean; n: number } | { kind: 'missed' };
 
-export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [], onPost, onDiscard, onDelete, onCreate, tileH = TILE_H, onFrames, peekAhead = false }: WeekGoalProps) {
+export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [], onPost, onDiscard, onDelete, onCreate, tileH = TILE_H, onFrames }: WeekGoalProps) {
   const now = today();
   const week = weekProgress(posts, { perDay, days: postDays, start, now });
   const [picked, setPicked] = useState<Date | null>(null);
@@ -281,7 +282,7 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
     }
   } else if (cell.day > now) {
     // A day still to come: the frames it will ask for.
-    for (let i = cell.count; i < cell.target; i++) tiles.push({ kind: 'open', extra: true, n: i });
+    for (let i = cell.count; i < cell.target; i++) tiles.push({ kind: 'open', extra: false, n: i });
   } else {
     for (let i = cell.count; i < cell.target; i++) tiles.push({ kind: 'missed' });
   }
@@ -320,7 +321,8 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
       <View style={{ flexDirection: 'row' }}>
         {week.days.map((d, i) => {
           const on = sameDay(d.day, cell.day);
-          const closed = (d.status === 'ahead' && !peekAhead) || d.status === 'off';
+          // A day still to come is open: a post can be made ahead for it. A day off stays closed.
+          const closed = d.status === 'off';
           const isNow = sameDay(d.day, now);
           return (
             <Press key={i} accessibilityRole="button" accessibilityLabel={`${d.day.toDateString()}, ${d.count} of ${d.target}`} accessibilityState={{ selected: on }} disabled={closed && !isNow} haptic={!on} onPress={() => pick(d.day)} style={{ flex: 1, alignItems: 'center', gap: 4, paddingVertical: 6, borderRadius: 12, backgroundColor: on ? color.blueTint : 'transparent' }}>
@@ -380,7 +382,8 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
             // A campaign that asks for one to three a day: the first is owed, the rest are there to take or leave.
             const label = `Post ${t.n + 1}`;
             const optional = t.extra;
-            const locked = !isToday || tiles.find((x) => x.kind === 'open') !== t;
+            // The next frame of today, or of a day still to come, is the one to fill: a post started from a later day is for that day.
+            const locked = cell.day < now || tiles.find((x) => x.kind === 'open') !== t;
             const body = (
               <>
                 <View style={[styles.plus, locked ? { backgroundColor: color.grey2 } : null]}>
@@ -394,7 +397,7 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
               </>
             );
             return onCreate && !locked ? (
-              <Press key={key} ref={tourRef('home.post1')} accessibilityRole="button" accessibilityLabel={`Create ${label.toLowerCase()}${optional ? ', optional' : ''}`} onPress={onCreate} style={[styles.slot, { height: tileH }]}>
+              <Press key={key} ref={tourRef('home.post1')} accessibilityRole="button" accessibilityLabel={`Create ${label.toLowerCase()}${optional ? ', optional' : ''}`} onPress={() => { setPostDay(isToday ? null : cell.day); onCreate(); }} style={[styles.slot, { height: tileH }]}>
                 {body}
               </Press>
             ) : (

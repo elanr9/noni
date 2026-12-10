@@ -34,6 +34,8 @@ export type V2Post = {
   date: Date;
   /** Local day the creator sent it for review; null before it is sent or when unknown. */
   sentDay?: Date | null;
+  /** The day the creator made it for, when they picked one ahead (migration 266); null for a post made for the day it is sent. */
+  forDay?: Date | null;
   format: PostFormat;
   /** Post type of the brief it was made from; null when no brief is known. */
   type: BriefType | null;
@@ -189,7 +191,7 @@ function localDay(iso: string | null | undefined): Date | null {
 
 /** Posts, roster and daily views for one company. */
 async function fetchCompanyData(companyId: string): Promise<CompanyData> {
-  const [analytics, assignmentRows, rosterRes, accountsRes, ledgerRes, codesRes, briefsRes, warming, listingsRes, startsRes, zonesRes, signedRes] = await Promise.all([
+  const [analytics, assignmentRows, rosterRes, accountsRes, ledgerRes, codesRes, briefsRes, warming, listingsRes, startsRes, zonesRes, signedRes, aheadRes] = await Promise.all([
       fetchCompanyAnalytics(companyId),
     fetchAllRows<AssignmentRow>((from, to) =>
       supabase
@@ -212,6 +214,7 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
     // Each creator's own time zone (migration 223). A read that fails leaves this phone's.
     (supabase.rpc as unknown as (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>)('company_creator_timezones', { p_company_id: companyId }),
     supabase.from('signed_agreements').select('creator_id, pay_terms, signed_at').eq('company_id', companyId).is('ended_at', null).order('signed_at', { ascending: true }),
+    (supabase as unknown as { from: (t: string) => { select: (c: string) => { eq: (k: string, v: string) => { not: (k: string, op: string, v: null) => PromiseLike<{ data: unknown; error: unknown }> } } } }).from('assignments').select('id, post_day').eq('company_id', companyId).not('post_day', 'is', null),
   ]);
   // What each creator signed (migration 224 puts posts a day and the days in it); the newest open agreement wins.
   const signedTerms = new Map<string, { perDay: number | null; perDayMax: number | null; postDays: number[] | null }>();
@@ -239,6 +242,9 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
 
   const posts: V2Post[] = [];
   const seen = new Set<string>();
+  // Posts made for a day ahead. A database from before migration 266 has no such column: the read fails and nothing is ahead.
+  const ahead = new Map<string, Date>();
+  for (const r of ((aheadRes as { data?: unknown }).data ?? []) as { id: string; post_day: string | null }[]) if (r.post_day) ahead.set(r.id, parseDayKey(r.post_day));
   const limit = today();
   for (const a of assignmentRows) {
     const live = liveByAssignment.get(a.id);
@@ -258,6 +264,7 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
       state,
       date,
       sentDay: state === 'Posted' || state === 'Approved' || state === 'Waiting' ? sentDayOf(a.submissions?.created_at, zones.get(a.creator_id)) : null,
+      forDay: ahead.get(a.id) ?? null,
       format: formatOf(a.briefs?.format),
       type: typeOf(types, a.library_brief_id ?? live?.libraryBriefId ?? null, a.briefs?.title ?? live?.title ?? '', a.briefs?.format),
       views: live?.views ?? 0,

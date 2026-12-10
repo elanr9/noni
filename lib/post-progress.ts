@@ -20,8 +20,10 @@ export function isSent(p: Pick<V2Post, 'state'>): boolean {
   return SENT.has(p.state);
 }
 
-/** The day a post counts toward: the day it was sent, else the day it went live. */
-export function progressDay(p: Pick<V2Post, 'date' | 'sentDay'>): Date {
+/** The day a post counts toward: the day it was made for when that is ahead, else the day it was sent, else the day it went live. */
+export function progressDay(p: Pick<V2Post, 'date' | 'sentDay' | 'forDay'>): Date {
+  // A post made ahead counts toward the day it was made for, not the day it was sent.
+  if (p.forDay && (!p.sentDay || p.forDay > p.sentDay)) return p.forDay;
   return p.sentDay ?? p.date;
 }
 
