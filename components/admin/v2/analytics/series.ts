@@ -215,7 +215,7 @@ export function metricsFor(view: SalesView, platform: 'all' | 'tt' | 'ig' = 'all
   const keys: MetricKey[] = ['views'];
   if (view.sales) keys.push('revenue');
   if (view.signups) keys.push('signups');
-  // Videos is only ever the fourth number, on the full Analytics tab. It never stands in for revenue or sign ups.
+  // Videos is not a number here (owner 2026-12-09): only ever a fourth, when a caller asks for four.
   if (max > 3) keys.push('posts');
   return keys.slice(0, max).map((k) => (k === 'views' && platform !== 'all' ? PLATFORM_VIEWS[platform] : METRICS[k]));
 }

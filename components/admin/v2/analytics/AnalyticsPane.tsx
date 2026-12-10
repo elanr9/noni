@@ -25,7 +25,7 @@ import { PostFrame } from '../posts/PostFrame';
 import { MetricChart } from './MetricChart';
 import { firstDate, gainedBetween } from './periods';
 import { PlatformSplit, type Platform } from './PlatformSplit';
-import { bucketsFor, changeOf, metricsFor, money, SPANS, sumOf, windowFor, type Bucket, type Metric, type MetricKey, type Span } from './series';
+import { bucketsFor, changeOf, metricsFor, SPANS, sumOf, windowFor, type Bucket, type Metric, type MetricKey, type Span } from './series';
 
 export interface AnalyticsPaneProps {
   /** Live posts in scope (scopedPosts). */
@@ -106,14 +106,14 @@ function MetricTab({ m, on, value, change, onPress }: { m: Metric; on: boolean; 
 }
 
 export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = NO_SALES, bottomInset, refreshControl, snapshot = false, onOpen, header, first = false, references, onReferences }: AnalyticsPaneProps) {
-  const [span, setSpan] = useState<Span>('30d');
+  const [span, setSpan] = useState<Span>('7d');
   const [picked, setPicked] = useState<MetricKey[]>(['views']);
   const [sel, setSel] = useState<number | null>(null);
   const [platform, setPlatform] = useState<Platform>('all');
   const [paneW, setPaneW] = useState(0);
   const [chartH, setChartH] = useState(0);
 
-  const metrics = useMemo(() => metricsFor(view, platform, snapshot ? 3 : 4), [view, platform, snapshot]);
+  const metrics = useMemo(() => metricsFor(view, platform), [view, platform]);
   // The lines on the chart: every picked metric this viewer has, never none.
   const shown = useMemo(() => {
     const on = metrics.filter((m) => picked.includes(m.key));
@@ -196,13 +196,12 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
           style={{ marginBottom: 10 }}
         />
       )}
-      {snapshot ? null : <Summary title={at ? at.label : SPAN_TITLE[span]} buckets={at ? [at] : buckets} sales={!!view.sales} />}
 
       <View style={[styles.card, { flex: 1, padding: 8 }, snapshot ? { paddingTop: 0 } : null]}>
         {snapshot ? (
           <Press accessibilityRole="button" accessibilityLabel="Analytics" onPress={onOpen} style={styles.snapHead}>
             <Text style={styles.topTitle}>Analytics</Text>
-            <Text style={styles.snapSpan}>Last 30 days</Text>
+            <Text style={styles.snapSpan}>This week</Text>
             <View style={{ flex: 1 }} />
             <Icon name="chevron_right" size={22} color={color.grey3} />
           </Press>
@@ -353,44 +352,6 @@ export function AnalyticsPane({ posts, creators, days, onPost, onSeeAll, view = 
   );
 }
 
-const SPAN_TITLE: Record<Span, string> = { '7d': 'This week', '30d': 'Last 30 days', '90d': 'Last 90 days', all: 'All time' };
-
-/**
- * The span at a glance, over the chart: Views, Revenue (for those who may see sales), Paid out and Videos,
- * each under a dot in its color. A day picked on the chart narrows it to that day.
- */
-function Summary({ title, buckets, sales: showSales }: { title: string; buckets: Bucket[]; sales: boolean }) {
-  const sum = (of: (b: Bucket) => number) => buckets.reduce((n, b) => n + of(b), 0);
-  const stats: { label: string; value: string; dot: string }[] = [
-    { label: 'Views', value: fmt(sum((b) => b.views)), dot: color.blue },
-    ...(showSales ? [{ label: 'Revenue', value: sales(sum((b) => b.revenueCents)), dot: color.green }] : []),
-    { label: 'Paid out', value: money(sum((b) => b.spentCents)), dot: color.pink },
-    { label: 'Videos', value: fmt(sum((b) => b.posts)), dot: color.ink },
-  ];
-  return (
-    <View style={[styles.card, styles.summary]}>
-      <Text numberOfLines={1} style={styles.summaryTitle}>
-        {title}
-      </Text>
-      <View style={{ flexDirection: 'row', marginTop: 10 }}>
-        {stats.map((st, i) => (
-          <View key={st.label} style={[{ flex: 1, minWidth: 0 }, i > 0 ? styles.summaryCell : null]}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-              <View style={[styles.dot, { backgroundColor: st.dot }]} />
-              <Text numberOfLines={1} style={styles.summaryLabel}>
-                {st.label}
-              </Text>
-            </View>
-            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={styles.summaryValue}>
-              {st.value}
-            </Text>
-          </View>
-        ))}
-      </View>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   card: {
     backgroundColor: color.card,
@@ -498,20 +459,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 1,
-  },
-  summary: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 14 },
-  summaryTitle: { fontSize: 13, lineHeight: 17, fontWeight: '600', color: color.grey4 },
-  summaryCell: { paddingLeft: 12, marginLeft: 12, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: color.grey2 },
-  dot: { width: 6, height: 6, borderRadius: 3 },
-  summaryLabel: { flex: 1, fontSize: 12, lineHeight: 16, fontWeight: '500', color: color.grey4 },
-  summaryValue: {
-    marginTop: 3,
-    fontSize: 20,
-    lineHeight: 24,
-    fontWeight: '700',
-    letterSpacing: -0.5,
-    color: color.ink,
-    fontVariant: ['tabular-nums'],
   },
   cardViewsText: {
     fontSize: 12,
