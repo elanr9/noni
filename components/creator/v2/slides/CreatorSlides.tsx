@@ -148,12 +148,25 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
     };
   }, [brief, guided, draftKey]);
 
+  // The post is made the first time anything is changed, not at Next: Drafts lists posts, so a slideshow left
+  // half done before Next had nowhere to be found again.
+  const ensureRef = useRef(ensurePost);
+  useEffect(() => {
+    ensureRef.current = ensurePost;
+  }, [ensurePost]);
+  const asked = useRef(false);
   const commit = useCallback(
     (fn: (ss: Slide[]) => Slide[]) => {
       const next = fn(slidesRef.current);
       slidesRef.current = next;
       setSlides(next);
       saveSlidesDraft(draftKey, next);
+      if (!asked.current && ensureRef.current) {
+        asked.current = true;
+        void ensureRef.current().then(setPost, () => {
+          asked.current = false;
+        });
+      }
     },
     [draftKey],
   );
