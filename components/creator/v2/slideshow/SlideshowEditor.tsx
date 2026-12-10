@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { stText, uid, type ClipDoc, type GsMedia, type StOverlay, type StText } from '../../../../lib/brief-library';
+import { classicWidth } from '../../../../lib/classic-metrics';
 import { color, editor } from '../../../../theme/v2';
 import { OverlayFill, PlayBadge, overlayAspect, overlaySrc, useOverlayShape } from '../../../admin/v2/newbrief/ClipFrame';
 import type { OverlayCrop } from '../../../../lib/edit-document';
@@ -130,21 +131,32 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
   };
 
   // A pinch resizes from the size the item had when the fingers went down.
-  const pinch = useRef({ id: '', base: 0 });
+  const pinch = useRef({ id: '', base: 0, w: 0, most: 1 });
   const pinchStart = (id: string) => {
     const d = live.current?.doc;
     const t = d?.texts.find((x) => x.id === id);
     const o = d?.overlays.find((x) => x.id === id);
-    pinch.current = { id, base: t ? t.size || 24 : o ? o.w : 0 };
+    if (!t) {
+      pinch.current = { id, base: o ? o.w : 0, w: 0, most: 1 };
+      return;
+    }
+    const size = t.size || 24;
+    const w = t.w || 70;
+    // The widest line as typed, on the 300 wide frame the sizes are counted on.
+    const line = Math.max(...t.text.split('\n').map((l) => classicWidth(l))) * size;
+    // Lines that fit their box can grow until the widest fills the frame; a text the box is wrapping grows until its box does.
+    const most = line > 0 && line <= 3 * w ? Math.max(1, 291 / line) : Math.max(1, 100 / w);
+    pinch.current = { id, base: size, w, most };
   };
   const pinchMove = (k: number) => {
-    const { id, base } = pinch.current;
+    const { id, base, w: baseW, most } = pinch.current;
     const d = live.current?.doc;
     if (!id || !base || !d) return;
     const t = d.texts.find((x) => x.id === id);
     if (t) {
-      const next = Math.round(Math.max(MIN_SIZE, Math.min(MAX_SIZE, base * k)));
-      if (next !== t.size) setText(id, { size: next });
+      // The whole block grows and shrinks as one: its box keeps step with its letters, so every line breaks where it did.
+      const next = Math.round(Math.max(MIN_SIZE, Math.min(MAX_SIZE, base * Math.min(k, most))));
+      if (next !== t.size) setText(id, { size: next, w: Math.round(Math.max(8, Math.min(100, (baseW * next) / base)) * 10) / 10 });
       return;
     }
     const o = d.overlays.find((x) => x.id === id);
