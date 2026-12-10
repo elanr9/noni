@@ -68,8 +68,6 @@ export type SetupState = {
   agreement: SetupStepStatus | null;
   /** The campaign the agreement belongs to, for the signing screen. */
   listingId: string | null;
-  /** The call with the Noni team, booked once for every campaign. */
-  call: SetupStepStatus;
   /** They made this campaign's new accounts (their word for it, from the guide). */
   made: SetupStepStatus;
   /** Warming up: todo until the guide is done, in_review through the 48 hours, done after (migration 214). */
@@ -116,7 +114,7 @@ export function deriveSetupState(
           ? 'in_review'
           : 'todo';
 
-  // Accounts already sent for review are past the call and both guides.
+  // Accounts already sent for review are past both guides.
   const sent = account?.status === 'pending' || account?.status === 'approved';
 
   // What the sign-up chat filled in is not a finished profile: the creator goes through it once themselves.
@@ -134,7 +132,6 @@ export function deriveSetupState(
     legal,
     agreement,
     listingId: campaign.listingId,
-    call: !campaign.full || said.call || sent ? 'done' : 'todo',
     made: said.made || account !== null ? 'done' : 'todo',
     // Older creators who said they warmed up keep it; everyone else waits out the 48 hours.
     warmed: said.warmed || sent || (warmupEndsAt !== null && Date.parse(warmupEndsAt) <= now) ? 'done' : warmupEndsAt !== null ? 'in_review' : 'todo',
@@ -152,16 +149,14 @@ export function deriveSetupState(
 }
 
 /** What the creator has told the app themselves: nothing on the server can check these. */
-export type SetupSaid = { call: boolean; made: boolean; warmed: boolean; /** They went through their own profile. Left out, it is taken as done. */ profile?: boolean };
-const NOTHING_SAID: SetupSaid = { call: false, made: false, warmed: false };
+export type SetupSaid = { made: boolean; warmed: boolean; /** They went through their own profile. Left out, it is taken as done. */ profile?: boolean };
+const NOTHING_SAID: SetupSaid = { made: false, warmed: false };
 
-const CALL_BOOKED_KEY = 'creator_call_booked';
 const ACCOUNTS_MADE_KEY = 'creator_accounts_made';
 const ACCOUNTS_WARMED_KEY = 'creator_accounts_warmed';
 
 export function setupSaid(answers: Json | null, companyId: string): SetupSaid {
   return {
-    call: answersRecord(answers)[CALL_BOOKED_KEY] === true,
     profile: profileConfirmed(answers),
     made: hasCompanyFlag(answers, ACCOUNTS_MADE_KEY, companyId),
     warmed: hasCompanyFlag(answers, ACCOUNTS_WARMED_KEY, companyId),
@@ -419,15 +414,6 @@ export async function markProfileConfirmed(creatorId: string): Promise<void> {
 }
 export function profileConfirmed(answers: Json | null): boolean {
   return answersRecord(answers).profile_confirmed === true;
-}
-
-/** The call with the Noni team is booked: asked once, whatever campaigns come after. */
-export function callBooked(answers: Json | null): boolean {
-  return answersRecord(answers)[CALL_BOOKED_KEY] === true;
-}
-
-export async function markCallBooked(creatorId: string): Promise<void> {
-  await mergeOnboardingAnswers(creatorId, { [CALL_BOOKED_KEY]: true });
 }
 
 /** They made the new accounts this campaign asks for. */

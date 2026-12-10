@@ -13,7 +13,7 @@ import { CountChip, Progress } from '../../../admin/v2/setup/ManagerSetup';
 import { Chip, Icon, Press, Skeleton, useTabBarInset, type IconName } from '../../../v2';
 import { LoadError } from '../LoadError';
 
-export type SetupStepKey = 'profile' | 'legal' | 'agreement' | 'call' | 'made' | 'warmed' | 'submit' | 'connect' | 'bank' | 'campaign';
+export type SetupStepKey = 'profile' | 'legal' | 'agreement' | 'made' | 'warmed' | 'submit' | 'connect' | 'bank' | 'campaign';
 
 export type SetupStep = {
   key: SetupStepKey;
@@ -40,7 +40,6 @@ const STEP = {
   legal: { key: 'legal', icon: 'badge', tone: 'amber', title: 'Add legal details', body: 'Asked once, so you can be paid' },
   agreement: { key: 'agreement', icon: 'description', tone: 'blue', title: 'Sign your agreement', body: 'What you make and what you earn', cta: 'Sign' },
   campaign: { key: 'campaign', icon: 'storefront', tone: 'blue', title: 'Apply for your first campaign', body: 'Pick a brand you like' },
-  call: { key: 'call', icon: 'calendar_today', tone: 'purple', title: 'Book a call', body: 'Meet the Noni team', cta: 'Pick a time' },
   made: { key: 'made', icon: 'person_add', tone: 'pink', title: 'Make and connect your accounts', body: 'A new TikTok and Instagram', cta: 'Start' },
   warmed: { key: 'warmed', icon: 'local_fire_department', tone: 'amber', title: 'Warm them up', body: 'Get them ready for your first post', cta: 'Start' },
   submit: { key: 'submit', icon: 'upload', tone: 'green', title: 'Upload your feeds', body: 'Add a screen recording of each', cta: 'Start' },
@@ -59,7 +58,6 @@ export function campaignSteps(state: SetupState, submitting = false): SetupStep[
   // Signing is a step only for someone the company brought in; it stays on their path, ticked. A creator who
   // applied signed with the application (migration 242), so it is not on theirs (owner, 2026-12-08).
   if (state.agreement !== null && (state.invited || state.agreement !== 'done')) steps.push({ ...STEP.agreement, done: state.agreement === 'done' });
-  if (state.full || state.agreement !== null) steps.push({ ...STEP.call, done: state.call === 'done' });
   // Ticked once both are linked, not when the guide is closed.
   steps.push({ ...STEP.made, done: state.made === 'done' && state.connect === 'done' });
   // Through the 48 hours the step waits with what is left; Upload your feeds stays locked behind it.
@@ -72,7 +70,7 @@ export function campaignSteps(state: SetupState, submitting = false): SetupStep[
 
 /** The same path before the agreement is signed: only signing is open. */
 export function offeredSteps(feeds = 2): SetupStep[] {
-  return [STEP.agreement, STEP.call, STEP.made, STEP.warmed, submitStep(feeds)].map((s) => ({ ...s, done: false }));
+  return [STEP.agreement, STEP.made, STEP.warmed, submitStep(feeds)].map((s) => ({ ...s, done: false }));
 }
 
 /** Brought in by a company with the profile still to do: the company's own steps wait behind it, as one row. */
@@ -85,13 +83,12 @@ export function postingSteps(state: SetupState): SetupStep[] {
   return [...personSteps(state), ...campaignSteps(state)];
 }
 
-/** Before any campaign: the profile and the call, then the way to a first campaign. */
-export function starterSteps(s: { profileReady: boolean; call: boolean; campaign: 'none' | 'applied' | 'offered' }): SetupStep[] {
+/** Before any campaign: the profile, then the way to a first campaign. */
+export function starterSteps(s: { profileReady: boolean; campaign: 'none' | 'applied' | 'offered' }): SetupStep[] {
   // Campaigns open with the profile.
   const open = s.profileReady;
   return [
     { ...STEP.profile, done: s.profileReady },
-    { ...STEP.call, done: s.call, anytime: open },
     s.campaign === 'offered' ? { ...STEP.agreement, body: 'A brand said yes', done: false, anytime: open } : { ...STEP.campaign, done: false, waiting: s.campaign === 'applied', waitingLabel: 'Applied', anytime: open },
   ];
 }

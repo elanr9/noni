@@ -12,7 +12,8 @@ Deno.test('nudges at one, three and seven days, then stop', () => {
 });
 Deno.test('wording', () => {
   expect(nudgeFor('submit', 'Elan', 'Inkbound AI')).toEqual({ title: 'Elan, upload your feeds!', body: 'The last step before you start earning. Click here to upload' });
-  expect(nudgeFor('call', '', null)?.title).toBe('Book your call!');
+  expect(nudgeFor('profile', '', null)?.title).toBe('Finish your profile!');
+  expect(nudgeFor('call', 'Jake', null)).toBeNull();
   expect(nudgeFor('made', 'Jake', 'Inkbound AI')?.body).toBe('A new TikTok and Instagram for Inkbound AI. Click here to start');
   expect(nudgeFor('nope', 'Jake', null)).toBeNull();
 });

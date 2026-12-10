@@ -13,7 +13,7 @@ export default function Preview() {
   const { done, review, starter, manager } = useLocalSearchParams<{ done?: string; review?: string; starter?: string; manager?: string }>();
   const [n, setN] = useState(Number(done ?? 0));
   const state = deriveSetupState(null, null, { full: !manager, profileReady: false, legalReady: false, agreement: 'to_sign', invited: false, applicationId: null, listingId: null });
-  const base: SetupStep[] = starter ? starterSteps({ profileReady: false, call: false, campaign: review ? 'applied' : 'none' }) : [...personSteps(state), ...(manager ? [] : [companyStep('Inkbound AI')])];
+  const base: SetupStep[] = starter ? starterSteps({ profileReady: false, campaign: review ? 'applied' : 'none' }) : [...personSteps(state), ...(manager ? [] : [companyStep('Inkbound AI')])];
   const steps = base.map((s, i) => ({ ...s, done: i < n, waiting: !!review && i === base.length - 1 && i >= n }));
   return (
     <Screen>

@@ -5,7 +5,7 @@ import { DoneScreen } from '../../../components/creator/v2/campaign/DoneScreen';
 import { MyProfile } from '../../../components/marketplace/MyProfile';
 import { useAuth } from '../../../lib/auth';
 import { useCompany } from '../../../lib/company-context';
-import { callBooked, finishStepLocally, markProfileConfirmed, profileConfirmed, refreshSetupState } from '../../../lib/setup';
+import { finishStepLocally, markProfileConfirmed, profileConfirmed, refreshSetupState } from '../../../lib/setup';
 import { useStarter } from '../../../lib/starter';
 import type { Tab } from '../../../components/marketplace/ResumeEditor';
 
@@ -23,7 +23,6 @@ export default function CreatorMarketProfile() {
   const meId = profile?.id;
   const companyId = profile?.active_company_id ?? null;
   const confirmed = profileConfirmed(profile?.onboarding_answers ?? null);
-  const booked = callBooked(profile?.onboarding_answers ?? null);
 
   // Being through the editor is the creator saying their profile is theirs: what the sign-up chat filled in is not a
   // finished profile until then. The setup list is read again once that is saved, so the step is ticked the first
@@ -35,7 +34,7 @@ export default function CreatorMarketProfile() {
       .then(() =>
         Promise.all([
           refreshProfile(),
-          noCampaign ? useStarter.getState().load(meId, true, booked) : companyId ? refreshSetupState(companyId, meId) : null,
+          noCampaign ? useStarter.getState().load(meId, true) : companyId ? refreshSetupState(companyId, meId) : null,
         ]),
       )
       .then(
@@ -46,7 +45,7 @@ export default function CreatorMarketProfile() {
         },
       );
     return saving.current;
-  }, [meId, companyId, noCampaign, booked, refreshProfile]);
+  }, [meId, companyId, noCampaign, refreshProfile]);
 
   // Left by the arrow or a swipe: it still counts.
   const onLeave = useRef<() => void>(() => undefined);

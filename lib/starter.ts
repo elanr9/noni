@@ -10,19 +10,12 @@ import { loadMyCampaigns, loadMyResume } from './marketplace-api';
 export type Starter = {
   /** The creator went through their profile and it has an age and a social. */
   profileReady: boolean;
-  /** The call with the Noni team is booked. */
-  call: boolean;
   campaign: 'none' | 'applied' | 'offered';
   /** The campaign that said yes, for the agreement to sign. */
   listingId: string | null;
 };
 
-/** Everything a new creator gives once is in: the profile and the call booked. The ID check and the bank wait for the first cash out (owner, 2026-12-08). */
-export function starterReady(s: Starter | null): boolean {
-  return starterUnlocked(s) && s !== null && s.call;
-}
-
-/** The profile is what unlocks the rest of the app. */
+/** The profile is all a new creator gives once, and it unlocks the rest of the app. The ID check and the bank wait for the first cash out (owner, 2026-12-08). */
 export function starterUnlocked(s: Starter | null): boolean {
   return s !== null && s.profileReady;
 }
@@ -32,14 +25,14 @@ type StarterStore = {
   /** Null until the first load lands. */
   starter: Starter | null;
   failed: boolean;
-  load: (meId: string, confirmed: boolean, callBooked: boolean) => Promise<void>;
+  load: (meId: string, confirmed: boolean) => Promise<void>;
 };
 
 export const useStarter = create<StarterStore>((set, get) => ({
   meId: null,
   starter: null,
   failed: false,
-  load: async (meId, confirmed, callBooked) => {
+  load: async (meId, confirmed) => {
     // Another account's answers never show while this one loads.
     if (get().meId !== meId) set({ meId, starter: null, failed: false });
     try {
@@ -50,7 +43,6 @@ export const useStarter = create<StarterStore>((set, get) => ({
       set({
         starter: {
           profileReady: confirmed && missingToApply(resume).length === 0,
-          call: callBooked,
           campaign: offered ? 'offered' : applied ? 'applied' : 'none',
           listingId: offered?.listing_id ?? null,
         },

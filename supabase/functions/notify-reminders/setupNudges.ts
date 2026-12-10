@@ -23,13 +23,12 @@ export function nudgeFor(step: string, first: string, company: string | null): {
   switch (step) {
     case 'profile':
       return { title: `${who}${cap('finish your profile!')}`, body: 'Brands see it before they pick you. Click here to finish it' };
-    // The ID check and the bank are not setup steps since 2026-12-08: they wait for the first cash out,
-    // so nobody is reminded of them (an older build can still report them).
+    // The ID check and the bank are not setup steps since 2026-12-08: they wait for the first cash out.
+    // The call is not a step either. Nobody is reminded of them (an older build can still report them).
     case 'legal':
     case 'bank':
-      return null;
     case 'call':
-      return { title: `${who}${cap('book your call!')}`, body: 'Meet the Noni team. Click here to pick a time' };
+      return null;
     case 'campaign':
       return { title: `${who}${cap('apply for your first campaign!')}`, body: 'Brands are looking for creators. Click here to see them' };
     case 'agreement':

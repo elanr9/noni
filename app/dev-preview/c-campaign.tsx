@@ -7,7 +7,6 @@ import { DoneScreen } from '../../components/creator/v2/campaign/DoneScreen';
 import { ReadyScreen } from '../../components/creator/v2/campaign/ReadyScreen';
 import { Accepted } from '../../components/creator/v2/campaign/Accepted';
 import { AccountsGuide } from '../../components/creator/v2/campaign/AccountsGuide';
-import { CallView, calendlyUrl } from '../../components/creator/v2/campaign/CallView';
 import { PicksHome } from '../../components/creator/v2/campaign/PicksHome';
 import { PREVIEW_FEED } from '../../lib/marketplace-preview';
 import { CampaignPath } from '../../components/creator/v2/campaign/CampaignPath';
@@ -23,7 +22,7 @@ const COMPANY = { id: 'inkbound', name: 'Inkbound AI', logoPath: null };
 const PHRASES = ['college soccer recruiting', 'how to go d1 soccer', 'd1 soccer', 'college soccer', 'how to email college coach', 'soccer highlight video'];
 
 // Dev only: a first campaign from applying to posting.
-// ?v=waiting | accepted | warmed | path (&done=N, &review=1) | call (&s=tried|booked) | accounts (&p=N) | warmup (&p=N) | submit (&s=connected|ready|pending|sent)
+// ?v=waiting | accepted | warmed | path (&done=N, &review=1) | accounts (&p=N) | warmup (&p=N) | submit (&s=connected|ready|pending|sent)
 export default function Preview() {
   const { v = 'path', done, review, s, p } = useLocalSearchParams<{ v?: string; done?: string; review?: string; s?: string; p?: string }>();
   const [n, setN] = useState(Number(done ?? 1));
@@ -34,8 +33,7 @@ export default function Preview() {
   if (v === 'warmed') return <Celebration big title="All warmed up!" sub="Time to upload your fyp's!" action={{ label: 'Continue', onPress: none }} />;
   if (v === 'ready') return <ReadyScreen onStart={none} />;
   if (v === 'accepted') return <Accepted company={COMPANY} onStart={none} />;
-  if (v === 'done') return <DoneScreen title="Call booked!" onDone={none} />;
-  if (v === 'call') return <CallView state={s === 'booked' ? 'booked' : 'todo'} url={calendlyUrl({ name: 'Elan' })} onBooked={none} onDone={none} />;
+  if (v === 'done') return <DoneScreen title="Profile complete!" onDone={none} />;
   if (v === 'accounts') {
     return (
       <AccountsGuide

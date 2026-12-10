@@ -1,4 +1,4 @@
-// A step just finished ("Call booked!", "Your accounts are connected!"): the
+// A step just finished ("Profile complete!", "Your accounts are connected!"): the
 // same blue celebration as every other done screen in the app, with one button.
 import { useEffect } from 'react';
 import { View } from 'react-native';

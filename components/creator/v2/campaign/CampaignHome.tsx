@@ -11,11 +11,10 @@ import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import { reportSetupStep } from '../../../../lib/setup-progress';
 import { clearAccountSubmission, useAccountSubmission } from '../../../../lib/account-submission';
 import { useAuth } from '../../../../lib/auth';
-import { CalendlyPreload } from './CallView';
 import type { CreatorCampaign } from '../../../../lib/marketplace';
 import { loadMyCampaigns } from '../../../../lib/marketplace-api';
 import { markAgreementShown } from '../../../../lib/pending-agreement';
-import { callBooked, loadFeedCount, profileConfirmed, startCampaignAgreement, useSetupState } from '../../../../lib/setup';
+import { loadFeedCount, profileConfirmed, startCampaignAgreement, useSetupState } from '../../../../lib/setup';
 import { useStarter } from '../../../../lib/starter';
 import { Celebration } from '../../../admin/v2/newbrief/Celebration';
 import { color, radius, shadow } from '../../../../theme/v2';
@@ -47,7 +46,6 @@ export function FirstCampaignHome() {
   const { profile } = useAuth();
   const meId = profile?.id ?? null;
   const confirmed = profileConfirmed(profile?.onboarding_answers ?? null);
-  const booked = callBooked(profile?.onboarding_answers ?? null);
   const loadStarter = useStarter((s) => s.load);
   const [campaigns, setCampaigns] = useState<CreatorCampaign[] | null>(null);
   const [celebrate, setCelebrate] = useState(false);
@@ -55,11 +53,11 @@ export function FirstCampaignHome() {
   const load = useCallback(async () => {
     if (!meId) return;
     // The starter decides which Home this is; the campaigns say what to draw on it.
-    void loadStarter(meId, confirmed, booked);
+    void loadStarter(meId, confirmed);
     await loadMyCampaigns()
       .then(setCampaigns)
       .catch(() => undefined);
-  }, [meId, confirmed, booked, loadStarter]);
+  }, [meId, confirmed, loadStarter]);
 
   // A yes can land at any moment: read again on coming back and while the screen is up.
   useFocusEffect(
@@ -253,7 +251,6 @@ export function CampaignSetupHome() {
 
   const onStep = async (key: SetupStepKey) => {
     if (busy || !companyId) return;
-    if (key === 'call') return router.push('/(creator)/setup/call' as Href);
     // Made already: what is left of the step is connecting them.
     if (key === 'made') return router.push((state?.made === 'done' ? '/(creator)/setup/connect' : '/(creator)/setup/accounts') as Href);
     if (key === 'warmed') return router.push('/(creator)/setup/warmup' as Href);

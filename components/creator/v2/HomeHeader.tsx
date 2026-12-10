@@ -5,7 +5,7 @@ import { useRouter } from 'expo-router';
 
 import { useAuth } from '../../../lib/auth';
 import { useCompany } from '../../../lib/company-context';
-import { starterReady, useStarter } from '../../../lib/starter';
+import { starterUnlocked, useStarter } from '../../../lib/starter';
 import { CompanyChips } from '../../shared';
 import { color, radius, shadow, space } from '../../../theme/v2';
 import { Icon, Press } from '../../v2';
@@ -32,7 +32,7 @@ export function HomeHeader({ unread, onProfile, onBell, chips = true, profileBut
   const { unreadNotifications, openNotifications, noCampaign } = useCompany();
   // A new creator gets the profile button once the profile, legal details and bank are in and a first campaign is applied for.
   const meId = profile?.id ?? null;
-  const onboarded = useStarter((s) => !noCampaign || (s.meId === meId && starterReady(s.starter) && s.starter?.campaign !== 'none'));
+  const onboarded = useStarter((s) => !noCampaign || (s.meId === meId && starterUnlocked(s.starter) && s.starter?.campaign !== 'none'));
   const showProfile = profileButton ?? onboarded;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 6, minHeight: 46 }}>

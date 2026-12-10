@@ -1,18 +1,17 @@
 // The setup list with its data: the once-only steps for a creator in a campaign,
 // and the list for a creator no campaign has taken on yet. What each campaign
-// asks for (signing, the call, accounts, warm up) is its own Home: see campaign/CampaignHome.
+// asks for (signing, accounts, warm up) is its own Home: see campaign/CampaignHome.
 import { useCallback, useEffect, useState } from 'react';
 import { Modal, View } from 'react-native';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 
 import { useAuth } from '../../../../lib/auth';
-import { CalendlyPreload } from '../campaign/CallView';
 import { PicksHome } from '../campaign/PicksHome';
 import { useCompany } from '../../../../lib/company-context';
 import { useMyAvatar } from '../../../../lib/my-avatar';
-import { callBooked, creatorReadySeen, markCreatorReadySeen, profileConfirmed, useSetupState } from '../../../../lib/setup';
+import { creatorReadySeen, markCreatorReadySeen, profileConfirmed, useSetupState } from '../../../../lib/setup';
 import { reportSetupStep } from '../../../../lib/setup-progress';
-import { starterReady, useStarter } from '../../../../lib/starter';
+import { starterUnlocked, useStarter } from '../../../../lib/starter';
 import { Celebration } from '../../../admin/v2/newbrief/Celebration';
 import { Screen } from '../../../v2';
 import { HomeHeader } from '../HomeHeader';
@@ -88,22 +87,21 @@ export function CreatorSetupChecklist() {
   );
 }
 
-/** Home before any campaign: the profile, legal details, the bank and the call, then a first campaign. Until the first two are done the rest of the app is closed. */
+/** Home before any campaign: the profile, then a first campaign. Until the profile is done the rest of the app is closed. */
 export function StarterChecklist() {
   const router = useRouter();
   const { profile, refreshProfile } = useAuth();
   const header = useHeader(false);
   const meId = profile?.id;
   const confirmed = profileConfirmed(profile?.onboarding_answers ?? null);
-  const booked = callBooked(profile?.onboarding_answers ?? null);
   const starter = useStarter((s) => (s.meId === meId ? s.starter : null));
   const failed = useStarter((s) => s.failed);
   const loadStarter = useStarter((s) => s.load);
   const [retrying, setRetrying] = useState(false);
 
   const load = useCallback(async () => {
-    if (meId) await loadStarter(meId, confirmed, booked);
-  }, [meId, confirmed, booked, loadStarter]);
+    if (meId) await loadStarter(meId, confirmed);
+  }, [meId, confirmed, loadStarter]);
 
   useFocusEffect(
     useCallback(() => {
@@ -122,7 +120,7 @@ export function StarterChecklist() {
 
   // Everything they give once is in: the closing moment, once, and it leads to Campaigns.
   const [readyClosed, setReadyClosed] = useState(false);
-  const readyOpen = !readyClosed && starterReady(starter) && profile !== null && !creatorReadySeen(profile.onboarding_answers);
+  const readyOpen = !readyClosed && starterUnlocked(starter) && profile !== null && !creatorReadySeen(profile.onboarding_answers);
   const closeReady = () => {
     setReadyClosed(true);
     if (meId) void markCreatorReadySeen(meId).then(refreshProfile).catch(() => undefined);
@@ -133,13 +131,12 @@ export function StarterChecklist() {
     if (key === 'profile') router.push('/(creator)/market/profile');
     else if (key === 'legal') router.push('/(creator)/legal');
     else if (key === 'bank') router.push('/(creator)/bank' as Href);
-    else if (key === 'call') router.push('/(creator)/setup/call' as Href);
     else if (key === 'agreement' && starter?.listingId) router.push({ pathname: '/(creator)/market/[id]', params: { id: starter.listingId } });
     else router.navigate({ pathname: '/(creator)/(tabs)/market', params: starter?.campaign === 'applied' ? { tab: 'mine' } : {} });
   };
 
   // All set up and in no campaign: Home is open campaigns to pick from, not a finished list.
-  const allSet = starterReady(starter) && starter?.campaign === 'none' && !readyOpen;
+  const allSet = starterUnlocked(starter) && starter?.campaign === 'none' && !readyOpen;
 
   return (
     <>
@@ -156,7 +153,6 @@ export function StarterChecklist() {
         }}
         onStep={onStep}
       />
-      {booked ? null : <CalendlyPreload />}
     </Screen>
     )}
       <Modal visible={readyOpen} animationType="fade" statusBarTranslucent onRequestClose={closeReady}>

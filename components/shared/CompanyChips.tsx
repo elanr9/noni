@@ -17,7 +17,7 @@ function setupOpen(state: SetupState | undefined): boolean {
   if (!state) return false;
   if (!personReady(state)) return true;
   if (state.full && state.agreement !== null && state.agreement !== 'done') return true;
-  if (state.call !== 'done' || state.made !== 'done' || state.warmed !== 'done') return true;
+  if (state.made !== 'done' || state.warmed !== 'done') return true;
   return state.warmup !== 'done' && state.warmup !== 'in_review';
 }
 
