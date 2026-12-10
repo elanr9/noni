@@ -3,7 +3,7 @@ import { expect } from 'jsr:@std/expect@1';
 
 import type { ReferenceAnalysis } from './contracts.ts';
 import { assertStrictSchema } from './llm.ts';
-import { applyPlug, copyUnits, PLUG_SCHEMA, plugInput } from './referenceCopy.ts';
+import { ADAPT_CHECK_SCHEMA, ADAPT_SCHEMA, adaptCheckInput, adaptFixInput, adaptInput, copyUnits, creatorLeft, creatorMarks, finishAdapt } from './referenceCopy.ts';
 
 const SAID = 'I stopped killing my plants last month. Here is what changed. I water on a schedule now. I use an app called Sprout for that. Follow for more.';
 const words = SAID.split(' ').map((w, i) => ({ w, s: i * 400, e: i * 400 + 350 }));
@@ -31,9 +31,13 @@ const BASE = {
 } as unknown as ReferenceAnalysis;
 
 const same = (s: string) => s;
+const clip = (say: string, onScreen = '', cta = false, from = 1) => ({ from, say, onScreen, shot: 'Face to camera', cta });
 
-describe('copy of a reference post', () => {
-  it('has a strict schema', () => assertStrictSchema(PLUG_SCHEMA));
+describe('a reference post laid out for the writer', () => {
+  it('has strict schemas', () => {
+    assertStrictSchema(ADAPT_SCHEMA);
+    assertStrictSchema(ADAPT_CHECK_SCHEMA);
+  });
 
   it('keeps every word, in order, one clip per beat', () => {
     const { type, units } = copyUnits(BASE);
@@ -48,51 +52,56 @@ describe('copy of a reference post', () => {
     expect(units.map((u) => u.onScreen)).toEqual(['i stopped killing my plants', '', 'the app', '']);
   });
 
-  it('changes only the clips the plug names', () => {
+  it('copies a slideshow slide by slide and a text post line by line', () => {
+    const slides = { ...BASE, media: 'slideshow', brief_type: 'Slideshow', audio: 'music', words: [], transcript: '', slides: ['3 plants you cannot kill', 'Snake plant'], beats: [], on_screen_text: [] } as unknown as ReferenceAnalysis;
+    expect(copyUnits(slides).units.map((u) => u.onScreen)).toEqual(['3 plants you cannot kill', 'Snake plant']);
+    const text = { ...BASE, brief_type: 'Long Text', audio: 'music', words: [], transcript: '', beats: [], on_screen_text: [{ text: 'things i learned at 25\n1. water less', start_ms: 0, end_ms: 9000, position: 'center', role: 'other' }] } as unknown as ReferenceAnalysis;
+    expect(copyUnits(text).units.length).toBe(2);
+  });
+
+  it('shows the writer the video, its own product and what the manager said', () => {
     const { type, units } = copyUnits(BASE);
-    const clips = applyPlug(units, { title: 'Plant schedule', phrase: 'stop killing plants', outline_note: 'Video on plants', edits: [{ clip: 3, say: 'I use Fern for that.', onScreen: 'the app', cta: true }], add: null }, type, same);
-    expect(clips.length).toBe(4);
-    expect(clips[2].say).toBe('I use Fern for that.');
-    expect([0, 1, 3].map((i) => clips[i].say)).toEqual([0, 1, 3].map((i) => units[i].say));
-    expect(clips.map((c) => c.cta)).toEqual([false, false, true, false]);
-  });
-
-  it('adds a clip where the plug says and marks it the ask', () => {
-    const { type, units } = copyUnits(BASE);
-    const clips = applyPlug(units, { title: 't', phrase: 'p', outline_note: '', edits: [], add: { after: 4, say: 'Fern is the app I use.', onScreen: '', shot: 'Face to camera' } }, type, same);
-    expect(clips.length).toBe(5);
-    expect(clips[4].cta).toBe(true);
-    expect(clips.slice(0, 4).map((c) => c.say)).toEqual(units.map((u) => u.say));
-  });
-
-  it('refuses a plug that changes nothing', () => {
-    const { type, units } = copyUnits(BASE);
-    expect(() => applyPlug(units, { title: 't', phrase: 'p', outline_note: '', edits: [{ clip: 9, say: 'x', onScreen: '', cta: true }], add: null }, type, same)).toThrow();
-  });
-
-  it('copies a slideshow slide by slide', () => {
-    const a = { ...BASE, media: 'slideshow', brief_type: 'Slideshow', audio: 'music', words: [], transcript: '', slides: ['3 plants you cannot kill', 'Snake plant', 'Get Sprout'], beats: [], on_screen_text: [] } as unknown as ReferenceAnalysis;
-    const { type, units } = copyUnits(a);
-    expect(type).toBe('Slideshow');
-    const clips = applyPlug(units, { title: 't', phrase: 'p', outline_note: '', edits: [{ clip: 3, say: '', onScreen: 'I track mine in Fern', cta: true }], add: null }, type, same);
-    expect(clips.map((c) => c.onScreen)).toEqual(['3 plants you cannot kill', 'Snake plant', 'I track mine in Fern']);
-    expect(clips.every((c) => c.say === '')).toBe(true);
-  });
-
-  it('keeps a text post as one clip', () => {
-    const a = { ...BASE, brief_type: 'Long Text', audio: 'music', words: [], transcript: '', beats: [], on_screen_text: [{ text: 'things i learned at 25\n1. water less', start_ms: 0, end_ms: 9000, position: 'center', role: 'other' }] } as unknown as ReferenceAnalysis;
-    const { type, units } = copyUnits(a);
-    expect(units.length).toBe(2);
-    const clips = applyPlug(units, { title: 't', phrase: 'p', outline_note: '', edits: [], add: { after: 2, say: '', onScreen: '2. let Fern remind you', shot: '' } }, type, same);
-    expect(clips.length).toBe(1);
-    expect(clips[0].onScreen).toBe('things i learned at 25\n1. water less\n2. let Fern remind you');
-  });
-
-  it('shows the model the post and its own ask', () => {
-    const { type, units } = copyUnits(BASE);
-    const input = plugInput(BASE, type, units, 'plug the reminders');
+    const input = adaptInput({ ...BASE, author: 'plantjon' } as ReferenceAnalysis, type, units, 'plug the reminders');
     expect(input).toContain('Clip 3 (demo)');
+    expect(input).toContain('posted by @plantjon');
     expect(input).toContain('Names the app Sprout');
     expect(input).toContain('plug the reminders');
+  });
+});
+
+describe('the adapted script', () => {
+  it('drops empty clips and leaves exactly one clip with the ask', () => {
+    const clips = finishAdapt({ read: '', title: 't', phrase: 'p', outline_note: '', clips: [clip('One.', '', true), clip(''), clip('Two, with Fern.', 'fern', true), clip('Follow for more.')] }, 'Talking Head', same);
+    expect(clips.map((c) => c.say)).toEqual(['One.', 'Two, with Fern.', 'Follow for more.']);
+    expect(clips.map((c) => c.cta)).toEqual([false, true, false]);
+  });
+
+  it('gives the last clip the ask when none was marked, and refuses an empty script', () => {
+    expect(finishAdapt({ read: '', title: 't', phrase: 'p', outline_note: '', clips: [clip('One.'), clip('Two.')] }, 'Talking Head', same).map((c) => c.cta)).toEqual([false, true]);
+    expect(() => finishAdapt({ read: '', title: 't', phrase: 'p', outline_note: '', clips: [clip('')] }, 'Talking Head', same)).toThrow();
+  });
+
+  it('keeps a slideshow silent and a text post one clip', () => {
+    const slides = finishAdapt({ read: '', title: 't', phrase: 'p', outline_note: '', clips: [clip('spoken', 'Slide one'), clip('', 'I track mine in Fern', true)] }, 'Slideshow', same);
+    expect(slides.every((c) => c.say === '')).toBe(true);
+    const text = finishAdapt({ read: '', title: 't', phrase: 'p', outline_note: '', clips: [clip('', 'things i learned at 25'), clip('', '1. let Fern remind you', true)] }, 'Long Text', same);
+    expect(text.length).toBe(1);
+    expect(text[0].onScreen).toBe('things i learned at 25\n1. let Fern remind you');
+  });
+
+  it('finds the original creator left in a script, said or on screen', () => {
+    const marks = creatorMarks({ ...BASE, author: 'jonwinston07' } as ReferenceAnalysis);
+    expect(marks).toEqual(['jonwinston07', 'jonwinston']);
+    const clips = finishAdapt({ read: '', title: 't', phrase: 'p', outline_note: '', clips: [clip("I'm Jon Winston. I play at Howard."), clip('Email coaches.', '@JonWinston07'), clip('ID camps are a seven.')] }, 'Talking Head', same);
+    expect(creatorLeft(clips, marks)).toEqual([1, 2]);
+    expect(creatorLeft(clips, [])).toEqual([]);
+  });
+
+  it('hands the check and the revision the original and the script', () => {
+    const { type, units } = copyUnits(BASE);
+    const clips = finishAdapt({ read: '', title: 't', phrase: 'p', outline_note: '', clips: [clip('I use Fern for that.', 'the app', true)] }, type, same);
+    expect(adaptCheckInput(BASE, type, units, clips)).toContain('# The script to check\nClip 1\n  says: I use Fern for that.');
+    const fix = adaptFixInput(BASE, type, units, '', clips, [{ clip: 1, problem: 'Still names Sprout.', fix: 'Name Fern.' }]);
+    expect(fix).toContain('Clip 1: Still names Sprout. Fix: Name Fern.');
   });
 });

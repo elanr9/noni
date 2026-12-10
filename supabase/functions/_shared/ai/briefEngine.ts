@@ -41,7 +41,7 @@ import {
   playbookForType,
 } from './playbook.ts';
 import { generate } from './llm.ts';
-import { applyPlug, copyUnits, type Plug, PLUG_SCHEMA, PLUG_SYSTEM, plugInput } from './referenceCopy.ts';
+import { type Adapted, ADAPT_CHECK_SCHEMA, ADAPT_CHECK_SYSTEM, ADAPT_SCHEMA, ADAPT_SYSTEM, adaptCheckInput, adaptFixInput, type AdaptIssues, adaptInput, copyUnits, creatorLeft, creatorMarks, finishAdapt } from './referenceCopy.ts';
 import { awaitReferenceAnalysis, briefTypeOf, getReferenceAnalysis, renderReferenceForPrompt } from './reference.ts';
 
 // ---------------------------------------------------------------- types
@@ -1675,38 +1675,75 @@ export async function writeBrief(
       timeoutMs: Math.max(MIN_STEP_MS, Math.min(capMs, left())),
     });
 
-  // "Make this video": the post as it was, clip by clip, with one part made this company's.
+  // "Make this video": the post understood, cleaned of its original creator, with the product where the video points to it.
   if (req.copy && mode === 'guided' && g.reference.state === 'ready') {
     const analysis = g.reference.analysis;
     const { units } = copyUnits(analysis);
     if (!units.length) throw new Error('That post could not be read. Check the link opens without logging in, then try again.');
-    const { data: plug } = await deps.generate<Plug>({
-      task: 'brief.copy',
-      tier: 'writer',
-      system: PLUG_SYSTEM,
-      context: [context[2]],
-      input: plugInput(analysis, type, units, req.linkNotes ?? ''),
-      schema: PLUG_SCHEMA,
-      effort: WRITER_EFFORT,
-      maxTokens: 3000,
-      companyId: req.companyId,
-      timeoutMs: Math.max(MIN_STEP_MS, Math.min(STEP_MS.draft, left())),
-    });
+    const notes = req.linkNotes ?? '';
+    const write = async (input: string): Promise<Adapted> =>
+      (await deps.generate<Adapted>({
+        task: 'brief.copy',
+        tier: 'writer',
+        system: ADAPT_SYSTEM,
+        context: [context[2]],
+        input,
+        schema: ADAPT_SCHEMA,
+        effort: WRITER_EFFORT,
+        maxTokens: 8000,
+        companyId: req.companyId,
+        timeoutMs: Math.max(MIN_STEP_MS, Math.min(STEP_MS.draft, left())),
+      })).data;
+    let adapted = await write(adaptInput(analysis, type, units, notes));
+    let clips = finishAdapt(adapted, type, sanitizeCopy);
+    // A second read, on the fast model: is the original creator gone, does the script hold together with the product in it.
+    const marks = creatorMarks(analysis);
+    let issues: AdaptIssues['issues'] = creatorLeft(clips, marks).map((n) => ({ clip: n, problem: "The original creator's name or handle is still here.", fix: 'Take it out.' }));
+    if (left() > STEP_MS.check + MIN_STEP_MS) {
+      try {
+        const { data } = await deps.generate<AdaptIssues>({
+          task: 'brief.copy.check',
+          tier: 'fast',
+          system: ADAPT_CHECK_SYSTEM,
+          context: [context[2]],
+          input: adaptCheckInput(analysis, type, units, clips),
+          schema: ADAPT_CHECK_SCHEMA,
+          effort: 'low',
+          maxTokens: 2000,
+          companyId: req.companyId,
+          timeoutMs: Math.max(MIN_STEP_MS, Math.min(STEP_MS.check, left() - 5_000)),
+        });
+        issues = [...issues, ...(Array.isArray(data?.issues) ? data.issues : []).map((i) => ({ clip: Number(i?.clip) || 0, problem: clean(i?.problem, 300), fix: clean(i?.fix, 300) })).filter((i) => i.problem)].slice(0, 12);
+      } catch (e) {
+        console.error('brief engine: copy check not run', e instanceof Error ? e.message : e);
+      }
+    }
+    if (issues.length && left() > MIN_STEP_MS * 2) {
+      try {
+        const fixed = await write(adaptFixInput(analysis, type, units, notes, clips, issues));
+        clips = finishAdapt(fixed, type, sanitizeCopy);
+        adapted = fixed;
+      } catch (e) {
+        console.error('brief engine: copy revision failed, keeping the first script', e instanceof Error ? e.message : e);
+      }
+    }
+    // What is still there after the one revision is said on the post, never passed over.
+    const still = creatorLeft(clips, marks).length ? ["The original creator's name may still be in this script. Read it before creators film it."] : [];
     return {
-      title: clean(plug.title, 100) || 'Post from link',
-      phrase: clean(plug.phrase, 80).toLowerCase(),
-      angle: '',
-      clips: applyPlug(units, plug, type, sanitizeCopy),
+      title: clean(adapted.title, 100) || 'Post from link',
+      phrase: clean(adapted.phrase, 80).toLowerCase(),
+      angle: clean(adapted.read, 400),
+      clips,
       hooks: [],
       // Written from the saved post (brief-caption): the reference's own caption is not this company's.
       caption: '',
       tags: [],
-      outline_note: clean(plug.outline_note, 200),
+      outline_note: clean(adapted.outline_note, 200),
       notes: '',
       kill_reason: null,
       questions: [],
       reference_note: referenceNote(g.reference),
-      warnings: [],
+      warnings: still,
       type,
     };
   }
