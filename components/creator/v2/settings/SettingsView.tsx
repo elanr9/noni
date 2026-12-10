@@ -49,6 +49,8 @@ export interface CreatorSettingsViewProps {
   accountsLoaded?: boolean;
   /** The person's one bank; null while it loads. */
   bank: BankSetup | null;
+  /** False while there is too little in the balance to need a bank: the row is left out. */
+  bankOffered?: boolean;
   prefs: NotificationPrefs | null;
   /** The phone allows pushes; null before it is known. */
   pushGranted: boolean | null;
@@ -119,7 +121,7 @@ export function CreatorSettingsView(p: CreatorSettingsViewProps) {
 
           <SettingsCard>
             {p.hasCampaign ? <SettingsRow icon="link" label="Accounts" right={<State label={accountsLabel} todo={accountsTodo} />} onPress={p.onAccounts} /> : null}
-            <SettingsRow icon="account_balance" label="Bank" right={<State label={bankLabel} todo={p.bank !== null && p.bank !== 'done'} />} onPress={p.onBank} />
+            {p.bankOffered === false ? null : <SettingsRow icon="account_balance" label="Bank" right={<State label={bankLabel} todo={p.bank !== null && p.bank !== 'done'} />} onPress={p.onBank} />}
             <SettingsRow icon="description" label="Contracts" last onPress={p.onContracts} />
           </SettingsCard>
 

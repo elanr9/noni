@@ -122,6 +122,14 @@ export function paidBetween(payouts: Payout[], from: Date, to: Date): number {
 /** Where the person's one bank setup stands, whatever companies they create for. */
 export type BankSetup = 'todo' | 'in_review' | 'done';
 
+/** A bank is only asked for, or offered, once there is this much to send to it (owner 2026-12-09). */
+export const BANK_MIN_CENTS = 1000;
+
+/** Whether Connect bank is on show: always once setup has started or is done, else only with BANK_MIN_CENTS in the balance. */
+export function bankOffered(started: boolean, availableCents: number): boolean {
+  return started || availableCents >= BANK_MIN_CENTS;
+}
+
 /** The person's own bank setup row (creator_bank_setup, migration 193), as the app may read it. */
 export type PersonBank = { payout_ready: boolean; mercury_invite_sent_at: string | null };
 

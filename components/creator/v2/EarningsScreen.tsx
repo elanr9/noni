@@ -10,7 +10,7 @@ import { Modal, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDim
 import Animated, { FadeIn } from 'react-native-reanimated';
 
 import type { AnalyticsDay } from '../../../lib/analytics-api';
-import { CashOutError, payoutSetupLabel, type PayoutSummary } from '../../../lib/payouts-api';
+import { bankOffered, CashOutError, payoutSetupLabel, type PayoutSummary } from '../../../lib/payouts-api';
 import { addDays, dayKey, fmt, money, shortDate, sunday, today } from '../../../lib/v2-format';
 import type { V2Post } from '../../../lib/v2-posts';
 import { color, radius, shadow, space, tone as tones } from '../../../theme/v2';
@@ -254,7 +254,8 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
                   <Text numberOfLines={1} style={styles.totalValue}>{money(total)}</Text>
                 </View>
               </Press>
-              {!summary ? null : ready ? (
+              {!summary ? null : ready || !bankOffered(payoutSetupLabel(summary.wallet) === 'Setting up', available) ? (
+                // With a bank, or with too little to need one yet: Cash out, dimmed until there is something to send.
                 <Press accessibilityRole="button" accessibilityLabel="Cash out" accessibilityState={{ disabled: !canCash }} disabled={!canCash} onPress={() => setAsking(true)} style={[styles.walletButton, short ? styles.walletButtonShort : null, { opacity: canCash ? 1 : 0.45 }]}>
                   <Text style={styles.walletButtonText}>Cash out</Text>
                 </Press>

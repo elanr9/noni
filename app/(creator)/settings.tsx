@@ -16,7 +16,7 @@ import { useCompany } from '../../lib/company-context';
 import { signedAvatarUrl } from '../../lib/creator-settings-api';
 import { useBlocks } from '../../lib/moderation';
 import { registerPushToken } from '../../lib/notifications';
-import { loadBankSetup, type BankSetup } from '../../lib/payouts-api';
+import { bankOffered, loadBankSetup, loadPayoutSummaryAll, type BankSetup } from '../../lib/payouts-api';
 import { parseSocialAccount } from '../../lib/social-accounts';
 import { contactSupport } from '../../lib/support';
 
@@ -33,6 +33,8 @@ export default function CreatorSettingsScreen() {
   const [accounts, setAccounts] = useState<AccountsSummary | null>(null);
   const [accountsLoaded, setAccountsLoaded] = useState(false);
   const [bank, setBank] = useState<BankSetup | null>(null);
+  // What they could cash out across every campaign; null until it is known.
+  const [available, setAvailable] = useState<number | null>(null);
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
   const [pushGranted, setPushGranted] = useState<boolean | null>(null);
   const [switching, setSwitching] = useState(false);
@@ -84,6 +86,13 @@ export default function CreatorSettingsScreen() {
             if (!cancelled) setAccountsLoaded(true);
           });
       }
+      void loadPayoutSummaryAll(ids ? ids.split(',') : [], meId)
+        .then((sum) => {
+          if (!cancelled) setAvailable(sum?.wallet.available_cents ?? 0);
+        })
+        .catch(() => {
+          if (!cancelled) setAvailable(0);
+        });
       // The bank is the person's, whatever campaigns they are in.
       void loadBankSetup(meId)
         .then((b) => {
@@ -182,6 +191,8 @@ export default function CreatorSettingsScreen() {
       accounts={accounts}
       accountsLoaded={accountsLoaded}
       bank={bank}
+      // A bank is only offered once it has been started, or there is $10 to send to it.
+      bankOffered={bank !== null && available !== null ? bankOffered(bank !== 'todo', available) : bank !== null && bank !== 'todo'}
       prefs={prefs}
       pushGranted={pushGranted}
       onAllNotifs={(on) => void setAllNotifs(on)}
