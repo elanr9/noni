@@ -254,8 +254,10 @@ export function EarningsScreen({ posts, loaded, summary, refreshing = false, onR
                   <Text numberOfLines={1} style={styles.totalValue}>{money(total)}</Text>
                 </View>
               </Press>
-              {!summary ? null : ready || !bankOffered(payoutSetupLabel(summary.wallet) === 'Setting up', available) ? (
-                // With a bank, or with too little to need one yet: Cash out, dimmed until there is something to send.
+              {!summary ? null : !ready && !bankOffered(payoutSetupLabel(summary.wallet) === 'Setting up', available) ? (
+                // Too little to need a bank yet: no button, only when one comes (the owner's line, 2026-12-09).
+                <Text style={styles.bankLater}>Once your balance reaches $10 you can connect your bank</Text>
+              ) : ready ? (
                 <Press accessibilityRole="button" accessibilityLabel="Cash out" accessibilityState={{ disabled: !canCash }} disabled={!canCash} onPress={() => setAsking(true)} style={[styles.walletButton, short ? styles.walletButtonShort : null, { opacity: canCash ? 1 : 0.45 }]}>
                   <Text style={styles.walletButtonText}>Cash out</Text>
                 </Press>
@@ -414,6 +416,7 @@ const styles = StyleSheet.create({
   totalLabel: { fontSize: 15, lineHeight: 20, fontWeight: '600', color: color.grey4 },
   totalValue: { fontSize: 15, lineHeight: 20, fontWeight: '800', color: color.ink, fontVariant: ['tabular-nums'] },
   walletButton: { marginTop: 14, height: 50, borderRadius: radius.pill, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center' },
+  bankLater: { marginTop: 12, fontSize: 14, lineHeight: 19, fontWeight: '600', color: color.grey4 },
   walletButtonText: { fontSize: 17, lineHeight: 22, fontWeight: '800', letterSpacing: -0.2, color: color.white },
   firstPost: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, borderRadius: 16, backgroundColor: color.blueTint },
   firstPlus: { width: 44, height: 44, borderRadius: radius.pill, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center' },
