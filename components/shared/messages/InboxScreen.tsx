@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { create } from 'zustand';
 import { RefreshControl, ScrollView, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
 import { useScrollToTop } from 'expo-router';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
@@ -40,6 +41,17 @@ export interface InboxScreenProps {
   firstRun?: ReactNode;
 }
 
+/** The sections the person closed, kept while the app is open so the list comes back as they left it. */
+const useClosed = create<{ shut: ReadonlySet<string>; flip: (key: string) => void }>((set) => ({
+  shut: new Set(),
+  flip: (key) =>
+    set((c) => {
+      const shut = new Set(c.shut);
+      if (!shut.delete(key)) shut.add(key);
+      return { shut };
+    }),
+}));
+
 export type SectionAction = { label: string; icon: IconName; onPress: () => void };
 
 type Thread = { key: string; unread: number; lastAt: string | null } & ({ dm: InboxDm; channel?: undefined } | { channel: InboxChannel; dm?: undefined });
@@ -56,6 +68,8 @@ export function InboxScreen({ data, refreshing = false, onRefresh, onOpenReview,
   const insets = useSafeAreaInsets();
   const barInset = useTabBarInset();
   const [q, setQ] = useState('');
+  const shut = useClosed((c) => c.shut);
+  const flip = useClosed((c) => c.flip);
   const loaded = data !== null;
   const needle = q.trim().toLowerCase();
   const scrollRef = useRef<ScrollViewInstance>(null);
@@ -141,24 +155,44 @@ export function InboxScreen({ data, refreshing = false, onRefresh, onOpenReview,
         ) : null}
         {showFirstRun ? firstRun : null}
         {loaded && (threads.length || !needle)
-          ? sections.map((s, n) => (
+          ? sections.map((s, n) => {
+              // A closed section keeps only the campaign's main channel, which is always in sight. A search opens everything.
+              const closed = !needle && shut.has(s.key);
+              const rows = closed ? s.rows.filter((t) => t.channel?.main) : s.rows;
+              const add = closed ? undefined : s.add;
+              const hidden = closed ? s.rows.filter((t) => !t.channel?.main).reduce((sum, t) => sum + t.unread, 0) : 0;
+              return (
               <Animated.View key={s.key} entering={FadeInDown.delay(n * 60).duration(motion.tabInShort)}>
-                <Label style={{ marginBottom: 8, marginLeft: 4 }}>{s.label}</Label>
+                <Press accessibilityRole="button" accessibilityLabel={s.label} accessibilityState={{ expanded: !closed }} onPress={() => flip(s.key)} hitSlop={6} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8, marginLeft: 4, marginRight: 4 }}>
+                  <Label>{s.label}</Label>
+                  {hidden > 0 ? (
+                    <View style={{ minWidth: 18, height: 18, paddingHorizontal: 5, borderRadius: radius.pill, backgroundColor: color.blue, alignItems: 'center', justifyContent: 'center' }}>
+                      <Text allowFontScaling={false} style={{ fontSize: 11, lineHeight: 18, fontWeight: '700', color: color.white }}>{hidden > 99 ? '99+' : hidden}</Text>
+                    </View>
+                  ) : null}
+                  <View style={{ flex: 1 }} />
+                  <Icon name={closed ? 'chevron_right' : 'expand_more'} size={22} color={color.grey3} />
+                </Press>
+                {rows.length || add ? (
                 <View style={{ backgroundColor: color.card, borderRadius: radius.card, marginBottom: space.cardGap, ...shadow.card }}>
-                  {s.rows.map((t, i) => (
-                    <ThreadRow key={t.key} thread={t} last={i === s.rows.length - 1 && !s.add} onPress={() => (t.dm ? onOpenDm(t.dm) : onOpenChannel(t.channel))} />
+                  {rows.map((t, i) => (
+                    <ThreadRow key={t.key} thread={t} last={i === rows.length - 1 && !add} onPress={() => (t.dm ? onOpenDm(t.dm) : onOpenChannel(t.channel))} />
                   ))}
-                  {s.add ? (
-                    <Press accessibilityRole="button" accessibilityLabel={s.add.label} onPress={s.add.onPress} style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 14, minHeight: 64 }}>
+                  {add ? (
+                    <Press accessibilityRole="button" accessibilityLabel={add.label} onPress={add.onPress} style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 14, minHeight: 64 }}>
                       <View style={{ width: AVATAR, height: AVATAR, borderRadius: radius.pill, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' }}>
-                        <Icon name={s.add.icon} size={24} color={color.blueDeep} />
+                        <Icon name={add.icon} size={24} color={color.blueDeep} />
                       </View>
-                      <Text style={[text.row, { marginLeft: 12, color: color.blueDeep }]}>{s.add.label}</Text>
+                      <Text style={[text.row, { marginLeft: 12, color: color.blueDeep }]}>{add.label}</Text>
                     </Press>
                   ) : null}
                 </View>
+                ) : (
+                  <View style={{ height: space.cardGap - 2 }} />
+                )}
               </Animated.View>
-            ))
+              );
+            })
           : null}
         {nothing ? (
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
