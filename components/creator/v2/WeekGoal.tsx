@@ -5,8 +5,9 @@
 // frame. Three frames across, four when the drafts sit beside three posts; more
 // than that page. A day with nothing to show (a day off) is one line, and the
 // room goes to what is under the card.
-import { useEffect, useState } from 'react';
-import { Linking, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Linking, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import Animated, { Easing, FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { weekProgress, type DayCell } from '../../../lib/post-progress';
 import { DAY_LETTERS, DAY_NAMES, fmt, sameDay, today } from '../../../lib/v2-format';
@@ -15,7 +16,7 @@ import type { V2Post } from '../../../lib/v2-posts';
 import { tourRef } from '../../../lib/tour';
 import { color, editor, radius, shadow } from '../../../theme/v2';
 import { PostFrame } from '../../admin/v2/posts/PostFrame';
-import { Button, Chip, GoalRing, Icon, Press, Sheet, tap } from '../../v2';
+import { Chip, GoalRing, Icon, Press, Sheet, tap } from '../../v2';
 import { SocialMark } from '../../shared/SocialMark';
 import { toast } from '../../v2/Toast';
 
@@ -114,6 +115,141 @@ function PostTile({ post, draft, height, onPress, onDiscard, more = 0 }: { post:
   );
 }
 
+const GLIDE = { duration: 260, easing: Easing.out(Easing.cubic) };
+const SOFT = { duration: 180 };
+
+/** One draft in the Drafts sheet. It glides to its place when another leaves, dims while another is in question, and fades away when deleted. */
+function DraftCell({ post, at, w, dim, picked, leaving, onPress, onX }: { post: V2Post; /** Its place in the grid, counting only drafts that stay. */ at: number; w: number; dim: boolean; picked: boolean; leaving: boolean; onPress: () => void; onX?: () => void }) {
+  const left = (at % COLS) * (w + GAP);
+  const top = Math.floor(at / COLS) * (SHEET_H + GAP);
+  const x = useSharedValue(left);
+  const y = useSharedValue(top);
+  const o = useSharedValue(1);
+  const k = useSharedValue(1);
+  useEffect(() => {
+    // A draft on its way out stays where it was.
+    if (leaving) return;
+    x.set(withTiming(left, GLIDE));
+    y.set(withTiming(top, GLIDE));
+  }, [left, top, leaving, x, y]);
+  useEffect(() => {
+    o.set(withTiming(leaving ? 0 : dim ? 0.28 : 1, leaving ? { duration: 220 } : SOFT));
+    k.set(withTiming(leaving ? 0.9 : 1, { duration: 220 }));
+  }, [dim, leaving, o, k]);
+  const style = useAnimatedStyle(() => ({ opacity: o.get(), transform: [{ translateX: x.get() }, { translateY: y.get() }, { scale: k.get() }] }));
+  return (
+    <Animated.View pointerEvents={leaving ? 'none' : 'auto'} style={[{ position: 'absolute', left: 0, top: 0, width: w, height: SHEET_H }, style]}>
+      <PostTile post={post} draft height={SHEET_H} onPress={onPress} onDiscard={picked ? undefined : onX} />
+      {picked ? (
+        <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(120)} pointerEvents="none" style={styles.veil}>
+          <Icon name="delete" size={28} color={color.white} />
+        </Animated.View>
+      ) : null}
+    </Animated.View>
+  );
+}
+
+/**
+ * Every draft, three across. Deleting one is asked and done in place: its X puts it in question (the others dim, the
+ * header turns into Keep and Delete), Delete fades it away and the rest glide up. One sheet throughout: a second sheet
+ * opened over this one as it closed froze the screen.
+ */
+function DraftsSheet({ open, onClose, drafts, onOpen, onDelete, onDiscard }: { open: boolean; onClose: () => void; drafts: V2Post[]; onOpen: (p: V2Post) => void; onDelete?: (p: V2Post) => Promise<void>; onDiscard?: (p: V2Post) => void }) {
+  const { width: screen } = useWindowDimensions();
+  const w = Math.floor((screen - 40 - GAP * (COLS - 1)) / COLS);
+  const [asking, setAsking] = useState<string | null>(null);
+  const [gone, setGone] = useState<string[]>([]);
+  // What the sheet shows: the drafts, plus one being deleted until it has faded, wherever the reload is.
+  const kept = useRef<V2Post[]>(drafts);
+  const all = [...drafts, ...kept.current.filter((d) => gone.includes(d.id) && !drafts.some((x) => x.id === d.id))];
+  useEffect(() => {
+    kept.current = all;
+  });
+  const staying = all.filter((d) => !gone.includes(d.id));
+  const rows = Math.max(1, Math.ceil(staying.length / COLS));
+  const tall = rows * (SHEET_H + GAP) - GAP;
+  const h = useSharedValue(tall);
+  useEffect(() => {
+    h.set(withTiming(tall, GLIDE));
+  }, [tall, h]);
+  const box = useAnimatedStyle(() => ({ height: h.get() }));
+  const ask = useSharedValue(0);
+  useEffect(() => {
+    ask.set(withTiming(asking ? 1 : 0, SOFT));
+  }, [asking, ask]);
+  const titleStyle = useAnimatedStyle(() => ({ opacity: 1 - ask.get() }));
+  const askStyle = useAnimatedStyle(() => ({ opacity: ask.get() }));
+
+  // A sheet that closes forgets what it was asking; the last draft gone closes it.
+  useEffect(() => {
+    if (!open) {
+      setAsking(null);
+      setGone([]);
+    }
+  }, [open]);
+  useEffect(() => {
+    if (!open || staying.length > 0) return;
+    const t = setTimeout(onClose, 240);
+    return () => clearTimeout(t);
+  }, [open, staying.length, onClose]);
+
+  const remove = () => {
+    const d = all.find((x) => x.id === asking);
+    if (!d || !onDelete) return;
+    tap();
+    setAsking(null);
+    setGone((g) => [...g, d.id]);
+    onDelete(d).catch((e: unknown) => {
+      // It could not be deleted: it comes back.
+      setGone((g) => g.filter((id) => id !== d.id));
+      toast.error(e instanceof Error && e.message ? e.message : 'Could not delete this draft');
+    });
+  };
+
+  return (
+    <Sheet open={open} onClose={() => (asking ? setAsking(null) : onClose())}>
+      <View style={styles.sheetHead}>
+        <Animated.View pointerEvents={asking ? 'none' : 'auto'} style={[styles.sheetHeadRow, titleStyle]}>
+          <Text style={styles.sheetTitle}>Drafts</Text>
+          <Text style={styles.sheetCount}>{staying.length}</Text>
+        </Animated.View>
+        <Animated.View pointerEvents={asking ? 'auto' : 'none'} style={[styles.sheetHeadRow, styles.fill, askStyle]}>
+          <Text numberOfLines={1} style={[styles.sheetTitle, { flex: 1 }]}>
+            Delete draft?
+          </Text>
+          <Press accessibilityRole="button" accessibilityLabel="Keep it" onPress={() => setAsking(null)} style={styles.keep}>
+            <Text style={styles.keepText}>Keep</Text>
+          </Press>
+          <Press accessibilityRole="button" accessibilityLabel="Delete this draft" onPress={remove} style={styles.del}>
+            <Icon name="delete" size={17} color={color.white} />
+            <Text style={styles.delText}>Delete</Text>
+          </Press>
+        </Animated.View>
+      </View>
+      <Animated.View style={box}>
+        {all.map((d) => {
+          const leaving = gone.includes(d.id);
+          const at = leaving ? 0 : staying.findIndex((x) => x.id === d.id);
+          return (
+            <DraftCell
+              key={d.id}
+              post={d}
+              at={at}
+              w={w}
+              leaving={leaving}
+              picked={asking === d.id}
+              dim={asking !== null && asking !== d.id}
+              // While one is in question, a tap anywhere else lets it go.
+              onPress={() => (asking ? setAsking(null) : onOpen(d))}
+              onX={onDelete ? () => (tap(), setAsking(d.id)) : onDiscard ? () => onDiscard(d) : undefined}
+            />
+          );
+        })}
+      </Animated.View>
+    </Sheet>
+  );
+}
+
 type Tile = { kind: 'post'; post: V2Post } | { kind: 'drafts' } | { kind: 'open'; extra: boolean; n: number } | { kind: 'missed' };
 
 export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [], onPost, onDiscard, onDelete, onCreate, tileH = TILE_H, onFrames, peekAhead = false }: WeekGoalProps) {
@@ -121,22 +257,6 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
   const week = weekProgress(posts, { perDay, days: postDays, start, now });
   const [picked, setPicked] = useState<Date | null>(null);
   const [page, setPage] = useState(0);
-  // Deleting a draft from the Drafts sheet: asked and done inside that sheet.
-  const [asking, setAsking] = useState<V2Post | null>(null);
-  const [deleting, setDeleting] = useState(false);
-  const confirmDelete = async () => {
-    if (!asking || !onDelete || deleting) return;
-    setDeleting(true);
-    try {
-      await onDelete(asking);
-      setAsking(null);
-      toast.success('Draft deleted');
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not delete this draft');
-    } finally {
-      setDeleting(false);
-    }
-  };
   const cell: DayCell = week.days.find((d) => sameDay(d.day, picked ?? now)) ?? week.days[0];
   const isToday = sameDay(cell.day, now);
   const goal = Math.max(1, Math.round(perDay));
@@ -190,11 +310,6 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
     else onPost(p);
   };
   const [stack, setStack] = useState(false);
-  // The last draft gone: nothing left for the sheet to show. A sheet that closes forgets what it was asking.
-  useEffect(() => {
-    if (stack && drafts.length === 0 && !deleting) setStack(false);
-    if (!stack && asking) setAsking(null);
-  }, [stack, drafts.length, deleting, asking]);
   const turn = (d: number) => {
     tap();
     setPage(at + d);
@@ -328,44 +443,24 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
           ))}
         </View>
       </Sheet>
-      <Sheet
+      <DraftsSheet
         open={stack}
-        onClose={() => (deleting ? undefined : asking ? setAsking(null) : setStack(false))}
-        title={asking ? 'Delete this draft?' : 'Drafts'}
-        footer={
-          asking ? (
-            <>
-              <Button variant="quiet" label="Keep it" disabled={deleting} onPress={() => setAsking(null)} />
-              <Button variant="ink" label={deleting ? 'Deleting' : 'Delete'} disabled={deleting} onPress={() => void confirmDelete()} />
-            </>
-          ) : undefined
+        onClose={() => setStack(false)}
+        drafts={drafts}
+        onOpen={(d) => {
+          setStack(false);
+          onPost(d);
+        }}
+        onDelete={onDelete}
+        onDiscard={
+          onDiscard
+            ? (d) => {
+                setStack(false);
+                onDiscard(d);
+              }
+            : undefined
         }
-      >
-        {asking ? (
-          // The draft in question, in the same sheet: a second sheet opened over this one as it closed froze the screen.
-          <View style={{ alignItems: 'center' }}>
-            <View style={{ width: Math.round((SHEET_H * 9) / 16), height: SHEET_H }}>
-              <PostTile post={asking} draft height={SHEET_H} onPress={() => undefined} />
-            </View>
-          </View>
-        ) : (
-        <View style={{ gap: GAP }}>
-          {Array.from({ length: Math.ceil(drafts.length / COLS) }, (_, r) => (
-            <View key={r} style={{ flexDirection: 'row', gap: GAP, height: SHEET_H }}>
-              {[0, 1, 2].map((c) => {
-                const d = drafts[r * COLS + c];
-                if (!d) return <View key={c} style={{ flex: 1 }} />;
-                const shut = (then: (p: V2Post) => void) => () => {
-                  setStack(false);
-                  then(d);
-                };
-                return <PostTile key={d.id} post={d} draft height={SHEET_H} onPress={shut(onPost)} onDiscard={onDelete ? () => setAsking(d) : onDiscard ? shut(onDiscard) : undefined} />;
-              })}
-            </View>
-          ))}
-        </View>
-        )}
-      </Sheet>
+      />
     </View>
   );
 }
@@ -401,5 +496,14 @@ const styles = StyleSheet.create({
   watchViews: { marginTop: -6, fontSize: 15, lineHeight: 19, fontWeight: '700', color: color.ink, fontVariant: ['tabular-nums'] },
   pill: { position: 'absolute', left: 6, bottom: 6, height: 22, paddingHorizontal: 8, borderRadius: radius.pill, backgroundColor: editor.k55, justifyContent: 'center', maxWidth: '85%' },
   pillText: { fontSize: 12, lineHeight: 16, fontWeight: '700', color: color.white },
+  veil: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 16, backgroundColor: editor.k55, alignItems: 'center', justifyContent: 'center' },
+  sheetHead: { height: 40, marginTop: -4, marginBottom: 14 },
+  sheetHeadRow: { height: 40, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  sheetTitle: { fontSize: 24, lineHeight: 30, fontWeight: '700', letterSpacing: -0.4, color: color.ink },
+  sheetCount: { fontSize: 17, lineHeight: 22, fontWeight: '700', color: color.grey3, fontVariant: ['tabular-nums'] },
+  keep: { height: 38, paddingHorizontal: 16, borderRadius: radius.pill, backgroundColor: color.grey1, alignItems: 'center', justifyContent: 'center' },
+  keepText: { fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.ink },
+  del: { height: 38, paddingLeft: 12, paddingRight: 16, borderRadius: radius.pill, backgroundColor: color.pink, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  delText: { fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.white },
   discard: { position: 'absolute', top: 6, right: 6, width: 24, height: 24, borderRadius: radius.pill, backgroundColor: editor.k55, alignItems: 'center', justifyContent: 'center' },
 });
