@@ -206,7 +206,7 @@ Deno.serve(async (req) => {
     let words: string | null = null;
     for (let i = 0; i < WRITE_TRIES && !words; i += 1) {
       // The retry gets one model call, so the whole ask stays inside the app's 70 s wait.
-      const out = await writeCaption(m, { companyId, rounds: i === 0 ? 2 : 1 });
+      const out = await writeCaption(m, { companyId, rounds: i === 0 ? 3 : 1 });
       if (!out.body) {
         console.error('post-caption: nothing passed', assignmentId, out.rejected.map((r) => r.why));
         break;

@@ -52,8 +52,8 @@ describe('captionIssue', () => {
   it('keeps a number the post already shows', () => {
     expect(captionIssue('how to keep a fern alive, these 3 rules plus Fern did it for me', M)).toBeNull();
   });
-  it('needs the search phrase first and a caption nobody else has', () => {
-    expect(captionIssue('Fern taught me how to keep a fern alive. finally', { ...M, phrase: 'keep a fern alive at home' })).toMatch(/search phrase/);
+  it('does not force the search phrase word for word, and needs a caption nobody else has', () => {
+    expect(captionIssue('Fern taught me how to keep a fern alive. finally', { ...M, phrase: 'keep a fern alive at home', taken: [] })).toBeNull();
     expect(captionIssue('how to keep a fern alive when you forget to water it, Fern reminds me', M)).toBe('too close to another caption');
   });
 });

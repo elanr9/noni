@@ -13,7 +13,7 @@
 import { HYPE_PHRASES } from './briefEngine.ts';
 import { generate, LlmSpendCapError, type JsonSchema } from './llm.ts';
 import { ANY_DASH, EMOJI, HYPHEN_PUNCT, numbers } from './longText.ts';
-import { collisions, extractHashtags, normalizeTag, phraseInFirstSentence } from '../copyVariance.ts';
+import { collisions, extractHashtags, normalizeTag } from '../copyVariance.ts';
 
 /** Candidates asked for in one call. */
 export const CANDIDATES = 4;
@@ -143,7 +143,6 @@ export function captionIssue(candidate: string, m: CaptionMaterial): string | nu
 
   const name = m.productName.trim();
   if (name.length > 1 && !namesProduct(low, name)) return `does not name ${name}`;
-  if (m.phrase.trim() && !phraseInFirstSentence(v, m.phrase)) return 'search phrase missing from the first sentence';
 
   const close = collisions(v, m.taken.map(captionBody).filter(Boolean), { maxJaccard: MAX_JACCARD, ignorePhrase: m.phrase || null });
   if (close.length) return TOO_CLOSE;
@@ -285,7 +284,8 @@ Write ${CANDIDATES} different captions for this post. Each one:
 - Is about what this post says. Pick up its topic or one detail from it. When the company's own caption is given, make the same point in completely different words.
 - Names the product once, by its name, the way a person mentions something they use: "been using Fern for this", "Fern is how I keep track", "found this on Fern", "it's called Fern". That mention is the whole call to action: the viewer learns the name and can look it up. Put it where it falls naturally, often at the end.
 - Makes the viewer want to look the product up without telling them to. Say what it did for you or what it is for, in a few plain words taken from the material.
-- When a search phrase is given, has it word for word inside the first sentence, and still reads naturally. A phrase that will not sit inside a sentence opens the caption as its label, then a comma, then the thought: "how to keep a fern alive, the three things I actually do. Fern reminds me when to water". Never bend a sentence out of shape around the phrase ("how to keep a fern alive is mostly the watering part for me" is wrong).
+- When a search phrase is given, uses its main words early, the way the creator would say them, so the caption is plainly about that subject. The sentence comes first: never bend it out of shape to fit the phrase word for word ("how to keep a fern alive is mostly the watering part for me" is wrong; "the three things that finally kept my fern alive" is right).
+- Sounds like these, which are real captions that worked for other products (learn the shape, never the words): "be ready for these questions during rush, Bidly helped me think through my answers". "seriously, use Bidly for anything rush and you're on the right track". "where are your numbers? can't be worse than mine. glad it didn't take forever, shout out Jobright auto apply". A plain line about the post, then the product in passing as the thing that helped.
 - Makes sense under this exact post. Someone who watched it would nod: the caption says what the post says, in the post's own terms, and the product comes up for the thing the post shows it doing. Read each caption back as the viewer before you keep it.
 
 Never:
@@ -322,7 +322,7 @@ export function captionInput(m: CaptionMaterial, rejected: { caption: string; wh
     screen.length ? `On screen, in order:\n${screen.map((t) => `- ${clip(t, 240)}`).join('\n')}` : '',
     m.said.trim() ? `The creator says: ${clip(m.said.replace(/\s+/g, ' ').trim(), 900)}` : '',
     m.master.trim() ? `The company's own caption for this idea (keep the point, never the words): ${clip(m.master.trim(), 400)}` : '',
-    m.phrase.trim() ? `Search phrase, word for word in the first sentence: ${JSON.stringify(m.phrase.trim())}` : '',
+    m.phrase.trim() ? `What a viewer would search to find this post (use its main words early, naturally): ${JSON.stringify(m.phrase.trim())}` : '',
     m.taken.length ? `Captions already used. Yours read clearly different from each:\n${m.taken.slice(0, 40).map((t) => `- ${clip(captionBody(t), 200)}`).join('\n')}` : '',
     rejected.length ? `These were thrown away. Do not repeat the problem:\n${rejected.map((r) => `- ${JSON.stringify(r.caption)}: ${r.why}`).join('\n')}` : '',
   ]
@@ -366,9 +366,9 @@ async function judgeCaptions(gen: Generate, m: CaptionMaterial, candidates: stri
       input: `${captionInput({ ...m, taken: [] })}\n\nThe candidates:\n${candidates.map((c, i) => `${i + 1}. ${c}`).join('\n')}`,
       schema: CAPTION_JUDGE_SCHEMA,
       effort: 'low',
-      maxTokens: 500,
+      maxTokens: 1_500,
       companyId,
-      timeoutMs: 12_000,
+      timeoutMs: 15_000,
     });
     const raw = Array.isArray((data as { scores?: unknown })?.scores) ? ((data as { scores: unknown[] }).scores) : null;
     if (!raw || raw.length < candidates.length) return null;
@@ -397,7 +397,7 @@ const TOO_CLOSE = 'too close to another caption';
  */
 export async function writeCaption(
   m: CaptionMaterial,
-  /** rounds: model calls at most (default 2, 25 s each). */
+  /** rounds: writes at most, each followed by its read-back (default 3). */
   opts: { companyId: string | null; rounds?: number },
   deps: { generate?: Generate } = {},
 ): Promise<{ body: string | null; rejected: { caption: string; why: string }[]; /** How the read-back scored the caption taken, out of 100. */ score?: number }> {
@@ -406,7 +406,7 @@ export async function writeCaption(
   let near: string | null = null;
   // The best caption the read-back has scored so far; score -1 while there is none.
   const best = { caption: '', score: -1 };
-  for (let round = 0; round < (opts.rounds ?? 2); round += 1) {
+  for (let round = 0; round < (opts.rounds ?? 3); round += 1) {
     let data: { captions?: unknown };
     try {
       ({ data } = await gen<{ captions: unknown }>({
@@ -416,7 +416,7 @@ export async function writeCaption(
         input: captionInput(m, rejected.slice(-CANDIDATES)),
         schema: CAPTION_SCHEMA,
         effort: 'low',
-        maxTokens: 1_200,
+        maxTokens: 2_400,
         companyId: opts.companyId,
         timeoutMs: 25_000,
         safety: true,
@@ -453,7 +453,7 @@ export async function writeCaption(
     for (let i = 0; i < passed.length; i += 1) rejected.push({ caption: passed[i], why: `weak, ${scores[i].score} of 100: ${scores[i].why || 'does not read like a person typed it under this post'}` });
   }
   if (best.score >= 0) {
-    console.warn(`post caption: best scored ${best.score}`);
+    console.warn(`post caption: best scored ${best.score}: ${JSON.stringify(best.caption)} | ${rejected.slice(-4).map((r) => r.why).join(' | ').slice(0, 500)}`);
     return { body: best.caption, rejected, score: best.score };
   }
   return { body: near, rejected };
