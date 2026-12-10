@@ -30,6 +30,8 @@ import { MAX_SIZE, MIN_SIZE, TextMode } from './TextMode';
 
 /** Strip row and button row under the stage. */
 const STRIP_H = 68;
+/** A creator has a row of dots in its place. */
+const DOTS_H = 28;
 const ACTION_H = 64;
 const NO_CROP: SlideCrop = { z: 1, x: 0, y: 0 };
 
@@ -63,7 +65,7 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
   const insets = useSafeAreaInsets();
   const win = useWindowDimensions();
   const bottom = Math.max(insets.bottom, 12);
-  const stageH = Math.max(160, win.height - insets.top - STRIP_H - ACTION_H - bottom);
+  const stageH = Math.max(160, win.height - insets.top - (onPhoto ? DOTS_H : STRIP_H) - ACTION_H - bottom);
   const fw = Math.min(win.width, Math.floor((stageH * 9) / 16));
   const fh = Math.round((fw * 16) / 9);
   const size = useMemo(() => ({ w: fw, h: fh }), [fw, fh]);
@@ -376,6 +378,7 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
             {onPhoto ? railBtn(cur.photo ? 'Change photo' : 'Add photo', () => onPhoto(cur.id), railIcon('photo_library'), 'Photo') : null}
             {onCrop && cur.photo ? railBtn('Crop', () => setCropping(true), railIcon('crop'), 'Crop') : null}
             {railBtn('Add picture', () => setPick(true), railIcon('layers'), 'Overlay')}
+            {onPhoto && onAdd ? railBtn('Add slide', onAdd, railIcon('add'), 'Add') : null}
             {onBrief ? railBtn('Brief', onBrief, railIcon('list_alt'), 'Brief') : null}
             {onDelete && n > 1 ? railBtn('Delete slide', () => onDelete(cur.id), railIcon('delete'), 'Delete') : null}
           </View>
@@ -386,6 +389,16 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
 
       {/* Strip and the one button. */}
       <Animated.View pointerEvents={drag || busy ? 'none' : 'auto'} style={[{ paddingBottom: bottom }, restStyle]}>
+        {onPhoto ? (
+          // A creator swipes the post the way the feed shows it: a dot a slide, white where it stands, hollow until it has a photo.
+          <View style={{ height: DOTS_H, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 }}>
+            {n > 1
+              ? slides.map((s, k) => (
+                  <Press key={s.id} accessibilityRole="button" accessibilityLabel={`Slide ${k + 1}`} accessibilityState={{ selected: k === i }} onPress={() => onIndex(k)} hitSlop={{ top: 12, bottom: 12, left: 3, right: 3 }} style={{ width: k === i ? 8 : 6, height: k === i ? 8 : 6, borderRadius: 4, backgroundColor: !s.photo ? 'transparent' : k === i ? editor.white : editor.w40, borderWidth: s.photo ? 0 : 1.5, borderColor: k === i ? editor.white : editor.w40 }} />
+                ))
+              : null}
+          </View>
+        ) : (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ height: STRIP_H, flexGrow: 0 }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: 6, paddingHorizontal: 16 }}>
           {slides.map((s, k) => {
             const on = k === i;
@@ -406,6 +419,7 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
             </Press>
           ) : null}
         </ScrollView>
+        )}
         <View style={{ height: ACTION_H, paddingHorizontal: 16, justifyContent: 'center' }}>
           <Press accessibilityRole="button" disabled={primary.disabled} onPress={primary.onPress} style={{ height: 52, borderRadius: 999, backgroundColor: primary.disabled ? editor.w14 : color.blue, alignItems: 'center', justifyContent: 'center' }}>
             <Text style={{ fontSize: 17, lineHeight: 22, fontWeight: '700', color: primary.disabled ? editor.w40 : editor.white }}>{primary.label}</Text>

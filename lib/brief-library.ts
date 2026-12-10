@@ -233,16 +233,50 @@ export function shortLabel(t: string): string {
   return first.split(/\s+/).slice(0, 6).join(' ').replace(/[.,;:!?]+$/, '');
 }
 
+/** How tall a text block draws, in percent of the frame, by the same count of letters labelBox sizes with. */
+function textTall(t: Pick<StText, 'text' | 'size' | 'w'>): number {
+  const letters = t.text.replace(/[^A-Za-z]/g, '');
+  const caps = letters.length > 0 && letters.replace(/[^A-Z]/g, '').length / letters.length > 0.6;
+  const room = Math.max(1, Math.floor((3 * t.w) / (t.size * (caps ? 0.62 : 0.52))));
+  const lines = t.text.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.trim().length / room)), 0);
+  return ((lines * t.size * 1.25) / 533) * 100;
+}
+
+/** Words and a picture nobody has moved: the spots a new clip or slide is written with. */
+const unplacedText = (t: StText) => t.x === 50 && t.y === 17 && t.w === 60 && t.size === 26;
+const unplacedPic = (o: StOverlay) => o.x === 50 && o.y === 56 && o.w === 62 && !o.crop;
+/** A phone screenshot is about this many times taller than wide; the frame is 16:9, so a picture w% wide is w * PIC_TALL % tall. */
+const PIC_TALL = (19.5 / 9) * (9 / 16);
+
+/**
+ * A clip's words and pictures where they are drawn. Anything a person placed stays put. Words still on the written
+ * default get a box that fits them (labelBox), and a picture still on its default sits under the words, as large as
+ * the room down to the feed's caption allows, so the two never lie over each other.
+ */
+function laidOut(c: BriefClip): ClipDoc {
+  if (!c.doc || !c.doc.texts.length) {
+    const label = c.doc ? '' : c.onScreen || shortLabel(c.text);
+    return { texts: label ? [stText(label, { id: `${c.id}-t`, ...labelBox(label) })] : [], overlays: c.doc ? c.doc.overlays : [] };
+  }
+  // 46 was the old default, a little left of centre: default placed text is centred.
+  const texts = c.doc.texts.map((t) => (unplacedText(t) ? { ...t, ...labelBox(t.text) } : t.x === 46 && t.align === 'center' ? { ...t, x: 50 } : t));
+  let overlays = c.doc.overlays;
+  if (texts.length === 1 && overlays.length === 1 && unplacedPic(overlays[0])) {
+    const top = texts[0].y + textTall(texts[0]) / 2 + 3;
+    const room = Math.max(20, 86 - top);
+    const w = Math.round(Math.max(28, Math.min(62, room / PIC_TALL)));
+    overlays = [{ ...overlays[0], w, y: Math.round(top + Math.min(room, w * PIC_TALL) / 2) }];
+  }
+  return { texts, overlays };
+}
+
 /** The texts drawn on a clip tile: its doc, else one default text from onScreen or the script. */
 export function clipTexts(c: BriefClip): StText[] {
-  // 46 was the old default, a little left of centre: default placed text is centred.
-  if (c.doc && c.doc.texts.length) return c.doc.texts.map((t) => (t.x === 46 && t.align === 'center' ? { ...t, x: 50 } : t));
-  const label = c.onScreen || shortLabel(c.text);
-  return label ? [stText(label, { id: `${c.id}-t`, ...labelBox(label) })] : [];
+  return laidOut(c).texts;
 }
 
 export function clipOverlays(c: BriefClip): StOverlay[] {
-  return c.doc ? c.doc.overlays : [];
+  return laidOut(c).overlays;
 }
 
 /** Estimated seconds a clip runs: words / 2.6, at least 2; slideshows 3, long text 6. */
