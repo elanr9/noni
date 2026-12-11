@@ -152,17 +152,27 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
     ensureRef.current = ensurePost;
   }, [ensurePost]);
   const asked = useRef(false);
+  const postRef = useRef<string | null>(null);
   const commit = useCallback(
     (fn: (ss: Slide[]) => Slide[]) => {
       const next = fn(slidesRef.current);
       slidesRef.current = next;
       setSlides(next);
       saveSlidesDraft(draftKey, next);
+      // Kept under the post too, so Drafts shows this slideshow's own first photo.
+      if (postRef.current) saveSlidesDraft(`post:${postRef.current}`, next);
       if (!asked.current && ensureRef.current) {
         asked.current = true;
-        void ensureRef.current().then(setPost, () => {
-          asked.current = false;
-        });
+        void ensureRef.current().then(
+          (made) => {
+            postRef.current = made.id;
+            saveSlidesDraft(`post:${made.id}`, slidesRef.current);
+            setPost(made);
+          },
+          () => {
+            asked.current = false;
+          },
+        );
       }
     },
     [draftKey],
@@ -261,6 +271,7 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
     try {
       await onSubmit(slidesRef.current, (done, total) => setProgress({ done, total }));
       clearSlidesDraft(draftKey);
+      if (postRef.current) clearSlidesDraft(`post:${postRef.current}`);
       setSendOpen(false);
       setReviewOpen(false);
       setSent(true);

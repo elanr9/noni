@@ -106,7 +106,7 @@ export function HomeScreen({ meId, onPost, onDiscard, earnedCents = null, onEarn
   const [retrying, setRetrying] = useState(false);
   const mine = useMemo(() => [...posts.filter((p) => p.creatorId === meId && inCreatorFilter(creatorFilter, p.companyId)), ...(demoPosts ?? [])], [posts, meId, creatorFilter, demoPosts]);
   // Unfinished posts stay up top until they are sent or discarded, whatever week they started.
-  const drafts = useMemo(() => mine.filter((p) => p.state === 'Recording').sort((a, b) => b.date.getTime() - a.date.getTime()), [mine]);
+  const drafts = useMemo(() => mine.filter((p) => p.state === 'Recording').sort((a, b) => (b.madeAt ?? b.date.getTime()) - (a.madeAt ?? a.date.getTime())), [mine]);
   // Today's posts are all in: the done screen, once a day for each campaign.
   const week = useMemo(() => weekProgress(mine, { perDay, days: postDays, start: startDate }), [mine, perDay, postDays, startDate]);
   const todayCell = week.today;

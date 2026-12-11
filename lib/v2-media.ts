@@ -4,7 +4,9 @@
  */
 import { useEffect, useState } from 'react';
 
+import { existingPickUri } from '../components/creator/briefs/drafts';
 import { loadRecordDraft, postDraftKey } from '../components/creator/v2/record/model';
+import { loadSlidesDraft } from '../components/creator/v2/slides/model';
 import { posterForVideo } from '../components/ui/MediaThumb';
 import type { MediaAsset } from './edit-document';
 import { loadProject } from './projects-api';
@@ -94,13 +96,26 @@ function mediaOf(asset: MediaAsset | null | undefined): DraftMedia[] {
   return [...new Set(paths)].map((mediaPath) => ({ mediaPath, mediaFormat }));
 }
 
+/** The first photo of the slideshow draft kept for this post: under the post itself, or under its brief when it was only just started. */
+async function slideshowCover(assignmentId: string, libraryBriefId?: string | null): Promise<DraftMedia | null> {
+  const slides = (await loadSlidesDraft(`post:${assignmentId}`)) ?? (libraryBriefId ? await loadSlidesDraft(libraryBriefId) : null);
+  for (const s of slides ?? []) {
+    const uri = s.photo?.uri ? existingPickUri(s.photo.uri) : null;
+    if (uri) return { mediaPath: uri, mediaFormat: 'photo_carousel' };
+  }
+  return null;
+}
+
 /**
  * A draft always shows a picture of its own video. Everything that could be that picture, best first: the first clip
  * of its edit, the edit's other clips, the takes still in the camera on this phone, then the takes saved to the server.
  * The first one a frame can really be made from is the cover, so a file that has left this phone, or an upload that
  * has not landed, never leaves a draft blank while another copy exists.
  */
-async function findDraftMedia(companyId: string, assignmentId: string): Promise<DraftMedia | null> {
+async function findDraftMedia(companyId: string, assignmentId: string, libraryBriefId?: string | null): Promise<DraftMedia | null> {
+  // A slideshow in the making lives on this phone: its cover is its first slide with a photo, there at once with nothing to download.
+  const slide = await slideshowCover(assignmentId, libraryBriefId);
+  if (slide) return slide;
   const [project, local, segments] = await Promise.all([
     loadProject(companyId, assignmentId).catch(() => null),
     loadRecordDraft(postDraftKey(assignmentId)),
@@ -126,8 +141,8 @@ async function findDraftMedia(companyId: string, assignmentId: string): Promise<
  * A draft has nothing sent yet, so no media of its own to show: this finds the first clip the creator recorded for it,
  * so each draft's frame is a picture of that draft. The post as it was when it already has media, or is not a draft.
  */
-export function useDraftMedia<P extends Pick<V2Post, 'mediaPath' | 'mediaFormat' | 'state' | 'assignmentId' | 'companyId'>>(post: P): P {
-  const { assignmentId, companyId } = post;
+export function useDraftMedia<P extends Pick<V2Post, 'mediaPath' | 'mediaFormat' | 'state' | 'assignmentId' | 'companyId'> & { libraryBriefId?: string | null }>(post: P): P {
+  const { assignmentId, companyId, libraryBriefId } = post;
   const wanted = post.state === 'Recording' && !post.mediaPath && !!assignmentId && !!companyId;
   const [found, setFound] = useState<{ id: string; media: DraftMedia | null } | null>(null);
   useEffect(() => {
@@ -136,7 +151,7 @@ export function useDraftMedia<P extends Pick<V2Post, 'mediaPath' | 'mediaFormat'
     let entry = draftMedia.get(assignmentId);
     if (!entry || Date.now() - entry.at > DRAFT_TTL_MS) {
       // The cover found last time stays on show while the new look runs.
-      const made: { at: number; job: Promise<DraftMedia | null>; got?: DraftMedia | null } = { at: Date.now(), job: findDraftMedia(companyId, assignmentId).catch(() => null), got: entry?.got };
+      const made: { at: number; job: Promise<DraftMedia | null>; got?: DraftMedia | null } = { at: Date.now(), job: findDraftMedia(companyId, assignmentId, libraryBriefId).catch(() => null), got: entry?.got };
       entry = made;
       draftMedia.set(assignmentId, made);
       // No cover found is not kept: the next look tries again, since a clip may have been recorded or uploaded since.
@@ -151,7 +166,7 @@ export function useDraftMedia<P extends Pick<V2Post, 'mediaPath' | 'mediaFormat'
     return () => {
       live = false;
     };
-  }, [wanted, assignmentId, companyId]);
+  }, [wanted, assignmentId, companyId, libraryBriefId]);
   // A cover found before (switching tabs, coming back to Home) is used on the first render, never a blank beat.
   const known = wanted && assignmentId ? (draftMedia.get(assignmentId)?.got ?? null) : null;
   const media = wanted && found?.id === assignmentId ? found.media : known;

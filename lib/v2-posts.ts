@@ -32,6 +32,8 @@ export type V2Post = {
   state: PostState;
   /** Day it went live (Posted) or the scheduled day; local midnight. */
   date: Date;
+  /** When the post was started, in ms; newest draft first. */
+  madeAt?: number;
   /** Local day the creator sent it for review; null before it is sent or when unknown. */
   sentDay?: Date | null;
   /** The day the creator made it for, when they picked one ahead (migration 266); null for a post made for the day it is sent. */
@@ -109,6 +111,7 @@ type AssignmentRow = {
   library_brief_id: string | null;
   creator_id: string;
   scheduled_date: string;
+  created_at?: string | null;
   status: string;
   submission_id: string | null;
   post_url: string | null;
@@ -196,7 +199,7 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
     fetchAllRows<AssignmentRow>((from, to) =>
       supabase
         .from('assignments')
-        .select('id, brief_id, library_brief_id, creator_id, scheduled_date, status, submission_id, post_url, briefs:brief_id ( title, format ), profiles:creator_id ( full_name ), submissions:submission_id ( render_status, video_path, segment_paths, created_at )')
+        .select('id, brief_id, library_brief_id, creator_id, scheduled_date, created_at, status, submission_id, post_url, briefs:brief_id ( title, format ), profiles:creator_id ( full_name ), submissions:submission_id ( render_status, video_path, segment_paths, created_at )')
         .eq('company_id', companyId)
         .order('scheduled_date', { ascending: false })
         .order('id')
@@ -259,6 +262,7 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
       briefId: a.brief_id,
       libraryBriefId: a.library_brief_id ?? live?.libraryBriefId ?? null,
       title: a.briefs?.title ?? live?.title ?? 'Post',
+      madeAt: a.created_at ? Date.parse(a.created_at) : undefined,
       creatorId: a.creator_id,
       creatorName: a.profiles?.full_name?.trim() || live?.creatorName || 'Creator',
       state,
