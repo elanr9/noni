@@ -47,12 +47,26 @@ export async function loadSlidesDraft(briefId: string): Promise<Slide[] | null> 
   }
 }
 
+/** Told each time a slideshow draft is written or dropped, with the place it is kept under: a cover on show reads it again. */
+const watchers = new Set<(briefId: string) => void>();
+export function onSlidesDraftChange(fn: (briefId: string) => void): () => void {
+  watchers.add(fn);
+  return () => {
+    watchers.delete(fn);
+  };
+}
+const changed = (briefId: string) => watchers.forEach((fn) => fn(briefId));
+
 export function saveSlidesDraft(briefId: string, slides: Slide[]): Promise<void> {
-  return AsyncStorage.setItem(KEY(briefId), JSON.stringify(slides)).catch(() => undefined);
+  return AsyncStorage.setItem(KEY(briefId), JSON.stringify(slides))
+    .catch(() => undefined)
+    .then(() => changed(briefId));
 }
 
 export function clearSlidesDraft(briefId: string): void {
-  AsyncStorage.removeItem(KEY(briefId)).catch(() => undefined);
+  AsyncStorage.removeItem(KEY(briefId))
+    .catch(() => undefined)
+    .then(() => changed(briefId));
 }
 
 /**

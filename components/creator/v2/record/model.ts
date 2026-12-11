@@ -268,4 +268,5 @@ export async function forgetPostDrafts(assignmentId: string, libraryBriefId: str
   );
   await AsyncStorage.removeItem(`noni.edit.${assignmentId}`).catch(() => undefined);
   if (libraryBriefId) await AsyncStorage.removeItem(slidesDraftKey(libraryBriefId)).catch(() => undefined);
+  await AsyncStorage.removeItem(slidesDraftKey(`post:${assignmentId}`)).catch(() => undefined);
 }

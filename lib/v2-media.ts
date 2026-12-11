@@ -2,11 +2,12 @@
  * Thumbnails for v2 post rows: a signed URL for the submission media, with a
  * first-frame poster pulled once per video. Cached for the session.
  */
-import { useEffect, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { existingPickUri } from '../components/creator/briefs/drafts';
 import { loadRecordDraft, postDraftKey } from '../components/creator/v2/record/model';
-import { loadSlidesDraft } from '../components/creator/v2/slides/model';
+import { loadSlidesDraft, onSlidesDraftChange, slideDoc } from '../components/creator/v2/slides/model';
 import { posterForVideo } from '../components/ui/MediaThumb';
 import type { MediaAsset } from './edit-document';
 import { loadProject } from './projects-api';
@@ -96,15 +97,39 @@ function mediaOf(asset: MediaAsset | null | undefined): DraftMedia[] {
   return [...new Set(paths)].map((mediaPath) => ({ mediaPath, mediaFormat }));
 }
 
-/** The first photo of the slideshow draft kept for this post: under the post itself, or under its brief when it was only just started. */
+/** A picture's file on this phone if it is still there, or its web address. */
+function pictureAt(src: string | null | undefined): string | null {
+  if (!src || /^grad:/.test(src)) return null;
+  return /^https?:/.test(src) ? src : existingPickUri(src);
+}
+
+/**
+ * The cover of the slideshow draft kept for this post (under the post itself, or under its brief when it was only just
+ * started): its first slide with a photo, or with no photo on any slide yet, the first picture laid on one.
+ */
 async function slideshowCover(assignmentId: string, libraryBriefId?: string | null): Promise<DraftMedia | null> {
   const slides = (await loadSlidesDraft(`post:${assignmentId}`)) ?? (libraryBriefId ? await loadSlidesDraft(libraryBriefId) : null);
   for (const s of slides ?? []) {
-    const uri = s.photo?.uri ? existingPickUri(s.photo.uri) : null;
+    const uri = pictureAt(s.photo?.uri);
     if (uri) return { mediaPath: uri, mediaFormat: 'photo_carousel' };
+  }
+  for (const s of slides ?? []) {
+    for (const o of slideDoc(s).overlays) {
+      const uri = pictureAt(o.kind === 'video' ? o.poster : o.src);
+      if (uri) return { mediaPath: uri, mediaFormat: 'photo_carousel' };
+    }
   }
   return null;
 }
+
+/** Covers on show look again when a slideshow draft is written: the photo is often added after Home first drew the draft. */
+const lookers = new Set<() => void>();
+onSlidesDraftChange((key) => {
+  const id = /^post:(.+)$/.exec(key)?.[1];
+  // A draft kept under its brief can be any post's: every cover is looked for again.
+  for (const [k, entry] of draftMedia) if (!id || k === id) entry.at = 0;
+  lookers.forEach((fn) => fn());
+});
 
 /**
  * A draft always shows a picture of its own video. Everything that could be that picture, best first: the first clip
@@ -145,6 +170,24 @@ export function useDraftMedia<P extends Pick<V2Post, 'mediaPath' | 'mediaFormat'
   const { assignmentId, companyId, libraryBriefId } = post;
   const wanted = post.state === 'Recording' && !post.mediaPath && !!assignmentId && !!companyId;
   const [found, setFound] = useState<{ id: string; media: DraftMedia | null } | null>(null);
+  // A look that found nothing was final until the tile was made again, so a draft first drawn before its photo stayed
+  // blank. It looks again when its slides are saved and each time its screen comes back.
+  const [again, setAgain] = useState(0);
+  useEffect(() => {
+    if (!wanted) return;
+    const look = () => setAgain((n) => n + 1);
+    lookers.add(look);
+    return () => {
+      lookers.delete(look);
+    };
+  }, [wanted]);
+  const first = useRef(true);
+  useFocusEffect(
+    useCallback(() => {
+      if (first.current) first.current = false;
+      else if (wanted) setAgain((n) => n + 1);
+    }, [wanted]),
+  );
   useEffect(() => {
     if (!wanted || !assignmentId || !companyId) return;
     let live = true;
@@ -166,7 +209,7 @@ export function useDraftMedia<P extends Pick<V2Post, 'mediaPath' | 'mediaFormat'
     return () => {
       live = false;
     };
-  }, [wanted, assignmentId, companyId, libraryBriefId]);
+  }, [wanted, assignmentId, companyId, libraryBriefId, again]);
   // A cover found before (switching tabs, coming back to Home) is used on the first render, never a blank beat.
   const known = wanted && assignmentId ? (draftMedia.get(assignmentId)?.got ?? null) : null;
   const media = wanted && found?.id === assignmentId ? found.media : known;
