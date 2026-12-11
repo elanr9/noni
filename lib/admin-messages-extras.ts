@@ -1,8 +1,8 @@
 /**
  * What the shared chat model (lib/chat-thread.ts) leaves out: replies and
  * reactions on manager chats, and where a post card in a thread should land.
- * Creator threads (the `messages` table) have no reply or reaction columns,
- * so they only get copy.
+ * Creator threads (the `messages` table) take reactions too (message_reactions,
+ * migration 272); replies stay a manager chat feature.
  */
 import type { Href } from 'expo-router';
 
@@ -12,6 +12,9 @@ import type { PostSummary } from './post-event-labels';
 import { listPostSummaries } from './post-events';
 import { supabase } from './supabase';
 import type { Tone } from '../theme/v2';
+
+// message_reactions (migration 272) is not in the generated types yet.
+const untyped = supabase as any;
 
 export type MessageReaction = { emoji: string; count: number; mine: boolean };
 
@@ -23,7 +26,7 @@ export type MessageExtras = {
 /** Quick reactions offered on long press. */
 export const QUICK_REACTIONS = ['\u{1F44D}', '❤️', '\u{1F602}', '\u{1F525}', '\u{1F440}', '\u{1F64F}'] as const;
 
-/** Replies and reactions are a manager chat feature. */
+/** Replies are a manager chat feature; reactions work in every chat. */
 export function supportsReplies(target: ChatTarget): boolean {
   return target.kind === 'manager';
 }
@@ -56,10 +59,28 @@ function snippet(r: { body: string; media_kind: string | null; forward_label: st
   return r.forward_label ?? 'Message';
 }
 
-/** Reply quotes and reactions for every message in a manager chat, keyed by the ChatMessage id (`m:{id}`). */
-export async function loadMessageExtras(target: ChatTarget, meId: string): Promise<Map<string, MessageExtras>> {
+function tally(raw: ExtrasRow['reactions'], meId: string): MessageReaction[] {
+  const list = raw == null ? [] : Array.isArray(raw) ? raw : [raw];
+  const byEmoji = new Map<string, { count: number; mine: boolean }>();
+  for (const r of list) {
+    const cur = byEmoji.get(r.emoji) ?? { count: 0, mine: false };
+    byEmoji.set(r.emoji, { count: cur.count + 1, mine: cur.mine || r.profile_id === meId });
+  }
+  return [...byEmoji.entries()].map(([emoji, v]) => ({ emoji, ...v }));
+}
+
+/** Reply quotes and reactions for every message in a chat, keyed by the ChatMessage id (`m:{id}`). */
+export async function loadMessageExtras(target: ChatTarget, meId: string, companyId: string): Promise<Map<string, MessageExtras>> {
   const out = new Map<string, MessageExtras>();
-  if (target.kind !== 'manager') return out;
+  if (target.kind === 'creator') {
+    const { data, error } = await untyped.from('messages').select('id, reactions:message_reactions ( emoji, profile_id )').eq('company_id', companyId).eq('creator_id', target.creatorId);
+    if (error) throw error;
+    for (const row of (data ?? []) as unknown as ExtrasRow[]) {
+      const reactions = tally(row.reactions, meId);
+      if (reactions.length > 0) out.set(`m:${row.id}`, { replyTo: null, reactions });
+    }
+    return out;
+  }
   const { data, error } = await supabase
     .from('manager_messages')
     .select('id, reply_to:reply_to_id ( body, media_kind, forward_label, author:author_id ( full_name ) ), reactions:manager_message_reactions ( emoji, profile_id )')
@@ -67,16 +88,11 @@ export async function loadMessageExtras(target: ChatTarget, meId: string): Promi
   if (error) throw error;
   for (const row of (data ?? []) as unknown as ExtrasRow[]) {
     const reply = one(row.reply_to);
-    const list = row.reactions == null ? [] : Array.isArray(row.reactions) ? row.reactions : [row.reactions];
-    const byEmoji = new Map<string, { count: number; mine: boolean }>();
-    for (const r of list) {
-      const cur = byEmoji.get(r.emoji) ?? { count: 0, mine: false };
-      byEmoji.set(r.emoji, { count: cur.count + 1, mine: cur.mine || r.profile_id === meId });
-    }
-    if (!reply && byEmoji.size === 0) continue;
+    const reactions = tally(row.reactions, meId);
+    if (!reply && reactions.length === 0) continue;
     out.set(`m:${row.id}`, {
       replyTo: reply ? { authorName: nameOf(reply.author), snippet: snippet(reply) } : null,
-      reactions: [...byEmoji.entries()].map(([emoji, v]) => ({ emoji, ...v })),
+      reactions,
     });
   }
   return out;
@@ -86,11 +102,16 @@ function rawId(chatMessageId: string): string | null {
   return chatMessageId.startsWith('m:') ? chatMessageId.slice(2) : null;
 }
 
-/** Adds or removes my reaction on a manager message. */
-export async function reactToMessage(chatMessageId: string, meId: string, emoji: string): Promise<void> {
+/** Adds or removes my reaction on a message, in a manager chat or a creator thread. */
+export async function reactToMessage(target: ChatTarget, chatMessageId: string, meId: string, emoji: string): Promise<void> {
   const id = rawId(chatMessageId);
   if (!id) throw new Error('This message cannot take reactions');
-  await toggleReaction(id, meId, emoji);
+  if (target.kind === 'manager') return toggleReaction(id, meId, emoji);
+  const mine = { message_id: id, profile_id: meId, emoji };
+  const { data: had, error } = await untyped.from('message_reactions').select('message_id').match(mine).maybeSingle();
+  if (error) throw error;
+  const done = had ? await untyped.from('message_reactions').delete().match(mine) : await untyped.from('message_reactions').insert(mine);
+  if (done.error) throw done.error;
 }
 
 /** Sends a reply in a manager chat. */

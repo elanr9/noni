@@ -84,7 +84,9 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
   const lastOtherAt = useRef<string | null>(null);
   const seq = useRef(0);
   const targetKey = target.kind === 'creator' ? target.creatorId : target.chatId;
+  /** Replies: manager chats that ask for them. Reactions: every chat, on any real message (not a post card's event line). */
   const rich = !!allowReactions && supportsReplies(target);
+  const canReact = (m: ChatMessage) => m.id.startsWith('m:') && !m.pending && !m.failed;
   const blockedUsers = useBlocks((b) => b.users);
   // Nothing from a blocked person is shown.
   // Everyone who wrote in a group chat, by photo: read once per person from the company's roster.
@@ -116,7 +118,7 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
     try {
       const [rows, more] = await Promise.all([
         loadChatThread(companyId, meId, target),
-        rich ? loadMessageExtras(target, meId).catch(() => null) : Promise.resolve(null),
+        loadMessageExtras(target, meId, companyId).catch(() => null),
       ]);
       if (mine !== seq.current) return;
       merge(rows);
@@ -241,7 +243,7 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
       return next;
     });
     try {
-      await reactToMessage(m.id, meId, emoji);
+      await reactToMessage(target, m.id, meId, emoji);
     } catch {
       toast.error('Could not react. Try again.');
     }
@@ -282,9 +284,9 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
         showAuthors={showAuthors}
         authorPhotos={photos}
         readOnly={readOnly}
-        extras={rich ? extras : undefined}
+        extras={extras}
         onLongPressMessage={(m) => setActionFor(m)}
-        onToggleReaction={rich ? (m, emoji) => void react(m, emoji) : undefined}
+        onToggleReaction={(m, emoji) => (canReact(m) ? void react(m, emoji) : undefined)}
         replyingTo={replyTo ? { authorName: replyTo.mine ? 'yourself' : replyTo.authorName, snippet: snippet(replyTo), onClear: () => setReplyTo(null) } : null}
         emptyText={emptyText}
       />
@@ -309,7 +311,7 @@ export function ChatThread({ companyId, meId, target, header, onBack, onHeaderPr
         {actionFor ? (
           <View>
             <Text numberOfLines={2} style={[text.meta, { marginBottom: 12 }]}>{`${actionFor.mine ? 'You' : actionFor.authorName}: ${snippet(actionFor)}`}</Text>
-            {rich ? (
+            {canReact(actionFor) ? (
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
                 {QUICK_REACTIONS.map((emoji) => {
                   const mine = extras.get(actionFor.id)?.reactions.find((r) => r.emoji === emoji)?.mine;
