@@ -1,11 +1,12 @@
-// announce-build: tells every creator there is a new version of Noni on
+// announce-build: tells everyone on Noni (creators and managers) there is a new version of Noni on
 // TestFlight, with the link that opens it. One short email each, sent once
 // per build: a build number already announced is not sent again.
 //
 // Body: { build: number, dry?: boolean }
 //   build   the build number being announced (kept so a second call sends nothing)
 //   dry     answer who would be emailed, send nothing
-// Caller: cron (x-cron-secret) or a platform admin.
+// Caller: cron (x-cron-secret), a platform admin, or the project's own service key.
+// The email comes from Jake, Noni's CEO (owner 2026-12-11).
 // Reply: { ok: true, sent: number, failed: string[], skipped?: 'already announced' } | { error }
 //
 // Env: RESEND_API_KEY.
@@ -20,18 +21,22 @@ Deno.serve(async (req) => {
   if (pre) return pre;
   if (req.method !== 'POST') return jsonResponse({ error: 'POST only' }, 405);
   const admin = adminClient();
-  const caller = await authenticate(req, admin);
-  if (!caller || (caller.kind !== 'cron' && !caller.platformAdmin)) return jsonResponse({ error: 'unauthorized' }, 401);
+  // The project's own service key counts, as it does for render-submission.
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+  const token = (req.headers.get('Authorization') ?? '').replace('Bearer ', '');
+  const internal = serviceKey.length > 0 && token === serviceKey;
+  const caller = internal ? null : await authenticate(req, admin);
+  if (!internal && (!caller || (caller.kind !== 'cron' && !caller.platformAdmin))) return jsonResponse({ error: 'unauthorized' }, 401);
 
   const body = ((await req.json().catch(() => null)) ?? {}) as { build?: unknown; dry?: unknown };
   const build = typeof body.build === 'number' && Number.isInteger(body.build) && body.build > 0 ? body.build : null;
   if (!build) return jsonResponse({ error: 'build is required' }, 400);
   const dry = body.dry === true;
 
-  // Everyone who makes posts: creators, and managers who also create.
-  const { data: members, error } = await admin.from('company_members').select('profile_id, role, can_create').is('removed_at', null);
+  // Everyone on Noni: creators and the people who manage them.
+  const { data: members, error } = await admin.from('company_members').select('profile_id').is('removed_at', null);
   if (error) return jsonResponse({ error: error.message }, 500);
-  const ids = [...new Set((members ?? []).filter((m) => m.role === 'creator' || m.can_create === true).map((m) => m.profile_id as string))];
+  const ids = [...new Set((members ?? []).map((m) => m.profile_id as string))];
   const { data: profiles } = await admin.from('profiles').select('id, full_name, onboarding_answers').in('id', ids);
   const people: { id: string; name: string | null; email: string; answers: Record<string, unknown> }[] = [];
   for (const p of profiles ?? []) {
@@ -50,11 +55,12 @@ Deno.serve(async (req) => {
     try {
       await sendEmail({
         to: p.email,
-        subject: 'New Noni version',
+        fromName: 'Jake from Noni',
+        subject: 'New Noni update',
         content: {
-          preview: 'Update Noni in TestFlight.',
+          preview: 'Please download the new Noni update.',
           heading: 'Update Noni',
-          paragraphs: [greet(p.name, 'there is a new version of Noni. Update it in TestFlight.')],
+          paragraphs: [greet(p.name, 'there is a new Noni update. Please download it in TestFlight.'), 'Jake, CEO of Noni'],
           cta: { label: 'Update in TestFlight', url: TESTFLIGHT_URL },
           steps: ['Open the link on your iPhone.', 'Tap Update next to Noni.'],
         },

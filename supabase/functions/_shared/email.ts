@@ -130,10 +130,14 @@ export async function sendEmail(input: {
   to: string;
   subject: string;
   content: EmailContent;
+  /** The name the email comes from ("Jake from Noni"); the address stays Noni's own. */
+  fromName?: string;
 }): Promise<void> {
   const apiKey = Deno.env.get('RESEND_API_KEY');
   if (!apiKey) throw new Error('RESEND_API_KEY not set');
-  const from = Deno.env.get('INVITE_FROM_EMAIL') ?? 'Noni <founders@usenoni.app>';
+  const base = Deno.env.get('INVITE_FROM_EMAIL') ?? 'Noni <founders@usenoni.app>';
+  const address = /<([^>]+)>/.exec(base)?.[1] ?? base;
+  const from = input.fromName ? `${input.fromName} <${address}>` : base;
   const { html, text } = renderEmail(input.content);
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
