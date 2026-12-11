@@ -379,24 +379,28 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
   const tw = Math.max(20, Math.min(34, Math.floor((win.width - 32 - (tiles - 1) * 6) / Math.max(1, tiles))));
   const th = Math.round((tw * 16) / 9);
 
-  const neighbour = (s: EdSlide | undefined, side: -1 | 1) =>
-    s ? (
-      <View pointerEvents="none" style={{ position: 'absolute', left: base + side * win.width, width: win.width, height: stageH, alignItems: 'center', justifyContent: 'center' }}>
-        <SlideView slide={s} width={fw} height={fh} radius={14} />
+  // The slide in view and the one on either side, each drawn once and kept by its own id. The photo of the slide
+  // in view is this drawing, not a second one inside the editing layer: when a neighbour becomes the slide in
+  // view its picture is already on screen, where a picture swapped into the same frame showed the last slide's
+  // photo for a frame after every swipe.
+  const still = (k: number) => {
+    const s = slides[k];
+    return s ? (
+      <View key={s.id} pointerEvents="none" style={{ position: 'absolute', left: (k - anchor) * win.width, width: win.width, height: stageH, alignItems: 'center', justifyContent: 'center' }}>
+        <SlideView slide={s} width={fw} height={fh} radius={14} texts={k !== i} />
       </View>
     ) : null;
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: editor.black }}>
       <View style={{ height: insets.top }} />
       <View style={{ height: stageH, overflow: 'hidden' }}>
         <Animated.View style={[{ width: win.width, height: stageH }, rowStyle]}>
-          {neighbour(slides[i - 1], -1)}
-          {neighbour(slides[i + 1], 1)}
+          {[i - 1, i, i + 1].map(still)}
           <View style={{ position: 'absolute', left: base, width: win.width, height: stageH, alignItems: 'center', justifyContent: 'center' }}>
             {cur ? (
-              <View style={{ width: fw, height: fh, borderRadius: 14, overflow: 'hidden', backgroundColor: editor.panel }}>
-                <SlideView slide={cur} width={fw} height={fh} texts={false} />
+              <View style={{ width: fw, height: fh, borderRadius: 14, overflow: 'hidden' }}>
                 {cropping && cur.photo ? <Animated.Image source={{ uri: cur.photo }} resizeMode="cover" style={[cropBox(cur.aspect, fw, fh), cropStyle]} /> : null}
                 <GestureDetector gesture={cropping ? cropGesture : stageGesture}>
                   <View style={StyleSheet.absoluteFill} />
