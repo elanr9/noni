@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, View } from 'react-native';
 import * as ImageManipulator from 'expo-image-manipulator';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { signedVideoUrl } from '../../../lib/admin-api';
 import { stText, type ClipDoc, type StOverlay, type StText } from '../../../lib/brief-library';
@@ -195,6 +196,7 @@ export function ManagerSlidesEdit({
 
   return (
     <Modal visible animationType="fade" presentationStyle="fullScreen" statusBarTranslucent onRequestClose={onCancel}>
+      <GestureHandlerRootView style={{ flex: 1 }}>
       {eds ? (
         <SlideshowEditor
           slides={eds}
@@ -211,6 +213,7 @@ export function ManagerSlidesEdit({
           <ActivityIndicator color={editor.white} />
         </View>
       )}
+      </GestureHandlerRootView>
     </Modal>
   );
 }

@@ -74,11 +74,10 @@ export interface FeedBandProps {
 
 /**
  * The video band: the post as it lands in the feed. Tap toggles play, a 300ms
- * hold on the right half plays at 2x until release. Rail and caption fade
+ * hold anywhere on the video plays at 2x until release. Rail and caption fade
  * while the scrubber is held.
  */
 export function FeedBand({ player, hasVideo, playing, fast, scrubbing, onToggle, onFast, creatorName, creatorPhoto, handle, caption, children }: FeedBandProps) {
-  const [width, setWidth] = useState(0);
   const [holding, setHolding] = useState(false);
   const [captionOpen, setCaptionOpen] = useState(false);
   const chrome = useSharedValue(1);
@@ -91,7 +90,7 @@ export function FeedBand({ player, hasVideo, playing, fast, scrubbing, onToggle,
   const shownHandle = handle ? (handle.startsWith('@') ? handle : `@${handle}`) : creatorName;
 
   const onLongPress = (e: GestureResponderEvent) => {
-    if (!hasVideo || e.nativeEvent.locationX < width / 2) return;
+    if (!hasVideo) return;
     setHolding(true);
     tap();
     onFast(true);
@@ -103,14 +102,14 @@ export function FeedBand({ player, hasVideo, playing, fast, scrubbing, onToggle,
   };
 
   return (
-    <View style={styles.band} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+    <View style={styles.band}>
       {player && hasVideo ? <VideoView style={StyleSheet.absoluteFill} player={player} contentFit="cover" nativeControls={false} /> : null}
       {children}
       {hasVideo ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={playing ? 'Pause' : 'Play'}
-          accessibilityHint="Hold the right side to play at double speed"
+          accessibilityHint="Hold to play at double speed"
           onPress={() => {
             tap();
             onToggle();

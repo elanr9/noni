@@ -1,7 +1,7 @@
 // Creator side: the campaign bar. Every company the person creates for as a logo
 // chip, one picked at a time, and the whole creator side shows that company only.
 // A red dot marks a company with something waiting; those come first.
-import type { ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { ScrollView, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { useCampaignAttention } from '../../lib/campaign-attention';
@@ -91,6 +91,48 @@ function Chip({ on, label, mark, dot = false, onPress }: { on: boolean; label: s
         <View pointerEvents="none" style={{ position: 'absolute', top: -3, right: -1, width: 11, height: 11, borderRadius: radius.pill, backgroundColor: WAIT_RED, boxShadow: `0 0 0 2px ${color.bg}` }} />
       ) : null}
     </Press>
+  );
+}
+
+/** Companies the person manages (company admin or campaign manager), in a fixed order. */
+export function useManagerCompanies() {
+  const { companies } = useCompany();
+  return useMemo(
+    () => companies.filter((c) => c.role !== 'creator').sort((a, b) => a.name.localeCompare(b.name)),
+    [companies],
+  );
+}
+
+/** Manager side: the same bar, one chip per company the person manages. Hidden with one company. */
+export function ManagerCompanyChips({ style }: { style?: StyleProp<ViewStyle> }) {
+  const { active, statusFor, switchToSide } = useCompany();
+  const managed = useManagerCompanies();
+  const activeId = active?.companyId ?? null;
+  // The bar answers at once; the server follows. A switch that fails falls back to the company the app is on.
+  const [picked, setPicked] = useState<string | null>(null);
+  if (managed.length < 2) return null;
+  const shown = picked ?? activeId;
+  return (
+    <View style={style}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: -4 }} contentContainerStyle={{ gap: 8, paddingVertical: 4, paddingRight: 4 }}>
+        {managed.map((c) => (
+          <Chip
+            key={c.companyId}
+            on={shown === c.companyId}
+            dot={c.companyId !== shown && (statusFor(c.companyId, 'admin')?.waiting ?? 0) > 0}
+            label={c.name}
+            onPress={() => {
+              if (c.companyId === shown) return;
+              setPicked(c.companyId);
+              void switchToSide(c.companyId, 'admin')
+                .catch((e) => console.error('manager company pick failed', e))
+                .finally(() => setPicked(null));
+            }}
+            mark={<CompanyMark companyId={c.companyId} name={c.name} logoPath={c.logoPath} size={22} />}
+          />
+        ))}
+      </ScrollView>
+    </View>
   );
 }
 

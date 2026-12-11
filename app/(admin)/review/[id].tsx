@@ -13,6 +13,7 @@ import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ManagerVideoEditor, type ManagerClip } from '../../../components/admin/review/ManagerVideoEditor';
+import { ManagerReelEdit } from '../../../components/admin/review/ManagerReelEdit';
 import { ManagerSlidesEdit } from '../../../components/admin/review/ManagerSlidesEdit';
 import { ReviewEditMode, type EditTarget } from '../../../components/admin/review/ReviewEditMode';
 import { SlideshowSurface } from '../../../components/admin/review/SlideshowSurface';
@@ -656,6 +657,10 @@ export default function ReviewScreen() {
   // after approval until it goes out: a small fix never needs the post sent back.
   const unsent = status === 'submitted' || (status === 'approved' && !assignment.post_url && !assignment.publish_claimed_at);
   const canEditSlides = unsent && submission !== null && slideDoc !== null && submission.render_status !== 'rendering';
+  // A video the creator made in the editor opens there for the manager too, as it was sent.
+  const sentEdit = isReel && submission?.edit_document != null ? parseEditDocument(submission.edit_document) : null;
+  const reelDoc = sentEdit?.format === 'video' ? sentEdit : null;
+  const canEditReel = unsent && submission !== null && reelDoc !== null && submission.render_status !== 'rendering';
 
   const fromLibrary = libBrief ? libraryScript(libBrief) : [];
   const scriptSections = fromLibrary.length ? fromLibrary : scriptSectionsFor(briefRow, isReel, surfaceSlides.map((s) => s.text));
@@ -691,17 +696,17 @@ export default function ReviewScreen() {
   };
 
   // Edit mode keeps its spinner up until this resolves; a throw keeps it open with a Retry.
-  const finishEdit = async (changed: boolean) => {
+  const finishEdit = async (changed: boolean, /** The new render is already asked for. */ kicked = false) => {
     if (!changed || submissionId === undefined) {
       setEditVisible(false);
       return;
     }
-    await rerenderSubmission(submissionId);
+    if (!kicked) await rerenderSubmission(submissionId);
     urlCache.current.delete(`${assignment.id}:edit`);
     setRerenderPending(submissionId);
     patchSubmission(submissionId, { render_status: 'rendering', render_error: null, render_claimed_at: new Date().toISOString() });
     setEditVisible(false);
-    toast.show(status === 'approved' ? 'Saved. The slides are being made again.' : isReel ? 'Re-editing the video. Approve once it lands.' : 'Re-editing the slides. Approve once they land.');
+    toast.show(status === 'approved' ? (isReel ? 'Saved. The video is being made again.' : 'Saved. The slides are being made again.') : isReel ? 'Re-editing the video. Approve once it lands.' : 'Re-editing the slides. Approve once they land.');
   };
 
   const cancelEdit = async () => {
@@ -772,7 +777,7 @@ export default function ReviewScreen() {
 
   const hasMedia = submission !== null;
   const titleSize = row.title.length > 44 ? 17 : 20;
-  const showEditHandle = (canEdit || canEditSlides) && !scrubbing && !notesOpen && !scriptOpen;
+  const showEditHandle = (canEdit || canEditSlides || canEditReel) && !scrubbing && !notesOpen && !scriptOpen;
 
   return (
     <View style={[styles.screen, { backgroundColor: color.ink }]}>
@@ -1007,7 +1012,20 @@ export default function ReviewScreen() {
           onCancel={cancelEdit}
         />
       ) : null}
-      {editVisible && !fullEditor && !canEditSlides && (
+      {editVisible && canEditReel && reelDoc !== null && submission !== null ? (
+        <ManagerReelEdit
+          key={submission.id}
+          doc={reelDoc}
+          submissionId={submission.id}
+          companyId={briefRow.company_id}
+          assignmentId={assignment.id}
+          title={briefRow.title}
+          onSaved={(next) => patchSubmission(submission.id, { edit_document: next as unknown as Submission['edit_document'] })}
+          onDone={(changed) => finishEdit(changed, true)}
+          onCancel={() => setEditVisible(false)}
+        />
+      ) : null}
+      {editVisible && !fullEditor && !canEditSlides && !canEditReel && (
         <ReviewEditMode
           format={row.format}
           slideAspect={slideAspect}

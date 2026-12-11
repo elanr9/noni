@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Tabs, useFocusEffect, useRouter } from 'expo-router';
-import { AppState } from 'react-native';
+import { AppState, View } from 'react-native';
+import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ManagerCompanyChips, useManagerCompanies } from '../../../components/shared';
 import { TabBar, type TabBarEntry, type TabFace } from '../../../components/v2';
 import { creatorAvatars, reviewTotal, reviewWaiting, useReviewQueue } from '../../../lib/admin-review-queue';
 import { useAuth } from '../../../lib/auth';
@@ -37,6 +39,10 @@ export default function AdminTabsLayout() {
   const { profile } = useAuth();
   const { elsewhereTotal } = useCompany();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  // Someone who manages more than one company gets the company bar above every tab, as the creator side has.
+  const companyBar = useManagerCompanies().length > 1;
+  const tabInsets = useMemo(() => (companyBar ? { ...insets, top: 0 } : insets), [companyBar, insets]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [dmFrom, setDmFrom] = useState<{ id: string; name: string } | null>(null);
   const [dmPhotos, setDmPhotos] = useState<Record<string, string | null>>({});
@@ -146,6 +152,10 @@ export default function AdminTabsLayout() {
   const onCreate = () => router.push({ pathname: '/(admin)/new-brief', params: { slot: 'new' } });
 
   return (
+    <View style={{ flex: 1, backgroundColor: color.bg }}>
+      {companyBar ? <ManagerCompanyChips style={{ paddingTop: insets.top + 6, paddingHorizontal: 20, paddingBottom: 4 }} /> : null}
+      {/* The bar holds the top inset, so the tabs under it start flush. */}
+      <SafeAreaInsetsContext.Provider value={tabInsets}>
     <Tabs
       tabBar={(props) => (
         <TabBar
@@ -171,5 +181,7 @@ export default function AdminTabsLayout() {
       <Tabs.Screen name="analytics" options={{ title: 'Home' }} />
       <Tabs.Screen name="setup" options={{ title: 'Onboarding', href: null }} />
     </Tabs>
+      </SafeAreaInsetsContext.Provider>
+    </View>
   );
 }
