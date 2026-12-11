@@ -23,6 +23,7 @@ import { GoogleMark } from '../../components/ui/GoogleMark';
 import { LanguagePicker } from '../../components/marketplace/LanguagePicker';
 import { BubbleMark, Wordmark } from '../../components/ui/Wordmark';
 import { Button, Icon, Press, type IconName } from '../../components/v2';
+import { toast } from '../../components/v2/Toast';
 import {
   ASK_NAME,
   INTRO_LINES,
@@ -43,7 +44,7 @@ import {
 import { LEAD_ASKS, LEAD_DONE, KIND_ANSWER, askKind, finishLead, markLeadBooked, saveLeadAnswer } from '../../lib/company-lead';
 import { useAuth } from '../../lib/auth';
 import { hasNoniAccount, routeAfterSignIn, signInWithGoogle } from '../../lib/auth-session';
-import { languageLabel, MAX_LANGUAGES } from '../../lib/marketplace';
+import { isFullName, languageLabel, MAX_LANGUAGES } from '../../lib/marketplace';
 import { color, motion, radius } from '../../theme/v2';
 import { dialog } from '../../components/v2/Dialog';
 
@@ -504,6 +505,11 @@ export default function GetStartedScreen() {
     if (!text || busy) return;
     if (phase === 'name') {
       if (introOut) return;
+      // First and last name: a nickname alone leaves nothing to sign an agreement with.
+      if (!isFullName(text)) {
+        toast.show('Type your first and last name');
+        return;
+      }
       setDraft('');
       setGetStartedName(text.slice(0, 60));
       // Nobody is signed in yet: the chat runs as a guest, and Google comes last.
@@ -703,7 +709,7 @@ export default function GetStartedScreen() {
               autoCorrect={false}
               returnKeyType="send"
               onSubmitEditing={sendTyped}
-              placeholder={phase === 'name' ? 'Full name' : isPhone ? '(555) 555-5555' : isHandle ? 'yourhandle' : (pending?.placeholder ?? 'Type your answer')}
+              placeholder={phase === 'name' ? 'First and last name' : isPhone ? '(555) 555-5555' : isHandle ? 'yourhandle' : (pending?.placeholder ?? 'Type your answer')}
               placeholderTextColor={color.grey3}
               style={{ flex: 1, fontSize: 17, color: color.ink, paddingVertical: 12 }}
             />

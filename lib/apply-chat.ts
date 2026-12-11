@@ -37,7 +37,7 @@ export type ApplyState = {
 export type TurnResult = { pending: ChatSlot | null; progress: ChatProgress | null; status: ApplyStatus };
 
 /** Noni's opening, written out a line at a time. It always asks the name first. */
-export const INTRO_LINES = ["Hi, I'm Noni!", 'I have a few questions so we can get our UGC journey started.', 'What should we call you?'] as const;
+export const INTRO_LINES = ["Hi, I'm Noni!", 'I have a few questions so we can get our UGC journey started.', "What's your first and last name?"] as const;
 export const ASK_NAME = INTRO_LINES.join(' ');
 
 // The name typed to someone already signed in with no account yet. Kept here so
