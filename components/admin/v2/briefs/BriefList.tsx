@@ -4,11 +4,12 @@ import { router } from 'expo-router';
 import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 
 import { JUST_MADE_MS, freshJustMade, useLibStore } from '../../../../lib/brief-library-api';
+import { payFor, payLabel, usePostPay, type PostPay } from '../../../../lib/post-pay';
 import { BRIEF_TYPES, TYPE_META, briefHay, type Brief, type BriefKind, type BriefType } from '../../../../lib/brief-library';
 import { color, motion, radius, shadow, space, text } from '../../../../theme/v2';
 import { tourRef } from '../../../../lib/tour';
 import { Button, Chip, Empty, FilterButton, Icon, Press, RootTitle, Seg, Sheet, Skeleton, useTabBarInset } from '../../../v2';
-import { BriefCard, markWords } from './BriefCard';
+import { BriefCard, PayPill, markWords } from './BriefCard';
 import { TypeTile } from './TypeTile';
 
 type SortKey = 'new' | 'used' | 'old' | 'az';
@@ -44,10 +45,14 @@ export interface BriefListProps {
   emptyAction?: { label: string; onPress: () => void };
   /** The creator's list: its two tabs and first card can be pointed at by the first post walkthrough. */
   tour?: boolean;
+  /** What a post pays by type (dev preview); read from the campaign when left out. */
+  pay?: PostPay | null;
 }
 
 /** Pinned title, search, Outlines / Guided Seg with sort, and the post type bar; only the cards scroll. */
-export function BriefList({ title, right, onOpen, uses, views, back = false, empty, loading = false, emptyAction, tour = false }: BriefListProps) {
+export function BriefList({ title, right, onOpen, uses, views, back = false, empty, loading = false, emptyAction, tour = false, pay: payProp }: BriefListProps) {
+  const loadedPay = usePostPay();
+  const pay = payProp === undefined ? loadedPay : payProp;
   const briefs = useLibStore((s) => s.briefs);
   const justMadeRaw = useLibStore((s) => s.justMade);
   const clearJustMade = useLibStore((s) => s.clearJustMade);
@@ -199,14 +204,15 @@ export function BriefList({ title, right, onOpen, uses, views, back = false, emp
           </View>
           <FilterButton size={48} radiusOverride={16} active={active} onPress={() => setFilt(true)} />
         </View>
-        {/* The four post types, one line: a tap shows only that type, a second tap shows them all again. */}
-        <View accessibilityRole="tablist" style={{ flexDirection: 'row', marginTop: 10, opacity: qType ? 0.5 : 1 }} pointerEvents={qType ? 'none' : 'auto'}>
+        {/* The four post types, one line of buttons with what a post of each pays: a tap shows only that type, a second tap shows them all again. */}
+        <View accessibilityRole="tablist" style={{ flexDirection: 'row', gap: 6, marginTop: 10, opacity: qType ? 0.5 : 1 }} pointerEvents={qType ? 'none' : 'auto'}>
           {TYPE_NAV.map(([t, label]) => {
             const on = effType === t;
+            const c = payFor(t, pay);
             return (
-              <Press key={t} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected: on }} onPress={() => setType(on ? 'All' : t)} style={{ flex: 1, height: 34, alignItems: 'center', justifyContent: 'center' }}>
-                <Text allowFontScaling={false} numberOfLines={1} style={{ fontSize: 13.5, lineHeight: 18, fontWeight: on ? '700' : '600', color: on ? color.blueDeep : color.grey4 }}>{label}</Text>
-                <View style={{ position: 'absolute', left: 10, right: 10, bottom: 0, height: 2, borderRadius: 1, backgroundColor: on ? color.blue : 'transparent' }} />
+              <Press key={t} accessibilityRole="tab" accessibilityLabel={c ? `${label}, ${payLabel(c)} a post` : label} accessibilityState={{ selected: on }} onPress={() => setType(on ? 'All' : t)} style={{ flex: 1, height: c ? 54 : 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 2, backgroundColor: on ? color.blue : color.card, ...shadow.card }}>
+                <Text allowFontScaling={false} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ fontSize: 11.5, lineHeight: 16, fontWeight: '700', color: on ? color.white : color.ink }}>{label}</Text>
+                {c ? <PayPill cents={c} on={on} small /> : null}
               </Press>
             );
           })}
@@ -227,7 +233,7 @@ export function BriefList({ title, right, onOpen, uses, views, back = false, emp
         ) : (
           list.map((b, i) => {
             const fresh = !!jm && jm.ids.includes(b.id);
-            const made = <BriefCard b={b} onPress={() => onOpen(b)} words={free} used={usedCount(b)} views={views?.(b) ?? 0} />;
+            const made = <BriefCard b={b} onPress={() => onOpen(b)} words={free} used={usedCount(b)} views={views?.(b) ?? 0} pay={payFor(b.type, pay)} />;
             // The first card is what the first post walkthrough ends on.
             // The marked box is the card itself: its gap to the next card sits outside it.
             const card =

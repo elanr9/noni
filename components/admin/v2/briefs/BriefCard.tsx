@@ -3,7 +3,8 @@ import { Text, View } from 'react-native';
 
 import { TYPE_META, type Brief } from '../../../../lib/brief-library';
 import { fmt } from '../../../../lib/v2-format';
-import { color, tone as tones } from '../../../../theme/v2';
+import { payLabel } from '../../../../lib/post-pay';
+import { color, radius, tone as tones } from '../../../../theme/v2';
 import { Card, Icon } from '../../../v2';
 import { TypeTile } from './TypeTile';
 
@@ -25,7 +26,16 @@ export function markWords(text: string, words: string[]): ReactNode {
 }
 
 /** Library row: 64 wide type column (tile 36 and the type in its tone), two-line title, how many posts were made from it and the views they got, chevron. */
-export function BriefCard({ b, onPress, words = [], used = 0, views = 0 }: { b: Brief; onPress: () => void; words?: string[]; used?: number; views?: number }) {
+/** What a post pays, as a small green pill: "$10". */
+export function PayPill({ cents, on = false, small = false }: { cents: number; /** On a filled blue button. */ on?: boolean; small?: boolean }) {
+  return (
+    <View style={{ height: small ? 18 : 26, paddingHorizontal: small ? 7 : 10, borderRadius: radius.pill, backgroundColor: on ? 'rgba(255,255,255,0.24)' : color.greenTint, alignItems: 'center', justifyContent: 'center' }}>
+      <Text allowFontScaling={false} style={{ fontSize: small ? 11.5 : 14, lineHeight: small ? 14 : 18, fontWeight: '800', color: on ? color.white : color.green, fontVariant: ['tabular-nums'] }}>{payLabel(cents)}</Text>
+    </View>
+  );
+}
+
+export function BriefCard({ b, onPress, words = [], used = 0, views = 0, pay = null }: { b: Brief; onPress: () => void; words?: string[]; used?: number; views?: number; /** Cents one post of this type pays. */ pay?: number | null }) {
   const m = TYPE_META[b.type] ?? TYPE_META['Talking Head'];
   return (
     <Card onPress={onPress} pad={0} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 12, paddingBottom: 12, paddingLeft: 14, paddingRight: 12 }}>
@@ -45,6 +55,7 @@ export function BriefCard({ b, onPress, words = [], used = 0, views = 0 }: { b: 
           </Text>
         ) : null}
       </View>
+      {pay ? <PayPill cents={pay} /> : null}
       <Icon name="chevron_right" size={22} color={color.grey3} />
     </Card>
   );
