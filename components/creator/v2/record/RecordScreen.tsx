@@ -1035,7 +1035,7 @@ export function RecordScreen({ mode, brief, initialText = '', draftKey, initialC
       </Sheet>
 
       <MediaPickerSheet open={gsPick} onClose={() => setGsPick(false)} onPick={(m) => { update((d) => ({ ...d, gsMap: { ...d.gsMap, [gIdx]: m } })); setGsPick(false); tap(); }} />
-      {sent ? <SentOverlay /> : null}
+      {sent ? <SentOverlay assignmentId={draftRef.current?.assignmentId ?? null} /> : null}
     </View>
   );
 }

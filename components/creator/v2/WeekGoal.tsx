@@ -6,12 +6,13 @@
 // than that page. A day with nothing to show (a day off) is one line, and the
 // room goes to what is under the card.
 import { setPostDay } from '../../../lib/post-day';
+import { clockTime, sendDay } from '../../../lib/post-window';
 import { useEffect, useRef, useState } from 'react';
 import { Linking, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Animated, { Easing, FadeIn, FadeOut, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { weekProgress, type DayCell } from '../../../lib/post-progress';
-import { DAY_LETTERS, DAY_NAMES, fmt, sameDay, today } from '../../../lib/v2-format';
+import { addDays, DAY_LETTERS, DAY_NAMES, fmt, sameDay, shortDate, today, weekOffset } from '../../../lib/v2-format';
 import { useDraftMedia } from '../../../lib/v2-media';
 import type { V2Post } from '../../../lib/v2-posts';
 import { tourRef } from '../../../lib/tour';
@@ -57,6 +58,10 @@ export interface WeekGoalProps {
   peekAhead?: boolean;
 }
 
+/** How far ahead a post can be made (set_creator_post_day allows two weeks). */
+const AHEAD_DAYS = 14;
+const AHEAD_WEEKS = 2;
+
 /** The card around its frames, and the card with no frames at all. */
 export const WEEK_CHROME = 210;
 export const WEEK_BARE = 130;
@@ -79,6 +84,8 @@ function linksOf(p: V2Post): WatchLink[] {
 }
 
 function stateLabel(p: V2Post): string {
+  // Approved with a time still to come: the time it goes out.
+  if (p.state === 'Approved' && p.publishAt && p.publishAt.getTime() > Date.now()) return clockTime(p.publishAt);
   // Sent is in review until the post is out on a platform; then it is live.
   return p.state === 'Posted' ? 'Live' : p.state === 'Waiting' || p.state === 'Approved' ? 'In review' : p.state === 'Recording' ? 'Draft' : p.state;
 }
@@ -255,10 +262,22 @@ type Tile = { kind: 'post'; post: V2Post } | { kind: 'drafts' } | { kind: 'open'
 
 export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [], onPost, onDiscard, onDelete, onCreate, tileH = TILE_H, onFrames }: WeekGoalProps) {
   const now = today();
-  const week = weekProgress(posts, { perDay, days: postDays, start, now });
+  // The posting window closes at 9pm New York: after it, a post made now is the next posting day's.
+  const [, setBeat] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setBeat((n) => n + 1), 60_000);
+    return () => clearInterval(t);
+  }, []);
+  const active = sendDay(postDays);
+  const closed = active > now;
+  // Posts can be made up to two weeks ahead, so the card turns to the weeks to come.
+  const last = addDays(now, AHEAD_DAYS);
+  const [turned, setTurned] = useState<number | null>(null);
+  const weekAt = turned ?? weekOffset(active, now);
+  const week = weekProgress(posts, { perDay, days: postDays, start, now, week: weekAt });
   const [picked, setPicked] = useState<Date | null>(null);
   const [page, setPage] = useState(0);
-  const cell: DayCell = week.days.find((d) => sameDay(d.day, picked ?? now)) ?? week.days[0];
+  const cell: DayCell = week.days.find((d) => sameDay(d.day, picked ?? active)) ?? week.days.find((d) => d.status !== 'off' && d.day >= now && d.day <= last) ?? week.days[0];
   const isToday = sameDay(cell.day, now);
   const goal = Math.max(1, Math.round(perDay));
   // A day off asks for nothing: no count to chase, no Done to earn and no frames to fill.
@@ -277,16 +296,16 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
     // A draft is not sent yet, so its frame stays open: one for every post the day still pays for.
     const open = dayOff && !early ? 0 : Math.max(0, most - cell.count);
     for (let i = 0; i < open; i++) tiles.push({ kind: 'open', extra: cell.count + i >= (early ? goal : cell.target), n: cell.count + i });
-    // Every draft sits in one frame, the last in sight on the first page: after three posts when there are that many.
-    if (drafts.length) {
-      if (tiles.length >= COLS) cols = COLS + 1;
-      tiles.splice(Math.min(tiles.length, cols - 1), 0, { kind: 'drafts' });
-    }
   } else if (cell.day > now) {
     // A day still to come: the frames it will ask for.
     for (let i = cell.count; i < cell.target; i++) tiles.push({ kind: 'open', extra: false, n: i });
   } else {
     for (let i = cell.count; i < cell.target; i++) tiles.push({ kind: 'missed' });
+  }
+  // Every draft sits in one frame on the day a post sent now is for, the last in sight on the first page: after three posts when there are that many.
+  if (drafts.length && sameDay(cell.day, active)) {
+    if (tiles.length >= COLS) cols = COLS + 1;
+    tiles.splice(Math.min(tiles.length, cols - 1), 0, { kind: 'drafts' });
   }
   const bare = tiles.length === 0;
   useEffect(() => {
@@ -299,6 +318,16 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
     setPicked(d);
     setPage(0);
   };
+  const turnWeek = (by: number) => {
+    tap();
+    const to = weekAt + by;
+    setTurned(to);
+    setPage(0);
+    // Back on the week a post is made for now, the day is that day again; another week opens on its first day to post on.
+    setPicked(to === weekOffset(active, now) ? null : addDays(now, 400));
+  };
+  const days = Math.round((cell.day.getTime() - now.getTime()) / 86_400_000);
+  const heading = isToday ? "Today's Posts" : days === 1 ? "Tomorrow's Posts" : days > 6 ? `${DAY_NAMES[cell.day.getDay()]}, ${shortDate(cell.day)}` : `${DAY_NAMES[cell.day.getDay()]}'s Posts`;
   // A live post opens where it is live. On more than one platform, the creator picks which.
   const [watch, setWatch] = useState<V2Post | null>(null);
   const watchLinks = watch ? linksOf(watch) : [];
@@ -320,23 +349,29 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
 
   return (
     <View style={styles.card}>
-      <View style={{ flexDirection: 'row' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <Press accessibilityRole="button" accessibilityLabel="Week before" disabled={weekAt <= 0} haptic={false} onPress={() => turnWeek(-1)} hitSlop={10} style={[styles.week, { opacity: weekAt <= 0 ? 0 : 1 }]}>
+          <Icon name="chevron_left" size={18} color={color.blueDeep} />
+        </Press>
         {week.days.map((d, i) => {
           const on = sameDay(d.day, cell.day);
-          // A day still to come is open: a post can be made ahead for it. A day off stays closed.
-          const closed = d.status === 'off';
+          // A day still to come is open: a post can be made ahead for it. A day off stays shut, and so does one too far ahead.
+          const shut = d.status === 'off' || d.day > last;
           const isNow = sameDay(d.day, now);
           return (
-            <Press key={i} accessibilityRole="button" accessibilityLabel={`${d.day.toDateString()}, ${d.count} of ${d.target}`} accessibilityState={{ selected: on }} disabled={closed && !isNow} haptic={!on} onPress={() => pick(d.day)} style={{ flex: 1, alignItems: 'center', gap: 4, paddingVertical: 6, borderRadius: 12, backgroundColor: on ? color.blueTint : 'transparent' }}>
+            <Press key={i} accessibilityRole="button" accessibilityLabel={`${d.day.toDateString()}, ${d.count} of ${d.target}`} accessibilityState={{ selected: on }} disabled={shut && !isNow} haptic={!on} onPress={() => pick(d.day)} style={{ flex: 1, alignItems: 'center', gap: 4, paddingVertical: 6, borderRadius: 12, backgroundColor: on ? color.blueTint : 'transparent' }}>
               <GoalRing count={d.count} target={d.target || goal} status={d.status} size={34} />
               <Text style={{ fontSize: 12, lineHeight: 14, fontWeight: isNow ? '800' : '600', color: isNow ? color.blueDeep : color.grey3 }}>{DAY_LETTERS[i]}</Text>
             </Press>
           );
         })}
+        <Press accessibilityRole="button" accessibilityLabel="Week after" disabled={weekAt >= AHEAD_WEEKS} haptic={false} onPress={() => turnWeek(1)} hitSlop={10} style={[styles.week, { opacity: weekAt >= AHEAD_WEEKS ? 0 : 1 }]}>
+          <Icon name="chevron_right" size={18} color={color.blueDeep} />
+        </Press>
       </View>
       <View style={styles.rule} />
       <View style={styles.head}>
-        <Text numberOfLines={1} style={styles.title}>{isToday ? "Today's Posts" : `${DAY_NAMES[cell.day.getDay()]}'s Posts`}</Text>
+        <Text numberOfLines={1} style={styles.title}>{heading}</Text>
         {pages > 1 ? (
           <View style={{ flexDirection: 'row', gap: 6 }}>
             <Press accessibilityRole="button" accessibilityLabel="Posts before" disabled={at === 0} haptic={false} onPress={() => turn(-1)} hitSlop={8} style={[styles.turn, { opacity: at === 0 ? 0.35 : 1 }]}>
@@ -350,6 +385,9 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
           <Chip small tone="green" icon="check" label="Done" />
         ) : dayOff ? (
           <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '600', color: color.grey4 }}>{cell.day < week.from ? `Starts ${week.from.toLocaleDateString(undefined, { weekday: 'long' })}` : 'Day off'}</Text>
+        ) : isToday && closed ? (
+          // Past 9pm New York: nothing more can go out today.
+          <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: '600', color: color.grey4 }}>Closed for today</Text>
         ) : cell.day >= now ? (
           // What is left to make: the one number to bring down.
           <View style={styles.due}>
@@ -385,7 +423,8 @@ export function WeekGoal({ posts, perDay, perDayMax, postDays, start, drafts = [
             const label = `Post ${t.n + 1}`;
             const optional = t.extra;
             // The next frame of today, or of a day still to come, is the one to fill: a post started from a later day is for that day.
-            const locked = cell.day < now || tiles.find((x) => x.kind === 'open') !== t;
+            // Today's frames shut when the posting window does: the next post is made on the day it will go out.
+            const locked = cell.day < now || cell.day > last || (isToday && closed) || tiles.find((x) => x.kind === 'open') !== t;
             const body = (
               <>
                 <View style={[styles.plus, locked ? { backgroundColor: color.grey2 } : null]}>
@@ -475,6 +514,7 @@ const styles = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 34, paddingHorizontal: 2 },
   title: { flexShrink: 1, fontSize: 26, lineHeight: 32, fontWeight: '800', letterSpacing: -0.6, color: color.ink },
   count: { fontSize: 15, lineHeight: 20, fontWeight: '800', color: color.ink, fontVariant: ['tabular-nums'] },
+  week: { width: 18, height: 34, alignItems: 'center', justifyContent: 'center', marginBottom: 18 },
   turn: { width: 26, height: 26, borderRadius: radius.pill, backgroundColor: color.blueTint, alignItems: 'center', justifyContent: 'center' },
   fill: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
   slot: { flex: 1, borderRadius: 16, alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: color.blueTint, borderWidth: 1.5, borderStyle: 'dashed', borderColor: color.blueSoft },

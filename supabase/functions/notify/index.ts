@@ -100,29 +100,32 @@ function previewText(raw: string | undefined): string | null {
   return trimmed.length > 120 ? trimmed.slice(0, 120) : trimmed;
 }
 
-/** "{title} posts today at 12:00 PM." or "{title} posts Tue at 9:00 AM." in ET. */
-function approvedBody(title: string, publishAt: string | null): string {
-  if (!publishAt) return `${title} is approved.`;
+/**
+ * When an approved post goes out, in the creator's own time: "It will be posted to your TikTok and IG at 3:23 PM
+ * tomorrow" (the owner's line, 2026-12-11). Approved outside the posting window it is tomorrow, or the next day
+ * the campaign posts on.
+ */
+function approvedBody(publishAt: string | null, zone: string | null): string {
+  const where = 'It will be posted to your TikTok and IG';
+  if (!publishAt) return `${where} soon`;
   const at = new Date(publishAt);
-  const time = new Intl.DateTimeFormat('en-US', {
-    timeZone: ET,
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(at);
-  const dayKey = new Intl.DateTimeFormat('en-CA', {
-    timeZone: ET,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  });
-  if (dayKey.format(at) === dayKey.format(new Date())) {
-    return `${title} posts today at ${time}.`;
+  if (at.getTime() - Date.now() < 15 * 60_000) return `${where} in a few minutes`;
+  let tz = ET;
+  try {
+    if (zone) {
+      new Intl.DateTimeFormat('en-US', { timeZone: zone });
+      tz = zone;
+    }
+  } catch {
+    tz = ET;
   }
-  const weekday = new Intl.DateTimeFormat('en-US', {
-    timeZone: ET,
-    weekday: 'short',
-  }).format(at);
-  return `${title} posts ${weekday} at ${time}.`;
+  const time = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(at);
+  const dayKey = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const day = dayKey.format(at);
+  if (day === dayKey.format(new Date())) return `${where} at ${time} today`;
+  if (day === dayKey.format(new Date(Date.now() + 86_400_000))) return `${where} at ${time} tomorrow`;
+  const weekday = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'long' }).format(at);
+  return `${where} at ${time} on ${weekday}`;
 }
 
 type Caller = {
@@ -849,9 +852,12 @@ Deno.serve(async (req) => {
         },
       };
     } else if (body.event === 'approved') {
+      const { data: who } = subject.creator_id
+        ? await admin.from('profiles').select('timezone').eq('id', subject.creator_id).maybeSingle()
+        : { data: null };
       message = {
-        title: 'Post approved',
-        body: approvedBody(subject.title, subject.publish_at),
+        title: 'Your post got approved!',
+        body: approvedBody(subject.publish_at, (who?.timezone as string | null | undefined) ?? null),
         data: {
           ...subject.data,
           event: body.event,

@@ -2,13 +2,15 @@
 //
 // Creators on a campaign start their own posts, so nothing is scheduled for
 // them ahead of time. They are reminded against the campaign's posts a day.
-// The three post reminders (11, 18, 21) fire at the creator's own hour, from
-// the zone their phone saved (Eastern until it has); the rest are Eastern:
+// The morning post reminder (11) fires at the creator's own hour, from the
+// zone their phone saved (Eastern until it has); the rest are Eastern, since
+// the posting window is: posts go out 10am to 9pm New York, and a post sent
+// after 9pm is the next day's (migration 274).
 //   11  daily_posts          nothing sent yet today
 //   12  sign_agreement       accepted or invited, agreement still unsigned
 //   13  fix_post             a post was sent back and is still waiting
-//   18  daily_posts_evening  still short of today's posts
-//   21  daily_posts_last     last call, with the number still to send
+//   16  daily_posts_evening  still short of today's posts: how many, and the pay
+//   19  daily_posts_last     two hours before the window closes
 //   17  setup_nudge          a setup step that has not moved in 1, 3 and 7 days (setupNudges.ts)
 //   20  stay_active          every other day, accounts approved: scroll, like, comment
 //
@@ -425,11 +427,12 @@ const DAILY_HOUR = 11;
 const SIGN_HOUR = 12;
 const FIX_HOUR = 13;
 const SETUP_HOUR = 17;
-const EVENING_HOUR = 18;
+const EVENING_HOUR = 16;
 /** Managers, in the company's own time. */
 const QUIET_HOUR = 10;
 const MANAGER_HOUR = 19;
-const LAST_HOUR = 21;
+/** Two hours before the posting window closes (9pm New York). */
+const LAST_HOUR = 19;
 /** A company with no campaign card yet still expects the default 2 a day. */
 const DEFAULT_POSTS_PER_DAY = 2;
 const HOUR_MS = 3_600_000;
@@ -467,8 +470,10 @@ type DailyStatus = {
   today: string;
   hour: number;
   goal: number;
-  /** Posts sent for review today. */
+  /** Posts sent for review that are today's: sent today, or made or rolled forward for today. */
   sent: number;
+  /** What a video post pays, in cents; null for a creator who is not paid. */
+  payCents: number | null;
   /** Days in a row before today, of the days they were due to post, with nothing sent (up to 7); null when nobody knows when they started. */
   quietDays: number | null;
 };
@@ -547,21 +552,33 @@ async function loadDailyStatus(admin: Admin): Promise<DailyStatus[]> {
   }
 
   // Posts a day and the weekdays they are due, from the company's campaign (the open one first).
-  const listings = await fetchAll<{ company_id: string; posts_per_day_min: number | null; post_days: number[] | null; status: string; updated_at: string }>(
+  const listings = await fetchAll<{ company_id: string; posts_per_day_min: number | null; post_days: number[] | null; video_post_cents: number | null; status: string; updated_at: string }>(
     (from, to) =>
-      admin.from('marketplace_listings').select('company_id, posts_per_day_min, post_days, status, updated_at').range(from, to),
+      admin.from('marketplace_listings').select('company_id, posts_per_day_min, post_days, video_post_cents, status, updated_at').range(from, to),
   );
   listings.sort(
     (a, b) => Number(b.status === 'open') - Number(a.status === 'open') || b.updated_at.localeCompare(a.updated_at),
   );
   const target = new Map<string, Terms>();
+  const pay = new Map<string, number>();
   for (const l of listings) {
-    if (!target.has(l.company_id)) target.set(l.company_id, { goal: l.posts_per_day_min ?? DEFAULT_POSTS_PER_DAY, days: postDaysOf(l.post_days) });
+    if (target.has(l.company_id)) continue;
+    target.set(l.company_id, { goal: l.posts_per_day_min ?? DEFAULT_POSTS_PER_DAY, days: postDaysOf(l.post_days) });
+    if (typeof l.video_post_cents === 'number') pay.set(l.company_id, l.video_post_cents);
+  }
+  // Creators a company does not pay hear nothing about pay.
+  const unpaid = new Set<string>();
+  for (const r of await fetchAll<{ company_id: string; creator_id: string | null; full_name: string | null }>((from, to) =>
+    admin.from('company_unpaid_creators').select('company_id, creator_id, full_name').range(from, to),
+  )) {
+    if (r.creator_id) unpaid.add(`${r.company_id}:${r.creator_id}`);
+    if (r.full_name) unpaid.add(`${r.company_id}:${r.full_name.trim().toLowerCase()}`);
   }
 
   // What each creator signed comes first (agreements since migration 224 carry
   // posts a day and the days); the newest open agreement wins.
   const signed = new Map<string, Terms>();
+  const signedPay = new Map<string, number>();
   for (const r of await fetchAll<{ company_id: string; creator_id: string; pay_terms: Record<string, unknown> | null }>((from, to) =>
     admin
       .from('signed_agreements')
@@ -571,6 +588,7 @@ async function loadDailyStatus(admin: Admin): Promise<DailyStatus[]> {
       .range(from, to),
   )) {
     const t = r.pay_terms ?? {};
+    if (typeof t.video_post_cents === 'number') signedPay.set(`${r.company_id}:${r.creator_id}`, t.video_post_cents);
     if (typeof t.posts_per_day_min !== 'number') continue;
     signed.set(`${r.company_id}:${r.creator_id}`, { goal: Math.max(1, t.posts_per_day_min), days: postDaysOf(t.post_days) });
   }
@@ -605,23 +623,29 @@ async function loadDailyStatus(admin: Admin): Promise<DailyStatus[]> {
   );
 
   // Posts sent, by the creator's own day, back far enough to see who has gone quiet.
-  type Sent = { assignment_id: string | null; created_at: string; assignments: { company_id: string; creator_id: string } | { company_id: string; creator_id: string }[] | null };
+  type SentPost = { company_id: string; creator_id: string; post_day: string | null };
+  type Sent = { assignment_id: string | null; created_at: string; assignments: SentPost | SentPost[] | null };
   const recent = await fetchAll<Sent>((from, to) =>
     admin
       .from('submissions')
       // assignments also points back at submissions, so the embed names its key.
-      .select('assignment_id, created_at, assignments!submissions_assignment_id_fkey!inner(company_id, creator_id)')
+      .select('assignment_id, created_at, assignments!submissions_assignment_id_fkey!inner(company_id, creator_id, post_day)')
       .gte('created_at', new Date(Date.now() - (QUIET_LOOKBACK + 2) * 24 * HOUR_MS).toISOString())
       .range(from, to),
   );
+  recent.sort((x, y) => x.created_at.localeCompare(y.created_at));
   const sentOn = new Map<string, Map<string, Set<string>>>();
   for (const row of recent) {
     if (!row.assignment_id) continue;
     const a = Array.isArray(row.assignments) ? row.assignments[0] : row.assignments;
     if (!a) continue;
     const key = `${a.company_id}:${a.creator_id}`;
-    const day = todayInTz(zones.get(a.creator_id) ?? FALLBACK_TZ, new Date(row.created_at));
+    const sentDay = todayInTz(zones.get(a.creator_id) ?? FALLBACK_TZ, new Date(row.created_at));
+    // A post made for a later day, or sent after the window closed, is that day's post (the app counts the same way).
+    const day = a.post_day && a.post_day > sentDay ? a.post_day : sentDay;
     const days = sentOn.get(key) ?? new Map<string, Set<string>>();
+    // A post sent again after changes is one post, on the day it now counts for.
+    for (const set of days.values()) set.delete(row.assignment_id);
     days.set(day, (days.get(day) ?? new Set<string>()).add(row.assignment_id));
     sentOn.set(key, days);
   }
@@ -660,6 +684,7 @@ async function loadDailyStatus(admin: Admin): Promise<DailyStatus[]> {
       hour: hourInTz(tz),
       goal: terms.goal,
       sent: days?.get(today)?.size ?? 0,
+      payCents: unpaid.has(key) || unpaid.has(`${creator.company_id}:${(creator.full_name ?? '').trim().toLowerCase()}`) ? null : (signedPay.get(key) ?? pay.get(creator.company_id) ?? null),
       quietDays: since ? quiet : null,
     });
   }
@@ -667,9 +692,10 @@ async function loadDailyStatus(admin: Admin): Promise<DailyStatus[]> {
 }
 
 /**
- * Creators short of their campaign's posts for today, at their own hour.
- * Morning (11) goes to those who have sent nothing; evening (18) to anyone
- * still short; the last call (21) says how many are left.
+ * Creators short of their campaign's posts for today. Morning (11, their own
+ * hour) goes to those who have sent nothing. The afternoon one (16 Eastern)
+ * says how many are left and, on the last one, what it pays. The last call
+ * (19 Eastern) is two hours before the posting window closes.
  */
 async function sendDailyPosts(
   admin: Admin,
@@ -679,13 +705,15 @@ async function sendDailyPosts(
 ): Promise<{ claimed: number; pushes: number }> {
   const kind = when === 'evening' ? 'daily_posts_evening' : when === 'last' ? 'daily_posts_last' : 'daily_posts';
   const at = when === 'evening' ? EVENING_HOUR : when === 'last' ? LAST_HOUR : DAILY_HOUR;
-  const due = status.filter((s) => (force || s.hour === at) && s.sent < s.goal && !(when === 'morning' && s.sent > 0));
+  // The window is New York's, so the two that count down to it are too.
+  const hour = when === 'morning' ? null : getNyHour();
+  const due = status.filter((s) => (force || (hour ?? s.hour) === at) && s.sent < s.goal && !(when === 'morning' && s.sent > 0));
   if (due.length === 0) return { claimed: 0, pushes: 0 };
 
   const names = await companyNames(admin, [...new Set(due.map((s) => s.creator.company_id))]);
   let claimed = 0;
   let pushes = 0;
-  for (const { creator, goal, sent, today } of due) {
+  for (const { creator, goal, sent, today, payCents } of due) {
     if (!(await claimReminder(admin, creator.company_id, creator.id, kind, today))) continue;
     claimed += 1;
     // Same voice as the older reminders: first name, one line, title and body alike.
@@ -693,15 +721,20 @@ async function sendDailyPosts(
     const company = names.get(creator.company_id);
     const left = goal - sent;
     const line = when === 'last'
-      ? `${name}, ${left} more ${left === 1 ? 'post' : 'posts'} to hit today's goal!`
+      ? `You have 2 more hours to submit your ${left === 1 ? 'last post' : 'posts'} for the day!`
       : when === 'evening'
-        ? `${name}, don't forget about today's posts!`
+        ? left === 1
+          ? "Don't forget your last post for the day!"
+          : `Don't forget your ${left} posts for the day!`
         : company
           ? `${name}, it's time for today's ${company} posts!`
           : `${name}, it's time for today's posts!`;
+    // The last post of the day, with what it pays (the owner's line, 2026-12-11).
+    const dollars = payCents && payCents > 0 ? `$${payCents % 100 === 0 ? payCents / 100 : (payCents / 100).toFixed(2)}` : null;
+    const more = when === 'evening' && left === 1 && dollars ? `${dollars} minimum for 2 minutes of your time!` : line;
     pushes += await sendPush(admin, [{ profileId: creator.id, token: creator.expo_push_token }], {
       title: line,
-      body: line,
+      body: more,
       data: {
         event: kind,
         company_id: creator.company_id,

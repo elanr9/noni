@@ -38,6 +38,8 @@ export type V2Post = {
   sentDay?: Date | null;
   /** The day the creator made it for, when they picked one ahead (migration 266); null for a post made for the day it is sent. */
   forDay?: Date | null;
+  /** When it goes out, once it has a time: set when it is sent, final once approved. Null for a draft and once live. */
+  publishAt?: Date | null;
   format: PostFormat;
   /** Post type of the brief it was made from; null when no brief is known. */
   type: BriefType | null;
@@ -112,6 +114,7 @@ type AssignmentRow = {
   creator_id: string;
   scheduled_date: string;
   created_at?: string | null;
+  publish_at?: string | null;
   status: string;
   submission_id: string | null;
   post_url: string | null;
@@ -199,7 +202,7 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
     fetchAllRows<AssignmentRow>((from, to) =>
       supabase
         .from('assignments')
-        .select('id, brief_id, library_brief_id, creator_id, scheduled_date, created_at, status, submission_id, post_url, briefs:brief_id ( title, format ), profiles:creator_id ( full_name ), submissions:submission_id ( render_status, video_path, segment_paths, created_at )')
+        .select('id, brief_id, library_brief_id, creator_id, scheduled_date, created_at, publish_at, status, submission_id, post_url, briefs:brief_id ( title, format ), profiles:creator_id ( full_name ), submissions:submission_id ( render_status, video_path, segment_paths, created_at )')
         .eq('company_id', companyId)
         .order('scheduled_date', { ascending: false })
         .order('id')
@@ -269,6 +272,7 @@ async function fetchCompanyData(companyId: string): Promise<CompanyData> {
       date,
       sentDay: state === 'Posted' || state === 'Approved' || state === 'Waiting' ? sentDayOf(a.submissions?.created_at, zones.get(a.creator_id)) : null,
       forDay: ahead.get(a.id) ?? null,
+      publishAt: !live && a.publish_at && (state === 'Approved' || state === 'Waiting') ? new Date(a.publish_at) : null,
       format: formatOf(a.briefs?.format),
       type: typeOf(types, a.library_brief_id ?? live?.libraryBriefId ?? null, a.briefs?.title ?? live?.title ?? '', a.briefs?.format),
       views: live?.views ?? 0,

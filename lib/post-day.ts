@@ -16,6 +16,13 @@ export function setPostDay(day: Date | null): void {
   picked = day ? { day, at: Date.now() } : null;
 }
 
+const stamped = new Map<string, Date>();
+
+/** The day ahead this post was made for on this phone, if one was picked. */
+export function stampedDay(assignmentId: string | null | undefined): Date | null {
+  return (assignmentId && stamped.get(assignmentId)) || null;
+}
+
 /** The picked day, once: the post that takes it is the only one stamped with it. */
 function takePostDay(): Date | null {
   const p = picked;
@@ -37,5 +44,6 @@ export async function stampPostDay(assignmentId: string): Promise<string | null>
   const rpc = supabase.rpc as unknown as (fn: string, args: Record<string, unknown>) => PromiseLike<{ error: { message: string } | null }>;
   const { error } = await rpc('set_creator_post_day', { p_assignment_id: assignmentId, p_day: key(day) });
   if (error) throw new Error(error.message);
+  stamped.set(assignmentId, day);
   return key(day);
 }

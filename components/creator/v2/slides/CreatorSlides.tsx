@@ -382,7 +382,7 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
           onSend={() => void send()}
         />
       ) : null}
-      {sent ? <SentOverlay /> : null}
+      {sent ? <SentOverlay assignmentId={post?.id ?? null} /> : null}
     </View>
   );
 }

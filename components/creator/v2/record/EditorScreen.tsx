@@ -520,7 +520,7 @@ export function EditorScreen({ assignmentId, fromCamera = false }: { assignmentI
           />
         ) : null}
       </Sheet>
-      {sent ? <SentOverlay /> : null}
+      {sent ? <SentOverlay assignmentId={assignmentId} /> : null}
     </View>
   );
 }
