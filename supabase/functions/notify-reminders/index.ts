@@ -29,6 +29,7 @@
 import { adminClient, authenticate, handleCors, jsonResponse } from '../_shared/wp8.ts';
 import {
   adminRecipients,
+  checkPushReceipts,
   creatorRecipients,
   recipientsForProfiles,
   sendPushWithPrefs as sendPush,
@@ -1181,6 +1182,10 @@ Deno.serve(async (req) => {
   const inWindow = nyHour === 8 || nyHour === 9;
 
   try {
+    // Every run: did the pushes sent earlier reach the phones (push_tickets, migration 277).
+    const receipts = await checkPushReceipts(admin);
+    if (receipts.failed) console.error('pushes not delivered', receipts.failed);
+
     if (ready) {
       const readyResult = await sendPostsReady(admin);
       return jsonResponse({ ...readyResult, ny_hour: nyHour });
