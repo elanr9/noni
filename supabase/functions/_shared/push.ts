@@ -45,31 +45,73 @@ export async function sendPush(
   );
   if (error) console.error('notification insert failed', error.message);
 
-  const tokens = list
-    .map((r) => r.token)
-    .filter((t): t is string => Boolean(t));
+  // Every phone app the person uses (push_tokens, migration 276), not only the one that opened last.
+  const tokens = await deviceTokens(admin, list.filter((r) => r.token).map((r) => ({ id: r.profileId, token: r.token })));
   if (tokens.length === 0) return 0;
 
-  // Expo takes at most 100 messages a request. Without `sound` iOS delivers silently.
-  for (let i = 0; i < tokens.length; i += 100) {
+  await expoSend(admin, tokens.map((to) => ({ to, title: message.title, body: message.body, sound: 'default', data: message.data })));
+  return tokens.length;
+}
+
+/**
+ * Every push token of these people: the one on the profile and any other phone
+ * app of theirs (Noni from TestFlight and Noni in Expo Go hold different
+ * tokens). A person with no token on the profile gets none. A read that fails
+ * leaves the profile's own token.
+ */
+export async function deviceTokens(
+  admin: SupabaseClient,
+  people: { id: string; token: string | null }[],
+): Promise<string[]> {
+  const have = people.filter((p) => p.token);
+  const out = new Set<string>(have.map((p) => p.token as string));
+  if (have.length === 0) return [];
+  const ids = [...new Set(have.map((p) => p.id))];
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await admin.from('push_tokens').select('token').in('profile_id', ids.slice(i, i + 200));
+    if (error) {
+      console.error('push_tokens read failed', error.message);
+      continue;
+    }
+    for (const row of data ?? []) if (row.token) out.add(row.token as string);
+  }
+  return [...out];
+}
+
+type ExpoMessage = { to: string; title: string; body: string; sound: 'default'; data: Record<string, unknown> };
+
+/**
+ * Sends to Expo, at most 100 messages a request. Without `sound` iOS delivers
+ * silently. A token Expo says is gone is forgotten, and a push Expo refused is
+ * logged with its reason. Throws when Expo refuses the whole request.
+ */
+export async function expoSend(admin: SupabaseClient, messages: ExpoMessage[]): Promise<void> {
+  for (let i = 0; i < messages.length; i += 100) {
+    const batch = messages.slice(i, i + 100);
     const res = await fetch('https://exp.host/--/api/v2/push/send', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(
-        tokens.slice(i, i + 100).map((to) => ({
-          to,
-          title: message.title,
-          body: message.body,
-          sound: 'default',
-          data: message.data,
-        })),
-      ),
+      body: JSON.stringify(batch),
     });
     if (!res.ok) {
-      throw new Error(`expo push failed: ${res.status} ${await res.text()}`);
+      throw new Error(`expo push failed: ${res.status} ${(await res.text()).slice(0, 300)}`);
+    }
+    try {
+      const json = (await res.json()) as { data?: { status?: string; message?: string; details?: { error?: string } }[] };
+      const gone: string[] = [];
+      (json.data ?? []).forEach((ticket, n) => {
+        if (ticket?.status !== 'error') return;
+        console.error('expo push refused', ticket.details?.error ?? '', ticket.message ?? '');
+        if (ticket.details?.error === 'DeviceNotRegistered' && batch[n]) gone.push(batch[n].to);
+      });
+      if (gone.length) {
+        await admin.from('push_tokens').delete().in('token', gone);
+        await admin.from('profiles').update({ expo_push_token: null }).in('expo_push_token', gone);
+      }
+    } catch (e) {
+      console.error('expo ticket read failed', e);
     }
   }
-  return tokens.length;
 }
 
 /**

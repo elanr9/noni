@@ -4,6 +4,7 @@
 // creator for the in-app feed, so this only sends the Expo push, skipping
 // creators whose notification_prefs turn "briefs" off.
 
+import { deviceTokens, expoSend } from '../_shared/push.ts';
 import { adminClient, authenticate, handleCors, jsonResponse } from '../_shared/wp8.ts';
 
 type BriefRow = { id: string; company_id: string; kind: string; type: string; title: string; from_id: string | null; created_by: string | null };
@@ -56,20 +57,22 @@ Deno.serve(async (req) => {
 
   const { data: profiles, error: profErr } = await admin.from('profiles').select('id, expo_push_token, notification_prefs').in('id', ids);
   if (profErr) return jsonResponse({ error: profErr.message }, 500);
-  const tokens = ((profiles ?? []) as ProfileRow[])
-    .filter((p) => !!p.expo_push_token && !(p.notification_prefs && p.notification_prefs.briefs === false))
-    .map((p) => p.expo_push_token as string);
+  const tokens = await deviceTokens(
+    admin,
+    ((profiles ?? []) as ProfileRow[])
+      .filter((p) => !!p.expo_push_token && !(p.notification_prefs && p.notification_prefs.briefs === false))
+      .map((p) => ({ id: p.id, token: p.expo_push_token })),
+  );
   if (tokens.length === 0) return jsonResponse({ sent: 0 });
 
   const deepLink = `noni://creator/${brief.company_id}/briefs/${brief.id}`;
   const body = brief.kind === 'Outline' ? `New outline: ${brief.title}` : `New ${brief.type} post: ${brief.title}`;
   const data = { event: 'brief_published', company_id: brief.company_id, deep_link: deepLink, brief_id: brief.id, type: brief.type, kind: brief.kind };
 
-  const res = await fetch('https://exp.host/--/api/v2/push/send', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(tokens.map((to) => ({ to, title: 'New brief', body, sound: 'default', data }))),
-  });
-  if (!res.ok) return jsonResponse({ error: `expo push failed: ${res.status} ${await res.text()}` }, 502);
+  try {
+    await expoSend(admin, tokens.map((to) => ({ to, title: 'New brief', body, sound: 'default' as const, data })));
+  } catch (e) {
+    return jsonResponse({ error: e instanceof Error ? e.message : String(e) }, 502);
+  }
   return jsonResponse({ sent: tokens.length });
 });

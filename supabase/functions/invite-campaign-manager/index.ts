@@ -22,6 +22,7 @@
 // (migration 175: my_pending_invites, answer_my_invite).
 
 import type { SupabaseClient, User } from 'npm:@supabase/supabase-js@2';
+import { deviceTokens, expoSend } from '../_shared/push.ts';
 import { adminClient, handleCors, jsonResponse } from '../_shared/wp8.ts';
 import { sendEmail } from '../_shared/email.ts';
 import { inviteEmail } from '../_shared/inviteEmail.ts';
@@ -171,12 +172,8 @@ async function pushCreatorInvite(
     const to = typeof data?.expo_push_token === 'string' ? data.expo_push_token.trim() : '';
     if (!to) return;
     const line = `You've been invited to join ${company}'s UGC Campaign!`;
-    const res = await fetch('https://exp.host/--/api/v2/push/send', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify([{ to, title: line, body: line, sound: 'default', data: { event: 'creator_invite', invite_company_id: companyId } }]),
-    });
-    if (!res.ok) console.error('creator invite push failed', res.status, await res.text());
+    const tokens = await deviceTokens(admin, [{ id: userId, token: to }]);
+    await expoSend(admin, tokens.map((t) => ({ to: t, title: line, body: line, sound: 'default' as const, data: { event: 'creator_invite', invite_company_id: companyId } })));
   } catch (e) {
     console.error('creator invite push failed', e);
   }
