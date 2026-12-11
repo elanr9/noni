@@ -10,7 +10,7 @@ import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-n
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { scheduleOnRN } from 'react-native-worklets';
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import { stText, uid, type ClipDoc, type GsMedia, type StOverlay, type StText } from '../../../../lib/brief-library';
 import { classicWidth } from '../../../../lib/classic-metrics';
@@ -190,10 +190,25 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
   }
 
   // Swipe: the slide follows the finger with its neighbours beside it, then the one let go on settles in.
+  // The row is never put back to zero after a slide change: that reset crossed to the UI thread a frame after the
+  // new slide was drawn, so for one frame the wrong slide showed. Slides sit at fixed places in the row instead
+  // (counted from `anchor`), the row rests wherever the slide in view is, and a jump from outside (a thumbnail)
+  // moves the anchor, not the row.
   const tx = useSharedValue(0);
+  const home = useSharedValue(0);
+  const at = useSharedValue({ i, n });
+  const [anchor, setAnchor] = useState(i);
+  const [seenI, setSeenI] = useState(i);
+  const [glidedTo, setGlidedTo] = useState<number | null>(null);
+  if (seenI !== i) {
+    if (glidedTo !== i) setAnchor(anchor + (i - seenI));
+    setSeenI(i);
+    setGlidedTo(null);
+  }
   useLayoutEffect(() => {
-    tx.set(0);
-  }, [i, tx]);
+    at.set({ i, n });
+  }, [i, n, at]);
+  const base = (i - anchor) * win.width;
   const api = useRef({ i, n, onIndex, tapStage: () => undefined as void });
   const tapStage = () => {
     if (!cur) return;
@@ -203,33 +218,52 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
   useLayoutEffect(() => {
     api.current = { i, n, onIndex, tapStage };
   });
+  // The arrows under the slide and a swipe move it the same way: the row glides a slide over, then the index follows.
+  const stepTo = useCallback((d: number) => {
+    const a = api.current;
+    const j = a.i + d;
+    if (j < 0 || j >= a.n) return;
+    setGlidedTo(j);
+    a.onIndex(j);
+  }, []);
+  const slideW = win.width;
+  const slide = useCallback(
+    (d: number) => {
+      'worklet';
+      const to = home.get() - d * slideW;
+      tx.set(
+        withTiming(to, { duration: 200 }, (done) => {
+          'worklet';
+          if (!done) return;
+          home.set(to);
+          const a = at.get();
+          at.set({ i: a.i + d, n: a.n });
+          scheduleOnRN(stepTo, d);
+        }),
+      );
+    },
+    [home, tx, at, slideW, stepTo],
+  );
   const stageGesture = useMemo(() => {
-    const go = (d: number) => {
-      const a = api.current;
-      const j = a.i + d;
-      if (j >= 0 && j < a.n) a.onIndex(j);
-    };
     const W = win.width;
     const swipe = Gesture.Pan()
       .activeOffsetX([-14, 14])
       .failOffsetY([-14, 14])
       .onUpdate((e) => {
         'worklet';
-        tx.set(e.translationX);
+        tx.set(home.get() + e.translationX);
       })
       .onEnd((e) => {
         'worklet';
-        const d = e.translationX < -W * 0.22 || e.velocityX < -600 ? 1 : e.translationX > W * 0.22 || e.velocityX > 600 ? -1 : 0;
+        const want = e.translationX < -W * 0.22 || e.velocityX < -600 ? 1 : e.translationX > W * 0.22 || e.velocityX > 600 ? -1 : 0;
+        // Past either end there is no slide to go to: the row comes back.
+        const a = at.get();
+        const d = a.i + want < 0 || a.i + want >= a.n ? 0 : want;
         if (d === 0) {
-          tx.set(withTiming(0, { duration: 180 }));
+          tx.set(withTiming(home.get(), { duration: 180 }));
           return;
         }
-        tx.set(
-          withTiming(-d * W, { duration: 200 }, (done) => {
-            'worklet';
-            if (done) scheduleOnRN(go, d);
-          }),
-        );
+        slide(d);
       });
     const tapG = Gesture.Tap()
       .maxDistance(10)
@@ -239,29 +273,20 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
       });
     // The tap waits for the swipe to give up, so a short drag is never read as a tap.
     return Gesture.Exclusive(swipe, tapG);
-  }, [win.width, tx]);
+  }, [win.width, tx, home, at, slide]);
   // At either end the row gives a little and comes back.
   const first = i === 0;
   const last = i >= n - 1;
-  // The arrows under the slide move it the way a swipe does: the row glides a slide over, then the index follows.
-  const stepTo = useCallback((d: number) => {
-    const a = api.current;
-    const j = a.i + d;
-    if (j >= 0 && j < a.n) a.onIndex(j);
-  }, []);
   const glide = (d: -1 | 1) => {
     if ((d < 0 && first) || (d > 0 && last)) return;
-    tx.set(
-      withTiming(-d * win.width, { duration: 200 }, (done) => {
-        'worklet';
-        if (done) scheduleOnRN(stepTo, d);
-      }),
-    );
+    scheduleOnUI(slide, d);
   };
   const rowStyle = useAnimatedStyle(() => {
-    const v = tx.get();
-    const held = (v > 0 && first) || (v < 0 && last);
-    return { transform: [{ translateX: held ? v * 0.25 : v }] };
+    const r = home.get();
+    const v = tx.get() - r;
+    const a = at.get();
+    const held = (v > 0 && a.i <= 0) || (v < 0 && a.i >= a.n - 1);
+    return { transform: [{ translateX: r + (held ? v * 0.25 : v) }] };
   });
 
   // Crop: one finger moves the photo, two zoom it. The photo follows the fingers on the UI thread and is saved
@@ -334,7 +359,7 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
   useEffect(() => {
     rest.set(withTiming(drag || typing ? 0 : 1, { duration: 140 }));
   }, [drag, typing, rest]);
-  const restStyle = useAnimatedStyle(() => ({ opacity: rest.get() }));
+  const restStyle = useAnimatedStyle(() => ({ opacity: home.get() }));
 
   const editT = editId && cur ? cur.doc.texts.find((x) => x.id === editId) : undefined;
   const busy = !!editT || cropping;
@@ -356,7 +381,7 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
 
   const neighbour = (s: EdSlide | undefined, side: -1 | 1) =>
     s ? (
-      <View pointerEvents="none" style={{ position: 'absolute', left: side * win.width, width: win.width, height: stageH, alignItems: 'center', justifyContent: 'center' }}>
+      <View pointerEvents="none" style={{ position: 'absolute', left: base + side * win.width, width: win.width, height: stageH, alignItems: 'center', justifyContent: 'center' }}>
         <SlideView slide={s} width={fw} height={fh} radius={14} />
       </View>
     ) : null;
@@ -368,7 +393,7 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
         <Animated.View style={[{ width: win.width, height: stageH }, rowStyle]}>
           {neighbour(slides[i - 1], -1)}
           {neighbour(slides[i + 1], 1)}
-          <View style={{ width: win.width, height: stageH, alignItems: 'center', justifyContent: 'center' }}>
+          <View style={{ position: 'absolute', left: base, width: win.width, height: stageH, alignItems: 'center', justifyContent: 'center' }}>
             {cur ? (
               <View style={{ width: fw, height: fh, borderRadius: 14, overflow: 'hidden', backgroundColor: editor.panel }}>
                 <SlideView slide={cur} width={fw} height={fh} texts={false} />
@@ -384,14 +409,14 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
                 <View pointerEvents="none" style={{ position: 'absolute', top: '50%', left: 0, right: 0, height: 1.5, marginTop: -0.75, backgroundColor: editor.guide, opacity: guides.h ? 1 : 0 }} />
 
                 {cur.doc.overlays.map((o) => (
-                  <StageItem key={o.id} x={o.x} y={o.y} size={size} disabled={busy} opacity={cropping ? 0.5 : 1} onTap={() => setPicSel(picSel === o.id ? null : o.id)} onMove={(p) => setOverlay(o.id, p)} onDrag={setDrag} onGuides={onGuides} onOver={onOver} onDrop={() => remove(o.id)} onPinchStart={() => pinchStart(o.id)} onPinch={pinchMove}>
+                  <StageItem key={`${cur.id}:${o.id}`} x={o.x} y={o.y} size={size} disabled={busy} opacity={cropping ? 0.5 : 1} onTap={() => setPicSel(picSel === o.id ? null : o.id)} onMove={(p) => setOverlay(o.id, p)} onDrag={setDrag} onGuides={onGuides} onOver={onOver} onDrop={() => remove(o.id)} onPinchStart={() => pinchStart(o.id)} onPinch={pinchMove}>
                     <PicBox o={o} width={(o.w / 100) * fw} selected={picSel === o.id} />
                   </StageItem>
                 ))}
                 {cur.doc.texts
                   .filter((x) => x.id !== editId)
                   .map((x) => (
-                    <StageItem key={x.id} x={x.x} y={x.y} size={size} disabled={busy} opacity={cropping ? 0.5 : 1} safeTop={TEXT_SAFE_TOP * 100} onTap={() => setEditId(x.id)} onMove={(p) => setText(x.id, p)} onDrag={setDrag} onGuides={onGuides} onOver={onOver} onDrop={() => remove(x.id)} onPinchStart={() => pinchStart(x.id)} onPinch={pinchMove}>
+                    <StageItem key={`${cur.id}:${x.id}`} x={x.x} y={x.y} size={size} disabled={busy} opacity={cropping ? 0.5 : 1} safeTop={TEXT_SAFE_TOP * 100} onTap={() => setEditId(x.id)} onMove={(p) => setText(x.id, p)} onDrag={setDrag} onGuides={onGuides} onOver={onOver} onDrop={() => remove(x.id)} onPinchStart={() => pinchStart(x.id)} onPinch={pinchMove}>
                       <View style={{ paddingVertical: 6 }}>
                         <StTextBlock x={x} scale={scale} width={((x.w || 70) / 100) * fw} />
                       </View>
