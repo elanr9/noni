@@ -4,18 +4,18 @@ import { router } from 'expo-router';
 import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 
 import { JUST_MADE_MS, freshJustMade, useLibStore } from '../../../../lib/brief-library-api';
-import { payFor, payLabel, usePostPay, type PostPay } from '../../../../lib/post-pay';
+import { payFor, usePostPay, type PostPay } from '../../../../lib/post-pay';
 import { BRIEF_TYPES, TYPE_META, briefHay, type Brief, type BriefKind, type BriefType } from '../../../../lib/brief-library';
 import { color, motion, radius, shadow, space, text } from '../../../../theme/v2';
 import { tourRef } from '../../../../lib/tour';
 import { Button, Chip, Empty, FilterButton, Icon, Press, RootTitle, Seg, Sheet, Skeleton, useTabBarInset } from '../../../v2';
-import { BriefCard, PayPill, markWords } from './BriefCard';
+import { BriefCard, markWords } from './BriefCard';
 import { TypeTile } from './TypeTile';
 
 type SortKey = 'new' | 'used' | 'old' | 'az';
 const SORTS: [SortKey, string][] = [['new', 'Newest'], ['used', 'Most used'], ['old', 'Oldest'], ['az', 'A to Z']];
 type Lane = 'All' | BriefKind;
-/** The post types in the order the bar under the tabs shows them. */
+/** The post types in the order the filter sheet shows them. */
 const TYPE_NAV: readonly [BriefType, string][] = [['Talking Head', 'Talking Head'], ['Greenscreen', 'Green Screen'], ['Long Text', 'Long Text'], ['Slideshow', 'Slideshow']];
 
 /** Query words that act as filters: kind words and the first word of each type. */
@@ -49,7 +49,7 @@ export interface BriefListProps {
   pay?: PostPay | null;
 }
 
-/** Pinned title, search, Outlines / Guided Seg with sort, and the post type bar; only the cards scroll. */
+/** Pinned title, search, and the Outlines / Guided Seg with the filter button (post type and sort); only the cards scroll. */
 export function BriefList({ title, right, onOpen, uses, views, back = false, empty, loading = false, emptyAction, tour = false, pay: payProp }: BriefListProps) {
   const loadedPay = usePostPay();
   const pay = payProp === undefined ? loadedPay : payProp;
@@ -92,7 +92,7 @@ export function BriefList({ title, right, onOpen, uses, views, back = false, emp
   }, [briefs, effKind, effType, sort, q, jm]);
 
   const count = (k: BriefKind) => briefs.filter((b) => b.kind === k && (effType === 'All' || b.type === effType) && matchFree(b)).length;
-  const active = sort !== 'new' ? 1 : 0;
+  const active = (sort !== 'new' ? 1 : 0) + (type !== 'All' ? 1 : 0);
   const showPop = focus && pop && words.length > 0;
 
   const popGroup = (k: BriefKind, label: string) => {
@@ -204,26 +204,13 @@ export function BriefList({ title, right, onOpen, uses, views, back = false, emp
           </View>
           <FilterButton size={48} radiusOverride={16} active={active} onPress={() => setFilt(true)} />
         </View>
-        {/* The four post types, one line of buttons with what a post of each pays: a tap shows only that type, a second tap shows them all again. */}
-        <View accessibilityRole="tablist" style={{ flexDirection: 'row', gap: 6, marginTop: 10, opacity: qType ? 0.5 : 1 }} pointerEvents={qType ? 'none' : 'auto'}>
-          {TYPE_NAV.map(([t, label]) => {
-            const on = effType === t;
-            const c = payFor(t, pay);
-            return (
-              <Press key={t} accessibilityRole="tab" accessibilityLabel={c ? `${label}, ${payLabel(c)} a post` : label} accessibilityState={{ selected: on }} onPress={() => setType(on ? 'All' : t)} style={{ flex: 1, height: c ? 54 : 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 2, backgroundColor: on ? color.blue : color.card, ...shadow.card }}>
-                <Text allowFontScaling={false} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ fontSize: 11.5, lineHeight: 16, fontWeight: '700', color: on ? color.white : color.ink }}>{label}</Text>
-                {c ? <PayPill cents={c} on={on} small /> : null}
-              </Press>
-            );
-          })}
-        </View>
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 6, paddingHorizontal: space.screen, paddingBottom: 12 }}>
         {list.length === 0 && loading && !q ? (
           <>
-            <Skeleton h={132} />
-            <Skeleton h={132} />
-            <Skeleton h={132} />
+            <Skeleton h={72} />
+            <Skeleton h={72} />
+            <Skeleton h={72} />
           </>
         ) : list.length === 0 ? (
           <Animated.View entering={FadeIn.duration(220)}>
@@ -257,18 +244,27 @@ export function BriefList({ title, right, onOpen, uses, views, back = false, emp
       <Sheet
         open={filt}
         onClose={() => setFilt(false)}
-        title="Sort"
+        title="Filter"
         footer={
           <>
             <Button
               variant="secondary"
               label="Reset"
-              onPress={() => setSort('new')}
+              onPress={() => {
+                setSort('new');
+                setType('All');
+              }}
             />
             <Button label={`Show ${list.length}`} onPress={() => setFilt(false)} />
           </>
         }
       >
+        <Text style={{ fontSize: 13, lineHeight: 16, fontWeight: '700', color: color.grey4, marginBottom: 10 }}>Type</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {opt(type === 'All', 'All', () => setType('All'))}
+          {TYPE_NAV.map(([t, l]) => opt(type === t, l, () => setType(t)))}
+        </View>
+        <Text style={{ fontSize: 13, lineHeight: 16, fontWeight: '700', color: color.grey4, marginTop: 22, marginBottom: 10 }}>Sort</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{SORTS.map(([k, l]) => opt(sort === k, l, () => setSort(k)))}</View>
       </Sheet>
     </View>

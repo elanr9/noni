@@ -4,9 +4,8 @@ import { Text, View } from 'react-native';
 import { TYPE_META, type Brief } from '../../../../lib/brief-library';
 import { fmt } from '../../../../lib/v2-format';
 import { payLabel } from '../../../../lib/post-pay';
-import { color, radius, tone as tones } from '../../../../theme/v2';
+import { color, tone as tones } from '../../../../theme/v2';
 import { Card, Icon } from '../../../v2';
-import { TypeTile } from './TypeTile';
 
 /** Title with the searched words marked in blue tint. */
 export function markWords(text: string, words: string[]): ReactNode {
@@ -25,38 +24,29 @@ export function markWords(text: string, words: string[]): ReactNode {
   );
 }
 
-/** Library row: 64 wide type column (tile 36 and the type in its tone), two-line title, how many posts were made from it and the views they got, chevron. */
-/** What a post pays, as a small green pill: "$10". */
-export function PayPill({ cents, on = false, small = false }: { cents: number; /** On a filled blue button. */ on?: boolean; small?: boolean }) {
-  return (
-    <View style={{ height: small ? 18 : 26, paddingHorizontal: small ? 7 : 10, borderRadius: radius.pill, backgroundColor: on ? 'rgba(255,255,255,0.24)' : color.greenTint, alignItems: 'center', justifyContent: 'center' }}>
-      <Text allowFontScaling={false} style={{ fontSize: small ? 11.5 : 14, lineHeight: small ? 14 : 18, fontWeight: '800', color: on ? color.white : color.green, fontVariant: ['tabular-nums'] }}>{payLabel(cents)}</Text>
-    </View>
-  );
-}
-
+/** Library row: the type's icon tile, a two-line title over one grey line (type, posts made from it, their views), and what a post pays as plain green figures. */
 export function BriefCard({ b, onPress, words = [], used = 0, views = 0, pay = null }: { b: Brief; onPress: () => void; words?: string[]; used?: number; views?: number; /** Cents one post of this type pays. */ pay?: number | null }) {
   const m = TYPE_META[b.type] ?? TYPE_META['Talking Head'];
+  const t = tones[m.tone];
+  const meta = [b.type === 'Greenscreen' ? 'Green Screen' : b.type, used > 0 ? `Used ${used.toLocaleString('en-US')}x` : null, used > 0 && views > 0 ? `${fmt(views)} views` : null].filter(Boolean).join(' · ');
   return (
-    <Card onPress={onPress} pad={0} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 12, paddingBottom: 12, paddingLeft: 14, paddingRight: 12 }}>
-      <View style={{ width: 64, alignItems: 'center', gap: 5 }}>
-        <TypeTile type={b.type} size={36} />
-        <Text allowFontScaling={false} style={{ fontSize: 10, lineHeight: 12, fontWeight: '700', color: tones[m.tone].fg, textAlign: 'center', width: 72, marginHorizontal: -4 }}>
-          {b.type}
-        </Text>
+    <Card onPress={onPress} pad={0} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14, paddingRight: 18, borderRadius: 20 }}>
+      <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: t.tint, alignItems: 'center', justifyContent: 'center' }}>
+        <Icon name={m.icon} size={22} color={t.fg} />
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text numberOfLines={2} style={{ fontSize: 16, lineHeight: 20, fontWeight: '600', color: color.ink }}>
+        <Text numberOfLines={2} style={{ fontSize: 16, lineHeight: 21, fontWeight: '600', letterSpacing: -0.2, color: color.ink }}>
           {markWords(b.title, words)}
         </Text>
-        {used > 0 ? (
-          <Text numberOfLines={1} style={{ marginTop: 3, fontSize: 13, lineHeight: 18, fontWeight: '500', color: color.grey4, fontVariant: ['tabular-nums'] }}>
-            {`Used ${used.toLocaleString('en-US')}x${views > 0 ? ` · ${fmt(views)} views` : ''}`}
-          </Text>
-        ) : null}
+        <Text numberOfLines={1} style={{ marginTop: 2, fontSize: 13, lineHeight: 18, fontWeight: '500', color: color.grey4, fontVariant: ['tabular-nums'] }}>
+          {meta}
+        </Text>
       </View>
-      {pay ? <PayPill cents={pay} /> : null}
-      <Icon name="chevron_right" size={22} color={color.grey3} />
+      {pay ? (
+        <Text allowFontScaling={false} style={{ fontSize: 16, lineHeight: 21, fontWeight: '700', letterSpacing: -0.2, color: color.green, fontVariant: ['tabular-nums'] }}>
+          {payLabel(pay)}
+        </Text>
+      ) : null}
     </Card>
   );
 }
