@@ -9,6 +9,7 @@ import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-n
 import Animated, { FadeIn } from 'react-native-reanimated';
 
 import type { CreatorProgress, DayCell } from '../../../../lib/post-progress';
+import { clockTime } from '../../../../lib/post-window';
 import { warmingLabel } from '../../../../lib/setup';
 import { DAY_LETTERS, DAY_NAMES, MONTHS_SHORT, sameDay } from '../../../../lib/v2-format';
 import type { V2Creator } from '../../../../lib/v2-posts';
@@ -162,16 +163,19 @@ export function ProgressPane({ rows, week, onCreator, onMessage, onNudge, onPost
         {open ? (
           <View style={{ flexDirection: 'row', gap: 8, paddingBottom: 6 }}>
             {open.cell.posts.slice(0, 3).map((p) => (
-              <PostTile
-                key={p.id}
-                p={p}
-                width={tile}
-                corner={12}
-                onPress={() => {
-                  setOpen(null);
-                  onPost(p.id);
-                }}
-              />
+              <View key={p.id} style={{ width: tile, gap: 6 }}>
+                <PostTile
+                  p={p}
+                  width={tile}
+                  corner={12}
+                  onPress={() => {
+                    setOpen(null);
+                    onPost(p.id);
+                  }}
+                />
+                {/* An approved post waiting for its time says when it goes out. */}
+                {p.state === 'Approved' && p.publishAt && p.publishAt.getTime() > Date.now() ? <Text style={{ textAlign: 'center', fontSize: 13, lineHeight: 17, fontWeight: '600', color: color.grey4 }}>{clockTime(p.publishAt)}</Text> : null}
+              </View>
             ))}
             {/* What the day still asked for, as empty frames. */}
             {Array.from({ length: Math.max(0, Math.min(3, open.cell.target) - open.cell.posts.length) }, (_, i) => (
