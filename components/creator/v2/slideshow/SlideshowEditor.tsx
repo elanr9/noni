@@ -359,7 +359,7 @@ export function SlideshowEditor({ slides, index, onIndex, onDoc, onBack, backIco
   useEffect(() => {
     rest.set(withTiming(drag || typing ? 0 : 1, { duration: 140 }));
   }, [drag, typing, rest]);
-  const restStyle = useAnimatedStyle(() => ({ opacity: home.get() }));
+  const restStyle = useAnimatedStyle(() => ({ opacity: rest.get() }));
 
   const editT = editId && cur ? cur.doc.texts.find((x) => x.id === editId) : undefined;
   const busy = !!editT || cropping;

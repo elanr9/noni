@@ -1001,7 +1001,6 @@ export default function ReviewScreen() {
         <ManagerSlidesEdit
           key={submission.id}
           doc={slideDoc}
-          photoUrls={slideOriginals}
           submissionId={submission.id}
           companyId={briefRow.company_id}
           assignmentId={assignment.id}
@@ -1009,7 +1008,7 @@ export default function ReviewScreen() {
           handle={handle ?? undefined}
           onSaved={(next) => patchSubmission(submission.id, { edit_document: next as unknown as Submission['edit_document'] })}
           onDone={finishEdit}
-          onCancel={cancelEdit}
+          onCancel={() => setEditVisible(false)}
         />
       ) : null}
       {editVisible && canEditReel && reelDoc !== null && submission !== null ? (

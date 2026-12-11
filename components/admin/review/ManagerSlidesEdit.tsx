@@ -22,7 +22,7 @@ import { SlideshowEditor } from '../../creator/v2/slideshow/SlideshowEditor';
 import type { EdSlide } from '../../creator/v2/slideshow/SlideView';
 import { centeredCrop } from '../../creator/slides/photo-crop';
 import type { SlideCrop } from '../../creator/v2/slides/model';
-import { toast } from '../../v2/Toast';
+import { ToastHost, toast } from '../../v2/Toast';
 
 /** StText.size is px on a frame this wide; a box's size is a fraction of the frame width. */
 const ST_FRAME_W = 300;
@@ -79,7 +79,6 @@ async function picUrl(path: string): Promise<string> {
 
 export function ManagerSlidesEdit({
   doc,
-  photoUrls,
   submissionId,
   companyId,
   assignmentId,
@@ -90,8 +89,6 @@ export function ManagerSlidesEdit({
   onCancel,
 }: {
   doc: SlideshowDocument;
-  /** A URL of each slide's own photo, slide order. */
-  photoUrls: string[];
   submissionId: string;
   companyId: string;
   assignmentId: string;
@@ -109,14 +106,14 @@ export function ManagerSlidesEdit({
   const [saving, setSaving] = useState(false);
   /** The stored picture behind each overlay that came with the post, by overlay id. */
   const stored = useRef(new Map<string, SlideImage>());
-  /** The post as it opened, to tell whether anything changed. */
-  const [first, setFirst] = useState('');
+  /** Each slide as it opened, by slide id, to tell which ones changed. */
+  const [first, setFirst] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let live = true;
     void (async () => {
       const made = await Promise.all(
-        doc.slides.map(async (s, i): Promise<EdSlide> => {
+        doc.slides.map(async (s): Promise<EdSlide> => {
           const asset = doc.assets.find((a) => a.id === s.assetId);
           const size = asset?.width && asset.height ? { width: asset.width, height: asset.height } : null;
           const overlays: StOverlay[] = await Promise.all(
@@ -126,13 +123,14 @@ export function ManagerSlidesEdit({
               return { id, src: await picUrl(p.path), label: '', x: p.x * 100, y: p.y * 100, w: p.width * 100, ...(p.crop ? { crop: p.crop } : {}) };
             }),
           );
-          // The creator's own photo, without the words baked on it.
-          const photo = photoUrls[i] || (asset?.storagePath ? await signedVideoUrl(asset.storagePath).catch(() => null) : null);
+          // Always the creator's own whole photo, from the post's document. The baked slide is already cut to the
+          // frame with the words on it: shown through the crop it was cut again (zoomed in) and every word doubled.
+          const photo = asset?.storagePath ? await signedVideoUrl(asset.storagePath).catch(() => null) : null;
           return { id: s.id, doc: { texts: s.boxes.map(boxToText), overlays }, photo, crop: cropOf(s, size), aspect: size ? size.width / size.height : null };
         }),
       );
       if (!live) return;
-      setFirst(JSON.stringify(made.map((e) => e.doc)));
+      setFirst(Object.fromEntries(made.map((e) => [e.id, JSON.stringify(e.doc)])));
       setEds(made);
     })();
     return () => {
@@ -141,7 +139,7 @@ export function ManagerSlidesEdit({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the post as it was when the editor opened
   }, []);
 
-  const changed = useMemo(() => !!eds && JSON.stringify(eds.map((e) => e.doc)) !== first, [eds, first]);
+  const changed = useMemo(() => !!eds && eds.some((e) => JSON.stringify(e.doc) !== first[e.id]), [eds, first]);
 
   const save = async () => {
     if (!eds || saving) return;
@@ -153,7 +151,8 @@ export function ManagerSlidesEdit({
       for (let i = 0; i < doc.slides.length; i++) {
         const s = doc.slides[i];
         const ed = eds.find((e) => e.id === s.id);
-        if (!ed) {
+        // A slide nobody touched stays exactly as the creator sent it.
+        if (!ed || JSON.stringify(ed.doc) === first[s.id]) {
           slides.push(s);
           continue;
         }
@@ -213,6 +212,8 @@ export function ManagerSlidesEdit({
           <ActivityIndicator color={editor.white} />
         </View>
       )}
+      {/* The app's own toasts are drawn under this screen: a failed save has to say so here. */}
+      <ToastHost />
       </GestureHandlerRootView>
     </Modal>
   );
