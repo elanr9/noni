@@ -607,9 +607,10 @@ export function spotsLabel(l: Pick<FeedListing, 'spots' | 'spots_left'>): string
 
 /** Where a creator stands on a listing, as a chip. */
 export function standing(l: Pick<FeedListing, 'application_status' | 'is_member'>): { label: string; tone: 'blue' | 'green' | 'amber' | 'grey' | 'purple' } | null {
-  if (l.application_status === 'accepted' || l.is_member) return { label: 'You are in', tone: 'green' };
+  // An agreement still to sign says so, also for someone already on the team.
   if (l.application_status === 'offered') return { label: 'Sign to start', tone: 'green' };
-  if (l.application_status === 'invited') return { label: 'Invited you', tone: 'purple' };
+  if (l.application_status === 'invited' && !l.is_member) return { label: 'Invited you', tone: 'purple' };
+  if (l.application_status === 'accepted' || l.is_member) return { label: 'You are in', tone: 'green' };
   if (l.application_status === 'applied') return { label: 'Applied', tone: 'amber' };
   if (l.application_status === 'declined') return { label: 'Not this time', tone: 'grey' };
   return null;

@@ -121,7 +121,6 @@ export default function CreatorListing() {
 
   return (
     <ListingScreen
-      key={legal?.ready === false ? 'legal' : `sign:${legal?.name ?? ''}`}
       listing={listing}
       readOnly={view === '1'}
       resume={resume}

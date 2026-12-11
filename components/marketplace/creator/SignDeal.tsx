@@ -3,7 +3,7 @@
 // application. Nothing in it scrolls, so a finger drawing a signature never
 // moves the sheet. The contract is read in the same sheet and Back returns to
 // the signature as it was left.
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, TextInput, View, useWindowDimensions, type TextInputInstance } from 'react-native';
 
 import { useKeyboardHeight } from '../../../lib/keyboard';
@@ -48,6 +48,12 @@ export function SignDeal({
   const { height } = useWindowDimensions();
   const keyboard = useKeyboardHeight();
   const [name, setName] = useState(defaultName);
+  // The name on file can arrive after the sheet is up: it fills in until the creator has typed their own.
+  // (The page used to be rebuilt for this, which took the open sheet down and it never came back.)
+  const typed = useRef(false);
+  useEffect(() => {
+    if (!typed.current && defaultName) setName(defaultName);
+  }, [defaultName]);
   const [signature, setSignature] = useState('');
   const [drawing, setDrawing] = useState(false);
   const [reading, setReading] = useState(initialContract);
@@ -136,6 +142,7 @@ export function SignDeal({
               ref={nameBox}
               value={name}
               onChangeText={(v) => {
+                typed.current = true;
                 setName(v);
                 setHint(null);
               }}

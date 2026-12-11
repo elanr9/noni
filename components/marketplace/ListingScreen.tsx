@@ -29,7 +29,6 @@ import { LogoTile } from './creator/LogoTile';
 import { SignDeal } from './creator/SignDeal';
 import { TopPosts, type ThumbSource } from './creator/TopPosts';
 import { ThreadSheet, type ThreadSource } from './MessageThread';
-import { UnreadDot } from './parts';
 
 export type SignResult = { status: string; start_date: string | null };
 
@@ -87,7 +86,6 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SignResult | null>(null);
   const [threadOpen, setThreadOpen] = useState(initialThread);
-  const [seen, setSeen] = useState(false);
   const [briefOpen, setBriefOpen] = useState(initialBrief);
 
   const invited = l.application_status === 'invited';
@@ -164,6 +162,9 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
   let footer: React.ReactNode = null;
   if (readOnly) {
     footer = null;
+  } else if (signing) {
+    // An agreement waiting on a signature comes first, also for someone already on the team: Open would leave them with no way to sign.
+    footer = <BrandButton brand={l.brand_color} label="Sign agreement" onPress={openSign} />;
   } else if (l.application_status === 'accepted' || l.is_member) {
     footer = <BrandButton brand={l.brand_color} label={`Open ${l.company_name}`} onPress={onEnterCompany} />;
   } else if (l.application_status === 'applied') {
@@ -182,8 +183,6 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
         }}
       />
     );
-  } else if (signing) {
-    footer = <BrandButton brand={l.brand_color} label="Sign agreement" onPress={openSign} />;
   } else if (closed || full) {
     footer = null;
   } else if (missing.length > 0) {
@@ -229,30 +228,11 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
           style={{ marginTop: 2, marginBottom: 16 }}
         />
 
-        {offered && !readOnly ? (
-          <Card pad={12} onPress={openSign} style={{ backgroundColor: color.greenTint, flexDirection: 'row', alignItems: 'center' }}>
-            <Text style={[text.row, { color: color.green, flex: 1 }]}>{l.company_name} accepted you</Text>
-            <Icon name="chevron_right" size={22} color={color.green} />
-          </Card>
-        ) : null}
         {error && !signOpen ? <Text style={[text.body, { color: color.pink, marginBottom: 12 }]}>{error}</Text> : null}
         {invited && l.invite_message ? (
           <Card pad={12} style={{ backgroundColor: color.purpleTint }}>
             <Text style={[text.meta, { color: color.purple, fontWeight: '700', marginBottom: 4 }]}>{l.company_name} wrote</Text>
             <Text style={[text.body, { color: color.ink }]}>{l.invite_message}</Text>
-          </Card>
-        ) : null}
-
-        {canMessage ? (
-          <Card onPress={() => setThreadOpen(true)} pad={12} accessibilityLabel={unread > 0 && !seen ? 'Messages, unread' : 'Messages'} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <View>
-              <View style={{ width: 36, height: 36, borderRadius: radius.pill, backgroundColor: color.grey1, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="chat_bubble" size={18} color={accent} />
-              </View>
-              {unread > 0 && !seen ? <UnreadDot style={{ position: 'absolute', top: -3, right: -3 }} /> : null}
-            </View>
-            <Text style={[text.row, { flex: 1 }]}>Messages</Text>
-            <Icon name="chevron_right" size={22} color={color.grey3} />
           </Card>
         ) : null}
 
@@ -301,7 +281,6 @@ export function ListingScreen({ listing: l, resume, defaultName, legalReady = tr
         tint={l.brand_color}
         source={messages}
         onRead={() => {
-          setSeen(true);
           onMessagesRead?.();
         }}
         onClose={() => setThreadOpen(false)}
