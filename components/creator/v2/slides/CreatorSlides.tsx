@@ -18,6 +18,7 @@ import { useAuth } from '../../../../lib/auth';
 import { addUsedPhotos, loadUsedPhotos, sizedPhoto } from '../../../../lib/slide-photos';
 import type { PickedPhoto } from '../../../../lib/submissions';
 import { PhotoSheet } from './PhotoSheet';
+import { RollPicker, rollAccess } from './RollPicker';
 import { ReviewSlides } from './ReviewSlides';
 import { CaptionCard } from '../CaptionCard';
 import { SentOverlay } from '../SentOverlay';
@@ -106,11 +107,16 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
   }, [meId]);
   const [sheet, setSheet] = useState<{ limit: number; done: (photos: PickedPhoto[]) => void } | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [roll, setRoll] = useState<{ limit: number; done: (photos: PickedPhoto[]) => void } | null>(null);
   /** Up to `limit` photos: from the camera roll, or one used before. Empty when nothing was chosen. */
   const choose = useCallback(
     async (limit: number): Promise<PickedPhoto[]> => {
       const fromRoll = async () => {
-        const photos = await pickFromLibrary(limit);
+        // The camera roll inside the app, numbered in the order picked; the phone's own picker when it cannot be read.
+        const photos = (await rollAccess())
+          ? await new Promise<PickedPhoto[]>((resolve) => setRoll({ limit, done: resolve }))
+          : await pickFromLibrary(limit);
+        setRoll(null);
         if (photos.length && meId) void addUsedPhotos(meId, photos).then(setUsed);
         return photos;
       };
@@ -350,6 +356,7 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
             </View>
           ) : null}
         </Sheet>
+        <RollPicker open={roll !== null} limit={roll?.limit ?? 1} onClose={() => roll?.done([])} onDone={(photos) => roll?.done(photos)} />
         <PhotoSheet
           open={sheetOpen}
           used={used}
