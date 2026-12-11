@@ -72,6 +72,9 @@ function resetText(draft: Slide, fresh: Slide | undefined): Slide {
   return changed ? { ...draft, doc: { ...draft.doc, texts }, text: slideOnScreen({ ...draft.doc, texts }) } : draft;
 }
 
+/** A photo on a slide, or a picture the creator laid on one (the template's own pictures are not theirs). */
+const hasPicture = (slides: Slide[], template: Set<string>) => slides.some((s) => !!s.photo || slideDoc(s).overlays.some((o) => !template.has(o.id)));
+
 const toEd = (s: Slide, hint?: string): EdSlide => ({ id: s.id, doc: slideDoc(s), photo: s.photo?.uri ?? null, crop: s.crop, aspect: s.photo?.source ? s.photo.source.width / s.photo.source.height : null, hint });
 
 export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, onSubmit, onSent, draftKey: ownKey, photoLine }: CreatorSlidesProps) {
@@ -135,11 +138,13 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
   );
   const rollRef = useRef<() => void>(() => undefined);
 
+  const templatePics = useRef<Set<string>>(new Set());
   useEffect(() => {
     let live = true;
     void loadSlidesDraft(draftKey).then((d) => {
       if (!live) return;
       const fresh = brief && guided ? slidesFromBrief(brief) : [];
+      templatePics.current = new Set(fresh.flatMap((f) => slideDoc(f).overlays.map((o) => o.id)));
       // A draft keeps its photos, crops and edits; a template that changed length starts over.
       const kept = d && (!guided || d.length === fresh.length) ? d : null;
       const start = kept ? (guided ? kept.map((sl, k) => resetText(sl, fresh[k])) : kept) : fresh;
@@ -151,8 +156,9 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
     };
   }, [brief, guided, draftKey]);
 
-  // The post is made the first time anything is changed, not at Next: Drafts lists posts, so a slideshow left
-  // half done before Next had nowhere to be found again.
+  // The post is made when the slideshow gets its first picture, not at Next: Drafts lists posts, so a slideshow left
+  // half done before Next had nowhere to be found again. Words alone make no draft (owner 2026-12-11): a draft is
+  // always a picture. From then on every change is kept as it is made, so closing or swiping out loses nothing.
   const ensureRef = useRef(ensurePost);
   useEffect(() => {
     ensureRef.current = ensurePost;
@@ -167,7 +173,7 @@ export function CreatorSlides({ brief, handle, companyId, onClose, ensurePost, o
       saveSlidesDraft(draftKey, next);
       // Kept under the post too, so Drafts shows this slideshow's own first photo.
       if (postRef.current) saveSlidesDraft(`post:${postRef.current}`, next);
-      if (!asked.current && ensureRef.current) {
+      if (!asked.current && ensureRef.current && hasPicture(next, templatePics.current)) {
         asked.current = true;
         void ensureRef.current().then(
           (made) => {
