@@ -31,8 +31,10 @@ export interface SlideshowSurfaceProps {
 }
 
 /**
- * The real post in photo mode: each slide at the size it publishes, centred
- * in the viewer the way TikTok and Instagram show it, paged by the native
+ * The real post in photo mode. A 9:16 slide fills the viewer edge to edge
+ * the way a full screen post fills the feed (no bars down the sides; a
+ * sliver of the top and bottom is off screen, as on a video). Shorter
+ * frames sit centred at the size they publish. Paged by the native
  * scroll view. `n / total` pill under the top bar, glass 34px arrows. Pager
  * dots live in ReviewMetaOverlay, between the photo and the caption.
  */
@@ -54,6 +56,7 @@ export function SlideshowSurface({ slides, aspect, index, onIndex }: SlideshowSu
               style={fullBleed ? styles.fill : styles.letterbox}
               frameStyle={styles.frame}
               aspect={ratio}
+              cover={fullBleed}
             >
               <SlideStage
                 boxes={slide.boxes}
