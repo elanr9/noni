@@ -83,6 +83,9 @@ export function AgreementUpdateScreen({ update: u, defaultName, onSign, onLeave,
 
   const sign = async () => {
     if (busy) return;
+    // Sign is never a dead button: a tap with something missing says what.
+    if (!isDrawn(signature)) return setError('Draw your signature in the box');
+    if (!isFullName(name)) return setError('Type your first and last name');
     setBusy(true);
     setError(null);
     try {
@@ -126,12 +129,11 @@ export function AgreementUpdateScreen({ update: u, defaultName, onSign, onLeave,
     );
   }
 
-  const ready = isFullName(name) && isDrawn(signature) && !busy;
   return (
     <Screen
       back={onBack}
       right={<IconButton name="logout" label={`Leave ${u.company_name}`} onPress={leave} />}
-      footer={<BrandButton brand={u.brand_color} label={busy ? 'Signing' : 'Sign'} disabled={!ready} onPress={sign} />}
+      footer={<BrandButton brand={u.brand_color} label={busy ? 'Signing' : 'Sign'} disabled={busy} onPress={sign} />}
     >
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         {/* It fits one screen; on a phone too short for it the page scrolls rather than cut the signature off. */}

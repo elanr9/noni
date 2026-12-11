@@ -3,8 +3,8 @@
 // application. Nothing in it scrolls, so a finger drawing a signature never
 // moves the sheet. The contract is read in the same sheet and Back returns to
 // the signature as it was left.
-import { useState } from 'react';
-import { ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { useRef, useState } from 'react';
+import { ScrollView, Text, TextInput, View, useWindowDimensions, type TextInputInstance } from 'react-native';
 
 import { useKeyboardHeight } from '../../../lib/keyboard';
 import { isFullName } from '../../../lib/marketplace';
@@ -52,8 +52,22 @@ export function SignDeal({
   const [drawing, setDrawing] = useState(false);
   const [reading, setReading] = useState(initialContract);
 
-  const ready = isFullName(name) && isDrawn(signature) && !busy;
-  const submit = () => onSubmit(name.trim().replace(/\s+/g, ' '), signature);
+  const [hint, setHint] = useState<string | null>(null);
+  const nameBox = useRef<TextInputInstance>(null);
+
+  // Sign is never a dead button: a tap with something missing says what, and a short name opens the keys on it.
+  // An account under a first name only ("Trav") left Sign greyed out with nothing to say why.
+  const submit = () => {
+    if (busy) return;
+    if (!isDrawn(signature)) return setHint('Draw your signature in the box');
+    if (!isFullName(name)) {
+      setHint('Type your first and last name');
+      nameBox.current?.focus();
+      return;
+    }
+    setHint(null);
+    onSubmit(name.trim().replace(/\s+/g, ' '), signature);
+  };
   // With the keys up only the signature and the name stay, so the sheet still fits above them.
   const typing = keyboard > 0;
 
@@ -66,7 +80,7 @@ export function SignDeal({
         reading ? (
           <Button variant="quiet" label="Back" onPress={() => setReading(false)} />
         ) : (
-          <BrandButton brand={company.brandColor} label={applying ? (busy ? 'Submitting' : 'Submit application') : busy ? 'Signing' : 'Sign'} disabled={!ready} onPress={submit} />
+          <BrandButton brand={company.brandColor} label={applying ? (busy ? 'Submitting' : 'Submit application') : busy ? 'Signing' : 'Sign'} disabled={busy} onPress={submit} />
         )
       }
     >
@@ -107,7 +121,11 @@ export function SignDeal({
                   Sign here
                 </Text>
               )}
-              <SignaturePad bare height={PAD_H} value={signature} onChange={setSignature} onDrawing={setDrawing} />
+              <SignaturePad bare height={PAD_H} value={signature} onChange={setSignature} onDrawing={(d) => {
+                  setDrawing(d);
+                  if (d) setHint(null);
+                }}
+              />
               {signature && !drawing ? (
                 <Press accessibilityRole="button" accessibilityLabel="Clear signature" onPress={() => setSignature('')} hitSlop={8} style={{ position: 'absolute', top: 10, right: 10, height: 30, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: color.grey1, justifyContent: 'center' }}>
                   <Text style={{ fontSize: 13, fontWeight: '700', color: color.ink }}>Clear</Text>
@@ -115,8 +133,13 @@ export function SignDeal({
               ) : null}
             </View>
             <TextInput
+              ref={nameBox}
               value={name}
-              onChangeText={setName}
+              onChangeText={(v) => {
+                setName(v);
+                setHint(null);
+              }}
+              returnKeyType="done"
               placeholder="Your full legal name"
               placeholderTextColor={color.grey3}
               accessibilityLabel="Your full legal name"
@@ -126,7 +149,7 @@ export function SignDeal({
               style={{ height: 46, paddingHorizontal: 20, margin: 0, borderTopWidth: 1, borderTopColor: color.grey1, fontSize: 16, fontWeight: '700', color: color.ink }}
             />
           </View>
-          {error ? <Text style={[text.body, { color: color.pink, marginTop: 10 }]}>{error}</Text> : null}
+          {hint || error ? <Text style={[text.body, { color: color.pink, marginTop: 10 }]}>{hint || error}</Text> : null}
         </View>
       )}
     </Sheet>
