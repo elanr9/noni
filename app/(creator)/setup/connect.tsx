@@ -182,7 +182,8 @@ export default function ConnectAccountsScreen() {
       if (!current()) return;
       let closed = false;
       let linked = false;
-      const session = WebBrowser.openAuthSessionAsync(url, RETURN_URL).finally(() => {
+      // Instagram opens in a clean browser: a login or site data left in Safari left its page blank (Jake, 2026-12-11).
+      const session = WebBrowser.openAuthSessionAsync(url, RETURN_URL, { preferEphemeralSession: platform === 'instagram' }).finally(() => {
         closed = true;
       });
       // While the page is open: the moment the account shows linked, close it for them.
