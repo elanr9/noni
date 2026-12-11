@@ -13,6 +13,7 @@ import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ManagerVideoEditor, type ManagerClip } from '../../../components/admin/review/ManagerVideoEditor';
+import { ManagerSlidesEdit } from '../../../components/admin/review/ManagerSlidesEdit';
 import { ReviewEditMode, type EditTarget } from '../../../components/admin/review/ReviewEditMode';
 import { SlideshowSurface } from '../../../components/admin/review/SlideshowSurface';
 import { AudioChip } from '../../../components/admin/v2/audio/AudioChip';
@@ -651,6 +652,10 @@ export default function ReviewScreen() {
     : [];
   const fullEditor = isReel && FULL_EDITOR && managerClips.length > 0;
   const canEdit = reviewable && submission !== null && submission.edit_document === null && (fullEditor || editTargets.length > 0);
+  // A slideshow the creator made in the editor is edited there too, by the manager, while it waits for review and
+  // after approval until it goes out: a small fix never needs the post sent back.
+  const unsent = status === 'submitted' || (status === 'approved' && !assignment.post_url && !assignment.publish_claimed_at);
+  const canEditSlides = unsent && submission !== null && slideDoc !== null && submission.render_status !== 'rendering';
 
   const fromLibrary = libBrief ? libraryScript(libBrief) : [];
   const scriptSections = fromLibrary.length ? fromLibrary : scriptSectionsFor(briefRow, isReel, surfaceSlides.map((s) => s.text));
@@ -696,7 +701,7 @@ export default function ReviewScreen() {
     setRerenderPending(submissionId);
     patchSubmission(submissionId, { render_status: 'rendering', render_error: null, render_claimed_at: new Date().toISOString() });
     setEditVisible(false);
-    toast.show(isReel ? 'Re-editing the video. Approve once it lands.' : 'Re-editing the slides. Approve once they land.');
+    toast.show(status === 'approved' ? 'Saved. The slides are being made again.' : isReel ? 'Re-editing the video. Approve once it lands.' : 'Re-editing the slides. Approve once they land.');
   };
 
   const cancelEdit = async () => {
@@ -767,7 +772,7 @@ export default function ReviewScreen() {
 
   const hasMedia = submission !== null;
   const titleSize = row.title.length > 44 ? 17 : 20;
-  const showEditHandle = canEdit && !scrubbing && !notesOpen && !scriptOpen;
+  const showEditHandle = (canEdit || canEditSlides) && !scrubbing && !notesOpen && !scriptOpen;
 
   return (
     <View style={[styles.screen, { backgroundColor: color.ink }]}>
@@ -883,8 +888,8 @@ export default function ReviewScreen() {
       {showEditHandle ? (
         <Animated.View entering={FadeIn.duration(150)} exiting={FadeOut.duration(150)} style={[styles.editRow, { bottom: FOOT + 22 }]} pointerEvents="box-none">
           <Press accessibilityRole="button" accessibilityLabel="Edit this post" onPress={openEdit} style={styles.editHandle}>
-            <Icon name="keyboard_arrow_up" size={26} weight={700} color={color.white} style={styles.editShadow} />
-            <Text style={[styles.editText, styles.editShadow]}>Edit</Text>
+            <Icon name="edit" size={18} color={color.white} />
+            <Text style={styles.editText}>Edit</Text>
           </Press>
         </Animated.View>
       ) : null}
@@ -987,7 +992,22 @@ export default function ReviewScreen() {
           bottomInset={insets.bottom}
         />
       )}
-      {editVisible && !fullEditor && (
+      {editVisible && canEditSlides && slideDoc !== null && submission !== null ? (
+        <ManagerSlidesEdit
+          key={submission.id}
+          doc={slideDoc}
+          photoUrls={slideOriginals}
+          submissionId={submission.id}
+          companyId={briefRow.company_id}
+          assignmentId={assignment.id}
+          index={slideIndex}
+          handle={handle ?? undefined}
+          onSaved={(next) => patchSubmission(submission.id, { edit_document: next as unknown as Submission['edit_document'] })}
+          onDone={finishEdit}
+          onCancel={cancelEdit}
+        />
+      ) : null}
+      {editVisible && !fullEditor && !canEditSlides && (
         <ReviewEditMode
           format={row.format}
           slideAspect={slideAspect}
@@ -1020,8 +1040,8 @@ const styles = StyleSheet.create({
   scriptText: { fontSize: 12, fontWeight: '600', color: color.blueDeep },
   foot: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 1, backgroundColor: color.card },
   editRow: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 3 },
-  editHandle: { alignItems: 'center', gap: 2, paddingHorizontal: 16, paddingVertical: 4 },
-  editText: { fontSize: 13, lineHeight: 14, fontWeight: '700', color: color.white },
+  editHandle: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 38, paddingLeft: 14, paddingRight: 16, borderRadius: radius.pill, backgroundColor: 'rgba(0,0,0,0.55)' },
+  editText: { fontSize: 15, lineHeight: 20, fontWeight: '700', color: color.white },
   editShadow: { textShadowColor: 'rgba(0,0,0,0.5)', textShadowRadius: 3, textShadowOffset: { width: 0, height: 1 } },
   actions: { position: 'absolute', left: 16, right: 16, zIndex: 4, flexDirection: 'row', gap: 10 },
   btn: { height: 56, paddingHorizontal: 14 },
