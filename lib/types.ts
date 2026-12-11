@@ -9519,6 +9519,10 @@ export type Database = {
           logo_path: string
         }[]
       }
+      next_post_day: {
+        Args: { p_company: string; p_from: string }
+        Returns: string
+      }
       noni_mark_read: { Args: Record<PropertyKey, never>; Returns: undefined }
       noni_welcome: { Args: Record<PropertyKey, never>; Returns: undefined }
       notifications_feed: {
@@ -9588,6 +9592,7 @@ export type Database = {
         }
         Returns: string
       }
+      post_day_for_slot: { Args: { p_slot: string }; Returns: string }
       post_days_label: { Args: { p_days: number[] }; Returns: string }
       post_pay_key: {
         Args: {
@@ -9734,6 +9739,7 @@ export type Database = {
         Args: { p_company: string; p_user: string }
         Returns: undefined
       }
+      roll_waiting_posts: { Args: Record<PropertyKey, never>; Returns: number }
       save_creator_legal: {
         Args: {
           p_address_line1: string
