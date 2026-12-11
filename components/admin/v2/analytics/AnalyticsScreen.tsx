@@ -21,6 +21,7 @@ import { LoadError } from '../posts/LoadError';
 import { useV2Failed } from '../posts/useV2Refresh';
 import { useSalesView } from '../useSalesView';
 import { AnalyticsPane } from './AnalyticsPane';
+import { isSent } from '../../../../lib/post-progress';
 import { scopedPosts } from './periods';
 import { PostsPane } from './PostsPane';
 import { ReviewCard, type ReviewLane } from './ReviewCard';
@@ -89,6 +90,11 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, onReview, compa
   // A retry after a failure has nothing to show yet: skeleton, never zeros.
   const empty = useV2Data((s) => s.loading && s.posts.length === 0 && s.creators.length === 0);
   const live = useMemo(() => scopedPosts(posts), [posts]);
+  // Progress counts a post the creator sent, in review, approved or live: an approved post waiting for its time is not "Not sent".
+  const sent = useMemo(() => {
+    const seen = new Set<string>();
+    return posts.filter((p) => isSent(p) && !seen.has(p.id) && !!seen.add(p.id));
+  }, [posts]);
   const failed = useV2Failed();
   // Before the first live post: the Dashboard and Analytics show the real numbers (owner 2026-12-08: no mock earnings or posts), with Top posts saying there are none yet. No tab shows sample posts.
   const fresh = live.length === 0;
@@ -177,7 +183,7 @@ export function AnalyticsScreen({ onSettings, onCreator, onPost, onReview, compa
         </TabPane>
       ) : (
         <TabPane k="p">
-          <PostsPane posts={live} all={live} creators={creators} perDay={perDay} postDays={postDays} onPost={onPost} onCreator={onCreator} onMessage={onMessage} onNudge={onNudge} initialMode={postsMode} bottomInset={bottomInset} refreshControl={refresh} companyId={companyId} />
+          <PostsPane posts={live} all={sent} creators={creators} perDay={perDay} postDays={postDays} onPost={onPost} onCreator={onCreator} onMessage={onMessage} onNudge={onNudge} initialMode={postsMode} bottomInset={bottomInset} refreshControl={refresh} companyId={companyId} />
         </TabPane>
       )}
       </SwipeTabs>
