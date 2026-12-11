@@ -2265,6 +2265,49 @@ export type Database = {
           },
         ]
       }
+      client_errors: {
+        Row: {
+          build: string | null
+          created_at: string
+          fatal: boolean
+          id: string
+          message: string
+          platform: string | null
+          route: string | null
+          runtime_version: string | null
+          stack: string | null
+          update_id: string | null
+          user_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          build?: string | null
+          created_at?: string
+          fatal?: boolean
+          id?: string
+          message: string
+          platform?: string | null
+          route?: string | null
+          runtime_version?: string | null
+          stack?: string | null
+          update_id?: string | null
+          user_id?: string | null
+        }
+        Update: {
+          build?: string | null
+          created_at?: string
+          fatal?: boolean
+          id?: string
+          message?: string
+          platform?: string | null
+          route?: string | null
+          runtime_version?: string | null
+          stack?: string | null
+          update_id?: string | null
+          user_id?: string | null
+        }
+        Relationships: []
+      }
       companies: {
         Row: {
           admin_role: string | null
@@ -6429,6 +6472,74 @@ export type Database = {
           },
         ]
       }
+      push_tickets: {
+        Row: {
+          checked_at: string | null
+          created_at: string
+          error: string | null
+          id: string
+          message: string | null
+          ticket_id: string | null
+          token: string
+        }
+        ComputedFields: never
+        Insert: {
+          checked_at?: string | null
+          created_at?: string
+          error?: string | null
+          id?: string
+          message?: string | null
+          ticket_id?: string | null
+          token: string
+        }
+        Update: {
+          checked_at?: string | null
+          created_at?: string
+          error?: string | null
+          id?: string
+          message?: string | null
+          ticket_id?: string | null
+          token?: string
+        }
+        Relationships: []
+      }
+      push_tokens: {
+        Row: {
+          created_at: string
+          profile_id: string
+          seen_at: string
+          token: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          profile_id: string
+          seen_at?: string
+          token: string
+        }
+        Update: {
+          created_at?: string
+          profile_id?: string
+          seen_at?: string
+          token?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "push_tokens_profile_id_fkey"
+            columns: ["profile_id"]
+            isOneToOne: false
+            referencedRelation: "company_roster"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "push_tokens_profile_id_fkey"
+            columns: ["profile_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       recording_drafts: {
         Row: {
           assignment_id: string
@@ -9964,6 +10075,7 @@ export type Database = {
         Args: { p_company_id: string }
         Returns: undefined
       }
+      seed_setup_progress: { Args: Record<PropertyKey, never>; Returns: number }
       segment_for_assignment: {
         Args: { p_assignment_id: string; p_segment_id: string }
         Returns: {
